@@ -24,6 +24,20 @@ import {
     withCredential,
 } from "../kms-credential-references.js";
 
+/** Which kind of credential error a resolver error is, or undefined. */
+function credentialErrorKind(
+    error: unknown,
+): KmsCredentialError["kind"] | undefined {
+    if (error instanceof SecretUnavailableError) return "unavailable";
+    if (
+        error instanceof SecretReferenceRefusedError ||
+        error instanceof SecretReferenceInvalidError ||
+        error instanceof SecretMissingError
+    )
+        return "refused";
+    return undefined;
+}
+
 /**
  * A KMS provider whose credentials include secret references. The
  * references are read when the provider is used, under the operator's
@@ -85,14 +99,7 @@ export class ReferencedKmsAdapter implements KmsAdapter {
                 )
             ).map((value) => value.reveal());
         } catch (error) {
-            const kind =
-                error instanceof SecretUnavailableError
-                    ? "unavailable"
-                    : error instanceof SecretReferenceRefusedError ||
-                        error instanceof SecretReferenceInvalidError ||
-                        error instanceof SecretMissingError
-                      ? "refused"
-                      : undefined;
+            const kind = credentialErrorKind(error);
             if (!kind) throw error;
             this.logger.warn(
                 `KMS provider '${this.providerId}': ${error instanceof Error ? error.message : String(error)}`,

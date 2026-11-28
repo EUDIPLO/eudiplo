@@ -12,6 +12,18 @@
  * learn neither: the message and {@link kind} say only that the credentials
  * cannot be read, which the operator has to fix.
  */
+function messageOf(
+    providerId: string,
+    kind: "refused" | "unavailable",
+    operatorsProvider = false,
+): string {
+    if (operatorsProvider)
+        return `The credentials of KMS provider '${providerId}' cannot be read. The operator's log names the reason.`;
+    if (kind === "refused")
+        return `The credentials of KMS provider '${providerId}' cannot be used: the secret policy refuses a secret reference of them, or one is malformed or has no value. Fix the provider's configuration; the backend's log names the reference.`;
+    return `The credentials of KMS provider '${providerId}' cannot be read: the source of a secret reference does not answer. Try again later.`;
+}
+
 export class KmsCredentialError extends Error {
     readonly kind: "refused" | "unavailable";
 
@@ -21,14 +33,9 @@ export class KmsCredentialError extends Error {
         options?: { cause?: unknown; operatorsProvider?: boolean },
     ) {
         const shown = options?.operatorsProvider ? "unavailable" : kind;
-        super(
-            options?.operatorsProvider
-                ? `The credentials of KMS provider '${providerId}' cannot be read. The operator's log names the reason.`
-                : shown === "refused"
-                  ? `The credentials of KMS provider '${providerId}' cannot be used: the secret policy refuses a secret reference of them, or one is malformed or has no value. Fix the provider's configuration; the backend's log names the reference.`
-                  : `The credentials of KMS provider '${providerId}' cannot be read: the source of a secret reference does not answer. Try again later.`,
-            { cause: options?.cause },
-        );
+        super(messageOf(providerId, shown, options?.operatorsProvider), {
+            cause: options?.cause,
+        });
         this.kind = shown;
         this.name = "KmsCredentialError";
     }
