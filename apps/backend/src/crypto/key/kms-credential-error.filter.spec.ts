@@ -44,7 +44,7 @@ describe("KmsCredentialErrorFilter", () => {
             new KmsCredentialError("own-kms", "unavailable", { cause }),
         );
         expect(status).toBe(503);
-        expect(body.message).toMatch(/cannot be read/);
+        expect(body.message).toMatch(/cannot be read: .*Try again later/);
         expect(JSON.stringify(body)).not.toMatch(/vault:/);
     });
 });
