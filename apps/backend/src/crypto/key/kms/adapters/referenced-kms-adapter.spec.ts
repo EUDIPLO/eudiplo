@@ -157,11 +157,42 @@ describe("ReferencedKmsAdapter", () => {
         });
         expect((error as Error).message).not.toContain(reference);
         expect(((error as Error).cause as Error).message).toMatch(/refused/);
-        await expect(adapter.health()).resolves.toMatchObject({
-            ok: false,
-            error: expect.stringMatching(/refused/),
-        });
+        // The health says the same: read-only roles may call it.
+        const health = await adapter.health();
+        expect(health).toEqual({ ok: false, error: (error as Error).message });
+        expect(health.error).toMatch(/'acme-vault' cannot be used/);
+        expect(health.error).not.toContain("ACME_VAULT_TOKEN");
+        expect(health.error).not.toMatch(/no grant|tenant 'acme'/);
         expect(built).toHaveLength(1);
+    });
+
+    it("logs the reference and the reason of a refused reference once per health check", async () => {
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+        try {
+            const { adapter } = setup(["OTHER_*"]);
+            await adapter.health();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringMatching(/ACME_VAULT_TOKEN.* is refused/),
+            );
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it("names neither the reference nor the source in health while the source does not answer", async () => {
+        const { adapter } = setup();
+        vi.spyOn(
+            (adapter as unknown as { secrets: { valueOf: () => unknown } })
+                .secrets,
+            "valueOf",
+        ).mockRejectedValue(new SecretUnavailableError(reference));
+        const health = await adapter.health();
+        expect(health.ok).toBe(false);
+        expect(health.error).toMatch(/'acme-vault' cannot be read: .*later/);
+        expect(health.error).not.toContain("ACME_VAULT_TOKEN");
     });
 
     it("reports a missing value as refused and a silent source as unavailable", async () => {
@@ -198,7 +229,7 @@ describe("ReferencedKmsAdapter", () => {
         await expect(sign()).rejects.toBe(other);
     });
 
-    it("reports a failure that is no credential error in health, logged for a global provider", async () => {
+    it("reports a failure that is no credential error in health with a fixed text, and logs it", async () => {
         const warn = vi
             .spyOn(Logger.prototype, "warn")
             .mockImplementation(() => undefined);
@@ -206,14 +237,36 @@ describe("ReferencedKmsAdapter", () => {
             const own = setup(undefined, false, true);
             await expect(own.adapter.health()).resolves.toEqual({
                 ok: false,
-                error: "the adapter does not start",
+                error: "this provider cannot be used; the backend's log names the reason",
             });
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenLastCalledWith(
+                expect.stringContaining("the adapter does not start"),
+            );
+            // Also for an error while the credentials are read.
+            vi.spyOn(
+                (
+                    own.adapter as unknown as {
+                        secrets: { valueOf: () => unknown };
+                    }
+                ).secrets,
+                "valueOf",
+            ).mockRejectedValue(new Error("not a secret error"));
+            await expect(own.adapter.health()).resolves.toEqual({
+                ok: false,
+                error: "this provider cannot be used; the backend's log names the reason",
+            });
+            expect(warn).toHaveBeenLastCalledWith(
+                expect.stringContaining("not a secret error"),
+            );
+            warn.mockClear();
             const global = setup(undefined, true, true);
             await expect(global.adapter.health()).resolves.toEqual({
                 ok: false,
                 error: "the credentials of this provider cannot be read",
             });
-            expect(warn).toHaveBeenCalledWith(
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenLastCalledWith(
                 expect.stringContaining("the adapter does not start"),
             );
         } finally {
