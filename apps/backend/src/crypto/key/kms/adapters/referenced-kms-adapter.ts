@@ -60,9 +60,10 @@ export class ReferencedKmsAdapter implements KmsAdapter {
      * @param build builds an adapter; it must do no I/O, as the adapters'
      * constructors do not
      * @param retire disposes an adapter that is no longer handed out
-     * @param hideReasons for a provider of the global file: its health
-     * tells tenants only that the credentials cannot be read, and the log
-     * names the reference and why
+     * @param hideReasons for a provider of the global file: its errors and
+     * health tell tenants only that the credentials cannot be read. For a
+     * tenant's own provider they also tell whether the configuration has to
+     * change. The log names the reference and why in both cases
      */
     constructor(
         private readonly provider: KmsProviderConfig,
@@ -101,9 +102,7 @@ export class ReferencedKmsAdapter implements KmsAdapter {
         } catch (error) {
             const kind = credentialErrorKind(error);
             if (!kind) throw error;
-            this.logger.warn(
-                `KMS provider '${this.providerId}': ${error instanceof Error ? error.message : String(error)}`,
-            );
+            this.warn(error);
             throw new KmsCredentialError(this.providerId, kind, {
                 cause: error,
                 operatorsProvider: this.hideReasons,
@@ -163,24 +162,28 @@ export class ReferencedKmsAdapter implements KmsAdapter {
         try {
             adapter = await this.adapter();
         } catch (error) {
-            // A tenant's own provider shows why; the operator's providers
-            // only that their credentials cannot be used (logged above).
-            const reason =
-                error instanceof KmsCredentialError ? error.cause : error;
+            // Read-only roles see the health, so it names neither the
+            // reference nor the policy's reason; the log has both.
             // values() logs the credential errors; log the others here.
-            if (this.hideReasons && !(error instanceof KmsCredentialError))
-                this.logger.warn(
-                    `KMS provider '${this.providerId}': ${reason instanceof Error ? reason.message : String(reason)}`,
-                );
-            return {
-                ok: false,
-                error:
-                    !this.hideReasons && reason instanceof Error
-                        ? reason.message
-                        : "the credentials of this provider cannot be read",
-            };
+            if (!(error instanceof KmsCredentialError)) this.warn(error);
+            return { ok: false, error: this.shownInHealth(error) };
         }
         return adapter.health();
+    }
+
+    /** What the health tells about `error`: never its reason. */
+    private shownInHealth(error: unknown): string {
+        if (this.hideReasons)
+            return "the credentials of this provider cannot be read";
+        if (error instanceof KmsCredentialError) return error.message;
+        return "this provider cannot be used; the backend's log names the reason";
+    }
+
+    /** Logs why the provider cannot be used. */
+    private warn(error: unknown): void {
+        this.logger.warn(
+            `KMS provider '${this.providerId}': ${error instanceof Error ? error.message : String(error)}`,
+        );
     }
 
     async dispose(): Promise<void> {

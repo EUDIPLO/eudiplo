@@ -339,6 +339,15 @@ decides what it may name:
   list or a wallet's request, fail as a server error. Deleting a key chain
   still removes it from EUDIPLO; the key then stays in the KMS, and a warning
   is logged.
+- `GET /api/key-chain/providers/health` reports a provider whose credentials
+  cannot be used as not `ok`, with the same kind of message. For a tenant's
+  own provider it says whether the configuration must change or the secret
+  source does not answer, and for a provider of the global `kms.json` only
+  that its credentials cannot be read. Any other failure to start a tenant's
+  own provider shows as "this provider cannot be used; the backend's log
+  names the reason"; a provider of the global `kms.json` shows the same text
+  as for its credentials. For these failures the health names neither the
+  reference nor the policy's reason. Both are in the backend's log.
 - The value is read when the provider is used and cached for 5 minutes. When it
   changes, EUDIPLO builds the provider anew with the new value; the old one is
   closed 60 seconds later, so running operations can finish.

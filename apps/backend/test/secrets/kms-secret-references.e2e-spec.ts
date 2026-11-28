@@ -159,7 +159,8 @@ describe("Secret references in a tenant kms.json", () => {
         expect(response.body.message).toContain("KMS provider 'own-kms'");
         expect(JSON.stringify(response.body)).not.toContain("OTHER_KMS_TOKEN");
         expect(mockKms.lastAuthorization).toBeUndefined();
-        // The provider's health names why: the policy refused the reference.
+        // The provider's health says the same and names no reason either:
+        // the route is also open to read-only roles.
         const health = await request(app.getHttpServer())
             .get("/key-chain/providers/health")
             .set("Authorization", authorization)
@@ -169,8 +170,12 @@ describe("Secret references in a tenant kms.json", () => {
         );
         expect(own).toMatchObject({
             ok: false,
-            error: expect.stringContaining("no grant of tenant 'kmsrefs'"),
+            error: expect.stringContaining(
+                "KMS provider 'own-kms' cannot be used",
+            ),
         });
+        expect(JSON.stringify(health.body)).not.toContain("OTHER_KMS_TOKEN");
+        expect(own.error).not.toContain("no grant");
         expect(mockKms.lastAuthorization).toBeUndefined();
         expect(JSON.stringify(response.body)).not.toContain(
             variables.OTHER_KMS_TOKEN,
