@@ -3,6 +3,7 @@ import {
   type DefaultAccessKeyChainDto,
   type KmsConfigDto,
   type KmsProvidersResponseDto,
+  type KmsStoredTenantConfigResponseDto,
   type KmsTenantConfigResponseDto,
   type KeyChainCreateDto,
   type KeyChainImportDto,
@@ -16,7 +17,7 @@ import {
   keyChainControllerGetById,
   keyChainControllerGetProviders,
   keyChainControllerGetProvidersHealth,
-  keyChainControllerGetTenantKmsConfig,
+  keyChainControllerGetStoredTenantKmsConfig,
   keyChainControllerImport,
   keyChainControllerRotate,
   keyChainControllerUpdate,
@@ -96,13 +97,16 @@ export class KeyChainService {
     );
   }
 
-  /** Requires tenant:admin or tenants:manage. */
-  async getTenantKmsConfig(): Promise<KmsTenantConfigResponseDto> {
-    const response = await keyChainControllerGetTenantKmsConfig();
-    return response.data as KmsTenantConfigResponseDto;
+  /**
+   * The stored tenant configuration, also while the backend refuses to load it, with the reason
+   * in `refusedReason`. Requires keys:export.
+   */
+  async getStoredTenantKmsConfig(): Promise<KmsStoredTenantConfigResponseDto> {
+    const response = await keyChainControllerGetStoredTenantKmsConfig();
+    return response.data as KmsStoredTenantConfigResponseDto;
   }
 
-  /** Requires tenant:admin or tenants:manage. */
+  /** Requires keys:export. */
   async updateTenantKmsConfig(config: KmsConfigDto): Promise<KmsTenantConfigResponseDto> {
     const response = await keyChainControllerUpdateTenantKmsConfig({
       body: config,
@@ -110,7 +114,7 @@ export class KeyChainService {
     return response.data as KmsTenantConfigResponseDto;
   }
 
-  /** Requires tenant:admin or tenants:manage. */
+  /** Requires keys:export. */
   async deleteTenantKmsConfig(): Promise<void> {
     await keyChainControllerDeleteTenantKmsConfig();
   }

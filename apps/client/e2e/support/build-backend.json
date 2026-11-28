@@ -1,0 +1,5 @@
+{
+  "//": "Shared by start-backend.mjs and the specs that need the build-mode backend's folders or defaults. Paths are relative to the repository root.",
+  "workDir": "apps/client/tmp/e2e-backend",
+  "masterSecret": "e2e-master-secret-with-at-least-32-chars"
+}
