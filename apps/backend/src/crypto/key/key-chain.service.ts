@@ -28,12 +28,22 @@ import {
     DEFAULT_AUTHORIZATION_SERVER_KEY_CHAIN_ID,
 } from "./domain/authorization-server-keys.js";
 import {
+    certificateChainValidityEnd,
+    signingCertificateNotAfter,
+} from "./domain/certificate-validity.js";
+import {
     defaultKeyChainUsageRefusal,
     pickDefaultAccessKeyChain,
 } from "./domain/default-access-key-chain.js";
 import { KeyChainInUseError } from "./domain/key-chain-reference.js";
 import { toPublicJwk } from "./domain/public-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
+import {
+    retiredKeysAfterRetiring,
+    retiredKeysNeedUpdate,
+    retiredKeysOf,
+    retiredKeysWithout,
+} from "./domain/retired-keys.js";
 import {
     providerAlgRefusal,
     signingAlgForCurve,
@@ -151,7 +161,15 @@ export class KeyChainService {
             id: temporaryId,
         });
         try {
-            await this.keyChainRepository.save({ ...generated, id });
+            await this.keyChainRepository.save({
+                ...generated,
+                id,
+                // The replaced key signed credentials that are still valid:
+                // it stays published as a rotation keeps it.
+                retiredKeys: previous?.activeCertificate
+                    ? retiredKeysAfterRetiring(previous, new Date())
+                    : null,
+            });
             await this.keyChainRepository.delete({
                 tenantId,
                 id: temporaryId,
@@ -334,7 +352,8 @@ export class KeyChainService {
             subjectCN,
             publicUrl,
             notBefore,
-            notAfter,
+            // A leaf that outlives its CA fails path validation.
+            notAfter: notAfter < rootNotAfter ? notAfter : rootNotAfter,
             profile,
         });
 
@@ -1049,7 +1068,16 @@ export class KeyChainService {
         return this.importService.importKeyChain(tenantId, dto, options);
     }
 
-    async rotate(tenantId: string, id: string): Promise<void> {
+    /**
+     * @param options.withdrawReplacedKey The replaced key is not kept as
+     * previous or retired key: it is no longer published from now on. For a
+     * key that may have leaked.
+     */
+    async rotate(
+        tenantId: string,
+        id: string,
+        options: { withdrawReplacedKey?: boolean } = {},
+    ): Promise<void> {
         const keyChain = await this.getManageable(tenantId, id);
         const publicUrl = this.getPublicUrl();
         const profile = signingCertificateProfile(keyChain.usageType);
@@ -1059,15 +1087,14 @@ export class KeyChainService {
         const subjectCN = tenant.name;
 
         const now = new Date();
-        const certValidityDays = keyChain.certValidityDays || 365;
-        const notAfter = new Date(
-            now.getTime() + certValidityDays * 24 * 60 * 60 * 1000,
-        );
+        const notAfter = this.newSigningCertificateNotAfter(keyChain, now);
 
-        const gracePeriodDays = 30;
-        const previousKeyExpiry = new Date(
-            now.getTime() + gracePeriodDays * 24 * 60 * 60 * 1000,
-        );
+        // The previous certificate stays valid for what its key signed until
+        // the certificate chain expires; that is when the previous key is no
+        // longer needed for validation.
+        const previousKeyExpiry =
+            this.activeCertificateEnd(keyChain) ??
+            new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
         const previousJwk = keyChain.activeJwk;
         const previousCertificate = keyChain.activeCertificate;
@@ -1118,20 +1145,124 @@ export class KeyChainService {
             });
         }
 
-        await this.keyChainRepository.update(
-            { tenantId, id },
-            {
-                activeJwk: this.storedKeyForEntity(adapter, newMat.ref),
-                activeCertificate: newCertificate,
-                externalKeyId: newMat.ref.externalKeyId,
-                previousJwk,
-                previousCertificate,
-                previousKeyExpiry,
-                lastRotatedAt: now,
-            },
-        );
+        await this.keyChainRepository.update({ tenantId, id }, {
+            activeJwk: this.storedKeyForEntity(adapter, newMat.ref),
+            activeCertificate: newCertificate,
+            externalKeyId: newMat.ref.externalKeyId,
+            ...(options.withdrawReplacedKey
+                ? {
+                      // The replaced key is withdrawn: neither kept as
+                      // previous key nor published any longer. Keys
+                      // retired earlier stay as they are.
+                      previousJwk: null,
+                      previousCertificate: null,
+                      previousKeyExpiry: null,
+                      retiredKeys: retiredKeysOf(keyChain, now),
+                  }
+                : {
+                      previousJwk,
+                      previousCertificate,
+                      previousKeyExpiry,
+                      // Every replaced key stays published until its
+                      // certificate chain expires, also after further
+                      // rotations.
+                      retiredKeys: retiredKeysAfterRetiring(keyChain, now),
+                  }),
+            lastRotatedAt: now,
+        } as never);
 
-        this.logger.log(`Rotated key chain ${id}`);
+        this.logger.log(
+            options.withdrawReplacedKey
+                ? `Rotated key chain ${id} and withdrew the replaced key ${previousJwk.kid}`
+                : `Rotated key chain ${id}`,
+        );
+    }
+
+    /**
+     * Stop publishing a retired key before its certificate chain expires,
+     * for a key that must no longer be trusted. Removes it from the retired
+     * keys and, when it is the previous key, from that slot too.
+     * @throws NotFoundException when no unexpired retired key has that `kid`
+     */
+    async withdrawRetiredKey(
+        tenantId: string,
+        id: string,
+        kid: string,
+    ): Promise<void> {
+        const keyChain = await this.getManageable(tenantId, id);
+        const retiredKeys = retiredKeysWithout(keyChain, kid);
+        if (!retiredKeys) {
+            throw new NotFoundException(
+                `Key chain ${id} has no retired key ${kid}`,
+            );
+        }
+        await this.keyChainRepository.update({ tenantId, id }, {
+            retiredKeys,
+            // Otherwise the previous key would be folded back in.
+            ...(keyChain.previousJwk?.kid === kid
+                ? {
+                      previousJwk: null,
+                      previousCertificate: null,
+                      previousKeyExpiry: null,
+                  }
+                : {}),
+        } as never);
+        this.logger.log(`Withdrew retired key ${kid} of key chain ${id}`);
+    }
+
+    /**
+     * End of the active certificate chain's validity: the earliest
+     * `notAfter` of the active chain and the root CA certificate. Undefined
+     * for a key chain without a parseable certificate.
+     */
+    activeCertificateEnd(keyChain: KeyChainEntity): Date | undefined {
+        if (!keyChain.activeCertificate) return undefined;
+        try {
+            return certificateChainValidityEnd([
+                ...this.certBuilder.splitPemChain(keyChain.activeCertificate),
+                keyChain.rootCertificate,
+            ]);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
+     * `notAfter` of the signing certificate a rotation at `now` creates:
+     * `certValidityDays` (default 365), but no later than the root CA
+     * certificate of an internal or external CA chain.
+     */
+    newSigningCertificateNotAfter(keyChain: KeyChainEntity, now: Date): Date {
+        return signingCertificateNotAfter(
+            now,
+            keyChain.certValidityDays || 365,
+            keyChain.hasInternalCa() ? keyChain.rootCertificate : undefined,
+        );
+    }
+
+    /**
+     * Drop the retired keys whose certificate chain has expired, and store
+     * the public part of a previous key from before 11.0 in the list.
+     * @returns true when the stored list changed
+     */
+    async pruneRetiredKeys(
+        keyChain: KeyChainEntity,
+        now: Date = new Date(),
+    ): Promise<boolean> {
+        if (!retiredKeysNeedUpdate(keyChain, now)) return false;
+        // Read again right before writing: the caller's copy may be from
+        // before a withdrawal or a rotation, and writing its list back
+        // would publish a withdrawn key again.
+        const current = await this.keyChainRepository.findOneBy({
+            tenantId: keyChain.tenantId,
+            id: keyChain.id,
+        });
+        if (!current || !retiredKeysNeedUpdate(current, now)) return false;
+        await this.keyChainRepository.update(
+            { tenantId: current.tenantId, id: current.id },
+            { retiredKeys: retiredKeysOf(current, now) },
+        );
+        return true;
     }
 
     async getActiveKey(tenantId: string, id: string): Promise<JWK> {
@@ -1145,7 +1276,7 @@ export class KeyChainService {
     }
 
     /**
-     * Public keys (active and previous) of every signing key chain with one
+     * Public keys (active and retired) of every signing key chain with one
      * of the usage types, for publishing in metadata: only public members, a
      * `kid` that appears twice listed once, keys without `kid` left out.
      */
@@ -1378,6 +1509,27 @@ export class KeyChainService {
                 keyChain.previousCertificate!,
             );
             response.previousKeyExpiry = keyChain.previousKeyExpiry;
+        }
+
+        const retiredKeys = retiredKeysOf(keyChain);
+        // A previous key from before 11.0 was stored with rotation plus 30
+        // days; what decides how long it stays published is its entry in
+        // the retired keys.
+        const previousEntry = retiredKeys.find(
+            (key) =>
+                key.publicJwk.kid !== undefined &&
+                key.publicJwk.kid === keyChain.previousJwk?.kid,
+        );
+        if (previousEntry) {
+            response.previousKeyExpiry = new Date(previousEntry.expiresAt);
+        }
+        if (retiredKeys.length > 0) {
+            response.retiredKeys = retiredKeys.map((key) => ({
+                kid: key.publicJwk.kid,
+                publicKey: this.toPublicKeyInfo(key.publicJwk),
+                retiredAt: new Date(key.retiredAt),
+                expiresAt: new Date(key.expiresAt),
+            }));
         }
 
         return response;

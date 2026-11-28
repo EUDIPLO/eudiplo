@@ -369,6 +369,7 @@ describe("imports with rotation enabled", () => {
         ca: boolean;
         issuer?: CryptoKeyPair;
         issuerName?: string;
+        validForMs?: number;
     }) {
         const keys = (await crypto.subtle.generateKey(algorithm, true, [
             "sign",
@@ -380,7 +381,9 @@ describe("imports with rotation enabled", () => {
                 subject: "CN=Key chain",
                 issuer: options.issuerName ?? "CN=Key chain",
                 notBefore: new Date(Date.now() - 60_000),
-                notAfter: new Date(Date.now() + 3_600_000),
+                notAfter: new Date(
+                    Date.now() + (options.validForMs ?? 3_600_000),
+                ),
                 signingAlgorithm: algorithm,
                 publicKey: keys.publicKey,
                 signingKey: (options.issuer ?? keys).privateKey,
@@ -546,10 +549,32 @@ describe("imports with rotation enabled", () => {
             },
         );
 
-        it("gives the leaf of an internal chain without rotation the certificate validity it names", async () => {
+        it("ends the leaf of an internal chain no later than its CA certificate", async () => {
             const service = internalChainService();
             const { key, pem } = await keyWithCertificate({ ca: true });
+            const caNotAfter = new x509.X509Certificate(pem).notAfter;
+
+            await service.importKeyChain("tenant", {
+                id: "key",
+                key,
+                usageType: "attestation",
+                type: "internalChain",
+                crt: [pem],
+                rotationPolicy: { enabled: false, certValidityDays: 30 },
+            });
+
+            const { notAfter } =
+                service.certBuilder.createCaSignedCert.mock.calls[0][0];
+            expect(notAfter).toEqual(caNotAfter);
+        });
+
+        it("gives the leaf of an internal chain without rotation the certificate validity it names", async () => {
+            const service = internalChainService();
             const day = 24 * 60 * 60 * 1000;
+            const { key, pem } = await keyWithCertificate({
+                ca: true,
+                validForMs: 365 * day,
+            });
             const start = Date.now();
 
             await service.importKeyChain("tenant", {

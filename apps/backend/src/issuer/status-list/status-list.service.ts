@@ -44,6 +44,10 @@ import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.
 import type { AttestationKind } from "../../trust/domain/attestation-status-claims.js";
 import type { CredentialConfiguration } from "../configuration/credentials/domain/credential-configuration.js";
 import {
+    StatusListSigningCertificateExpired,
+    statusListTokenExpiry,
+} from "./domain/status-list-token-expiry.js";
+import {
     assertStatusTransitionAllowed,
     assertStatusValueFits,
     findOutOfRangeStatusIndexes,
@@ -319,9 +323,16 @@ export class StatusListService implements OnApplicationBootstrap {
         const list = new StatusList(entry.elements, entry.bits, aggregationUri);
         const iss = this.settings.publicUrl;
         const sub = this.buildStatusListUri(entry.tenantId, entry.id);
-        const ttl = effectiveConfig.ttl!;
         const now = Math.floor(Date.now() / 1000);
-        const exp = now + ttl;
+        const cert = await this.getSigningCert(entry);
+        // The token expires no later than its signing certificate chain:
+        // verifiers check it without a trusted timestamp.
+        const exp = statusListTokenExpiry(
+            now,
+            effectiveConfig.ttl!,
+            this.certService.validityEnd(cert),
+        );
+        const ttl = Math.min(effectiveConfig.ttl!, exp - now);
 
         const prePayload = {
             iss,
@@ -330,8 +341,6 @@ export class StatusListService implements OnApplicationBootstrap {
             exp,
             ttl, // Maximum cache time in seconds for verifiers
         };
-
-        const cert = await this.getSigningCert(entry);
 
         // The list carries aggregation_uri when aggregation is enabled for
         // the tenant (Section 9.2), so relying parties can pre-fetch all
@@ -433,6 +442,31 @@ export class StatusListService implements OnApplicationBootstrap {
         throw new ServiceUnavailableException(
             `Could not generate current tokens for status list ${listId}`,
         );
+    }
+
+    /**
+     * Regenerate a list's tokens for a relying party that fetches them. A
+     * list whose signing certificate chain has expired has no token that
+     * could verify, so the fetch answers 503 until the key chain is rotated
+     * or its certificate renewed; the log names the cause.
+     */
+    private async regenerateListTokensForFetch(
+        tenantId: string,
+        listId: string,
+    ): Promise<StatusListEntity> {
+        try {
+            return await this.regenerateListTokens(tenantId, listId);
+        } catch (error) {
+            if (error instanceof StatusListSigningCertificateExpired) {
+                this.logger.error(
+                    `[${tenantId}] Status list ${listId} cannot be published: ${error.message}`,
+                );
+                throw new ServiceUnavailableException(
+                    `Status list ${listId} is not available at the moment`,
+                );
+            }
+            throw error;
+        }
     }
 
     private async signStatusListCwt(
@@ -585,7 +619,7 @@ export class StatusListService implements OnApplicationBootstrap {
             !list.jwt || !list.expiresAt || list.expiresAt <= new Date();
 
         if (needsRegeneration) {
-            list = await this.regenerateListTokens(tenantId, listId);
+            list = await this.regenerateListTokensForFetch(tenantId, listId);
         }
 
         return list.jwt!;
@@ -605,7 +639,7 @@ export class StatusListService implements OnApplicationBootstrap {
             list.expiresAt <= new Date();
 
         if (needsRegeneration) {
-            list = await this.regenerateListTokens(tenantId, listId);
+            list = await this.regenerateListTokensForFetch(tenantId, listId);
         }
 
         return Uint8Array.from(Buffer.from(list.cwt!, "base64url"));
@@ -1427,6 +1461,10 @@ export class StatusListService implements OnApplicationBootstrap {
      * corrected ({@link createListJWT} logs them). The update itself is stored
      * by then, so it is not reported as failed: that would also break the
      * updates an operator makes to correct those entries one by one.
+     *
+     * The same holds for a list whose signing certificate chain has expired:
+     * the update is stored, and the tokens are signed again on the first
+     * fetch after the key chain is rotated or its certificate renewed.
      */
     private async regenerateListTokensAfterUpdate(
         tenantId: string,
@@ -1435,6 +1473,12 @@ export class StatusListService implements OnApplicationBootstrap {
         try {
             await this.regenerateListTokens(tenantId, listId);
         } catch (error) {
+            if (error instanceof StatusListSigningCertificateExpired) {
+                this.logger.error(
+                    `[${tenantId}] Status list ${listId} was updated but cannot be published: ${error.message}`,
+                );
+                return;
+            }
             if (!(error instanceof StatusListValuesOutOfRange)) {
                 throw error;
             }

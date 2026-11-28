@@ -6,6 +6,7 @@ import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { KeyChainReferences } from "./application/key-chain-references.js";
+import { KeyChainSignedLifetimes } from "./application/key-chain-signed-lifetimes.js";
 import { CertService } from "./cert/cert.service.js";
 import { CertificateBuilderService } from "./cert/certificate-builder.service.js";
 import { CrlValidationService } from "./cert/crl-validation.service.js";
@@ -48,6 +49,7 @@ export class KeyModule {
                 CertService,
                 CrlValidationService,
                 KeyChainReferences,
+                KeyChainSignedLifetimes,
             ],
             exports: [
                 KeyChainService,
@@ -57,6 +59,7 @@ export class KeyModule {
                 CertService,
                 CrlValidationService,
                 KeyChainReferences,
+                KeyChainSignedLifetimes,
             ],
         };
     }

@@ -4,6 +4,7 @@ import {
     ApiOkResponse,
     ApiOperation,
     ApiProduces,
+    ApiResponse,
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
@@ -25,6 +26,11 @@ export class StatusListController {
      */
     @Get("status-list/:listId")
     @ApiProduces("application/statuslist+jwt", "application/statuslist+cwt")
+    @ApiResponse({
+        status: 503,
+        description:
+            "No current token can be published, for example because the certificate chain that signs the status list has expired.",
+    })
     async getList(
         @Res({ passthrough: true }) res: Response,
         @Param("tenantId") tenantId: string,

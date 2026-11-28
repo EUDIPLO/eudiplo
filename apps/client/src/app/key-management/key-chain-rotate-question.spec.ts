@@ -16,7 +16,11 @@ describe('keyChainRotateQuestion', () => {
     const question = keyChainRotateQuestion(keyChain({ description: 'Signing' }));
 
     expect(question).toMatch(/^Rotate key chain "Signing" \(k\) now\?/);
-    expect(question).toContain('The current key becomes the previous key');
+    expect(question).toContain(
+      'The current key becomes the previous key shown on this page, in place of the one shown now.'
+    );
+    expect(question).toContain('Replaced keys stay published until their certificate expires.');
+    expect(question).not.toContain('dropped');
     expect(question).toMatch(/This cannot be undone\.$/);
   });
 
@@ -68,6 +72,7 @@ describe('keyChainRotateQuestion', () => {
       );
 
       expect(question).not.toContain('certificate');
+      expect(question).toContain('The current key becomes the previous key shown on this page');
     }
   });
 });

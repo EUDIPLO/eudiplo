@@ -140,6 +140,7 @@ const OMITTED_FIELDS = new Set([
     "previousJwk",
     "previousCertificate",
     "previousKeyExpiry",
+    "retiredKeys",
     "lastRotatedAt",
 ]);
 

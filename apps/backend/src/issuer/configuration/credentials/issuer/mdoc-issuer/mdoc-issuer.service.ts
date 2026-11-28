@@ -27,6 +27,7 @@ import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
 } from "../../domain/maintenance-period.js";
+import { credentialExpiryWithinCertificate } from "../../domain/signing-certificate-coverage.js";
 import { formattedClaimFields } from "../../utils/derive.js";
 import {
     buildClaimsByNamespace,
@@ -37,6 +38,9 @@ import {
     roundedCredentialValidity,
 } from "../credential-time.util.js";
 import { encodeMdocDateClaims } from "./mdoc-date-claims.js";
+
+/** Validity of an mDOC whose configuration sets no `lifeTime`. */
+const DEFAULT_MDOC_LIFETIME_SECONDS = 365 * 24 * 60 * 60;
 
 export interface MdocIssueOptions {
     credentialConfiguration: CredentialConfiguration;
@@ -148,17 +152,39 @@ export class MdocIssuerService {
             certificate.crt[0],
         );
 
-        // Set validity dates
-        // Use lifeTime from config or default to 1 year, kept within the leaf
-        // certificate's validity (ISO 18013-5 checks the signed date against it)
+        // Set validity dates. Use lifeTime from config or default to 1 year,
+        // ending before the status maintenance period of the attestations
+        // the credential follows.
+        const rounded = roundedCredentialValidity(
+            credentialConfiguration.lifeTime ?? DEFAULT_MDOC_LIFETIME_SECONDS,
+        );
+        const boundExpiry =
+            boundCredentialExpiry(
+                rounded.expiresAt,
+                maintenancePeriodEnd(
+                    credentialConfiguration.revokeWithWalletUnit,
+                    walletUnit,
+                    session.walletInstanceStatus,
+                ),
+            ) ?? rounded.expiresAt;
+        // Never valid after the signing certificate chain: a configured
+        // lifetime that would outlive it is refused, the default is capped.
+        const coveredExpiry = credentialExpiryWithinCertificate(
+            boundExpiry,
+            this.certService.validityEnd(certificate),
+            {
+                configured: !!credentialConfiguration.lifeTime,
+                keyChainId: certificate.keyId,
+            },
+        );
+        // The signed date lies within the leaf certificate's validity, as
+        // ISO 18013-5 checks it against it.
         const leafCertificate = parseX509Certificate(certificate.crt[0]);
         let issuedAt: number;
         let expiresAt: number;
         try {
             ({ issuedAt, expiresAt } = clampCredentialValidityToCertificate(
-                roundedCredentialValidity(
-                    credentialConfiguration.lifeTime ?? 365 * 24 * 60 * 60,
-                ),
+                { issuedAt: rounded.issuedAt, expiresAt: coveredExpiry },
                 leafCertificate,
             ));
         } catch (error) {
@@ -166,17 +192,6 @@ export class MdocIssuerService {
                 `mDOC issuance failed for key chain ${certificate.keyId}: ${(error as Error).message}`,
             );
         }
-        // End before the status maintenance period of the attestations the
-        // credential follows.
-        expiresAt =
-            boundCredentialExpiry(
-                expiresAt,
-                maintenancePeriodEnd(
-                    credentialConfiguration.revokeWithWalletUnit,
-                    walletUnit,
-                    session.walletInstanceStatus,
-                ),
-            ) ?? expiresAt;
         const signed = new Date(issuedAt * 1000);
         const validFrom = new Date(signed);
         const validUntil = new Date(expiresAt * 1000);

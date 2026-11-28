@@ -8,6 +8,10 @@ import {
 } from "typeorm";
 import { TenantEntity } from "../../../auth/tenant/entities/tenant.entity.js";
 import { EncryptedJsonTransformer } from "../../../platform/data-encryption/index.js";
+import {
+    type RetiredSigningKey,
+    retiredKeysOf,
+} from "../domain/retired-keys.js";
 import { KeyUsageType } from "../types/key-usage-type.js";
 
 /**
@@ -24,7 +28,8 @@ export enum KeyUsage {
  * This unified model encapsulates:
  * - An optional root CA key (for internal certificate chains)
  * - An active signing key with its certificate
- * - A previous key (for grace period after rotation)
+ * - The previous key (the one the last rotation replaced)
+ * - Retired keys (public material until their certificates expire)
  * - Rotation policy
  *
  * External consumers (e.g., issuance config) reference this entity by its `id`.
@@ -161,13 +166,14 @@ export class KeyChainEntity {
     lastRotatedAt?: Date;
 
     // ─────────────────────────────────────────────────────────
-    // PREVIOUS KEY (grace period after rotation)
+    // PREVIOUS KEY (the key the last rotation replaced)
     // ─────────────────────────────────────────────────────────
 
     /**
      * Previous signing key material (JWK).
      * Encrypted at rest using AES-256-GCM.
-     * Kept for a grace period after rotation to allow validation of existing signatures.
+     * Kept after rotation; its public part stays published with the
+     * retired keys until its certificate chain expires.
      */
     @Column("text", {
         transformer: EncryptedJsonTransformer,
@@ -182,11 +188,24 @@ export class KeyChainEntity {
     previousCertificate?: string;
 
     /**
-     * Expiry date for the previous key.
-     * After this date, the previous key should be deleted.
+     * End of the previous key's certificate chain: until then the key
+     * stays published.
      */
     @Column({ nullable: true })
     previousKeyExpiry?: Date;
+
+    // ─────────────────────────────────────────────────────────
+    // RETIRED KEYS (public material, kept until their certificate expires)
+    // ─────────────────────────────────────────────────────────
+
+    /**
+     * Signing keys replaced by rotation, oldest first: public key and
+     * certificate chain, kept until the chain expires so that what they
+     * signed still verifies. Never private material. A previous key of the
+     * single slot above is folded in by {@link retiredKeysOf}.
+     */
+    @Column("json", { nullable: true })
+    retiredKeys?: RetiredSigningKey[] | null;
 
     // ─────────────────────────────────────────────────────────
     // TIMESTAMPS
@@ -216,15 +235,16 @@ export class KeyChainEntity {
     }
 
     /**
-     * Returns all public keys (current and previous) for JWKS.
+     * Returns the public keys for JWKS: the active key and every retired key
+     * whose certificate chain has not expired at `now`.
      */
-    getPublicKeys(): JWK[] {
+    getPublicKeys(now: Date = new Date()): JWK[] {
         const keys: JWK[] = [];
         if (this.activeJwk) {
             keys.push(this.getPublicJwk(this.activeJwk));
         }
-        if (this.previousJwk) {
-            keys.push(this.getPublicJwk(this.previousJwk));
+        for (const retired of retiredKeysOf(this, now)) {
+            keys.push(retired.publicJwk);
         }
         return keys;
     }

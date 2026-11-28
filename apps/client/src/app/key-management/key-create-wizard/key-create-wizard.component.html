@@ -559,8 +559,8 @@
                       <span id="rotation-hint" class="setting-hint">
                         {{
                           rotationEnabled
-                            ? 'EUDIPLO creates a new signing key and certificate on each interval.'
-                            : 'The signing certificate expires after the validity below and is not renewed. To renew it, turn rotation on by editing the key chain.'
+                            ? 'EUDIPLO creates a new signing key and certificate on each interval, or earlier when the certificate has less than the longest credential lifetime left.'
+                            : 'The signing certificate expires after the validity below and is not renewed. Credentials are refused once it has less than their lifetime left. To renew it, turn rotation on by editing the key chain.'
                         }}
                       </span>
                     </span>
@@ -584,7 +584,7 @@
                           title="Rotation interval in days"
                         />
                         <mat-icon matSuffix>autorenew</mat-icon>
-                        <mat-hint>How often the signing key is replaced</mat-hint>
+                        <mat-hint>How often the signing key is replaced, at the latest</mat-hint>
                         <mat-error>{{ rotationDaysError }}</mat-error>
                       </mat-form-field>
                     }
@@ -600,7 +600,13 @@
                         title="Certificate validity in days"
                       />
                       <mat-icon matSuffix>event</mat-icon>
-                      <mat-hint>How long each signing certificate is valid</mat-hint>
+                      <mat-hint>
+                        {{
+                          rotationEnabled
+                            ? 'At least the rotation interval plus the longest credential lifetime and two days'
+                            : 'At least the longest credential lifetime'
+                        }}
+                      </mat-hint>
                       <mat-error>{{ rotationDaysError }}</mat-error>
                     </mat-form-field>
                   </div>

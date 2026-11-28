@@ -35,6 +35,7 @@ import { CredentialsService } from "../../configuration/credentials/credentials.
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
+import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { CredentialProofType } from "../../configuration/credentials/entities/credential.entity.js";
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
@@ -239,6 +240,16 @@ export class Oid4vciService {
             throw new CredentialRequestException(
                 "credential_request_denied",
                 error.message,
+            );
+        }
+
+        // A fault of the issuer's configuration, not of the request: the
+        // log names the key chain and the dates, the wallet gets neither.
+        if (error instanceof CredentialOutlivesSigningCertificate) {
+            this.logger.error(error.message);
+            throw new CredentialRequestException(
+                "credential_request_denied",
+                "The issuer cannot issue this credential at the moment.",
             );
         }
 

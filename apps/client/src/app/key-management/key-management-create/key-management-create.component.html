@@ -121,7 +121,7 @@
                       step="1"
                       placeholder="30"
                     />
-                    <mat-hint>How often the signing key will be rotated</mat-hint>
+                    <mat-hint>How often the signing key is replaced, at the latest</mat-hint>
                     <mat-error>{{ rotationDaysError }}</mat-error>
                   </mat-form-field>
 
@@ -136,7 +136,10 @@
                       step="1"
                       placeholder="365"
                     />
-                    <mat-hint>Validity period for generated certificates</mat-hint>
+                    <mat-hint>
+                      At least the rotation interval plus the longest credential lifetime and two
+                      days
+                    </mat-hint>
                     <mat-error>{{ rotationDaysError }}</mat-error>
                   </mat-form-field>
                 </div>

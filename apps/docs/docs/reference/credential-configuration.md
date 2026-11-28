@@ -57,7 +57,7 @@ Defaults that are not part of the schema: `mandatory` and `disclosable` are `fal
     "vct": "urn:example:membership:1",
     "keyBinding": true,
     "statusManagement": true,
-    "lifeTime": 31536000,
+    "lifeTime": 2592000,
     "fields": [
         {
             "path": ["name"],

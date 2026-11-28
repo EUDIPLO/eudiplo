@@ -35,6 +35,7 @@ import { RemoveSandboxRegistrar1786500000000 } from "../src/database/migrations/
 import { AllowDeferredTransactionWithoutHolderKey1786700000000 } from "../src/database/migrations/1786700000000-AllowDeferredTransactionWithoutHolderKey.js";
 import { AddWalletInstanceRevocation1786800000000 } from "../src/database/migrations/1786800000000-AddWalletInstanceRevocation.js";
 import { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "../src/database/migrations/1787000000000-AddAllowUntrustedIssuersToPresentationConfig.js";
+import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migrations/1787100000000-AddRetiredKeysToKeyChain.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1235,6 +1236,41 @@ describe("Migration tests", () => {
             ],
             row: `"id" = 'pid'`,
             defaultValue: { sqlite: 0, postgres: false },
+        },
+    );
+
+    describeNullableColumn(
+        "AddRetiredKeysToKeyChain1787100000000",
+        new AddRetiredKeysToKeyChain1787100000000(),
+        {
+            table: "key_chain",
+            column: "retiredKeys",
+            entities: async () => {
+                const [
+                    { KeyChainEntity },
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import("../src/crypto/key/entities/key-chain.entity.js"),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    KeyChainEntity,
+                    WebhookEndpointEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "key_chain" ("id", "tenantId", "usageType", "activeJwk", "activeCertificate", "previousJwk", "previousCertificate") VALUES ('k', 't', 'attestation', 'active-ciphertext', 'active-pem', 'previous-ciphertext', 'previous-pem')`,
+            ],
+            row: `"id" = 'k'`,
         },
     );
 

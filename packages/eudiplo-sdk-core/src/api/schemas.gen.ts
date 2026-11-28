@@ -2938,6 +2938,39 @@ export const PublicKeyInfoDtoSchema = {
     ]
 } as const;
 
+export const RetiredKeyInfoDtoSchema = {
+    type: 'object',
+    properties: {
+        kid: {
+            type: 'string',
+            description: 'Key ID. Pass it to `DELETE /api/key-chain/{id}/retired-keys/{kid}` to stop publishing the key.'
+        },
+        publicKey: {
+            description: 'Public key.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/PublicKeyInfoDto'
+                }
+            ]
+        },
+        retiredAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When the key was replaced.'
+        },
+        expiresAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'End of the key\'s certificate chain: until then the key stays published.'
+        }
+    },
+    required: [
+        'publicKey',
+        'retiredAt',
+        'expiresAt'
+    ]
+} as const;
+
 export const RotationPolicyResponseDtoSchema = {
     type: 'object',
     properties: {
@@ -3035,7 +3068,7 @@ export const KeyChainResponseDtoSchema = {
             ]
         },
         previousPublicKey: {
-            description: 'Previous signing key\'s public key info (if in grace period).',
+            description: 'Public key info of the signing key the last rotation replaced. It stays published until its certificate chain expires.',
             allOf: [
                 {
                     $ref: '#/components/schemas/PublicKeyInfoDto'
@@ -3043,7 +3076,7 @@ export const KeyChainResponseDtoSchema = {
             ]
         },
         previousCertificate: {
-            description: 'Previous signing key\'s certificate (if in grace period).',
+            description: 'Certificate of the signing key the last rotation replaced.',
             allOf: [
                 {
                     $ref: '#/components/schemas/CertificateInfoDto'
@@ -3053,7 +3086,14 @@ export const KeyChainResponseDtoSchema = {
         previousKeyExpiry: {
             format: 'date-time',
             type: 'string',
-            description: 'Previous key expiry date.'
+            description: 'End of the previous key\'s certificate chain: until then the key stays published.'
+        },
+        retiredKeys: {
+            description: 'Every signing key a rotation replaced that is still published, oldest first, including the previous key.',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/RetiredKeyInfoDto'
+            }
         },
         rotationPolicy: {
             description: 'Rotation policy configuration.',
@@ -5293,7 +5333,16 @@ export const KeyChainEntitySchema = {
         previousKeyExpiry: {
             format: 'date-time',
             type: 'string',
-            description: 'Expiry date for the previous key.\nAfter this date, the previous key should be deleted.'
+            description: 'End of the previous key\'s certificate chain: until then the key\nstays published.'
+        },
+        retiredKeys: {
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'object'
+            }
         },
         createdAt: {
             format: 'date-time',

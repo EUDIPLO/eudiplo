@@ -1,4 +1,5 @@
 import { INestApplication } from "@nestjs/common";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import {
     createKeyAttestationJwt,
@@ -13,8 +14,10 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
+import type { Repository } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
 import {
     callbacks,
@@ -215,6 +218,42 @@ describe("Issuance - Deferred Credential Flow", () => {
         );
         expect(deferredResult1.statusCode).toBe(400);
         expect(deferredResult1.body.error).toBe("issuance_pending");
+
+        // A lifetime the signing certificate cannot cover is refused with
+        // 409, and the transaction stays pending so that it can be completed
+        // once the configuration is repaired.
+        const credentialConfigs = app.get<Repository<CredentialConfig>>(
+            getRepositoryToken(CredentialConfig),
+        );
+        const { tenantId, lifeTime } = await credentialConfigs.findOneByOrFail({
+            id: "citizen",
+        });
+        await credentialConfigs.update(
+            { tenantId, id: "citizen" },
+            { lifeTime: 50 * 365 * 24 * 3600 },
+        );
+        try {
+            const refused = await request(app.getHttpServer())
+                .post(`/issuer/deferred/${transactionId}/complete`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ claims: { town: "Berlin" } })
+                .expect(409);
+            expect(refused.body.message).toContain("Rotate the key chain");
+            const stillPending = await retrieveDeferredCredential(
+                app,
+                issuerMetadata,
+                accessTokenResponse.access_token,
+                transactionId,
+            );
+            expect(stillPending.body.error).toBe("issuance_pending");
+        } finally {
+            // The configuration is shared by the tests of this file.
+            await credentialConfigs.update(
+                { tenantId, id: "citizen" },
+                { lifeTime: lifeTime ?? null },
+            );
+        }
 
         // Complete the deferred transaction via the API
         const town = "Berlin";

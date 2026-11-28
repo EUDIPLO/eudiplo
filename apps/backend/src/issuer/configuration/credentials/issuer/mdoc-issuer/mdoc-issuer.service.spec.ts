@@ -8,6 +8,7 @@ import type { SessionData } from "../../../../../session/domain/session-data.js"
 import type { StatusListService } from "../../../../status-list/status-list.service.js";
 import { InvalidCredentialClaims } from "../../domain/credential-claims-validation.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import { CredentialOutlivesSigningCertificate } from "../../domain/signing-certificate-coverage.js";
 import type { ClaimFieldDefinition } from "../../utils/types.js";
 import { MdocIssuerService } from "./mdoc-issuer.service.js";
 
@@ -39,6 +40,9 @@ function hasTagged(bytes: Uint8Array, prefix: number[], text: string): boolean {
 describe("MdocIssuerService date claims", () => {
     let service: MdocIssuerService;
     let deviceKey: Record<string, unknown>;
+    let certificateNotAfter: Date;
+    /** End of the chain when a CA certificate ends before the leaf. */
+    let chainEnd: Date | undefined;
 
     beforeAll(async () => {
         x509.cryptoProvider.set(crypto);
@@ -66,11 +70,13 @@ describe("MdocIssuerService date claims", () => {
             unknown
         >;
 
+        certificateNotAfter = certificate.notAfter;
         const certService = {
             find: vi.fn().mockResolvedValue({
                 keyId: "attestation",
                 crt: [certificate.toString("pem")],
             }),
+            validityEnd: () => chainEnd ?? certificate.notAfter,
         } as unknown as CertService;
         const keyChainService = {
             getEntity: vi.fn().mockResolvedValue({ activeJwk }),
@@ -85,13 +91,14 @@ describe("MdocIssuerService date claims", () => {
     async function issue(
         fields: ClaimFieldDefinition[],
         claims: Record<string, unknown>,
+        lifeTime: number | null = 24 * 3600,
     ): Promise<IssuerSigned> {
         const encoded = await service.issue({
             credentialConfiguration: {
                 id: "pid-mdoc",
                 config: { format: "mso_mdoc", docType: NAMESPACE },
                 keyChainId: "attestation",
-                lifeTime: 24 * 3600,
+                lifeTime,
                 fields,
             } as unknown as CredentialConfiguration,
             deviceKey: deviceKey as never,
@@ -153,6 +160,50 @@ describe("MdocIssuerService date claims", () => {
         expect(pretty.expiry_date).toBe("2026-12-20");
         // The caller's claims are not changed.
         expect(claims.birth_date).toBe("1964-08-12");
+    });
+
+    describe("validity within the signing certificate (valid 30 days)", () => {
+        const validUntil = (issuerSigned: IssuerSigned) =>
+            issuerSigned.issuerAuth.mobileSecurityObject.validityInfo
+                .validUntil;
+
+        it("issues a configured lifetime the certificate covers unchanged", async () => {
+            const before = Date.now();
+            const issuerSigned = await issue(dateFields, {}, 7 * 24 * 3600);
+            const until = validUntil(issuerSigned).getTime();
+            expect(until).toBeGreaterThanOrEqual(before + 7 * 24 * 3_600_000);
+            expect(until).toBeLessThanOrEqual(
+                before + 7 * 24 * 3_600_000 + 3_600_000,
+            );
+        });
+
+        it("refuses a configured lifetime that outlives the certificate instead of shortening it", async () => {
+            await expect(
+                issue(dateFields, {}, 60 * 24 * 3600),
+            ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
+        });
+
+        it("caps the default lifetime at a CA certificate that ends before the leaf", async () => {
+            chainEnd = new Date(Date.now() + 10 * 24 * 3_600_000);
+            try {
+                const issuerSigned = await issue(dateFields, {}, null);
+                expect(validUntil(issuerSigned).getTime()).toBe(
+                    Math.floor(chainEnd.getTime() / 1000) * 1000,
+                );
+                await expect(
+                    issue(dateFields, {}, 20 * 24 * 3600),
+                ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
+            } finally {
+                chainEnd = undefined;
+            }
+        });
+
+        it("caps the default lifetime of a configuration without lifeTime at the certificate", async () => {
+            const issuerSigned = await issue(dateFields, {}, null);
+            expect(validUntil(issuerSigned).getTime()).toBe(
+                Math.floor(certificateNotAfter.getTime() / 1000) * 1000,
+            );
+        });
     });
 
     it("encodes field defaults grouped by namespace", async () => {
