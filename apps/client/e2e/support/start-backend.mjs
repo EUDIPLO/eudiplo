@@ -9,9 +9,11 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const supportDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(supportDir, '../../../..');
 const backendMain = resolve(repoRoot, 'apps/backend/dist/main.js');
-const workDir = resolve(repoRoot, 'apps/client/tmp/e2e-backend');
+const buildBackend = JSON.parse(readFileSync(resolve(supportDir, 'build-backend.json'), 'utf8'));
+const workDir = resolve(repoRoot, buildBackend.workDir);
 
 if (!existsSync(backendMain)) {
   console.error(`${backendMain} is missing; run pnpm --filter @eudiplo/backend build first.`);
@@ -69,7 +71,7 @@ Object.assign(process.env, {
   CONFIG_IMPORT_MODE: 'create',
   PORT: apiUrl.port || '3000',
   PUBLIC_URL: apiUrl.origin,
-  MASTER_SECRET: process.env['MASTER_SECRET'] ?? 'e2e-master-secret-with-at-least-32-chars',
+  MASTER_SECRET: process.env['MASTER_SECRET'] ?? buildBackend.masterSecret,
   AUTH_CLIENT_ID: process.env['AUTH_CLIENT_ID'] ?? 'root',
   AUTH_CLIENT_SECRET: process.env['AUTH_CLIENT_SECRET'] ?? 'root',
   // The attribute provider above and the external authorization server's

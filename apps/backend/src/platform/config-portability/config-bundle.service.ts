@@ -805,23 +805,6 @@ export class ConfigBundleService {
                     resource: { kind: "KmsConfig", id: reference.id },
                 });
             }
-            // A folder's kms.json is the operator's file and is not written.
-            const refusedSetting =
-                result.document.kind === "KmsConfig" && !startupFolder
-                    ? this.kmsTenantConfigService.refusedSetting(
-                          tenantId,
-                          result.document.spec,
-                      )
-                    : undefined;
-            if (refusedSetting) {
-                itemIssues.push({
-                    severity: "error",
-                    code: refusedSetting.code,
-                    path: "/spec",
-                    message: refusedSetting.message,
-                    resource: { kind: "KmsConfig", id: reference.id },
-                });
-            }
             const skipExisting =
                 exists && mode === "create" && !skipDiverged && !skipReserved;
             if (skipExisting) {
@@ -835,6 +818,28 @@ export class ConfigBundleService {
                         kind: result.document.kind,
                         id: resourceId(result.document),
                     },
+                });
+            }
+            const skipped = skipExisting || skipDiverged || skipReserved;
+            // A document the plan skips is not written, so what it would
+            // store does not matter. A folder's kms.json is the operator's
+            // file and is not written either.
+            const refusedSetting =
+                result.document.kind === "KmsConfig" &&
+                !startupFolder &&
+                !skipped
+                    ? this.kmsTenantConfigService.refusedSetting(
+                          tenantId,
+                          result.document.spec,
+                      )
+                    : undefined;
+            if (refusedSetting) {
+                itemIssues.push({
+                    severity: "error",
+                    code: refusedSetting.code,
+                    path: "/spec",
+                    message: refusedSetting.message,
+                    resource: { kind: "KmsConfig", id: reference.id },
                 });
             }
             const blocked = itemIssues.some(
@@ -870,7 +875,7 @@ export class ConfigBundleService {
                     (result.document.metadata.generation ?? 1);
             let action = planAction({
                 blocked,
-                skip: skipExisting || skipDiverged || skipReserved,
+                skip: skipped,
                 unchanged: comparison?.unchanged ?? false,
                 exists,
             });

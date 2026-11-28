@@ -34,6 +34,31 @@ mat-card mat-card-actions {
     --tone: var(--mat-sys-primary);
   }
 
+  .tenant-config-refused {
+    display: flex;
+    gap: 12px;
+    max-width: 90ch;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--mat-sys-error-container);
+    color: var(--mat-sys-on-error-container);
+
+    mat-icon {
+      flex: none;
+    }
+
+    p {
+      margin: 0;
+      font: var(--mat-sys-body-medium);
+    }
+
+    .refusal-reason {
+      margin-top: 4px;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .tenant-config-subtitle {
     max-width: 90ch;
     margin: 0;
@@ -221,4 +246,10 @@ mat-card mat-card-actions {
   margin: 0;
   font: var(--mat-sys-body-medium);
   color: var(--mat-sys-on-surface-variant);
+}
+
+.list-state .load-error-reason {
+  max-width: 90ch;
+  color: var(--mat-sys-error);
+  overflow-wrap: anywhere;
 }

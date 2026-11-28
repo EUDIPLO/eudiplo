@@ -227,6 +227,7 @@ credentials):
 | Request                                     | Effect                                                                    |
 | ------------------------------------------- | ------------------------------------------------------------------------- |
 | `GET /api/key-chain/providers/config`       | `tenantConfig` (the tenant file or `null`) and `effectiveConfig` (merged) |
+| `GET /api/key-chain/providers/config/stored` | The stored tenant file, also one that is not loaded: `stored`, `tenantConfig` and `refusedReason` ([below](#a-tenant-file-that-is-not-loaded)) |
 | `PUT /api/key-chain/providers/config`       | Validate and write the tenant file, body as in `kms.json`                 |
 | `DELETE /api/key-chain/providers/config`    | Remove the tenant file; the global configuration applies again. `409` while key chains use a provider of its own ([shared providers](#keys-of-a-provider-that-tenants-share)) |
 
@@ -263,6 +264,36 @@ The API needs `CONFIG_FOLDER` to be writable. The tenant `kms.json` is also part
 of [configuration bundles](configuration-as-code.md), with secrets exported as
 placeholders; replace them with the values before you import the bundle.
 
+### A tenant file that is not loaded
+
+The backend does not load a stored tenant file that is not JSON, is no valid
+KMS configuration (also a document of another kind or format version), or
+holds what a tenant file may not hold: a placeholder in an identifier, a
+variable that is unset or not listed
+([below](#placeholders-in-a-tenant-kmsjson)), a host file that is not listed
+or an `aws-kms` provider without credentials
+([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
+outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), or a path
+that leaves `baseUrl`. `GET /api/key-chain/providers/config` then keeps
+answering `400`. `GET /api/key-chain/providers/config/stored` answers `200`
+with `stored: true`, the reason in `refusedReason` and the file in
+`tenantConfig`, redacted like `tenantConfig` above (`null` for a file that is
+not JSON or no valid KMS configuration). The file is still not loaded, and
+nothing of it is resolved. A file that loads but fails when a provider is
+used, for example an mTLS file that is not a regular file of at most 1 MiB, a
+host name that resolves to a private address, or a secret reference the policy
+refuses, has no `refusedReason`; the key operation reports that failure.
+
+The **KMS Providers** page of the Web Client shows the reason in the
+**Tenant KMS Configuration** card: **Show tenant config JSON** opens the
+stored file to correct it (with an empty provider list for a file that is not
+JSON or no valid KMS configuration, which a save replaces), and
+**Use global configuration** removes it. Both need `keys:export`. While a
+configuration bundle manages the file, both are locked: **View stored file**
+shows it read-only, and you correct it in the bundle's file or detach
+`KmsConfig/kms` under **Settings > Config Portability**. A file corrected with
+`PUT` applies at once.
+
 ### Placeholders in a tenant `kms.json`
 
 A placeholder makes the backend read a variable of its own environment and
@@ -280,8 +311,9 @@ instance's environment:
   another variable is not loaded: the tenant's key operations and
   `GET /api/key-chain/providers/config` answer `400` with the variable's name,
   the startup import of that tenant's folder and a reattach of its KMS
-  configuration fail, and the backend logs the file at startup. The tenant can still replace the
-  file with `PUT` or remove it with `DELETE`.
+  configuration fail, and the backend logs the file at startup. The tenant can still read the
+  file and the reason, and replace it with `PUT` or remove it with `DELETE`
+  ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
 - **The API accepts no new placeholders.** `PUT /api/key-chain/providers/config`
   and the import of a configuration bundle reject a value that contains
   `${VAR}` with `400` (plan issue `KMS_PLACEHOLDER_REFUSED`), also for a listed
@@ -403,8 +435,9 @@ presentation and status list signing stop until the file is corrected, an
 import of key chains from the tenant's folder fails, and so does
 `GET /api/key-chain/providers/config`. The backend logs the file at startup,
 unless the path is written as a `${VAR}` placeholder: that is checked when the
-tenant first needs a key. The tenant can still replace the file with `PUT` or
-remove it with `DELETE`.
+tenant first needs a key. The tenant can still read the file and the reason,
+and replace it with `PUT` or remove it with `DELETE`
+([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
 
 Two rules hold for every `kms.json`, the global one included:
 
