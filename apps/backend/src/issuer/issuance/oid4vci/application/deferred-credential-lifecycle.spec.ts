@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
+import { CredentialOutlivesSigningCertificate } from "../../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 import type {
     DeferredCredentialIssuer,
@@ -177,6 +178,42 @@ describe("deferred credential lifecycle", () => {
             "transaction-1",
             expect.stringContaining("key_storage_status.exp"),
         );
+        expect(repository.markReady).not.toHaveBeenCalled();
+    });
+
+    it("leaves the transaction pending when the credential would outlive its signing certificate", async () => {
+        const repository: Pick<
+            DeferredTransactionRepository,
+            "findPending" | "markReady" | "markFailed"
+        > = {
+            findPending: vi.fn(async () => transaction),
+            markReady: vi.fn(),
+            markFailed: vi.fn(),
+        };
+        const error = new CredentialOutlivesSigningCertificate(
+            "attestation",
+            1_800_003_600,
+            new Date(1_800_000_000_000),
+        );
+        const issuer: DeferredCredentialIssuer = {
+            issue: vi.fn(async () => {
+                throw error;
+            }),
+        };
+
+        await expect(
+            new CompleteDeferredCredential(
+                repository,
+                { getForTenant: vi.fn(async () => ({}) as SessionData) },
+                issuer,
+            ).execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+            }),
+        ).rejects.toBe(error);
+
+        expect(repository.markFailed).not.toHaveBeenCalled();
         expect(repository.markReady).not.toHaveBeenCalled();
     });
 

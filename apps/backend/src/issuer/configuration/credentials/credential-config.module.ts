@@ -2,7 +2,10 @@ import { Module } from "@nestjs/common";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
-import { provideKeyChainReferenceSource } from "../../../crypto/key/key-chain-reference-source.provider.js";
+import {
+    provideKeyChainReferenceSource,
+    provideSignedLifetimeSource,
+} from "../../../crypto/key/key-chain-reference-source.provider.js";
 import { PresentationsModule } from "../../../verifier/presentations/presentations.module.js";
 import { StatusListModule } from "../../status-list/status-list.module.js";
 import { StatusListService } from "../../status-list/status-list.service.js";
@@ -13,6 +16,7 @@ import { provideAttributeProviderReferenceSource } from "../attribute-provider/a
 import { StatusListIssuedCredentialRevocation } from "./adapters/status-list-issued-credential-revocation.js";
 import { TypeOrmCredentialConfigAttributeProviderReferences } from "./adapters/typeorm-credential-config-attribute-provider-references.js";
 import { TypeOrmCredentialConfigKeyChainReferences } from "./adapters/typeorm-credential-config-key-chain-references.js";
+import { TypeOrmCredentialConfigSignedLifetimes } from "./adapters/typeorm-credential-config-signed-lifetimes.js";
 import { TypeOrmCredentialConfigTrustListReferences } from "./adapters/typeorm-credential-config-trust-list-references.js";
 import { TypeOrmCredentialConfigurationRepository } from "./adapters/typeorm-credential-configuration.repository.js";
 import { CredentialConfigService } from "./credential-config/credential-config.service.js";
@@ -55,6 +59,10 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
         ),
         provideKeyChainReferenceSource(
             TypeOrmCredentialConfigKeyChainReferences,
+            CredentialConfig,
+        ),
+        provideSignedLifetimeSource(
+            TypeOrmCredentialConfigSignedLifetimes,
             CredentialConfig,
         ),
         provideAttributeProviderReferenceSource(

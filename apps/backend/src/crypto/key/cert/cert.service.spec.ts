@@ -143,3 +143,55 @@ describe("CertService.addCertificate", () => {
         },
     );
 });
+
+describe("CertService.validityEnd", () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    async function certificate(notAfter: Date): Promise<string> {
+        const x509 = await import("@peculiar/x509");
+        x509.cryptoProvider.set(crypto);
+        const keys = await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            true,
+            ["sign", "verify"],
+        );
+        const cert = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: "01",
+            name: "CN=Test",
+            notBefore: new Date(Date.now() - DAY_MS),
+            notAfter,
+            signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+            keys,
+        });
+        return cert.toString("pem");
+    }
+
+    const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
+
+    it("ends with the key chain's root CA certificate when that ends before the leaf", async () => {
+        const leafEnd = new Date(Date.now() + 365 * DAY_MS);
+        const rootEnd = new Date(Date.now() + 100 * DAY_MS);
+        const end = certService.validityEnd({
+            crt: [await certificate(leafEnd)],
+            keyChain: { rootCertificate: await certificate(rootEnd) },
+        } as CertificateInfo);
+
+        expect(seconds(end!)).toBe(seconds(rootEnd));
+    });
+
+    it("ends with the leaf when no certificate above it ends earlier", async () => {
+        const leafEnd = new Date(Date.now() + 30 * DAY_MS);
+        const end = certService.validityEnd({
+            crt: [await certificate(leafEnd)],
+            keyChain: {},
+        } as CertificateInfo);
+
+        expect(seconds(end!)).toBe(seconds(leafEnd));
+    });
+
+    it("is undefined without a certificate", () => {
+        expect(
+            certService.validityEnd({ crt: [] } as unknown as CertificateInfo),
+        ).toBeUndefined();
+    });
+});

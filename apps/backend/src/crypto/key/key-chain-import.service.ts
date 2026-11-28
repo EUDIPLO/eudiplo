@@ -21,6 +21,7 @@ import {
     CertificateBuilderService,
     certificateNotBefore,
 } from "./cert/certificate-builder.service.js";
+import { signingCertificateNotAfter } from "./domain/certificate-validity.js";
 import { importedKeyChainType } from "./domain/key-chain-import-type.js";
 import { privateJwkProblem } from "./domain/private-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
@@ -318,9 +319,6 @@ export class KeyChainImportService {
         const { intervalDays, certValidityDays } = importedRotationIntervals(
             dto.rotationPolicy,
         );
-        const notAfter = new Date(
-            now.getTime() + certValidityDays * 24 * 60 * 60 * 1000,
-        );
 
         rootKeyJwk.kid = rootKeyJwk.kid || `${id}-root`;
         const rootMat = await adapter.importKey({
@@ -349,6 +347,13 @@ export class KeyChainImportService {
         }
 
         this.validateRootCertificate(rootCertificate, rootMat.ref.publicJwk);
+        // No later than the CA certificate: a leaf that outlives its CA
+        // fails path validation.
+        const notAfter = signingCertificateNotAfter(
+            now,
+            certValidityDays,
+            rootCertificate,
+        );
 
         // The signing key uses the curve of the CA key.
         const activeMat = await adapter.generateKey({

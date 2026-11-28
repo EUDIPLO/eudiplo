@@ -1088,6 +1088,25 @@ export type PublicKeyInfoDto = {
     e?: string;
 };
 
+export type RetiredKeyInfoDto = {
+    /**
+     * Key ID. Pass it to `DELETE /api/key-chain/{id}/retired-keys/{kid}` to stop publishing the key.
+     */
+    kid?: string;
+    /**
+     * Public key.
+     */
+    publicKey: PublicKeyInfoDto;
+    /**
+     * When the key was replaced.
+     */
+    retiredAt: string;
+    /**
+     * End of the key's certificate chain: until then the key stays published.
+     */
+    expiresAt: string;
+};
+
 export type RotationPolicyResponseDto = {
     /**
      * Whether automatic key rotation is enabled.
@@ -1145,17 +1164,21 @@ export type KeyChainResponseDto = {
      */
     activeCertificate?: CertificateInfoDto;
     /**
-     * Previous signing key's public key info (if in grace period).
+     * Public key info of the signing key the last rotation replaced. It stays published until its certificate chain expires.
      */
     previousPublicKey?: PublicKeyInfoDto;
     /**
-     * Previous signing key's certificate (if in grace period).
+     * Certificate of the signing key the last rotation replaced.
      */
     previousCertificate?: CertificateInfoDto;
     /**
-     * Previous key expiry date.
+     * End of the previous key's certificate chain: until then the key stays published.
      */
     previousKeyExpiry?: string;
+    /**
+     * Every signing key a rotation replaced that is still published, oldest first, including the previous key.
+     */
+    retiredKeys?: Array<RetiredKeyInfoDto>;
     /**
      * Rotation policy configuration.
      */
@@ -2220,10 +2243,13 @@ export type KeyChainEntity = {
      */
     previousCertificate?: string;
     /**
-     * Expiry date for the previous key.
-     * After this date, the previous key should be deleted.
+     * End of the previous key's certificate chain: until then the key
+     * stays published.
      */
     previousKeyExpiry?: string;
+    retiredKeys?: Array<{
+        [key: string]: unknown;
+    }> | null;
     createdAt: string;
     /**
      * The timestamp when the key chain was last updated.
@@ -7609,7 +7635,12 @@ export type KeyChainControllerRotateData = {
     path: {
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Stop publishing the replaced key at once instead of keeping it until its certificate chain expires.
+         */
+        withdrawReplacedKey?: boolean;
+    };
     url: '/api/key-chain/{id}/rotate';
 };
 
@@ -7628,6 +7659,32 @@ export type KeyChainControllerRotateResponses = {
 };
 
 export type KeyChainControllerRotateResponse = KeyChainControllerRotateResponses[keyof KeyChainControllerRotateResponses];
+
+export type KeyChainControllerWithdrawRetiredKeyData = {
+    body?: never;
+    path: {
+        id: string;
+        kid: string;
+    };
+    query?: never;
+    url: '/api/key-chain/{id}/retired-keys/{kid}';
+};
+
+export type KeyChainControllerWithdrawRetiredKeyErrors = {
+    /**
+     * Key chain or retired key not found
+     */
+    404: unknown;
+};
+
+export type KeyChainControllerWithdrawRetiredKeyResponses = {
+    /**
+     * Retired key withdrawn
+     */
+    204: void;
+};
+
+export type KeyChainControllerWithdrawRetiredKeyResponse = KeyChainControllerWithdrawRetiredKeyResponses[keyof KeyChainControllerWithdrawRetiredKeyResponses];
 
 export type AttributeProviderControllerGetAllData = {
     body?: never;
@@ -9067,6 +9124,10 @@ export type DeferredControllerCompleteDeferredErrors = {
      * Transaction not found
      */
     404: unknown;
+    /**
+     * The credential would be valid longer than its signing certificate chain. The transaction stays pending.
+     */
+    409: unknown;
 };
 
 export type DeferredControllerCompleteDeferredResponses = {

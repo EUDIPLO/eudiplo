@@ -114,7 +114,7 @@ Key chains live in a KMS provider. With the `db` provider, the private key is st
 
 ### Rotation
 
-A key chain rotates its signing key automatically by its `rotationPolicy` (a daily job checks `intervalDays`) or on demand (`POST /api/key-chain/{id}/rotate`). Rotation creates a new key in the same KMS provider and a new certificate, issued by the chain's internal root CA if it has one and self-signed otherwise; new signatures use it immediately. The previous key and certificate stay available for a fixed grace period of 30 days, so relying parties can still validate recently signed tokens, credentials and lists.
+A key chain rotates its signing key automatically by its `rotationPolicy` or on demand (`POST /api/key-chain/{id}/rotate`). A daily job, which also runs once when the backend starts, rotates it when `intervalDays` have passed, or earlier when its certificate chain has less validity left than the longest `lifeTime` of the credentials it signs: a signing certificate has to outlive what its key signed. Rotation creates a new key in the same KMS provider and a new certificate, issued by the chain's internal root CA if it has one and self-signed otherwise; new signatures use it immediately. Every replaced key stays published, as public key and certificate, until its own certificate chain expires, so relying parties can still validate what it signed ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)).
 
 ## Encryption at rest
 

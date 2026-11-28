@@ -227,6 +227,7 @@ describe("StatusListService SQLite concurrency", () => {
                     crt: [],
                 }),
                 getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                validityEnd: vi.fn().mockReturnValue(undefined),
             },
             keyChainService: {
                 getSigningAlg: vi.fn().mockResolvedValue("ES256"),
@@ -281,6 +282,7 @@ describe("StatusListService SQLite concurrency", () => {
                     crt: [],
                 }),
                 getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                validityEnd: vi.fn().mockReturnValue(undefined),
             },
             keyChainService: {
                 getSigningAlg: vi.fn().mockResolvedValue("ES256"),
@@ -357,6 +359,7 @@ describe("StatusListService SQLite concurrency", () => {
                     crt: [],
                 }),
                 getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                validityEnd: vi.fn().mockReturnValue(undefined),
             },
             keyChainService: {
                 getSigningAlg: vi.fn().mockResolvedValue("ES256"),
@@ -622,6 +625,7 @@ describe("StatusListService SQLite concurrency", () => {
                         crt: [],
                     }),
                     getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                    validityEnd: vi.fn().mockReturnValue(undefined),
                 },
                 keyChainService: {
                     getSigningAlg: vi.fn().mockResolvedValue("ES256"),
@@ -793,6 +797,7 @@ describe("StatusListService SQLite concurrency", () => {
                         crt: [],
                     }),
                     getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                    validityEnd: vi.fn().mockReturnValue(undefined),
                 },
                 keyChainService: {
                     getSigningAlg: vi.fn().mockResolvedValue("ES256"),
@@ -870,6 +875,66 @@ describe("StatusListService SQLite concurrency", () => {
 
             expect(await elementsOf("list-1")).toEqual([0, 0]);
             expect(await elementsOf("list-2")).toEqual([1, 0]);
+        });
+
+        describe("signing certificate chain end", () => {
+            const chainEndsIn = (seconds: number) =>
+                Object.assign(
+                    (service as unknown as { certService: object }).certService,
+                    {
+                        validityEnd: vi
+                            .fn()
+                            .mockReturnValue(
+                                new Date(Date.now() + seconds * 1000),
+                            ),
+                    },
+                );
+
+            test("caps exp and ttl of the token at the end of the chain", async () => {
+                chainEndsIn(60);
+
+                const jwt = await service.getListJwt("tenant-1", "list-2");
+
+                const payload = JSON.parse(
+                    Buffer.from(jwt.split(".")[1], "base64url").toString(),
+                );
+                expect(payload.exp - payload.iat).toBeLessThanOrEqual(60);
+                expect(payload.exp - payload.iat).toBeGreaterThan(0);
+                expect(payload.ttl).toBe(payload.exp - payload.iat);
+                const stored = await dataSource
+                    .getRepository(StatusListEntity)
+                    .findOneByOrFail({ id: "list-2", tenantId: "tenant-1" });
+                expect(stored.expiresAt!.getTime()).toBeLessThanOrEqual(
+                    Date.now() + 61_000,
+                );
+            });
+
+            test("answers 503 to a fetch and signs nothing once the chain has expired", async () => {
+                chainEndsIn(-60);
+
+                await expect(
+                    service.getListJwt("tenant-1", "list-2"),
+                ).rejects.toMatchObject({ status: 503 });
+                await expect(
+                    service.getListCwt("tenant-1", "list-2"),
+                ).rejects.toMatchObject({ status: 503 });
+                expect(signBytes).not.toHaveBeenCalled();
+            });
+
+            test("still stores a status update once the chain has expired", async () => {
+                chainEndsIn(-60);
+                await dataSource
+                    .getRepository(StatusMapping)
+                    .insert([mapping("x", "list-2", 0, "config-wide")]);
+
+                await service.updateStatus(
+                    { sessionId: "x", status: 1 } as never,
+                    "tenant-1",
+                );
+
+                expect(await elementsOf("list-2")).toEqual([1, 0]);
+                expect(signBytes).not.toHaveBeenCalled();
+            });
         });
 
         test("lifts a suspension", async () => {

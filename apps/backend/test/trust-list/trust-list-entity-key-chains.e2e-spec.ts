@@ -451,4 +451,44 @@ describe("Trust list entity key chain usage types (e2e)", () => {
             }),
         );
     });
+
+    test("keeps the certificate of a replaced standalone key listed after a rotation", async () => {
+        const created = await api()
+            .post("/key-chain")
+            .set("Authorization", auth)
+            .send({
+                type: "standalone",
+                usageType: "attestation",
+                kmsProvider: "db",
+            })
+            .expect(201);
+        const keyChainId = created.body.id;
+        const issuanceCertificates = (response: { body: any }): string[] =>
+            response.body.data.LoTE.TrustedEntitiesList[0].TrustedEntityServices[0].ServiceInformation.ServiceDigitalIdentity.X509Certificates.map(
+                (certificate: { val: string }) => certificate.val,
+            );
+
+        const before = issuanceCertificates(
+            await saveTrustList("post", "rotated-standalone", [
+                internal(keyChainId, statusListKeyChain),
+            ]).expect(201),
+        );
+        expect(before).toHaveLength(1);
+
+        await api()
+            .post(`/key-chain/${keyChainId}/rotate`)
+            .set("Authorization", auth)
+            .expect(204);
+
+        const after = issuanceCertificates(
+            await saveTrustList("put", "rotated-standalone", [
+                internal(keyChainId, statusListKeyChain),
+            ]).expect(200),
+        );
+        // The new self-signed certificate first, then the replaced one, so
+        // that credentials the replaced key signed keep a trusted path.
+        expect(after).toHaveLength(2);
+        expect(after[1]).toBe(before[0]);
+        expect(after[0]).not.toBe(before[0]);
+    });
 });

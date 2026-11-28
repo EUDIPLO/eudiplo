@@ -120,6 +120,35 @@ export class RotationPolicyResponseDto {
 }
 
 /**
+ * A signing key a rotation replaced, still published so that what it signed
+ * keeps verifying.
+ */
+export class RetiredKeyInfoDto {
+    @ApiPropertyOptional({
+        description:
+            "Key ID. Pass it to `DELETE /api/key-chain/{id}/retired-keys/{kid}` to stop publishing the key.",
+    })
+    kid?: string;
+
+    @ApiProperty({
+        description: "Public key.",
+        type: PublicKeyInfoDto,
+    })
+    publicKey!: PublicKeyInfoDto;
+
+    @ApiProperty({
+        description: "When the key was replaced.",
+    })
+    retiredAt!: Date;
+
+    @ApiProperty({
+        description:
+            "End of the key's certificate chain: until then the key stays published.",
+    })
+    expiresAt!: Date;
+}
+
+/**
  * Response DTO for a key chain.
  */
 export class KeyChainResponseDto {
@@ -179,21 +208,30 @@ export class KeyChainResponseDto {
 
     @ApiPropertyOptional({
         description:
-            "Previous signing key's public key info (if in grace period).",
+            "Public key info of the signing key the last rotation replaced. It stays published until its certificate chain expires.",
         type: PublicKeyInfoDto,
     })
     previousPublicKey?: PublicKeyInfoDto;
 
     @ApiPropertyOptional({
-        description: "Previous signing key's certificate (if in grace period).",
+        description:
+            "Certificate of the signing key the last rotation replaced.",
         type: CertificateInfoDto,
     })
     previousCertificate?: CertificateInfoDto;
 
     @ApiPropertyOptional({
-        description: "Previous key expiry date.",
+        description:
+            "End of the previous key's certificate chain: until then the key stays published.",
     })
     previousKeyExpiry?: Date;
+
+    @ApiPropertyOptional({
+        description:
+            "Every signing key a rotation replaced that is still published, oldest first, including the previous key.",
+        type: [RetiredKeyInfoDto],
+    })
+    retiredKeys?: RetiredKeyInfoDto[];
 
     @ApiProperty({
         description: "Rotation policy configuration.",

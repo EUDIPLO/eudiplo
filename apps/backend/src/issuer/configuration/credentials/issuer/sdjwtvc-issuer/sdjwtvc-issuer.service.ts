@@ -19,6 +19,7 @@ import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
 } from "../../domain/maintenance-period.js";
+import { credentialExpiryWithinCertificate } from "../../domain/signing-certificate-coverage.js";
 import { SdJwtTrustFormat } from "../../entities/credential.entity.js";
 import { buildDisclosureFrame } from "../../utils/index.js";
 import { roundedCredentialValidity } from "../credential-time.util.js";
@@ -94,7 +95,7 @@ export class SdjwtvcIssuerService {
         // Set expiration time if lifeTime is defined, ending before the
         // status maintenance period of the attestations the credential
         // follows (which also gives one to a credential without lifeTime).
-        const exp = boundCredentialExpiry(
+        const boundExp = boundCredentialExpiry(
             credentialConfiguration.lifeTime ? expiresAt : undefined,
             maintenancePeriodEnd(
                 credentialConfiguration.revokeWithWalletUnit,
@@ -102,6 +103,20 @@ export class SdjwtvcIssuerService {
                 session.walletInstanceStatus,
             ),
         );
+        // Never valid after the signing certificate chain: a configured
+        // lifetime that would outlive it is refused, an expiry derived from
+        // the maintenance period is capped.
+        const exp =
+            boundExp === undefined
+                ? undefined
+                : credentialExpiryWithinCertificate(
+                      boundExp,
+                      this.certService.validityEnd(certificate),
+                      {
+                          configured: !!credentialConfiguration.lifeTime,
+                          keyChainId: certificate.keyId,
+                      },
+                  );
 
         // If status management is enabled, create a status entry
         let status: { status: StatusClaim } | undefined;

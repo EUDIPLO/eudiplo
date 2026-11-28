@@ -1,5 +1,6 @@
 import {
     Body,
+    ConflictException,
     Controller,
     HttpCode,
     HttpStatus,
@@ -11,6 +12,7 @@ import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
+import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { CompleteDeferredCredential } from "./application/complete-deferred-credential.js";
 import { FailDeferredCredential } from "./application/fail-deferred-credential.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
@@ -68,6 +70,11 @@ export class DeferredController {
         status: 404,
         description: "Transaction not found",
     })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The credential would be valid longer than its signing certificate chain. The transaction stays pending.",
+    })
     @HttpCode(HttpStatus.OK)
     @Post(":transactionId/complete")
     async completeDeferred(
@@ -75,11 +82,22 @@ export class DeferredController {
         @Body() body: CompleteDeferredDto,
         @Token() user: TokenPayload,
     ): Promise<DeferredOperationResponse> {
-        const transaction = await this.completeDeferredCredential.execute({
-            tenantId: user.entity!.id,
-            transactionId,
-            claims: body.claims,
-        });
+        const transaction = await this.completeDeferredCredential
+            .execute({
+                tenantId: user.entity!.id,
+                transactionId,
+                claims: body.claims,
+            })
+            .catch((error: unknown) => {
+                // A fault of the issuer's configuration that a rotation or a
+                // shorter lifeTime repairs: the transaction stays pending and
+                // the caller is told what to change, so it can complete the
+                // transaction again afterwards.
+                if (error instanceof CredentialOutlivesSigningCertificate) {
+                    throw new ConflictException(error.message);
+                }
+                throw error;
+            });
 
         if (!transaction) {
             throw new NotFoundException(

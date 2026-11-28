@@ -176,7 +176,7 @@ A credential configuration can sign SD-JWT VCs for federation instead of X.509: 
 { "alg": "ES256", "typ": "dc+sd-jwt", "kid": "<kid of the active key of the signing key chain>" }
 ```
 
-A verifier finds that key in the `openid_credential_issuer` metadata of your entity configuration, which lists the public keys of all attestation and status list key chains of the tenant, the previous key of a rotation included. Status list JWTs always carry the `kid` of their signing key, so a verifier checks them against the same metadata. With `includeTrustChain`, the credential also carries your trust chain in the `trust_chain` header (Section 4.3 of OpenID Federation), resolved to your trust anchors like any other chain (and cached the same way); issuance fails when the chain cannot be resolved.
+A verifier finds that key in the `openid_credential_issuer` metadata of your entity configuration, which lists the public keys of all attestation and status list key chains of the tenant, including every key a rotation replaced whose certificate chain has not expired ([Certificate validity covers the credentials](keys-and-certificates.md#certificate-validity-covers-the-credentials)). Status list JWTs always carry the `kid` of their signing key, so a verifier checks them against the same metadata. With `includeTrustChain`, the credential also carries your trust chain in the `trust_chain` header (Section 4.3 of OpenID Federation), resolved to your trust anchors like any other chain (and cached the same way); issuance fails when the chain cannot be resolved.
 
 ## Publish your entity configuration
 
@@ -221,7 +221,7 @@ The answer has the content type `application/entity-statement+jwt`; a tenant wit
 | `entityMetadata`                     | `organization_name`, `contacts`, `logo_uri`, `policy_uri` and `homepage_uri` (HTTPS URLs) of the `federation_entity` metadata.                                  |
 | `includeTrustChain`                  | Adds your trust chain as `trust_chain` header to federation SD-JWT VCs and to requests with the `openid_federation` client identifier.                          |
 
-The entity configuration contains `iss` and `sub` (the entity ID), `iat`, `exp`, the active and previous public keys of the federation key chain in `jwks`, `authority_hints`, `trust_marks` and this `metadata`, built from the metadata EUDIPLO serves anyway:
+The entity configuration contains `iss` and `sub` (the entity ID), `iat`, `exp`, the active public key of the federation key chain and its replaced keys whose certificate chain has not expired in `jwks`, `authority_hints`, `trust_marks` and this `metadata`, built from the metadata EUDIPLO serves anyway:
 
 | Metadata type                | Content                                                                                                                                                                    |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

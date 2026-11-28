@@ -7,6 +7,7 @@ import {
     Get,
     HttpCode,
     Param,
+    ParseBoolPipe,
     Post,
     Put,
     Query,
@@ -74,7 +75,7 @@ const KEYS_EXPORT_REQUIRED =
  * A key chain encapsulates:
  * - An optional root CA key (for internal certificate chains)
  * - An active signing key with its certificate
- * - Rotation policy and previous keys (for grace period)
+ * - Rotation policy and the keys rotations replaced
  */
 @ApiTags("Key Chain")
 @Secured([Role.Keys])
@@ -466,14 +467,56 @@ export class KeyChainController {
      * Manually trigger key rotation for a key chain.
      */
     @Post(":id/rotate")
-    @ApiOperation({ summary: "Rotate the signing key in a key chain" })
+    @ApiOperation({
+        summary: "Rotate the signing key in a key chain",
+        description:
+            "The replaced key stays published until its certificate chain expires, so that what it signed keeps verifying. Pass `withdrawReplacedKey=true` when the key may have leaked: it is then no longer published, and credentials it signed stop verifying for verifiers that look the key up.",
+    })
+    @ApiQuery({
+        name: "withdrawReplacedKey",
+        required: false,
+        type: Boolean,
+        description:
+            "Stop publishing the replaced key at once instead of keeping it until its certificate chain expires.",
+    })
     @ApiResponse({ status: 204, description: "Key chain rotated successfully" })
     @ApiResponse({ status: 404, description: "Key chain not found" })
     @HttpCode(204)
     async rotate(
         @Token() token: TokenPayload,
         @Param("id") id: string,
+        @Query("withdrawReplacedKey", new ParseBoolPipe({ optional: true }))
+        withdrawReplacedKey?: boolean,
     ): Promise<void> {
-        await this.keyChainService.rotate(token.entity!.id, id);
+        await this.keyChainService.rotate(token.entity!.id, id, {
+            withdrawReplacedKey,
+        });
+    }
+
+    /**
+     * Stop publishing a retired key before its certificate chain expires.
+     */
+    @Delete(":id/retired-keys/:kid")
+    @ApiOperation({
+        summary: "Withdraw a retired key of a key chain",
+        description:
+            "Stops publishing a key that a rotation replaced, for example after a suspected leak. Credentials the key signed stop verifying for verifiers that look the key up. Trust lists that already list its certificate keep it until they are updated.",
+    })
+    @ApiResponse({ status: 204, description: "Retired key withdrawn" })
+    @ApiResponse({
+        status: 404,
+        description: "Key chain or retired key not found",
+    })
+    @HttpCode(204)
+    async withdrawRetiredKey(
+        @Token() token: TokenPayload,
+        @Param("id") id: string,
+        @Param("kid") kid: string,
+    ): Promise<void> {
+        await this.keyChainService.withdrawRetiredKey(
+            token.entity!.id,
+            id,
+            kid,
+        );
     }
 }

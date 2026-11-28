@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
+import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
     CorrelateCredentialTokenSession,
     CredentialSessionAuthorizationDenied,
@@ -714,6 +715,26 @@ describe("Oid4vciService credential request error mapping", () => {
         expect(protocolError(error)).toEqual({
             error: "credential_request_denied",
             error_description: message,
+        });
+    });
+
+    it("maps CredentialOutlivesSigningCertificate to credential_request_denied without naming the key chain or a date", async () => {
+        const error = await rejection(
+            setup({
+                issue: () =>
+                    Promise.reject(
+                        new CredentialOutlivesSigningCertificate(
+                            "attestation-key",
+                            1_800_003_600,
+                            new Date(1_800_000_000_000),
+                        ),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(protocolError(error)).toEqual({
+            error: "credential_request_denied",
+            error_description:
+                "The issuer cannot issue this credential at the moment.",
         });
     });
 

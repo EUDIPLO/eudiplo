@@ -8,6 +8,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
+import { certificateChainValidityEnd } from "../domain/certificate-validity.js";
 import { KeyChainUpdateDto } from "../dto/key-chain-update.dto.js";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import { KeyChainService } from "../key-chain.service.js";
@@ -187,6 +188,18 @@ export class CertService {
     getLeafCertBase64(cert: CertificateInfo): string[] {
         const leafPem = cert.crt[0];
         return [this.toBase64Der(leafPem)];
+    }
+
+    /**
+     * End of the certificate chain's validity: the earliest `notAfter` of the
+     * chain and of the key chain's root CA certificate. Nothing the key signs
+     * may stay valid after it. Undefined without a certificate.
+     */
+    validityEnd(cert: CertificateInfo): Date | undefined {
+        return certificateChainValidityEnd([
+            ...cert.crt,
+            cert.keyChain?.rootCertificate,
+        ]);
     }
 
     /**

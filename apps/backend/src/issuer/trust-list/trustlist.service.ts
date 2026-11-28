@@ -29,6 +29,10 @@ import {
     CertificateInfo,
     CertService,
 } from "../../crypto/key/cert/cert.service.js";
+import {
+    pemCertificates,
+    retiredKeysOf,
+} from "../../crypto/key/domain/retired-keys.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { insertNew } from "../../database/insert-new.js";
@@ -849,8 +853,8 @@ export class TrustListService {
         providerType?: TrustListEntity["providerType"],
     ): LoTETrustedEntity {
         return this.createEntityFromData(
-            this.formatCertEntity(issuerCert),
-            this.formatCertEntity(revocationCert),
+            this.formatCertEntities(issuerCert),
+            this.formatCertEntities(revocationCert),
             info,
             providerType,
         );
@@ -860,8 +864,8 @@ export class TrustListService {
      * Create a LoTE trusted entity using the @owf/eudi-lote builders
      */
     private createEntityFromData(
-        issuerCertBase64: string,
-        revocationCertBase64: string,
+        issuerCertBase64: string | string[],
+        revocationCertBase64: string | string[],
         info: TrustListEntityInfo,
         providerType?: TrustListEntity["providerType"],
     ): LoTETrustedEntity {
@@ -869,7 +873,7 @@ export class TrustListService {
         const walletProvider = providerType === "wallet-provider";
 
         // Service names are English labels, so they are published in English only.
-        const issuanceService = service()
+        const issuanceService = withCertificates(service(), issuerCertBase64)
             .name(
                 walletProvider
                     ? "Wallet-Issuance-Service"
@@ -881,10 +885,12 @@ export class TrustListService {
                     ? ServiceTypeIdentifier.WalletIssuance
                     : ServiceTypeIdentifier.EaaIssuance,
             )
-            .addCertificate(issuerCertBase64)
             .build();
 
-        const revocationService = service()
+        const revocationService = withCertificates(
+            service(),
+            revocationCertBase64,
+        )
             .name(
                 walletProvider
                     ? "Wallet-Revocation-Service"
@@ -896,7 +902,6 @@ export class TrustListService {
                     ? ServiceTypeIdentifier.WalletRevocation
                     : ServiceTypeIdentifier.EaaRevocation,
             )
-            .addCertificate(revocationCertBase64)
             .build();
 
         const entityBuilder = trustedEntity()
@@ -996,6 +1001,27 @@ export class TrustListService {
     }
 
     /**
+     * The certificates a trust list lists for a key chain: its anchor (see
+     * {@link formatCertEntity}), followed by the anchors of its retired keys
+     * whose certificate chain has not expired, as far as they differ. For a
+     * standalone key chain these are the retired self-signed leaves, so that
+     * credentials they signed keep a trusted path until they expire; a CA
+     * chain keeps the same root, which is listed once.
+     */
+    formatCertEntities(cert: CertificateInfo, now = new Date()): string[] {
+        const anchors = [this.formatCertEntity(cert)];
+        for (const retired of cert.keyChain
+            ? retiredKeysOf(cert.keyChain, now)
+            : []) {
+            const anchorPem = pemCertificates(retired.certificate).at(-1);
+            if (!anchorPem) continue;
+            const anchor = this.formatPem(anchorPem);
+            if (!anchors.includes(anchor)) anchors.push(anchor);
+        }
+        return anchors;
+    }
+
+    /**
      * Format PEM string to base64 DER without PEM headers
      * @param pem
      * @returns
@@ -1006,4 +1032,16 @@ export class TrustListService {
             .replaceAll("-----END CERTIFICATE-----", "")
             .replaceAll(/\r?\n|\r/g, "");
     }
+}
+
+/** The service builder with every certificate added, in order. */
+function withCertificates<
+    Builder extends { addCertificate(cert: string): Builder },
+>(builder: Builder, certificates: string | string[]): Builder {
+    for (const certificate of Array.isArray(certificates)
+        ? certificates
+        : [certificates]) {
+        builder.addCertificate(certificate);
+    }
+    return builder;
 }
