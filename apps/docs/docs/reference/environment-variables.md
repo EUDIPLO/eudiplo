@@ -106,9 +106,10 @@ The backend refuses to start while `SKIP_TRUST_AUTHORITY=true` is set.
 
 ## Container image
 
-The entrypoint of the `ghcr.io/eudiplo/eudiplo` image reads this variable
-before the backend starts; the backend itself ignores it.
-
-| Variable      | Default | Description                                                                                                                                                 |
-| ------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EUDIPLO_RUN_AS_ROOT` | `false` | `true` keeps the backend running as root instead of the owner of `FOLDER` or `node` (`1000:1000`). See [Non-root user](../operate/docker-compose.md#non-root-user). |
+The `ghcr.io/eudiplo/eudiplo` image runs as `node` (`1000:1000`). The user it
+runs as is set by the container runtime (Compose `user:`, `docker run --user`,
+Kubernetes `runAsUser`), not by a variable of the backend; the Compose files
+read `EUDIPLO_USER` for it ([Compose variables](../operate/docker-compose.md#services)).
+The entrypoint logs a warning when `EUDIPLO_RUN_AS_ROOT` is set, which has no
+effect; start the container as root (`user: "0:0"`) to run the backend as root.
+See [Non-root user](../operate/docker-compose.md#non-root-user).

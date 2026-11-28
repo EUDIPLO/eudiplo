@@ -73,19 +73,23 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
        fi
 
 # --- Non-root user ---
-# The backend runs as the node user of the base image (1000:1000), or as the
-# owner of FOLDER when that is not root. The image itself starts as root so the
-# entrypoint can hand data folders that earlier images created as root to that
-# user; it then drops root before node starts. Started with --user or a
-# Kubernetes runAsUser, the entrypoint runs the command as that user unchanged.
-# The folders below are owned by node, so a new named volume mounted on one
-# starts out owned by node too. Group root may write them as well, so a
-# container that runs as root without capabilities (cap_drop: ALL), which the
-# entrypoint leaves as root, can still write them.
+# The image runs as the node user of the base image (1000:1000) and needs root
+# at no point. Start it with --user, Compose `user:` or a Kubernetes runAsUser
+# to run it as another user; the data folders must then be writable by that
+# user. The folders below are owned by node, so a new named volume mounted on
+# one starts out owned by node too. Group root may write them as well, so a
+# container started with another UID and GID 0 (OpenShift) or as root without
+# capabilities (cap_drop: ALL) can still write them.
+# No program of the image runs with the rights of its owner: setuid and setgid
+# bits (su, mount, passwd) are removed, so the backend cannot gain root
+# through them, also where no_new_privs is not set.
 RUN mkdir -p /app/config /app/uploads /app/logs \
     && chown node:0 /app/config /app/uploads /app/logs \
-    && chmod 0775 /app/config /app/uploads /app/logs
+    && chmod 0775 /app/config /app/uploads /app/logs \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 COPY --chmod=0755 apps/backend/docker-entrypoint.sh /usr/local/bin/eudiplo-entrypoint.sh
+# Numeric, so Kubernetes runAsNonRoot accepts the image without runAsUser.
+USER 1000:1000
 
 # --- HEALTHCHECK ---
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \

@@ -49,6 +49,6 @@ Every build first runs `assets:sync` and `assets:check`, which copy these canoni
 - `assets/config/demo/**` → the `eudiplo demo` tenant
 - `schemas/*.schema.json` → the schemas used by `config validate`
 
-Edit the canonical files, not the copies. After changing a backend import schema, run `pnpm gen:api` first so the schemas are current. A change to the Compose template only reaches new projects: existing projects keep their `eudiplo.compose.yaml`, and `eudiplo upgrade` only rewrites the image tags in `.eudiplo.env`.
+Edit the canonical files, not the copies. After changing a backend import schema, run `pnpm gen:api` first so the schemas are current. A change to the Compose template only reaches new projects: existing projects keep their `eudiplo.compose.yaml`, and `eudiplo upgrade` rewrites the image tags in `.eudiplo.env`. The exception is the 11.0 user setup: an upgrade to 11 adds `EUDIPLO_USER` and replaces an `eudiplo.compose.yaml` that is byte for byte a template an earlier CLI wrote. Those templates are listed by SHA-256 in `earlierComposeTemplates` (`apps/cli/src/services/compose-upgrade.ts`); when you change the template, add the hash of the previous one (`git show HEAD:apps/cli/templates/docker-compose.yml | shasum -a 256`).
 
 The command reference on [Reference: CLI](../reference/cli.md) is generated from the Commander program, so the `description()` and option texts are the documentation.

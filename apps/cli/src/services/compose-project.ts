@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+    cp,
+    mkdir,
+    readdir,
+    readFile,
+    rm,
+    stat,
+    writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import {
@@ -32,6 +40,8 @@ interface ComposeEnvOptions {
     publicUrl?: string;
     authClientId?: string;
     authClientSecret?: string;
+    /** `<uid>:<gid>` the backend container runs as, see {@link composeUser}. */
+    user?: string;
 }
 
 export function createComposeEnv(options: ComposeEnvOptions): string {
@@ -52,6 +62,7 @@ export function createComposeEnv(options: ComposeEnvOptions): string {
         `EUDIPLO_CLIENT_IMAGE=ghcr.io/eudiplo/eudiplo-client:${imageTag}`,
         ...(options.mode === "demo" ? ["EUDIPLO_BIND_ADDRESS=127.0.0.1"] : []),
         `EUDIPLO_CONFIG_MOUNT=./${configDirectoryName}:/app/config`,
+        ...(options.user ? [`EUDIPLO_USER=${options.user}`] : []),
         "CONFIG_FOLDER=/app/config",
         "CONFIG_IMPORT_MODE=create",
         `PUBLIC_URL=${escapeEnvValue(publicUrl)}`,
@@ -67,6 +78,34 @@ export function createComposeEnv(options: ComposeEnvOptions): string {
     }
 
     return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The user the backend container runs as: the owner of the project's config
+ * folder, so the backend can write the folder it mounts. Undefined where the
+ * platform has no numeric owners (Windows) and when root owns the folder; the
+ * Compose file then uses the image's node user (1000:1000).
+ */
+export async function composeUser(
+    configPath: string,
+    platform: NodeJS.Platform = process.platform,
+    /** The UID treated as root; tests set it to their own. */
+    rootUid = 0,
+): Promise<string | undefined> {
+    if (platform === "win32") {
+        return undefined;
+    }
+    try {
+        const entry = await stat(configPath);
+        // A folder of root would run the backend as root; the image's node
+        // user then reports the folder it cannot write instead.
+        return entry.uid === rootUid ? undefined : `${entry.uid}:${entry.gid}`;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            return undefined;
+        }
+        throw error;
+    }
 }
 
 /**

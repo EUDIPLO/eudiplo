@@ -87,6 +87,7 @@ Vault. In production, use a Vault with persistent storage or another
 | `eudiplo-client` | always                      | 4200 → 8080            | Web client. The browser calls the backend directly ([which addresses](#web-client-addresses)); `API_BASE_URL` prefills the login page |
 | `postgres`       | `postgres`, `standard`, `full` | -                   | PostgreSQL 16; set `DB_HOST=postgres` in `.env`      |
 | `rustfs`         | `s3`, `standard`, `full`    | 9000 (S3), 9001 (console) | S3-compatible object storage                      |
+| `eudiplo-uploads-owner` | always               | -                      | Gives the uploads volume to `EUDIPLO_USER` before the backend starts, then exits ([Non-root user](#non-root-user)) |
 | `rustfs-init`    | `s3`, `standard`, `full`    | -                      | Creates `S3_BUCKET` once and exits                   |
 | `vault`          | `vault`, `full`             | 8200                   | HashiCorp Vault in development mode, data in memory only ([see above](#create-the-encryption-key-for-full)), token from `VAULT_TOKEN` (default `root`) |
 
@@ -106,6 +107,7 @@ The Compose file also reads these variables from `.env`:
 | `EUDIPLO_CLIENT_IMAGE`  | `ghcr.io/eudiplo/eudiplo-client:latest` | Web client image; keep it on the same tag as the backend    |
 | `EUDIPLO_BIND_ADDRESS`  | `0.0.0.0`                                            | Host address of all published ports (3000, 4200, 9000, 9001, 8200); `127.0.0.1` behind a local reverse proxy |
 | `EUDIPLO_CONFIG_MOUNT`  | named volume `eudiplo-config:/app/config`            | What is mounted at `/app/config`                            |
+| `EUDIPLO_USER`          | `1000:1000`                                          | `<uid>:<gid>` the backend runs as (`user:`); the owner of a bind-mounted data folder ([Non-root user](#non-root-user)) |
 | `EUDIPLO_ENV_FILE`      | `.env`                                               | Environment file passed to the backend                     |
 | `API_BASE_URL`          | `http://localhost:3000`                              | Backend URL prefilled on the web client's login page; set it to the URL your browser uses for the backend. The login page asks before signing in at another instance that a link (`?apiUrl=`) chose |
 | `CLIENT_BASE_HREF`      | `/`                                                  | Path of the web client behind a reverse proxy ([TLS and reverse proxy](tls.md#serving-the-client-from-a-subpath)) |
@@ -160,46 +162,70 @@ for tenants in `./config/config/`.
 
 ### Non-root user
 
-The backend does not run as root. The image starts as root only for its
-entrypoint, which picks a user, hands that user the folders the backend writes
-to and then starts the backend as that user, without capabilities, with
-`no_new_privs` and without supplementary groups.
+The image runs as `node` (UID and GID `1000`, set numerically so Kubernetes
+`runAsNonRoot` accepts it) and needs root at no point. It
+has no setuid or setgid programs, and the Compose files set
+`no-new-privileges`. It
+changes no file owners: the user you start the container as must be able to
+write the data folders and read the files the backend only reads.
 
 | Setup | The backend runs as |
 | --- | --- |
-| Default start, root owns `FOLDER` or it does not exist yet (named volumes of earlier releases, new named volumes) | UID and GID `1000` (`node`) |
-| Default start, another user owns `FOLDER` (a CLI project's `./config` on Linux) | that user; the group of `FOLDER`, or the user's UID as GID when the group is root |
-| Started as a non-root user (`user: "1000:1000"`, `--user`, Kubernetes `runAsUser`) | that user; the entrypoint changes nothing |
-| `EUDIPLO_RUN_AS_ROOT=true` | root, as before |
-| Root without the capabilities `SETUID` and `SETGID` (`cap_drop: [ALL]`) | root; the entrypoint logs that it cannot change the user |
-| User namespace (rootless Podman, Docker with `userns-remap`) and root owns `FOLDER` | root, which is the unprivileged host user; a bind mount stays with that user |
+| Default start | UID and GID `1000` (`node`) |
+| Compose `user:`, `docker run --user`, Kubernetes `runAsUser` | that user |
+| `user: "0:0"` or `--user 0` | root; not recommended, the entrypoint logs it |
 
-An explicit `user: "0"` is the same as the default start. To run the backend
-as `node` under rootless Podman, hand the folder over once with
-`podman unshare chown -R 1000:1000 <folder>` for a bind mount, or set
-`UserNS=keep-id:uid=1000,gid=1000` in a Quadlet
-(`--userns=keep-id:uid=1000,gid=1000` for `podman run`).
+The Compose file of this folder and of the CLI starts the backend as
+`EUDIPLO_USER`, `1000:1000` when it is not set:
 
-**Folders the entrypoint hands over.** In `FOLDER`, `CONFIG_FOLDER`,
-`LOCAL_STORAGE_DIR` and, with `LOG_TO_FILE=true`, the folder of
-`LOG_FILE_PATH`, files and folders that root owns are handed to the backend's
-user, and so is an empty folder that `node` owns, such as a new named volume,
-when the user is not `node`. The startup log says
-`eudiplo-entrypoint: changed the owner of root-owned files in <folder> to <uid>:<gid>`.
-Files of other users keep their owner, and a file with more than one hard link
-is skipped. The entrypoint leaves a folder as it is, and logs why, when its
-path contains a symbolic link or when it is neither a mount point nor
-`/app/config`, `/app/uploads` or `/app/logs` of the image, for example
-`FOLDER=/data/eudiplo` with the volume mounted at `/data`. On a read-only mount
-it logs `could not change the owner of all root-owned files in <folder> ...`.
-In these cases change the owner once yourself:
-
-```bash
-docker compose run --rm --user root --entrypoint chown eudiplo -R 1000:1000 /app/config
+```yaml
+user: '${EUDIPLO_USER:-1000:1000}'
 ```
 
-(for a bind mount on the host: `sudo chown -R 1000:1000 ./config`; replace
-`/app/config` by the folder and `1000:1000` by the user from the table).
+Set `EUDIPLO_USER` to the owner of a bind-mounted data folder, for example
+`EUDIPLO_USER=1001:1001` when `./config` belongs to your user and your UID is
+not `1000` (`id -u`, `id -g`). [CLI projects](cli.md) set it at `eudiplo init`
+and `eudiplo upgrade`.
+
+**Folders the backend writes.** `FOLDER`, `CONFIG_FOLDER`, `LOCAL_STORAGE_DIR`
+and, with `LOG_TO_FILE=true`, the folder of `LOG_FILE_PATH` must be writable by
+the backend's user. A new named volume starts out owned by `node`. The
+`eudiplo-uploads-owner` service of the Compose file gives the uploads volume to
+`EUDIPLO_USER` before the backend starts: it runs `chown` as root with only the
+capabilities `CHOWN` and `DAC_READ_SEARCH`, without network, and sees only that
+volume. Both services mount it with `nocopy`, because Docker would otherwise
+copy the image's `/app/uploads` into the still empty volume at every start and
+give it back to `node`. The config volume is not handed over: with the named
+volume `eudiplo-config`, keep `EUDIPLO_USER` at `1000:1000`.
+
+When the backend's user cannot write `FOLDER` or the local storage folder, and
+it is not a read-only mount, the container stops at startup with
+`eudiplo-entrypoint: the backend runs as <uid>:<gid> and cannot write <folder>, which belongs to <owner>`
+and the commands below. Files of root in `FOLDER`, such as a `service.db` that
+an earlier release created, are named in the log before the backend fails on
+them. Change the owner once:
+
+```bash
+# named volume
+docker compose run --rm --user 0 --entrypoint chown eudiplo -R 1000:1000 /app/config /app/uploads
+# bind mount, on the host
+sudo chown -R 1000:1000 ./config
+```
+
+Replace `1000:1000` by `EUDIPLO_USER`, or set `EUDIPLO_USER` to the folder's
+owner instead.
+
+**Rootless Podman.** Root in the container is your user on the host, and UID
+`1000` in the container is one of your subordinate UIDs, which cannot write
+your bind-mounted folders. Map UID `1000` to your user with
+`UserNS=keep-id:uid=1000,gid=1000` in a Quadlet
+(`--userns=keep-id:uid=1000,gid=1000` for `podman run`,
+`userns_mode: "keep-id:uid=1000,gid=1000"` on both the `eudiplo` and the
+`eudiplo-uploads-owner` service of a Compose file, with
+`EUDIPLO_USER=1000:1000`), or give the folder to
+UID `1000` once with `podman unshare chown -R 1000:1000 <folder>`. Docker with
+`userns-remap` needs the same for bind mounts: they must belong to the host UID
+that `1000` maps to.
 
 **Files the backend only reads** outside these folders must be readable by its
 user. A file of mode `0600` that root owns on the host is not. This applies to
@@ -209,30 +235,30 @@ a PKCS#11 library and the token folder of a software HSM such as SoftHSM
 (which the backend also writes), and Compose secrets. Find them with
 `docker compose exec eudiplo sh -c 'ls -ln /certs /run/secrets'` (replace the
 folders by your mounts), then give them to the backend's user or make them
-readable by its group; a Compose `group_add` no longer applies:
+readable by its group:
 
 ```bash
 sudo chown 1000:1000 ./certs/privkey.pem
 ```
 
-When the backend cannot read such a file, its error names the file, the UID
-and GID it runs as, and `EUDIPLO_RUN_AS_ROOT`.
+When the backend cannot read such a file, its error names the file and the UID
+and GID it runs as.
 
-**Home folder.** `HOME` is `/home/node`, or `/tmp` for another user. AWS or
-Azure credentials mounted under `/root` (`/root/.aws`, `/root/.azure`) are no
-longer found; mount them readable by the backend's user and set
-`AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE`, or use environment
-variables or an IAM role.
+**Home folder.** `HOME` is `/home/node`, or `/tmp` for a user without an entry
+in the image's `/etc/passwd`. AWS or Azure credentials mounted under `/root`
+(`/root/.aws`, `/root/.azure`) are not found; mount them readable by the
+backend's user and set `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE`, or
+use environment variables or an IAM role.
 
-`docker exec` still runs as root, so files it writes into these folders belong
-to root until the next start hands them over. An image built on
-`ghcr.io/eudiplo/eudiplo` with its own `CMD` runs that command through the
-entrypoint, as the same user; as with the node base image, a command that
-starts with `-` or is no program runs with `node`.
-
-`EUDIPLO_RUN_AS_ROOT=true` in the environment of the `eudiplo` service keeps the
-backend running as root, as before. It is meant for the time until such files
-are readable by the backend's user.
+**`docker exec` and derived images.** `docker exec` runs as the container's
+user: `EUDIPLO_USER` with these Compose files, `node` otherwise. Pass `-u 0`
+for maintenance that needs root. Only a start of the backend (`dist/main.js`)
+checks the data folders, so `docker compose run --rm eudiplo sh` still opens a
+shell on a folder the backend cannot write. An image built on
+`ghcr.io/eudiplo/eudiplo` that installs packages needs `USER root` before its
+`RUN apt-get …` and `USER node` after it. Its own `CMD` runs through the
+entrypoint; as with the node base image, a command that starts with `-` or is
+no program runs with `node`.
 
 ## Day-to-day commands
 

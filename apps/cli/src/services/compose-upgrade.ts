@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * Application upgrades for Compose instances.
  *
@@ -182,4 +184,100 @@ export function migrationNotes(from: string, to: string): string[] {
         );
     }
     return notes;
+}
+
+/**
+ * From 11.0 the backend image runs as node (1000:1000) and no longer changes
+ * the owner of its data folders at startup. A Compose project therefore names
+ * the user that owns its config folder in EUDIPLO_USER, and its Compose file
+ * runs the backend as that user.
+ */
+const userSetupMajor = 11;
+
+/** Whether an upgrade to `to` needs EUDIPLO_USER and a Compose file using it. */
+export function needsUserSetup(to: string): boolean {
+    // A tag that starts with a major version (10, 10.3, v11.0.0-rc.1) is
+    // judged by it; others (latest, main) follow the newest release.
+    const major = /^v?(\d+)(?:[.-]|$)/.exec(to);
+    return major === null || Number(major[1]) >= userSetupMajor;
+}
+
+/**
+ * SHA-256 of every Compose template that `eudiplo init` wrote before the
+ * template ran the backend as EUDIPLO_USER (apps/cli/templates/docker-compose.yml
+ * in the history of main). Only such an unedited file is replaced by an
+ * upgrade; a file the operator changed is left as it is.
+ */
+const earlierComposeTemplates = new Set([
+    "0db8d1d4cac7e8976db0dd8d5513621b028d5498ba14b766df96abd79b965e46",
+    "15ea67bb8c0f7357559b399e257fed3f6517a24d1b255fd3c65e0aae5f550ddd",
+    "2dd5762de45b18e06a662e8af4d8dc3546f808631425779cc6383a7eba6dcd8b",
+    "563cbb95d9fca0244874eace5864699e4ff4154f22048a2b659b1ff84da75351",
+    "6175e826f7b5ff6438a48f9ae181b9d068a91d4ab2db64048551e02e508727db",
+    "66b4cd2acdc8da56d7cf6aaef9b201892283735dcca28a83fa9eacb068594ecc",
+    "92e9bfb91b55b81c667a2fad6d247bb26aba1653687df9234e2e1d20851051fc",
+    "954f7c7e12efca26b58087f96bfbcd57799bb1a8e42493daf995c6f693dcbcdf",
+    "a4745264ad3b21079903e461b6d6573d477a9b975131276fc8118c1da82e94da",
+    "a8bd95abec0ea6c3f504eefd818c34c2716e9105f36cfc1305d7f85bebf5b492",
+    "b9758ec88be8ab47d5d6f733975d62d75407745ff3ac90434d06ad795f0c5620",
+    "c235a42b00d0729f738dc719f9c1e908485097f4ae6bce7aaebab89614ad0a84",
+    "d153c21ed2ebc69d305b51740a834c69fe1f57feb86350fe8b237905e27a9ff1",
+    "d54ba89719d94471b100aa34575577b69625caa769db0857fe699a145642794b",
+    "df4225fcaac4dc4f5984183c2df4603008bbb18f523314a5a55c8b53209365ac",
+    "f91a30702a627236bf58d0431822e4479a597c5e9b7de655df7089891d331228",
+]);
+
+/** Whether a Compose file is an unedited template of an earlier CLI. */
+export function isEarlierComposeTemplate(content: string): boolean {
+    return earlierComposeTemplates.has(
+        createHash("sha256").update(content).digest("hex"),
+    );
+}
+
+/** Whether a Compose file runs the backend as EUDIPLO_USER. */
+export function composeFileUsesUser(content: string): boolean {
+    return /\$\{EUDIPLO_USER\b/.test(content);
+}
+
+/**
+ * The value of EUDIPLO_USER in an env file, or undefined when the file does
+ * not set it or sets it empty (Compose then uses its default, 1000:1000).
+ */
+export function readComposeUser(envContent: string): string | undefined {
+    const match = /^EUDIPLO_USER=([^\r\n]*)\r?$/m.exec(envContent);
+    const value = match?.[1].trim().replace(/^(['"])(.*)\1$/, "$2");
+    return value || undefined;
+}
+
+/** Whether an env file has an EUDIPLO_USER line, empty or not. */
+export function envSetsComposeUser(envContent: string): boolean {
+    return /^EUDIPLO_USER=/m.test(envContent);
+}
+
+/**
+ * Adds `EUDIPLO_USER=<user>` to an env file that does not set it, after the
+ * EUDIPLO_CONFIG_MOUNT line or at the end. Every other byte is kept. Returns
+ * undefined when nothing needs to change.
+ */
+export function addComposeUser(
+    content: string,
+    user: string | undefined,
+): string | undefined {
+    // A line without a value counts as set: a second line would conflict.
+    if (!user || envSetsComposeUser(content)) {
+        return undefined;
+    }
+    const lineEnding = content.includes("\r\n") ? "\r\n" : "\n";
+    const line = `EUDIPLO_USER=${user}`;
+    const lines = content.split("\n");
+    const mount = lines.findIndex((entry) =>
+        entry.startsWith("EUDIPLO_CONFIG_MOUNT="),
+    );
+    if (mount >= 0) {
+        lines.splice(mount + 1, 0, `${line}${lineEnding.slice(0, -1)}`);
+        return lines.join("\n");
+    }
+    const separator =
+        content.length === 0 || content.endsWith("\n") ? "" : lineEnding;
+    return `${content}${separator}${line}${lineEnding}`;
 }

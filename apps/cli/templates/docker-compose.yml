@@ -17,14 +17,28 @@ services:
   eudiplo:
     image: ${EUDIPLO_IMAGE:-ghcr.io/eudiplo/eudiplo:latest}
     restart: always
+    # The user the backend runs as. eudiplo init and eudiplo upgrade set
+    # EUDIPLO_USER to the owner of ./config, so the backend can write it.
+    # https://docs.eudiplo.dev/operate/docker-compose#non-root-user
+    user: '${EUDIPLO_USER:-1000:1000}'
+    security_opt:
+      - no-new-privileges:true
     env_file:
       - ${EUDIPLO_ENV_FILE:-.env}
     ports:
       - '${EUDIPLO_BIND_ADDRESS:-0.0.0.0}:3000:3000'
     volumes:
       - ${EUDIPLO_CONFIG_MOUNT:-eudiplo-config:/app/config}
-      - eudiplo-uploads:/app/uploads
+      # nocopy: Docker would copy the image's /app/uploads into the empty
+      # volume at every start and give it back to node.
+      - type: volume
+        source: eudiplo-uploads
+        target: /app/uploads
+        volume:
+          nocopy: true
     depends_on:
+      eudiplo-uploads-owner:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
         required: false
@@ -39,6 +53,26 @@ services:
       start_period: 40s
     networks:
       - eudiplo-network
+
+  # Gives the uploads volume to the backend's user before the backend starts.
+  # A new named volume belongs to node (1000:1000), and volumes of earlier
+  # releases can belong to root. It runs as root with only the capabilities
+  # chown needs, without network, and sees only that volume.
+  eudiplo-uploads-owner:
+    image: ${EUDIPLO_IMAGE:-ghcr.io/eudiplo/eudiplo:latest}
+    user: '0:0'
+    entrypoint: ['chown', '-R', '${EUDIPLO_USER:-1000:1000}', '/app/uploads']
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    volumes:
+      - type: volume
+        source: eudiplo-uploads
+        target: /app/uploads
+        volume:
+          nocopy: true
 
   eudiplo-client:
     image: ${EUDIPLO_CLIENT_IMAGE:-ghcr.io/eudiplo/eudiplo-client:latest}

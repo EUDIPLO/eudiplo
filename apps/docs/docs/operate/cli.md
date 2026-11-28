@@ -142,10 +142,14 @@ service of the project. Options that `up`, `down`, `ps`, `logs`, `restart` and
 `docker compose`, for example `eudiplo down --volumes --remove-orphans`. Write
 `--volumes` in full: `-v` prints the CLI version.
 
-The backend runs as the owner of the project's `config/` folder, or as UID
-`1000` when root owns it, not as root; with rootless Podman it can stay root.
-Files it only reads, such as a PKCS#11 library or mTLS keys, must be readable
-by that user ([Non-root user](docker-compose.md#non-root-user)).
+The backend runs as the owner of the project's `config/` folder, not as root:
+`eudiplo init` writes that owner to `EUDIPLO_USER` in the env file, and the
+Compose file starts the backend as `EUDIPLO_USER`. On Windows, and when root
+owns `config/`, nothing is written and the backend runs as `1000:1000`. Files it only reads,
+such as a PKCS#11 library or mTLS keys, must be readable by that user, and
+`eudiplo doctor` reports files of root in `config/`
+([Non-root user](docker-compose.md#non-root-user)). With rootless Podman, see
+[Rootless Podman](docker-compose.md#non-root-user) there.
 
 ### Upgrade the application
 
@@ -156,8 +160,8 @@ not the CLI:
 eudiplo upgrade --image-tag 10.0.1
 ```
 
-It changes only the `EUDIPLO_IMAGE` and `EUDIPLO_CLIENT_IMAGE` lines of the
-env file. Before asking for confirmation it shows the old and new tags, links
+It changes the `EUDIPLO_IMAGE` and `EUDIPLO_CLIENT_IMAGE` lines of the env
+file, and for 11.0 the user setup below. Before asking for confirmation it shows the old and new tags, links
 the upgrade guide for every major version you cross, and warns about downgrades
 and tags it cannot compare, such as `latest`. It then pulls the images and
 recreates the services; if the pull fails, the old tags are restored.
@@ -166,6 +170,27 @@ Non-interactive runs need `--yes`. Lines that still point at
 `ghcr.io/eudiplo/`. If a line points at another image (another registry, a
 digest or no tag), `upgrade` stops without changing anything; update that line
 yourself.
+
+An upgrade to a tag of 11 or later, or to a tag without a version such as
+`latest`, also prepares the project for the
+[non-root image](docker-compose.md#non-root-user):
+
+- It adds `EUDIPLO_USER=<uid>:<gid>`, the owner of `config/`, to the env file
+  when the file does not set it.
+- A Compose file that does not use `EUDIPLO_USER` and is unchanged since
+  `eudiplo init` is replaced with the current template; the previous one is
+  kept next to it with the suffix `.bak`. A Compose file you changed is kept,
+  and the template is written next to it with the suffix `.new`: copy its
+  `user:` line, the `nocopy` uploads mount, the `eudiplo-uploads-owner`
+  service and the `depends_on` entry for it into your file.
+- Files of root in `config/`, which releases up to 10.1 wrote when they ran the
+  backend as root, are listed with the `sudo chown` command that fixes them.
+
+When root owns `config/` itself, `upgrade` changes nothing and names the
+`sudo chown` command to run first. The preview lists these changes, and a
+failed pull restores the files. With a
+changed Compose file or files of root, `upgrade` pulls the images but does not
+recreate the services; run `eudiplo up` after fixing them.
 
 Migrations run when the new backend starts and cannot be undone by going back
 to the old tag, so [back up](production-checklist.md#backups) first.
@@ -239,8 +264,8 @@ eudiplo doctor --instance production --strict
 `doctor` checks the public URL (HTTPS), API reachability, `/health`, TLS
 certificate expiry (warning within 30 days), authentication, CLI/backend
 version compatibility, KMS provider health and web client reachability, plus
-the driver: the container runtime, Compose files and container health for
-Compose; `kubectl`, namespace, permissions, workloads and service endpoints for
+the driver: the container runtime, Compose files, container health and files
+of root in `config/` (which the backend cannot write) for Compose; `kubectl`, namespace, permissions, workloads and service endpoints for
 Kubernetes. The version check fails on a different major version and warns on
 a different minor version. Within one minor version, it also warns for a
 backend of 10.1.0 or older with a later CLI, which read the escaped form `$${`
