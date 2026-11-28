@@ -68,26 +68,31 @@ export function rotationDue(input: RotationDueInput): RotationDue {
         !!intervalDays &&
         now.getTime() >= lastRotation.getTime() + intervalDays * DAY_MS;
 
-    if (longestSignedLifetimeSeconds !== undefined && activeCertificateEnd) {
-        const needed =
-            longestSignedLifetimeSeconds * 1000 + ROTATION_TAIL_MARGIN_MS;
-        const activeLeft = activeCertificateEnd.getTime() - now.getTime();
-        if (activeLeft < needed) {
-            const newLeft = newCertificateEnd.getTime() - now.getTime();
-            if (newLeft < needed) {
-                return intervalDue
-                    ? { due: true, reason: "interval", uncoveredTail: true }
-                    : { due: false, uncoveredTail: true };
-            }
-            return {
-                due: true,
-                reason: intervalDue ? "interval" : "tail",
-                uncoveredTail: false,
-            };
-        }
-    }
+    const needed =
+        longestSignedLifetimeSeconds === undefined
+            ? undefined
+            : longestSignedLifetimeSeconds * 1000 + ROTATION_TAIL_MARGIN_MS;
+    const tailShort = tooShort(activeCertificateEnd, now, needed);
+    const uncoveredTail = tailShort && tooShort(newCertificateEnd, now, needed);
 
-    return intervalDue
-        ? { due: true, reason: "interval", uncoveredTail: false }
-        : { due: false, uncoveredTail: false };
+    if (intervalDue) {
+        return { due: true, reason: "interval", uncoveredTail };
+    }
+    if (tailShort && !uncoveredTail) {
+        return { due: true, reason: "tail", uncoveredTail };
+    }
+    return { due: false, uncoveredTail };
+}
+
+/** Whether a certificate ending at `end` has less than `needed` ms left. */
+function tooShort(
+    end: Date | undefined,
+    now: Date,
+    needed: number | undefined,
+): boolean {
+    return (
+        end !== undefined &&
+        needed !== undefined &&
+        end.getTime() - now.getTime() < needed
+    );
 }
