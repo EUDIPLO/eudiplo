@@ -70,44 +70,44 @@ describe("KmsTenantConfigService", () => {
         },
     );
 
+    const global = {
+        defaultProvider: "db",
+        providers: [
+            { id: "db", type: "db" as const },
+            {
+                id: "shared",
+                type: "vault" as const,
+                vaultUrl: "https://vault.example.com",
+                vaultToken: "global-token",
+            },
+        ],
+    };
+
+    afterEach(() => {
+        // The other tests read the default of the module mock.
+        vi.mocked(readFileSync).mockReturnValue(
+            JSON.stringify({ providers: [] }),
+        );
+    });
+
+    function createViewService(stored: unknown, resolved: unknown) {
+        vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+        const getConfig = vi.fn((tenantId?: string) =>
+            tenantId ? resolved : global,
+        );
+        const service = new KmsTenantConfigService(
+            {
+                get: vi.fn((key: string) =>
+                    key === "CONFIG_FOLDER" ? "/config" : undefined,
+                ),
+            } as any,
+            { getConfig, invalidateTenantCache: vi.fn() } as any,
+            { invalidateTenant: vi.fn() } as any,
+        );
+        return { service, getConfig };
+    }
+
     describe("getEffectiveConfigView", () => {
-        const global = {
-            defaultProvider: "db",
-            providers: [
-                { id: "db", type: "db" as const },
-                {
-                    id: "shared",
-                    type: "vault" as const,
-                    vaultUrl: "https://vault.example.com",
-                    vaultToken: "global-token",
-                },
-            ],
-        };
-
-        afterEach(() => {
-            // The other tests read the default of the module mock.
-            vi.mocked(readFileSync).mockReturnValue(
-                JSON.stringify({ providers: [] }),
-            );
-        });
-
-        function createViewService(stored: unknown, resolved: unknown) {
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
-            const getConfig = vi.fn((tenantId?: string) =>
-                tenantId ? resolved : global,
-            );
-            const service = new KmsTenantConfigService(
-                {
-                    get: vi.fn((key: string) =>
-                        key === "CONFIG_FOLDER" ? "/config" : undefined,
-                    ),
-                } as any,
-                { getConfig, invalidateTenantCache: vi.fn() } as any,
-                { invalidateTenant: vi.fn() } as any,
-            );
-            return { service, getConfig };
-        }
-
         it("shows tenant providers as stored and never a resolved value", () => {
             const stored = {
                 defaultProvider: "own",
@@ -204,6 +204,107 @@ describe("KmsTenantConfigService", () => {
 
             expect(() => service.getEffectiveConfigView("tenant-a")).toThrow(
                 "refused",
+            );
+        });
+    });
+
+    describe("getStoredTenantConfigView", () => {
+        const stored = {
+            providers: [
+                {
+                    id: "own",
+                    type: "vault",
+                    vaultUrl: "${TENANT_VAULT_URL}",
+                    vaultToken: "stored-token",
+                },
+            ],
+        };
+
+        it("shows a stored file that is not loaded, with the reason and no resolved value", () => {
+            const { service, getConfig } = createViewService(stored, global);
+            getConfig.mockImplementation((tenantId?: string) => {
+                if (tenantId)
+                    throw new BadRequestException(
+                        "tenant 'tenant-a' kms.json: TENANT_VAULT_URL is not listed in KMS_TENANT_VARIABLES",
+                    );
+                return global;
+            });
+
+            const view = service.getStoredTenantConfigView("tenant-a");
+
+            expect(view).toEqual({
+                stored: true,
+                tenantConfig: {
+                    providers: [
+                        {
+                            id: "own",
+                            type: "vault",
+                            vaultUrl: "${TENANT_VAULT_URL}",
+                            vaultToken: "<redacted>",
+                        },
+                    ],
+                },
+                refusedReason:
+                    "tenant 'tenant-a' kms.json: TENANT_VAULT_URL is not listed in KMS_TENANT_VARIABLES",
+            });
+            expect(JSON.stringify(view)).not.toContain("stored-token");
+        });
+
+        it("gives no reason for a file that loads", () => {
+            const { service } = createViewService(stored, global);
+
+            const view = service.getStoredTenantConfigView("tenant-a");
+
+            expect(view.stored).toBe(true);
+            expect(view).not.toHaveProperty("refusedReason");
+        });
+
+        it("says there is no file", () => {
+            const { service, getConfig } = createViewService({}, global);
+            vi.mocked(existsSync).mockReturnValueOnce(false);
+
+            expect(service.getStoredTenantConfigView("tenant-a")).toEqual({
+                stored: false,
+                tenantConfig: null,
+            });
+            expect(getConfig).not.toHaveBeenCalled();
+        });
+
+        it("gives the reason for a file that is not JSON, without its text", () => {
+            const { service } = createViewService({}, global);
+            vi.mocked(readFileSync).mockReturnValue("hvs.stored-secret");
+
+            const view = service.getStoredTenantConfigView("tenant-a");
+
+            expect(view).toMatchObject({
+                stored: true,
+                tenantConfig: null,
+                refusedReason: expect.stringContaining(
+                    "the file is not valid JSON",
+                ),
+            });
+            expect(JSON.stringify(view)).not.toContain("stored-secret");
+        });
+
+        it("passes on a failure that is no refusal", () => {
+            const { service, getConfig } = createViewService(stored, global);
+            getConfig.mockImplementation(() => {
+                throw new Error("EACCES");
+            });
+
+            expect(() => service.getStoredTenantConfigView("tenant-a")).toThrow(
+                "EACCES",
+            );
+        });
+
+        it("passes on a stored file that cannot be read", () => {
+            const { service } = createViewService({}, global);
+            vi.mocked(readFileSync).mockImplementationOnce(() => {
+                throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+            });
+
+            expect(() => service.getStoredTenantConfigView("tenant-a")).toThrow(
+                "EACCES",
             );
         });
     });

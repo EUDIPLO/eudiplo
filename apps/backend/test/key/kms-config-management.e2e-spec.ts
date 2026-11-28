@@ -26,7 +26,7 @@ import { AppModule } from "../../src/app.module.js";
 import { KmsConfigService } from "../../src/crypto/key/kms/kms-config.service.js";
 import { KmsProviderRegistry } from "../../src/crypto/key/kms/kms-provider.registry.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
-import { documentBundle } from "../shared/config-bundle.js";
+import { documentBundle, documentsBundle } from "../shared/config-bundle.js";
 import { getTenantAdminToken, getToken } from "../utils.js";
 
 function createTempConfigDir() {
@@ -117,6 +117,10 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         const server = app.getHttpServer();
         await request(server)
             .get("/key-chain/providers/config")
+            .set("Authorization", `Bearer ${managerToken}`)
+            .expect(403);
+        await request(server)
+            .get("/key-chain/providers/config/stored")
             .set("Authorization", `Bearer ${managerToken}`)
             .expect(403);
         await request(server)
@@ -574,6 +578,19 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                     expect(body, name).toContain(reason);
                     expect(body, name).not.toContain("stored-secret");
                 }
+                // The reason is readable without a 400, to correct the file.
+                const storedView = await request(server)
+                    .get("/key-chain/providers/config/stored")
+                    .set(auth)
+                    .expect(200);
+                expect(storedView.body).toMatchObject({
+                    stored: true,
+                    tenantConfig: null,
+                    refusedReason: expect.stringContaining(reason),
+                });
+                expect(JSON.stringify(storedView.body)).not.toContain(
+                    "stored-secret",
+                );
                 // Nothing of such a file is kept.
                 for (const [kept, refusal] of [
                     ["<redacted>", "stores no value"],
@@ -598,6 +615,14 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 );
                 const read = await requests().get.expect(200);
                 expect(read.body.tenantConfig).toEqual(next);
+                const loaded = await request(server)
+                    .get("/key-chain/providers/config/stored")
+                    .set(auth)
+                    .expect(200);
+                expect(loaded.body).toEqual({
+                    stored: true,
+                    tenantConfig: next,
+                });
                 // The tenant's providers are loaded from the new file.
                 const health = await request(server)
                     .get("/key-chain/providers/health")
@@ -1050,6 +1075,22 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             expect(JSON.stringify(res.body)).not.toContain(masterSecret);
             expect(JSON.stringify(res.body)).not.toContain(UNLISTED_SECRET);
             expect(received).toEqual([]);
+            // The stored file and why it is refused, with no value.
+            const stored = () =>
+                request(app.getHttpServer())
+                    .get("/key-chain/providers/config/stored")
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+            const refused = await stored();
+            expect(refused.body.stored).toBe(true);
+            expect(refused.body.refusedReason).toContain(variable);
+            expect(refused.body.tenantConfig.providers[0]).toMatchObject({
+                id: "remote",
+                baseUrl: kmsUrl,
+            });
+            expect(JSON.stringify(refused.body)).not.toContain(masterSecret);
+            expect(JSON.stringify(refused.body)).not.toContain(UNLISTED_SECRET);
+            expect(received).toEqual([]);
             // The tenant administrator can still replace the file.
             await request(app.getHttpServer())
                 .put("/key-chain/providers/config")
@@ -1057,6 +1098,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .send({ providers: [{ id: "db", type: "db" }] })
                 .expect(200);
             await health().expect(200);
+            expect((await stored()).body).not.toHaveProperty("refusedReason");
         });
     });
 
@@ -1136,6 +1178,75 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .expect(201);
             expect(plan.body.applicable).toBe(false);
             expect(plan.body.items[0].issues).toContainEqual(
+                expect.objectContaining({ code: "KMS_SETTING_REFUSED" }),
+            );
+        });
+
+        /** A bundle with one KmsConfig document, newer than earlier tests stored. */
+        const kmsBundle = (
+            providers: Record<string, unknown>[],
+            generation: number,
+        ) =>
+            documentsBundle(TENANT_ID, [
+                {
+                    kind: "KmsConfig",
+                    id: "kms",
+                    path: "kms.json",
+                    spec: { providers },
+                    generation,
+                },
+            ]);
+        const refusedBundle = (generation: number) =>
+            kmsBundle([pkcs11("/app/config/uploads/3f1c2b7e")], generation);
+
+        test("shows no stored file for a tenant without one", async () => {
+            const res = await request(app.getHttpServer())
+                .get("/key-chain/providers/config/stored")
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+
+            expect(res.body).toEqual({ stored: false, tenantConfig: null });
+        });
+
+        test("a bundle plan does not block a KmsConfig document it skips", async () => {
+            const own = { id: "own", type: "db" };
+            storeTenantFile(own);
+            const bundle = refusedBundle(1000);
+            const plan = (mode: string) =>
+                request(app.getHttpServer())
+                    .post(`/config-bundles/plan?mode=${mode}`)
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send(bundle)
+                    .expect(201);
+
+            // create keeps the stored configuration, so nothing is written.
+            const skipped = await plan("create");
+            expect(skipped.body.items[0]).toMatchObject({
+                kind: "KmsConfig",
+                action: "skip",
+            });
+            expect(skipped.body.applicable).toBe(true);
+            expect(
+                skipped.body.items[0].issues.map(
+                    (issue: { code: string }) => issue.code,
+                ),
+            ).toEqual(["RESOURCE_EXISTS"]);
+            // Applying it keeps the stored configuration.
+            const applied = await request(app.getHttpServer())
+                .post(
+                    `/config-bundles/import?mode=create&planFingerprint=${skipped.body.planFingerprint}`,
+                )
+                .set("Authorization", `Bearer ${authToken}`)
+                .send(bundle);
+            expect(`${applied.status} ${JSON.stringify(applied.body)}`).toMatch(
+                /^2\d\d /,
+            );
+            expect(storedTenantConfig()).toEqual({ providers: [own] });
+
+            // A plan that writes the document is still blocked.
+            const written = await plan("upsert");
+            expect(written.body.items[0].action).toBe("blocked");
+            expect(written.body.items[0].issues).toContainEqual(
                 expect.objectContaining({ code: "KMS_SETTING_REFUSED" }),
             );
         });
@@ -1235,6 +1346,47 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .send({ providers: [{ id: "db", type: "db" }] })
                 .expect(200);
             await health().expect(200);
+        });
+
+        // Last: it leaves KmsConfig/kms detached from the bundle source.
+        test("a bundle plan does not block a detached KmsConfig document it skips", async () => {
+            const own = { id: "own", type: "db" };
+            storeTenantFile(own);
+            const server = app.getHttpServer();
+            const auth = { Authorization: `Bearer ${authToken}` };
+            const valid = kmsBundle([own], 2000);
+            const imported = await request(server)
+                .post("/config-bundles/plan?mode=upsert")
+                .set(auth)
+                .send(valid)
+                .expect(201);
+            await request(server)
+                .post(
+                    `/config-bundles/import?mode=upsert&planFingerprint=${imported.body.planFingerprint}`,
+                )
+                .set(auth)
+                .send(valid)
+                .expect((response) =>
+                    expect(response.status).toBeLessThan(300),
+                );
+            await request(server)
+                .post("/config-bundles/resources/KmsConfig/kms/detach")
+                .set(auth)
+                .expect(201);
+
+            const plan = await request(server)
+                .post("/config-bundles/plan?mode=upsert")
+                .set(auth)
+                .send(refusedBundle(3000))
+                .expect(201);
+
+            expect(plan.body.items[0].action).toBe("skip");
+            expect(
+                plan.body.items[0].issues.map(
+                    (issue: { code: string }) => issue.code,
+                ),
+            ).toEqual(["RESOURCE_DETACHED"]);
+            expect(plan.body.applicable).toBe(true);
         });
     });
 });

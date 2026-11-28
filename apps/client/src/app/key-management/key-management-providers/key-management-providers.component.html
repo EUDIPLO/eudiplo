@@ -31,9 +31,13 @@
         <mat-card-title>Tenant KMS Configuration</mat-card-title>
         <mat-card-subtitle>
           @if (tenantConfigLoaded) {
-            <span class="badge" [class.set]="hasTenantConfig">{{
-              hasTenantConfig ? 'Tenant providers set' : 'Global configuration'
-            }}</span>
+            @if (tenantConfigRefusal) {
+              <span class="badge status-danger">Tenant configuration not loaded</span>
+            } @else {
+              <span class="badge" [class.set]="hasTenantConfig">{{
+                hasTenantConfig ? 'Tenant providers set' : 'Global configuration'
+              }}</span>
+            }
           }
         </mat-card-subtitle>
       </mat-card-header>
@@ -44,6 +48,35 @@
           when saved unchanged. Enter a credential again when you change the URL or library it is
           sent to.
         </p>
+        @if (tenantConfigRefusal) {
+          <div class="tenant-config-refused" role="alert">
+            <mat-icon aria-hidden="true">error</mat-icon>
+            <div>
+              <p>
+                The stored tenant KMS configuration is not loaded, so the tenant's key operations
+                fail.
+                @if (tenantConfigFileManaged) {
+                  It is managed by {{ tenantConfigSource || 'a configuration bundle' }}.
+                  @if (canUseConfigPortability) {
+                    Correct the file there and apply it again, or detach KmsConfig/kms under
+                    Settings &gt; Config Portability to change it here.
+                  } @else {
+                    Ask someone with the tenant:admin role to correct the file or detach
+                    KmsConfig/kms.
+                  }
+                } @else if (tenantConfigUnreadable) {
+                  Its content cannot be shown, because it is not JSON or no valid KMS configuration.
+                  A configuration saved with Show tenant config JSON replaces the file; Use global
+                  configuration removes it.
+                } @else {
+                  Correct it with Show tenant config JSON, or remove it with Use global
+                  configuration.
+                }
+              </p>
+              <p class="refusal-reason">{{ tenantConfigRefusal }}</p>
+            </div>
+          </div>
+        }
       </mat-card-content>
       <mat-card-actions>
         <button
@@ -61,6 +94,12 @@
           <mat-icon>edit_note</mat-icon>
           Show tenant config JSON
         </button>
+        @if (tenantConfigFileManaged && !tenantConfigUnreadable) {
+          <button matButton type="button" (click)="viewStoredTenantConfig()">
+            <mat-icon>visibility</mat-icon>
+            View stored file
+          </button>
+        }
         @if (tenantConfigLoaded && hasTenantConfig) {
           <button
             matButton
@@ -93,6 +132,17 @@
       <div class="list-state empty">
         <span class="empty-icon"><mat-icon>dns</mat-icon></span>
         <p>No KMS providers could be loaded.</p>
+        @if (tenantConfigRefusal) {
+          <p>The tenant's providers are listed once its KMS configuration loads again.</p>
+        } @else if (providerLoadError) {
+          <p class="load-error-reason">{{ providerLoadError }}</p>
+          @if (!canManageTenantConfig && providerLoadRefused) {
+            <p>
+              If the tenant KMS configuration is refused, someone with the keys:export role can
+              correct it on this page.
+            </p>
+          }
+        }
         <button matButton="tonal" type="button" (click)="refresh()">
           <mat-icon>refresh</mat-icon>
           Try again

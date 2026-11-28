@@ -47,6 +47,26 @@ export interface RefusedKmsSetting {
     message: string;
 }
 
+/**
+ * Why a stored tenant `kms.json` is refused, from the BadRequestException
+ * that reading or loading it throws; any other error, such as a file that
+ * cannot be read, is thrown again.
+ */
+function refusalOf(error: unknown): string {
+    if (error instanceof BadRequestException) return error.message;
+    throw error;
+}
+
+/** The stored tenant `kms.json` as the API shows it, with why it is not loaded. */
+export interface StoredKmsTenantConfigView {
+    /** Whether the tenant has a `kms.json`, also one that is not loaded. */
+    stored: boolean;
+    /** Redacted, placeholders as stored; null without a valid file. */
+    tenantConfig: KmsConfig | null;
+    /** Why the stored file is not loaded; absent when it loads. */
+    refusedReason?: string;
+}
+
 @Injectable()
 export class KmsTenantConfigService {
     constructor(
@@ -168,6 +188,37 @@ export class KmsTenantConfigService {
                 shown: this.shown,
             })
         );
+    }
+
+    /**
+     * The stored tenant file for API responses, also when it is not loaded:
+     * shown like getTenantConfigView, with the reason the backend refuses it.
+     * Nothing of the file is resolved or used; only whether it loads is
+     * checked, as getEffectiveConfigView does.
+     */
+    getStoredTenantConfigView(tenantId: string): StoredKmsTenantConfigView {
+        let tenantConfig: KmsConfig | null;
+        try {
+            tenantConfig = this.getTenantConfigView(tenantId);
+        } catch (error) {
+            // Not JSON or no valid KMS configuration: nothing can be shown.
+            return {
+                stored: true,
+                tenantConfig: null,
+                refusedReason: refusalOf(error),
+            };
+        }
+        if (!tenantConfig) return { stored: false, tenantConfig: null };
+        try {
+            this.getEffectiveConfig(tenantId);
+        } catch (error) {
+            return {
+                stored: true,
+                tenantConfig,
+                refusedReason: refusalOf(error),
+            };
+        }
+        return { stored: true, tenantConfig };
     }
 
     /**

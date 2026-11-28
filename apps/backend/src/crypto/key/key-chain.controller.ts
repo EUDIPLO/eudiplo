@@ -43,6 +43,7 @@ import { KeyChainResponseDto } from "./dto/key-chain-response.dto.js";
 import { KeyChainUpdateDto } from "./dto/key-chain-update.dto.js";
 import { KmsConfigDto } from "./dto/kms-config.dto.js";
 import { KmsProvidersResponseDto } from "./dto/kms-providers-response.dto.js";
+import { KmsStoredTenantConfigResponseDto } from "./dto/kms-stored-tenant-config-response.dto.js";
 import { KmsTenantConfigResponseDto } from "./dto/kms-tenant-config-response.dto.js";
 import { ProviderHealthResponseDto } from "./dto/provider-health-response.dto.js";
 import { KeyChainService } from "./key-chain.service.js";
@@ -126,7 +127,7 @@ export class KeyChainController {
     @ApiOperation({
         summary: "Get tenant KMS provider configuration",
         description:
-            "Returns tenant-specific KMS config (if present) and the effective merged config. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) of the tenant file as written; `${ENV_VAR}` placeholders of the tenant file are returned as stored. Answers 400 with the reason when the stored tenant `kms.json` is not JSON or no valid KMS configuration, or names a variable, a file or a server it may not use. Requires the `keys:export` role.",
+            "Returns tenant-specific KMS config (if present) and the effective merged config. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) of the tenant file as written; `${ENV_VAR}` placeholders of the tenant file are returned as stored. Answers 400 with the reason when the stored tenant `kms.json` is not JSON or no valid KMS configuration, or names a variable, a file or a server it may not use; `GET /api/key-chain/providers/config/stored` returns such a file with the reason. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,
@@ -149,6 +150,32 @@ export class KeyChainController {
             effectiveConfig:
                 this.kmsTenantConfigService.getEffectiveConfigView(tenantId),
         };
+    }
+
+    /**
+     * The stored tenant file, also while it is not loaded, so that the tenant
+     * can correct it: GET providers/config then answers 400.
+     */
+    @Get("providers/config/stored")
+    @Secured([Role.KeysExport])
+    @ApiOperation({
+        summary: "Get the stored tenant KMS provider configuration",
+        description:
+            "Returns the tenant's stored `kms.json` (`tenantConfig`, redacted as in `GET /api/key-chain/providers/config`: credentials as `<redacted>`, `${ENV_VAR}` placeholders and secret references as stored) and, when the backend does not load the file, the reason in `refusedReason`. Unlike `GET /api/key-chain/providers/config`, it answers 200 for a stored file that is not JSON, no valid KMS configuration or holds a setting it may not use; the file is still not loaded and nothing of it is resolved. Correct it with `PUT` or remove it with `DELETE /api/key-chain/providers/config`. Requires the `keys:export` role.",
+    })
+    @ApiResponse({
+        status: 200,
+        description:
+            "The stored tenant KMS configuration and why it is not loaded, if it is not.",
+        type: KmsStoredTenantConfigResponseDto,
+    })
+    @ApiResponse({ status: 403, description: KEYS_EXPORT_REQUIRED })
+    getStoredTenantKmsConfig(
+        @Token() token: TokenPayload,
+    ): KmsStoredTenantConfigResponseDto {
+        return this.kmsTenantConfigService.getStoredTenantConfigView(
+            requireTenantContext(token),
+        );
     }
 
     @Put("providers/config")
