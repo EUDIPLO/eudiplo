@@ -1,7 +1,12 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
+    addComposeUser,
     assertImageTag,
+    composeFileUsesUser,
+    isEarlierComposeTemplate,
     migrationNotes,
+    needsUserSetup,
     planImageUpgrade,
 } from "../src/services/compose-upgrade.js";
 
@@ -201,5 +206,78 @@ describe("migration notes", () => {
         expect(migrationNotes("latest", "8.1.0")[0]).toMatch(
             /Cannot compare latest and 8.1.0/,
         );
+    });
+});
+
+describe("non-root user setup", () => {
+    it("is needed from 11.0 and for tags that are no version", () => {
+        expect(needsUserSetup("10.2.0")).toBe(false);
+        expect(needsUserSetup("v10.9.9")).toBe(false);
+        expect(needsUserSetup("11.0.0")).toBe(true);
+        expect(needsUserSetup("12.1.0")).toBe(true);
+        expect(needsUserSetup("latest")).toBe(true);
+        expect(needsUserSetup("10")).toBe(false);
+        expect(needsUserSetup("10.3")).toBe(false);
+        expect(needsUserSetup("10.2.1-rc.1")).toBe(false);
+        expect(needsUserSetup("11")).toBe(true);
+    });
+
+    it("adds EUDIPLO_USER after the config mount and keeps every other line", () => {
+        const env = [
+            "EUDIPLO_IMAGE=ghcr.io/eudiplo/eudiplo:10.1.0",
+            "EUDIPLO_CONFIG_MOUNT=./config:/app/config",
+            "CONFIG_FOLDER=/app/config",
+            "",
+        ].join("\n");
+
+        expect(addComposeUser(env, "1001:1002")).toBe(
+            [
+                "EUDIPLO_IMAGE=ghcr.io/eudiplo/eudiplo:10.1.0",
+                "EUDIPLO_CONFIG_MOUNT=./config:/app/config",
+                "EUDIPLO_USER=1001:1002",
+                "CONFIG_FOLDER=/app/config",
+                "",
+            ].join("\n"),
+        );
+    });
+
+    it("appends EUDIPLO_USER without a config mount, keeping CRLF", () => {
+        expect(addComposeUser("A=1\r\nB=2", "1001:1001")).toBe(
+            "A=1\r\nB=2\r\nEUDIPLO_USER=1001:1001\r\n",
+        );
+        expect(
+            addComposeUser(
+                "EUDIPLO_CONFIG_MOUNT=./c:/app/config\r\nB=2\r\n",
+                "5:5",
+            ),
+        ).toBe(
+            "EUDIPLO_CONFIG_MOUNT=./c:/app/config\r\nEUDIPLO_USER=5:5\r\nB=2\r\n",
+        );
+    });
+
+    it("keeps an EUDIPLO_USER the file sets and does nothing without an owner", () => {
+        expect(
+            addComposeUser("EUDIPLO_USER=0:0\n", "1001:1001"),
+        ).toBeUndefined();
+        expect(addComposeUser("A=1\n", undefined)).toBeUndefined();
+    });
+
+    it("recognizes unedited templates of earlier CLIs only", async () => {
+        const earlier = await readFile(
+            new URL("./fixtures/compose-template-10.1.0.yml", import.meta.url),
+            "utf8",
+        );
+
+        expect(isEarlierComposeTemplate(earlier)).toBe(true);
+        expect(isEarlierComposeTemplate(`${earlier}# my change\n`)).toBe(false);
+    });
+
+    it("recognizes a Compose file that runs the backend as EUDIPLO_USER", () => {
+        expect(
+            composeFileUsesUser("    user: '${EUDIPLO_USER:-1000:1000}'"),
+        ).toBe(true);
+        expect(
+            composeFileUsesUser("services:\n  eudiplo:\n    image: x\n"),
+        ).toBe(false);
     });
 });

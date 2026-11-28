@@ -140,7 +140,7 @@ Back up these items regularly and keep the copies off the VM:
 eudiplo upgrade --image-tag 10.0.1
 ```
 
-The command shows the image changes, points to the upgrade guide when a major version changes, and asks for confirmation. It then writes the new tags to `.eudiplo.env`, pulls the images and recreates the containers. Database migrations run when the backend starts, and downgrades are not supported, so back up first. Read the [upgrade guide](../upgrade/index.md) before every major upgrade.
+The command shows the image changes, points to the upgrade guide when a major version changes, and asks for confirmation. It then writes the new tags to `.eudiplo.env`, pulls the images and recreates the containers. Database migrations run when the backend starts, and downgrades are not supported, so back up first. Read the [upgrade guide](../upgrade/index.md) before every major upgrade. An upgrade to 11.0 also sets the user the backend runs as and may stop before recreating the containers until files of root in `config/` are fixed ([Upgrade the application](../operate/cli.md#upgrade-the-application)).
 
 **Checkpoint:** `eudiplo doctor --strict` passes again after the upgrade.
 

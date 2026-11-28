@@ -37,6 +37,11 @@ vi.mock("node:child_process", () => ({
 
 const { runUpgradeCommand } = await import("../src/commands/upgrade/action.js");
 
+const earlierTemplate = new URL(
+    "./fixtures/compose-template-10.1.0.yml",
+    import.meta.url,
+);
+
 const envContent = [
     "EUDIPLO_IMAGE=ghcr.io/eudiplo/eudiplo:8.0.2",
     "EUDIPLO_CLIENT_IMAGE=ghcr.io/eudiplo/eudiplo-client:8.0.2",
@@ -228,6 +233,189 @@ describe("eudiplo upgrade", () => {
         expect(await readFile(envPath, "utf8")).toBe(envContent);
         expect(verbs()).toEqual(["pull eudiplo eudiplo-client"]);
         expect(output.stderr).toContain("Restored the previous image tags");
+    });
+
+    it("sets EUDIPLO_USER and replaces a Compose file without it for 11.0", async () => {
+        const { config, context, output, envPath } = await setup();
+        const cwd = context.cwd;
+        await mkdir(join(cwd, "config"));
+        const composePath = join(cwd, "eudiplo.compose.yaml");
+        const oldCompose = await readFile(earlierTemplate, "utf8");
+        await writeFile(composePath, oldCompose, "utf8");
+        const owner = await stat(join(cwd, "config"));
+
+        expect(
+            await runUpgradeCommand(
+                config,
+                parsed({ "image-tag": "11.0.0", yes: true }),
+                context,
+            ),
+        ).toBe(0);
+
+        expect(await readFile(envPath, "utf8")).toContain(
+            `EUDIPLO_USER=${owner.uid}:${owner.gid}`,
+        );
+        expect(await readFile(composePath, "utf8")).toContain(
+            "${EUDIPLO_USER:-1000:1000}",
+        );
+        expect(await readFile(`${composePath}.bak`, "utf8")).toBe(oldCompose);
+        expect(output.stdout).toContain("the owner of ./config");
+        expect(output.stdout).toContain(`kept as ${composePath}.bak`);
+        expect(verbs().some((verb) => verb.startsWith("up"))).toBe(true);
+    });
+
+    it("keeps an edited Compose file and writes the template next to it", async () => {
+        const { config, context, output } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        const edited = `${await readFile(earlierTemplate, "utf8")}# mine\n`;
+        await writeFile(composePath, edited, "utf8");
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(composePath, "utf8")).toBe(edited);
+        expect(await readFile(`${composePath}.new`, "utf8")).toContain(
+            "${EUDIPLO_USER:-1000:1000}",
+        );
+        expect(output.stdout).toContain("was changed after eudiplo init");
+        expect(output.stdout).toContain("The services were not recreated");
+        expect(verbs().some((verb) => verb.startsWith("up"))).toBe(false);
+    });
+
+    it("removes the written template when pulling fails", async () => {
+        const { config, context } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        const edited = `${await readFile(earlierTemplate, "utf8")}# mine\n`;
+        await writeFile(composePath, edited, "utf8");
+        exitCodes = { pull: 1 };
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(composePath, "utf8")).toBe(edited);
+        await expect(stat(`${composePath}.new`)).rejects.toThrow();
+    });
+
+    it("names the replaced Compose file when recreating fails", async () => {
+        const { config, context, output } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        await writeFile(
+            composePath,
+            await readFile(earlierTemplate, "utf8"),
+            "utf8",
+        );
+        exitCodes = { up: 1 };
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(output.stderr).toContain(
+            `the previous file is ${composePath}.bak`,
+        );
+    });
+
+    it("leaves a Compose file that uses EUDIPLO_USER as it is", async () => {
+        const { config, context, envPath } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        const current =
+            "services:\n  eudiplo:\n    user: '${EUDIPLO_USER:-1000:1000}'\n    # mine\n";
+        await writeFile(composePath, current, "utf8");
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(composePath, "utf8")).toBe(current);
+        await expect(stat(`${composePath}.bak`)).rejects.toThrow();
+        expect(await readFile(envPath, "utf8")).toContain("EUDIPLO_USER=");
+    });
+
+    it("keeps an EUDIPLO_USER the env file sets", async () => {
+        const { config, context, envPath, output } = await setup();
+        await writeFile(
+            envPath,
+            `${envContent}EUDIPLO_USER=1001:1001\n`,
+            "utf8",
+        );
+        await mkdir(join(context.cwd, "config"));
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        const env = await readFile(envPath, "utf8");
+        expect(env.match(/^EUDIPLO_USER=/gm)).toHaveLength(1);
+        expect(env).toContain("EUDIPLO_USER=1001:1001");
+        expect(output.stdout).not.toContain("belongs to root");
+    });
+
+    it("leaves EUDIPLO_USER and the Compose file alone before 11.0", async () => {
+        const { config, context, envPath } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        await writeFile(composePath, "services: {}\n", "utf8");
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "10.2.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(envPath, "utf8")).not.toContain("EUDIPLO_USER");
+        expect(await readFile(composePath, "utf8")).toBe("services: {}\n");
+    });
+
+    it("prepares the user even when the tag is already current", async () => {
+        const { config, context, envPath } = await setup();
+        await writeFile(
+            envPath,
+            envContent.replaceAll("8.0.2", "11.0.0"),
+            "utf8",
+        );
+        await mkdir(join(context.cwd, "config"));
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(envPath, "utf8")).toContain("EUDIPLO_USER=");
+    });
+
+    it("restores the env and Compose file when pulling fails", async () => {
+        const { config, context, envPath } = await setup();
+        await mkdir(join(context.cwd, "config"));
+        const composePath = join(context.cwd, "eudiplo.compose.yaml");
+        const oldCompose = await readFile(earlierTemplate, "utf8");
+        await writeFile(composePath, oldCompose, "utf8");
+        exitCodes = { pull: 1 };
+
+        await runUpgradeCommand(
+            config,
+            parsed({ "image-tag": "11.0.0", yes: true }),
+            context,
+        );
+
+        expect(await readFile(envPath, "utf8")).toBe(envContent);
+        expect(await readFile(composePath, "utf8")).toBe(oldCompose);
     });
 
     it("requires --yes when not interactive and changes nothing", async () => {

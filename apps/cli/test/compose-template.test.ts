@@ -5,12 +5,50 @@ import {
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { describe, expect, it } from "vitest";
 import {
+    composeUser,
     createComposeEnv,
+    createComposeFile,
     createGlobalKmsConfig,
     resolveImageTag,
 } from "../src/services/compose-project.js";
 
 describe("compose template helpers", () => {
+    it("writes EUDIPLO_USER when the owner of the config folder is known", () => {
+        expect(
+            createComposeEnv({ mode: "standard", user: "1001:1002" }),
+        ).toContain("EUDIPLO_USER=1001:1002\n");
+        expect(createComposeEnv({ mode: "standard" })).not.toContain(
+            "EUDIPLO_USER",
+        );
+    });
+
+    it("reads the owner of the config folder, except on Windows", async () => {
+        const cwd = process.cwd();
+        const owner = `${process.getuid?.()}:${process.getgid?.()}`;
+
+        if (process.platform !== "win32") {
+            expect(await composeUser(cwd)).toBe(owner);
+        }
+        expect(await composeUser(cwd, "win32")).toBeUndefined();
+        expect(await composeUser(`${cwd}/does-not-exist`)).toBeUndefined();
+    });
+
+    it("runs the backend as EUDIPLO_USER and gives it the uploads volume", async () => {
+        const template = await createComposeFile();
+
+        expect(template).toContain("user: '${EUDIPLO_USER:-1000:1000}'");
+        expect(template).toContain(
+            "entrypoint: ['chown', '-R', '${EUDIPLO_USER:-1000:1000}', '/app/uploads']",
+        );
+        expect(template).toContain("cap_drop: [ALL]");
+        expect(template.match(/no-new-privileges:true/g)).toHaveLength(2);
+        // Without nocopy, Docker gives the empty volume back to node.
+        expect(template.match(/nocopy: true/g)).toHaveLength(2);
+        expect(template).toMatch(
+            /eudiplo-uploads-owner:\n\s+condition: service_completed_successfully/,
+        );
+    });
+
     it("uses latest image tags by default", () => {
         const env = createComposeEnv({ mode: "demo" });
 

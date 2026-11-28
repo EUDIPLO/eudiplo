@@ -98,8 +98,8 @@ services:
 ```
 
 The backend does not run as root, so the key and certificate must be readable
-by its user, UID `1000` or the owner of `FOLDER`: a root-owned `privkey.pem`
-of mode `0600`, as Let's Encrypt clients write it, is not
+by its user, UID `1000` or the user the container is started as: a root-owned
+`privkey.pem` of mode `0600`, as Let's Encrypt clients write it, is not
 ([Non-root user](docker-compose.md#non-root-user)).
 
 Behavior since 9.0:

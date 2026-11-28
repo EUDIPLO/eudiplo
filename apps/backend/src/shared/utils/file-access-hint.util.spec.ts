@@ -6,7 +6,7 @@ const eacces = Object.assign(new Error("EACCES: permission denied"), {
 });
 
 describe("fileAccessHint", () => {
-    it("names the user, the file and the opt-out for a permission error", () => {
+    it("names the user, the file and the fixes for a permission error", () => {
         const hint = fileAccessHint(
             eacces,
             "/certs/key.pem",
@@ -15,7 +15,8 @@ describe("fileAccessHint", () => {
         );
         expect(hint).toContain("UID 1000 and GID 1000");
         expect(hint).toContain("/certs/key.pem");
-        expect(hint).toContain("EUDIPLO_RUN_AS_ROOT=true");
+        expect(hint).toContain('user: "0:0"');
+        expect(hint).not.toContain("EUDIPLO_RUN_AS_ROOT");
     });
 
     it("recognizes a dlopen permission error by its text", () => {
@@ -29,7 +30,7 @@ describe("fileAccessHint", () => {
                 () => 1000,
                 () => 1000,
             ),
-        ).toContain("EUDIPLO_RUN_AS_ROOT");
+        ).toContain("change the owner or mode");
     });
 
     it("adds nothing when the backend runs as root", () => {

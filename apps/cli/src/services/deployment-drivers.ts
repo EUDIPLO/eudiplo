@@ -21,6 +21,7 @@ import {
     parseServiceList,
 } from "./compose-args.js";
 import {
+    composeUser,
     configDirectoryName,
     copyBundledDemoConfig,
     createComposeEnv,
@@ -39,6 +40,7 @@ import {
     parseContainerStates,
     summarizeContainerStates,
 } from "./container-state.js";
+import { checkConfigFolderOwner } from "./data-folder-owner.js";
 import type { KubernetesScope } from "./kubectl.js";
 import {
     buildCanIArgs,
@@ -80,6 +82,14 @@ export const drivers: Record<DeploymentTarget, DeploymentDriver> = {
                     await composeServicesCheck(runtime, instance, context),
                 );
             }
+            checks.push(
+                await checkConfigFolderOwner(
+                    resolve(projectDirectory, configDirectoryName),
+                    instance.envFile
+                        ? resolve(projectDirectory, instance.envFile)
+                        : undefined,
+                ),
+            );
             for (const composeFile of getComposeFiles(instance)) {
                 let found = true;
                 try {
@@ -641,6 +651,7 @@ export async function ensureComposeProject(
                 publicUrl: options.publicUrl,
                 authClientId: options.authClientId,
                 authClientSecret: options.authClientSecret,
+                user: await composeUser(configPath),
             }),
             {
                 encoding: "utf8",

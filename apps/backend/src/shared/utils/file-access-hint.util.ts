@@ -33,5 +33,5 @@ export function fileAccessHint(
     if (uid === undefined || uid === 0 || !isPermissionError(error)) {
         return "";
     }
-    return ` The backend runs as UID ${uid} and GID ${getGid()}, not as root: make ${path} readable by that user, or set EUDIPLO_RUN_AS_ROOT=true to keep the backend running as root (https://docs.eudiplo.dev/operate/docker-compose#non-root-user).`;
+    return ` The backend runs as UID ${uid} and GID ${getGid()}, not as root: change the owner or mode of ${path} so that user can read it, or start the container as a user that can (Compose user:); user: "0:0" runs the backend as root and is not recommended (https://docs.eudiplo.dev/operate/docker-compose#non-root-user).`;
 }

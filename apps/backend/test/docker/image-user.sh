@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Checks which user the backend image runs as and how its entrypoint
-# (apps/backend/docker-entrypoint.sh) hands data folders to that user.
+# (apps/backend/docker-entrypoint.sh) reports data folders that user cannot
+# write.
 # Needs Docker. Usage: apps/backend/test/docker/image-user.sh <image>
 # Most cases pass a command instead of starting the backend: the entrypoint
-# runs any command as the user it picked.
+# runs any command after its checks, as the user the container started as.
 set -euo pipefail
 
 img="${1:?usage: $0 <image>}"
@@ -31,7 +32,7 @@ volume() {
 as_root() {
     local vol="$1" mount="$2"
     shift 2
-    docker run --rm -v "$vol:$mount" --entrypoint sh "$img" -c "$*"
+    docker run --rm --user 0 -v "$vol:$mount" --entrypoint sh "$img" -c "$*"
 }
 
 check() {
@@ -65,77 +66,96 @@ start_backend() {
 
 ids() { docker exec "$1" awk '/^Uid:/ { u = $2 } /^Gid:/ { g = $2 } END { print u ":" g }' /proc/1/status; }
 
-# --- Default start: node, no capabilities, GID 1000 although /app/config is node:0
+# --- The image itself: USER node, data folders owned by node
+check "image user is node, numeric" "1000:1000" "$(docker image inspect -f '{{.Config.User}}' "$img")"
+check "image data folders belong to node" "node node node" "$(docker run --rm --entrypoint stat "$img" -c %U /app/config /app/uploads /app/logs | tr '\n' ' ' | sed 's/ $//')"
+
+# --- Default start: node, no capabilities
 c=$(start_backend default)
 check "default start runs as 1000:1000" "1000:1000" "$(ids "$c")"
 check "default start has no capabilities" "0000000000000000" "$(docker exec "$c" awk '/^CapEff:/ { print $2 }' /proc/1/status)"
+check "docker exec runs as node" "1000" "$(docker exec "$c" id -u)"
+check "no setuid or setgid programs" "" "$(docker run --rm --user 0 --entrypoint find "$img" / -xdev -perm /6000 -type f)"
 
-# --- A volume of an earlier release, root-owned, is handed to node
+# --- A root-owned volume of an earlier release stops the start with the fix
 v=$(volume legacy)
-as_root "$v" /app/config 'mkdir -p /app/config/config/t && touch /app/config/config/t/kms.json && chown -R 0:0 /app/config'
-c=$(start_backend legacy -v "$v:/app/config")
-check "root-owned volume: backend runs as 1000" "1000:1000" "$(ids "$c")"
-check "root-owned volume: nothing left to root" "" "$(docker exec "$c" find /app/config ! -user 1000)"
-docker logs "$c" 2>&1 | grep 'changed the owner of root-owned files in /app/config to 1000:1000' >/dev/null
-echo "ok   root-owned volume: hand-over logged"
+as_root "$v" /app/config 'mkdir -p /app/config/config && chown -R 0:0 /app/config && chmod 0755 /app/config'
+out=$(docker run --rm "${backend_env[@]}" -v "$v:/app/config" "$img" 2>&1) && { echo "$out" >&2; echo "FAIL root-owned volume: backend started" >&2; exit 1; }
+echo "$out" | grep 'runs as 1000:1000 and cannot write /app/config, which belongs to 0:0' >/dev/null || { echo "$out" >&2; echo "FAIL root-owned volume: no clear error" >&2; exit 1; }
+echo "$out" | grep -- '--entrypoint chown <service> -R 1000:1000 /app/config' >/dev/null || { echo "$out" >&2; echo "FAIL root-owned volume: no fix" >&2; exit 1; }
+echo "ok   root-owned volume: start refused, owner and fix named"
+check "root-owned volume: owners unchanged" "0" "$(docker run --rm --user 0 -v "$v:/app/config" --entrypoint stat "$img" -c %u /app/config)"
 
-# --- FOLDER of another user (a CLI bind mount): the backend runs as that user,
-# and an empty new uploads volume (node-owned) is handed over too
-v=$(volume other)
-u=$(volume other-uploads)
-as_root "$v" /app/config 'touch /app/config/keep /app/config/legacy && chown 1234:0 /app/config /app/config/keep && chown 0:0 /app/config/legacy'
-c=$(start_backend other -v "$v:/app/config" -v "$u:/app/uploads" -e CONFIG_FOLDER=/app/config -e LOCAL_STORAGE_DIR=/app/uploads)
-check "other owner: backend runs as 1234 with GID 1234" "1234:1234" "$(ids "$c")"
-check "other owner: root-owned file handed over" "1234" "$(docker exec "$c" stat -c %u /app/config/legacy)"
-check "other owner: empty uploads volume handed over" "1234" "$(docker exec "$c" stat -c %u /app/uploads)"
-check "other owner: HOME is /tmp" "/tmp" "$(docker run --rm -v "$v:/app/config" "$img" sh -c 'echo "$HOME"')"
+# --- A root-owned database in a writable folder is named
+v=$(volume legacy-db)
+as_root "$v" /app/config 'touch /app/config/service.db && chown 0:0 /app/config/service.db && chmod 0644 /app/config/service.db && chown 1000:1000 /app/config'
+c="$run_id-legacy-db"
+docker run -d --name "$c" "${backend_env[@]}" -v "$v:/app/config" "$img" >/dev/null
+for _ in $(seq 1 15); do
+    out=$(docker logs "$c" 2>&1)
+    echo "$out" | grep -q 'cannot write these files of root' && break
+    sleep 1
+done
+echo "$out" | grep -A1 'cannot write these files of root in /app/config' | grep '/app/config/service.db' >/dev/null || { echo "$out" >&2; echo "FAIL root-owned database: not named" >&2; exit 1; }
+echo "ok   root-owned database: named"
 
-# --- Ways to keep or set the user
+# --- Other commands are not checked, so a shell still opens on a broken volume
+check "a shell runs on a root-owned volume" "1000" "$(docker run --rm -v "$(volume legacy):/app/config" "$img" id -u)"
+
+# --- Ways to set the user
 check "--user is kept" "1234" "$(docker run --rm --user 1234:1234 "$img" id -u)"
-check "EUDIPLO_RUN_AS_ROOT=true keeps root" "0" "$(docker run --rm -e EUDIPLO_RUN_AS_ROOT=true "$img" id -u)"
-check "cap_drop ALL keeps root" "0" "$(docker run --rm --cap-drop ALL "$img" id -u)"
+check "--user without passwd entry gets HOME=/tmp" "/tmp" "$(docker run --rm --user 1234:1234 "$img" sh -c 'echo "$HOME"')"
+check "--user 0:0 runs as root" "0" "$(docker run --rm --user 0:0 "$img" id -u)"
+v=$(volume other)
+as_root "$v" /app/config 'touch /app/config/keep && chown -R 1234:1234 /app/config'
+c=$(start_backend other --user 1234:1234 -v "$v:/app/config")
+check "--user of the folder's owner starts the backend" "1234:1234" "$(ids "$c")"
+check "another UID with GID 0 can write the image folders" "ok" "$(docker run --rm --user 4321:0 "$img" sh -c 'touch /app/config/x /app/uploads/x && echo ok')"
 check "a flag runs with node" "$(docker run --rm --entrypoint node "$img" --version)" "$(docker run --rm "$img" --version)"
 
-# --- A mounted folder outside /app is handed over; a subfolder of / is not
-v=$(volume data)
-as_root "$v" /data 'touch /data/legacy && chown -R 0:0 /data'
-check "mount point outside /app is handed over" "1000" "$(docker run --rm -v "$v:/data" -e LOCAL_STORAGE_DIR=/data "$img" stat -c %u /data/legacy)"
-check "LOG_FILE_PATH in /app leaves /app alone" "0 0" "$(docker run --rm -e LOG_TO_FILE=true -e LOG_FILE_PATH=/app/session.log "$img" stat -c %u /app/dist /app/package.json | tr '\n' ' ' | sed 's/ $//')"
+# --- EUDIPLO_RUN_AS_ROOT has no effect and says so
+out=$(docker run --rm -e EUDIPLO_RUN_AS_ROOT=true "$img" id -u 2>&1)
+check "EUDIPLO_RUN_AS_ROOT=true keeps node" "1000" "$(echo "$out" | tail -1)"
+echo "$out" | grep 'EUDIPLO_RUN_AS_ROOT was removed in 11.0' >/dev/null || { echo "$out" >&2; echo "FAIL EUDIPLO_RUN_AS_ROOT: no warning" >&2; exit 1; }
+echo "ok   EUDIPLO_RUN_AS_ROOT: warning logged"
 
-# --- Links: a hard link to an image file and a symlinked folder are not followed
-check "hard link to an image file stays root" "0" "$(docker run --rm --entrypoint sh "$img" -c \
-    'ln /usr/local/bin/eudiplo-entrypoint.sh /app/config/link && /usr/local/bin/eudiplo-entrypoint.sh stat -c %u /usr/local/bin/eudiplo-entrypoint.sh')"
-v=$(volume secret)
-as_root "$v" /secrets 'touch /secrets/key && chmod 600 /secrets/key && chown -R 0:0 /secrets'
-check "symlinked config folder to another mount stays root" "0" "$(docker run --rm -v "$v:/secrets" --entrypoint sh "$img" -c \
-    'ln -s /secrets /app/config/config && /usr/local/bin/eudiplo-entrypoint.sh stat -c %u /secrets/key' 2>/dev/null)"
-
-# --- Read-only mount: logged, and the command still runs as node
-v=$(volume readonly)
+# --- No owner changes, not even as root
+v=$(volume rootstart)
 as_root "$v" /app/config 'touch /app/config/legacy && chown -R 0:0 /app/config'
-out=$(docker run --rm -v "$v:/app/config:ro" "$img" id -u 2>&1)
-check "read-only mount: command still runs as node" "1000" "$(echo "$out" | tail -1)"
-echo "$out" | grep 'could not change the owner of all root-owned files in /app/config' >/dev/null
-echo "ok   read-only mount: failure logged"
+c=$(start_backend rootstart --user 0 -v "$v:/app/config")
+check "root start changes no owners" "0" "$(docker exec "$c" stat -c %u /app/config/legacy)"
 
-# --- A root-only file the backend reads fails loudly and names the opt-out
+# --- A read-only mount is not refused
+v=$(volume ro)
+as_root "$v" /app/config 'touch /app/config/keep && chown -R 0:0 /app/config && chmod 0755 /app/config'
+out=$(docker run --rm -v "$v:/app/config:ro" --entrypoint sh "$img" -c '/usr/local/bin/eudiplo-entrypoint.sh true dist/main.js' 2>&1) || { echo "$out" >&2; echo "FAIL read-only FOLDER: start refused" >&2; exit 1; }
+echo "$out" | grep 'is mounted read-only' >/dev/null || { echo "$out" >&2; echo "FAIL read-only FOLDER: not logged" >&2; exit 1; }
+echo "ok   read-only FOLDER: logged, not refused"
+check "EUDIPLO_RUN_AS_ROOT=false is silent" "" "$(docker run --rm -e EUDIPLO_RUN_AS_ROOT=false "$img" true 2>&1)"
+
+# --- The local storage folder is checked; with S3 it is not
+v=$(volume storage)
+as_root "$v" /data 'chown 0:0 /data && chmod 0755 /data'
+out=$(docker run --rm "${backend_env[@]}" -v "$v:/data" -e LOCAL_STORAGE_DIR=/data "$img" 2>&1) && { echo "$out" >&2; echo "FAIL root-owned LOCAL_STORAGE_DIR: backend started" >&2; exit 1; }
+echo "$out" | grep 'cannot write /data, which belongs to 0:0' >/dev/null || { echo "$out" >&2; echo "FAIL root-owned LOCAL_STORAGE_DIR: no clear error" >&2; exit 1; }
+echo "ok   root-owned LOCAL_STORAGE_DIR: start refused"
+out=$(docker run --rm -v "$v:/data" -e LOCAL_STORAGE_DIR=/data -e STORAGE_DRIVER=s3 --entrypoint sh "$img" -c '/usr/local/bin/eudiplo-entrypoint.sh true dist/main.js' 2>&1)
+if echo "$out" | grep -q 'cannot write /data'; then echo "$out" >&2; echo "FAIL S3 storage: local folder checked" >&2; exit 1; fi
+echo "ok   S3 storage: local folder not checked"
+
+# --- The capabilities of the Compose service eudiplo-uploads-owner suffice
+v=$(volume uploads-owner)
+as_root "$v" /app/uploads 'mkdir -p /app/uploads/a/b && touch /app/uploads/a/b/f && chmod 0700 /app/uploads/a && chown -R 0:0 /app/uploads'
+docker run --rm --user 0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH --network none \
+    -v "$v:/app/uploads" --entrypoint chown "$img" -R 1001:1001 /app/uploads
+check "uploads owner service gives every entry to EUDIPLO_USER" "" "$(docker run --rm --user 0 -v "$v:/app/uploads" --entrypoint find "$img" /app/uploads ! -user 1001)"
+
+# --- A root-only file the backend reads fails loudly and names the fixes
 v=$(volume tls)
 as_root "$v" /certs 'echo key > /certs/key.pem && echo cert > /certs/cert.pem && chmod 600 /certs/*.pem && chown -R 0:0 /certs'
 out=$(docker run --rm "${backend_env[@]}" -v "$v:/certs:ro" -e TLS_ENABLED=true -e TLS_CERT_PATH=/certs/cert.pem -e TLS_KEY_PATH=/certs/key.pem "$img" 2>&1 || true)
 echo "$out" | grep 'TLS_CERT_PATH (/certs/cert.pem) cannot be read: EACCES' >/dev/null || { echo "$out" >&2; echo "FAIL root-only TLS file: no EACCES" >&2; exit 1; }
-echo "$out" | grep 'EUDIPLO_RUN_AS_ROOT=true' >/dev/null || { echo "$out" >&2; echo "FAIL root-only TLS file: no hint" >&2; exit 1; }
-echo "ok   root-only TLS file: error names the file and EUDIPLO_RUN_AS_ROOT"
-
-# --- User namespace (rootless Podman): a root-owned FOLDER keeps root.
-# Simulated with unshare, which hosts that restrict unprivileged user
-# namespaces (Ubuntu 24.04, the GitHub runners) refuse: skipped there.
-userns=(docker run --rm --user 1000:1000 --security-opt seccomp=unconfined
-    --security-opt apparmor=unconfined --entrypoint sh "$img" -c)
-if "${userns[@]}" 'unshare --user --map-root-user true' >/dev/null 2>&1; then
-    check "user namespace with root-owned FOLDER keeps root" "0" "$("${userns[@]}" \
-        'mkdir -p /tmp/f && unshare --user --map-root-user sh -c "FOLDER=/tmp/f /usr/local/bin/eudiplo-entrypoint.sh id -u"' 2>/dev/null)"
-else
-    echo "skip user namespace: this host does not allow unprivileged user namespaces"
-fi
+echo "$out" | grep 'user: "0:0"' >/dev/null || { echo "$out" >&2; echo "FAIL root-only TLS file: no hint" >&2; exit 1; }
+echo "ok   root-only TLS file: error names the file and the fixes"
 
 echo "all image user checks passed"

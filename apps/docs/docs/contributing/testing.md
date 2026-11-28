@@ -73,7 +73,7 @@ CI splits the suites across four runners (**E2E Tests (non-OIDF, shard n/4)**), 
 
 `apps/backend/test/docker/image-user.sh <image>` checks which user the backend
 image runs as and how its entrypoint (`apps/backend/docker-entrypoint.sh`)
-hands data folders to that user. It needs Docker and runs in CI after the image
+reports data folders that user cannot write. It needs Docker and runs in CI after the image
 build. Run it locally after a change to the entrypoint or the `eudiplo` stage of
 the `Dockerfile`:
 
