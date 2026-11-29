@@ -1,14 +1,80 @@
 import {
-    trustListProfileIssues,
-    trustListProfileOfProviderTypes,
-} from "@eudiplo/config-format/trust-list-profile.js";
-import {
     type MigrationInterface,
     type QueryRunner,
     TableColumn,
 } from "typeorm";
 
 const TABLE = "trust_list";
+
+// What this migration derives and reports is frozen here, so that a later
+// change of the TrustList rules does not change what it did.
+
+/**
+ * The profile 10.x published for these `providerType` values:
+ * `wallet-providers` when every entity is a wallet provider, `eaa-providers`
+ * when none is, `undefined` for a mixed list.
+ */
+function profileOfProviderTypes(
+    providerTypes: readonly unknown[],
+): "eaa-providers" | "wallet-providers" | undefined {
+    const wallet = providerTypes.filter((type) => type === "wallet-provider");
+    if (wallet.length === 0) return "eaa-providers";
+    return wallet.length === providerTypes.length
+        ? "wallet-providers"
+        : undefined;
+}
+
+/** The fields of Annex E each entity of a wallet providers list lacks. */
+function walletProviderIssues(entities: readonly unknown[]): UpgradeIssue[] {
+    const issues: UpgradeIssue[] = [];
+    entities.forEach((entity, index) => {
+        if (!entity || typeof entity !== "object") return;
+        const { info, walletSolution } = entity as {
+            info?: Record<string, unknown>;
+            walletSolution?: unknown;
+        };
+        if (walletSolution === undefined) {
+            issues.push({
+                path: `entities.${index}.walletSolution`,
+                code: "TRUST_LIST_WALLET_SOLUTION_MISSING",
+                message:
+                    "Add walletSolution with the name and reference number of the wallet solution: a wallet providers list publishes them as ServiceName and ServiceUniqueIdentifier (ETSI TS 119 602 Table E.3).",
+            });
+        }
+        if (!info || typeof info !== "object") return;
+        for (const [field, code, message] of [
+            [
+                "country",
+                "TRUST_LIST_ENTITY_COUNTRY_MISSING",
+                "Add country: the list publishes the ISO 3166-1 alpha-2 code of the Member State responsible for the provider in TEInformationURI (ETSI TS 119 602 Table E.2 c).",
+            ],
+            [
+                "phone",
+                "TRUST_LIST_ENTITY_PHONE_MISSING",
+                "Add phone: TEAddress needs the contact telephone number of the provider (ETSI TS 119 602 Table E.2 b).",
+            ],
+            [
+                "streetAddress",
+                "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
+                "Add streetAddress: TEAddress needs the postal address of the provider (ETSI TS 119 602 Table E.2 a).",
+            ],
+            [
+                "uri",
+                "TRUST_LIST_ENTITY_URI_MISSING",
+                "Add uri: TEInformationURI needs the web page with the policies, terms and conditions of the provider (ETSI TS 119 602 Table E.2 a).",
+            ],
+        ] as const) {
+            if (info[field] === undefined) {
+                issues.push({
+                    path: `entities.${index}.info.${field}`,
+                    code,
+                    message,
+                });
+            }
+        }
+    });
+    return issues;
+}
 
 /** An upgrade issue as `TrustList.upgradeIssues` stores it. */
 interface UpgradeIssue {
@@ -29,7 +95,8 @@ interface UpgradeIssue {
  *   scheme name, the scheme operator's address or the policy or legal notice.
  * - `upgradeIssues`: what each list lacks for this release, among them
  *   always the scheme information, for wallet providers lists the wallet
- *   solution and the entity's country, telephone number and information URI,
+ *   solution and the entity's country, telephone number, street address and
+ *   information URI,
  *   and for a list mixing wallet and attestation providers the split into
  *   two lists (its `providerType` values stay, so that the operator sees
  *   which entity was which).
@@ -98,7 +165,7 @@ export class AddTrustListProfile1787250000000 implements MigrationInterface {
                 (entity) =>
                     (entity as { providerType?: unknown } | null)?.providerType,
             );
-            const derived = trustListProfileOfProviderTypes(providerTypes);
+            const derived = profileOfProviderTypes(providerTypes);
             const issues: UpgradeIssue[] = [
                 {
                     path: "scheme",
@@ -117,15 +184,8 @@ export class AddTrustListProfile1787250000000 implements MigrationInterface {
                     >;
                     return rest;
                 });
-                for (const issue of trustListProfileIssues({
-                    profile: derived,
-                    entities: stored,
-                })) {
-                    issues.push({
-                        path: issue.path.join("."),
-                        code: issue.code,
-                        message: issue.message,
-                    });
+                if (derived === "wallet-providers") {
+                    issues.push(...walletProviderIssues(stored));
                 }
             } else {
                 issues.push({

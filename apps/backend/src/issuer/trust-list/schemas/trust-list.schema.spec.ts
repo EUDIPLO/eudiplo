@@ -9,6 +9,7 @@ const scheme = {
         contactUri: "operator@example.com",
         website: "https://operator.example/",
     },
+    informationUri: "https://operator.example/scheme",
     policyUri: "https://operator.example/policy",
 };
 
@@ -30,6 +31,7 @@ const annexInfo = {
     country: "DE",
     phone: "+49-30-1234567",
     uri: "https://example.com/terms",
+    streetAddress: "Example Street 1",
 };
 const walletSolution = {
     name: "Example Wallet",
@@ -45,6 +47,36 @@ const paths = (body: unknown) => {
 };
 
 describe("TrustListCreateSchema", () => {
+    it("asks PID and wallet providers lists for the scheme information URI", () => {
+        const { informationUri: _, ...withoutUri } = scheme;
+        expect(
+            paths({
+                profile: "pid-providers",
+                scheme: withoutUri,
+                entities: [entity({}, annexInfo)],
+            }),
+        ).toEqual(["scheme.informationUri"]);
+        expect(paths({ scheme: withoutUri, entities: [entity()] })).toEqual([]);
+    });
+
+    it("bounds the free-text fields", () => {
+        expect(
+            paths({
+                scheme: {
+                    ...scheme,
+                    name: "x".repeat(513),
+                    policyUri: undefined,
+                    legalNotice: "x".repeat(8193),
+                },
+                entities: [entity({}, { tradeName: "x".repeat(513) })],
+            }),
+        ).toEqual([
+            "scheme.name",
+            "scheme.legalNotice",
+            "entities.0.info.tradeName",
+        ]);
+    });
+
     it("accepts a list of each profile with the fields it needs", () => {
         expect(paths({ scheme, entities: [entity()] })).toEqual([]);
         expect(
@@ -103,6 +135,7 @@ describe("TrustListCreateSchema", () => {
             "entities.0.walletSolution",
             "entities.0.info.country",
             "entities.0.info.phone",
+            "entities.0.info.streetAddress",
             "entities.0.info.uri",
         ]);
     });

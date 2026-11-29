@@ -12,6 +12,10 @@ import {
     TRUST_LIST_WEBSITE_PATTERN,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
 import {
+    TRUST_LIST_SCHEME_DESCRIPTION,
+    TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE,
+    TRUST_LIST_TEXT_MAX_LENGTH,
+    TRUST_LIST_TRADE_NAME_DESCRIPTION,
     TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
     TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
     TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
@@ -23,12 +27,16 @@ import {
     OmitType,
 } from "@nestjs/swagger";
 import { TrustList } from "../entities/trust-list.entity.js";
+import { TrustListScheme } from "./trust-list-scheme.dto.js";
 
 /**
  * The wallet solution of a wallet provider (ETSI TS 119 602 Table E.3)
  */
 export class TrustListWalletSolution {
-    @ApiProperty({ description: TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION })
+    @ApiProperty({
+        description: TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+    })
     name!: string;
 
     @ApiProperty({
@@ -69,7 +77,18 @@ export class TrustListEntityInfo {
 
     postalCode?: string;
 
+    @ApiProperty({
+        required: false,
+        description: `Optional street address. ${TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE}`,
+    })
     streetAddress?: string;
+
+    @ApiProperty({
+        required: false,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+        description: TRUST_LIST_TRADE_NAME_DESCRIPTION,
+    })
+    tradeName?: string;
 
     @ApiProperty({
         pattern: TRUST_LIST_EMAIL_PATTERN,
@@ -150,12 +169,21 @@ export class TrustListCreateDto extends OmitType(TrustList, [
     "entityConfig",
     "id",
     "upgradeIssues",
+    "warnings",
+    "scheme",
 ] as const) {
     id?: string;
 
     description?: string;
 
     keyChainId?: string;
+
+    /** Required on every create and update, unlike the stored list's. */
+    @ApiProperty({
+        type: () => TrustListScheme,
+        description: TRUST_LIST_SCHEME_DESCRIPTION,
+    })
+    scheme!: TrustListScheme;
 
     @ApiProperty({
         type: "array",

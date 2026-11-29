@@ -21,8 +21,10 @@ import { TrustListInputError } from "./domain/trust-list-input.js";
 import {
     referencesVisibleTo,
     TrustListInUseError,
+    TrustListProfileInUseError,
     type TrustListReferenceKind,
     trustListInUseMessage,
+    trustListProfileInUseMessage,
 } from "./domain/trust-list-reference.js";
 import { TrustListCreateDto } from "./dto/trust-list-create.dto.js";
 import { TrustListInUseDto } from "./dto/trust-list-in-use.dto.js";
@@ -37,6 +39,7 @@ const readOnly = [
     "data",
     "entityConfig",
     "upgradeIssues",
+    "warnings",
     "sequenceNumber",
     "jwt",
     "createdAt",
@@ -194,7 +197,7 @@ export class TrustListController {
     @ApiResponse({
         status: 409,
         description:
-            "Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId",
+            "Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId; or (code TRUST_LIST_PROFILE_IN_USE) the list publishes wallet providers that the issuance configuration checks wallet and key attestations against, and the body sets another profile than wallet-providers",
     })
     updateTrustList(
         @Param("id") id: string,
@@ -204,7 +207,28 @@ export class TrustListController {
     ) {
         return this.trustListService
             .update(token.entity!.id, id, body)
-            .catch(saveError);
+            .catch((error: unknown) => {
+                if (error instanceof TrustListProfileInUseError) {
+                    // Configurations the caller may not read are only counted.
+                    const references = referencesVisibleTo(
+                        error.references,
+                        (kind) =>
+                            readRoles[kind].some((role) =>
+                                token.roles?.includes(role),
+                            ),
+                    );
+                    throw new ConflictException({
+                        code: "TRUST_LIST_PROFILE_IN_USE",
+                        message: trustListProfileInUseMessage(
+                            id,
+                            references,
+                            (kind) => readRoles[kind],
+                        ),
+                        references,
+                    });
+                }
+                return saveError(error);
+            });
     }
 
     /**

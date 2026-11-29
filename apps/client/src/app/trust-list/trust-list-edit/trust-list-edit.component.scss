@@ -187,3 +187,26 @@ h4 {
     font: var(--mat-sys-body-small);
   }
 }
+
+// Saving with another profile than the stored one changes what the list publishes
+.profile-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--mat-sys-on-surface-variant);
+
+  .hint-icon {
+    flex: none;
+    color: var(--mat-sys-tertiary);
+  }
+}
+
+// An entity a mixed 10.x list named as wallet provider
+.legacy-tag {
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: var(--mat-sys-corner-small);
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 16%, var(--mat-sys-surface));
+  font-size: 0.8125rem;
+}

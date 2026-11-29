@@ -371,3 +371,7 @@ mat-panel-description {
   margin: 8px 0 0;
   padding-left: 20px;
 }
+
+.tag.legacy {
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 16%, var(--mat-sys-surface));
+}

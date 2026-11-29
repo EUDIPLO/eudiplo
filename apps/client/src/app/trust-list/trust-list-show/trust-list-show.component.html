@@ -169,28 +169,20 @@
             </div>
             <div class="metadata-item">
               <span class="label">Operator Address</span>
-              <span class="value"
-                >{{ scheme.operatorAddress.streetAddress }}, {{ scheme.operatorAddress.postalCode }}
-                {{ scheme.operatorAddress.locality }} {{ scheme.operatorAddress.country }}</span
-              >
+              <span class="value">{{ operatorAddressLine(scheme.operatorAddress) }}</span>
             </div>
             <div class="metadata-item">
               <span class="label">Operator Contact</span>
-              <span class="value"
-                >{{ scheme.operatorAddress.contactUri }} · {{ scheme.operatorAddress.website
-                }}{{
-                  scheme.operatorAddress.phone ? ' · ' + scheme.operatorAddress.phone : ''
-                }}</span
-              >
+              <span class="value">{{ operatorContactLine(scheme.operatorAddress) }}</span>
             </div>
             <div class="metadata-item">
               <span class="label">Scheme Information URI</span>
               <span class="value">{{ scheme.informationUri || publicUrl || 'Public URL' }}</span>
             </div>
-            @if (scheme.previousVersionsUri) {
+            @if (previousVersionsUri; as previous) {
               <div class="metadata-item">
                 <span class="label">Previous Versions</span>
-                <span class="value">{{ scheme.previousVersionsUri }}</span>
+                <span class="value">{{ previous }}</span>
               </div>
             }
             <div class="metadata-item">
@@ -323,6 +315,9 @@
                     {{ entity.info.name }}
                   </mat-panel-title>
                   <mat-panel-description>
+                    @if (isLegacyWalletProvider(entity)) {
+                      <span class="tag legacy">Wallet provider (10.x)</span>
+                    }
                     <span class="tag" [class.internal]="isInternalEntity(entity)">{{
                       entity.type
                     }}</span>
@@ -341,6 +336,22 @@
                         <span class="label">Name</span>
                         <span class="value">{{ entity.info.name }}</span>
                       </div>
+                      @if (entity.info.tradeName) {
+                        <div class="info-item">
+                          <span class="label">Registration Identifier</span>
+                          <span class="value">{{ entity.info.tradeName }}</span>
+                        </div>
+                      }
+                      @if (entity.walletSolution; as solution) {
+                        <div class="info-item">
+                          <span class="label">Wallet Solution</span>
+                          <span class="value">{{ solution.name }}</span>
+                        </div>
+                        <div class="info-item">
+                          <span class="label">Wallet Solution Reference</span>
+                          <span class="value">{{ solution.uniqueIdentifier }}</span>
+                        </div>
+                      }
                       @if (entity.info.lang) {
                         <div class="info-item">
                           <span class="label">Language</span>

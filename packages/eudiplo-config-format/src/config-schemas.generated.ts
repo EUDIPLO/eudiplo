@@ -12872,12 +12872,14 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
               "name": {
                 "type": "string",
                 "minLength": 1,
+                "maxLength": 512,
                 "description": "Name of the scheme, unique among the schemes of the operator, without a territory prefix: the list publishes it in English as \"EU:<name>\" (ETSI TS 119 602 clause 6.3.6)."
               },
               "operatorName": {
                 "description": "Optional name of the scheme operator (SchemeOperatorName, clause 6.3.4). Defaults to the tenant name.",
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 512
               },
               "operatorAddress": {
                 "type": "object",
@@ -12885,15 +12887,18 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                   "streetAddress": {
                     "type": "string",
                     "minLength": 1,
+                    "maxLength": 512,
                     "description": "Street address of the scheme operator (clause 6.3.5.1)."
                   },
                   "locality": {
                     "description": "Optional locality or city.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 512
                   },
                   "postalCode": {
                     "description": "Optional postal code.",
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 512
                   },
                   "country": {
                     "type": "string",
@@ -13178,12 +13183,12 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
               "informationUri": {
                 "type": "string",
                 "format": "uri",
-                "description": "Optional URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Defaults to the public URL of the list."
+                "description": "URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.1 and E.1 a); an \"eaa-providers\" list without one publishes its public URL."
               },
               "previousVersionsUri": {
                 "type": "string",
                 "format": "uri",
-                "description": "Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI. ETSI TS 119 602 Annexes D and E (Tables D.1 and E.1) require it for PID and wallet providers lists; EUDIPLO does not publish previous instances itself."
+                "description": "Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A \"pid-providers\" or \"wallet-providers\" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions."
               },
               "policyUri": {
                 "type": "string",
@@ -13193,7 +13198,8 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
               "legalNotice": {
                 "description": "Text of the legal notice of the scheme, published in English as LoTELegalNotice (PolicyOrLegalNotice, clause 6.3.11). Set either policyUri or legalNotice.",
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 8192
               }
             },
             "required": [
@@ -13548,8 +13554,14 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "type": "string"
                         },
                         "streetAddress": {
-                          "description": "Optional street address.",
+                          "description": "Optional street address. Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.2 and E.2 a).",
                           "type": "string"
+                        },
+                        "tradeName": {
+                          "description": "Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
                         },
                         "contactUri": {
                           "type": "string",
@@ -13581,6 +13593,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                         "name": {
                           "type": "string",
                           "minLength": 1,
+                          "maxLength": 512,
                           "description": "Name of the wallet solution, published as ServiceName of both services of the entity (ETSI TS 119 602 Table E.3)."
                         },
                         "uniqueIdentifier": {
@@ -13909,8 +13922,14 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "type": "string"
                         },
                         "streetAddress": {
-                          "description": "Optional street address.",
+                          "description": "Optional street address. Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.2 and E.2 a).",
                           "type": "string"
+                        },
+                        "tradeName": {
+                          "description": "Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
                         },
                         "contactUri": {
                           "type": "string",
@@ -13942,6 +13961,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                         "name": {
                           "type": "string",
                           "minLength": 1,
+                          "maxLength": 512,
                           "description": "Name of the wallet solution, published as ServiceName of both services of the entity (ETSI TS 119 602 Table E.3)."
                         },
                         "uniqueIdentifier": {

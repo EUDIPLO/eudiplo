@@ -64,6 +64,26 @@ describe('TrustListShowComponent', () => {
     expect(component.isEmail('info@example.com')).toBe(true);
     expect(component.isEmail('https://example.com/contact')).toBe(false);
   });
+
+  it('joins the operator address without separators for missing parts', () => {
+    expect(
+      component.operatorAddressLine({ streetAddress: 'Example Street 1', country: 'DE' })
+    ).toBe('Example Street 1, DE');
+    expect(
+      component.operatorAddressLine({
+        streetAddress: 'Example Street 1',
+        postalCode: '10115',
+        locality: 'Berlin',
+        country: 'DE',
+      })
+    ).toBe('Example Street 1, 10115 Berlin, DE');
+    expect(
+      component.operatorContactLine({
+        contactUri: 'trust@example.com',
+        website: 'https://example.com/',
+      })
+    ).toBe('trust@example.com · https://example.com/');
+  });
 });
 
 describe('TrustListShowComponent public URL', () => {
@@ -154,6 +174,44 @@ describe('TrustListShowComponent public URL', () => {
       for (const key of ['profile', 'scheme', 'upgradeIssues']) {
         delete (trustList as Record<string, unknown>)[key];
       }
+    }
+  });
+
+  it('shows the wallet solution of each entity and labels the wallet providers of a mixed 10.x list', async () => {
+    const info = {
+      name: 'Provider',
+      contactUri: 'info@example.com',
+      website: 'https://e.example/',
+    };
+    Object.assign(trustList, {
+      profile: 'eaa-providers',
+      upgradeIssues: [{ path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split.' }],
+      entityConfig: [
+        { type: 'external', providerType: 'wallet-provider', info },
+        {
+          type: 'external',
+          info,
+          walletSolution: { name: 'Example Wallet', uniqueIdentifier: 'urn:example:wallet:1' },
+        },
+      ],
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const element = fixture.nativeElement as HTMLElement;
+      const tags = [...element.querySelectorAll('.tag.legacy')];
+      expect(tags.map((tag) => tag.textContent?.trim())).toEqual(['Wallet provider (10.x)']);
+      for (const header of element.querySelectorAll<HTMLElement>('mat-expansion-panel-header')) {
+        header.click();
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(element.textContent).toContain('Example Wallet');
+      expect(element.textContent).toContain('urn:example:wallet:1');
+    } finally {
+      for (const key of ['profile', 'upgradeIssues']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+      trustList.entityConfig = [];
     }
   });
 });

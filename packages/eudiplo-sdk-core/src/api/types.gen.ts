@@ -3669,6 +3669,14 @@ export type TrustListEntityInfo = {
      */
     country?: string;
     /**
+     * Optional street address. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a).
+     */
+    streetAddress?: string;
+    /**
+     * Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).
+     */
+    tradeName?: string;
+    /**
      * E-mail address of the entity, for example info@example.com or mailto:info@example.com, published as a mailto: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2). Use ASCII characters; write an internationalized domain in its xn-- form.
      */
     contactUri: string;
@@ -3683,7 +3691,6 @@ export type TrustListEntityInfo = {
     name: string;
     locality?: string;
     postalCode?: string;
-    streetAddress?: string;
 };
 
 export type InternalTrustListEntity = {
@@ -3706,6 +3713,29 @@ export type ExternalTrustListEntity = {
     issuerCertPem: string;
     revocationCertPem: string;
     info: TrustListEntityInfo;
+};
+
+export type TrustListIdentifiers = {
+    /**
+     * LoTEType (clause 6.3.3). Defaults to http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList.
+     */
+    loteType?: string;
+    /**
+     * StatusDeterminationApproach (clause 6.3.8). Defaults to http://uri.etsi.org/19602/EUEAAProvidersList/StatusDetn/EU.
+     */
+    statusDeterminationApproach?: string;
+    /**
+     * SchemeTypeCommunityRules (clause 6.3.9). Defaults to http://uri.etsi.org/19602/EUEAAProviders/schemerules/EU.
+     */
+    schemeTypeCommunityRules?: string;
+    /**
+     * ServiceTypeIdentifier of the issuer certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Issuance.
+     */
+    issuanceServiceType?: string;
+    /**
+     * ServiceTypeIdentifier of the revocation certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Revocation.
+     */
+    revocationServiceType?: string;
 };
 
 export type TrustListSchemeOperatorAddress = {
@@ -3753,11 +3783,11 @@ export type TrustListScheme = {
      */
     operatorAddress: TrustListSchemeOperatorAddress;
     /**
-     * Optional URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Defaults to the public URL of the list.
+     * URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on "pid-providers" and "wallet-providers" lists (Tables D.1 and E.1 a); an "eaa-providers" list without one publishes its public URL.
      */
     informationUri?: string;
     /**
-     * Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI. ETSI TS 119 602 Annexes D and E (Tables D.1 and E.1) require it for PID and wallet providers lists; EUDIPLO does not publish previous instances itself.
+     * Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A "pid-providers" or "wallet-providers" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions.
      */
     previousVersionsUri?: string;
     /**
@@ -3770,38 +3800,11 @@ export type TrustListScheme = {
     legalNotice?: string;
 };
 
-export type TrustListIdentifiers = {
-    /**
-     * LoTEType (clause 6.3.3). Defaults to http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList.
-     */
-    loteType?: string;
-    /**
-     * StatusDeterminationApproach (clause 6.3.8). Defaults to http://uri.etsi.org/19602/EUEAAProvidersList/StatusDetn/EU.
-     */
-    statusDeterminationApproach?: string;
-    /**
-     * SchemeTypeCommunityRules (clause 6.3.9). Defaults to http://uri.etsi.org/19602/EUEAAProviders/schemerules/EU.
-     */
-    schemeTypeCommunityRules?: string;
-    /**
-     * ServiceTypeIdentifier of the issuer certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Issuance.
-     */
-    issuanceServiceType?: string;
-    /**
-     * ServiceTypeIdentifier of the revocation certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Revocation.
-     */
-    revocationServiceType?: string;
-};
-
 export type TrustListCreateDto = {
     /**
      * Profile of the list, which decides the identifiers it publishes: "eaa-providers" (default) for providers of electronic attestations of attributes, with EUDIPLO-defined identifiers that `identifiers` can replace; "pid-providers" for PID providers (ETSI TS 119 602 Annex D); "wallet-providers" for wallet providers (Annex E). Every entity of the list is published under this profile.
      */
     profile?: 'eaa-providers' | 'pid-providers' | 'wallet-providers';
-    /**
-     * Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information.
-     */
-    scheme: TrustListScheme;
     /**
      * Optional identifiers an "eaa-providers" list publishes instead of the EUDIPLO-defined defaults, for a scheme or rulebook that defines its own (ETSI TS 119 602 clause 6.6.1 and Annex C.1): LoTE type, status determination approach, scheme rules and the issuance and revocation service types, each an absolute URI. Only for profile "eaa-providers"; PID and wallet providers lists publish the identifiers of their annex.
      */
@@ -3813,6 +3816,10 @@ export type TrustListCreateDto = {
     data?: {
         [key: string]: unknown;
     };
+    /**
+     * Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information.
+     */
+    scheme: TrustListScheme;
     entities: Array<InternalTrustListEntity | ExternalTrustListEntity>;
     id?: string;
     keyChainId?: string;
@@ -3839,9 +3846,9 @@ export type TrustList = {
      */
     profile?: 'eaa-providers' | 'pid-providers' | 'wallet-providers';
     /**
-     * Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information.
+     * Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information. Null on a list stored by an earlier release until it is updated.
      */
-    scheme: TrustListScheme;
+    scheme?: TrustListScheme | null;
     /**
      * Optional identifiers an "eaa-providers" list publishes instead of the EUDIPLO-defined defaults, for a scheme or rulebook that defines its own (ETSI TS 119 602 clause 6.6.1 and Annex C.1): LoTE type, status determination approach, scheme rules and the issuance and revocation service types, each an absolute URI. Only for profile "eaa-providers"; PID and wallet providers lists publish the identifiers of their annex.
      */
@@ -3850,6 +3857,10 @@ export type TrustList = {
      * Set on a list stored by an earlier release that lacks fields this release needs (for example the scheme information, or the wallet solution of a wallet provider). The list stays published with its previous content until an update with the missing fields clears this.
      */
     upgradeIssues?: Array<TrustListUpgradeIssue> | null;
+    /**
+     * Only in the response of a create or update: what it noticed but did not refuse, for example that the subject of the signing certificate does not name the scheme territory EU and the scheme operator (ETSI TS 119 602 clause 6.8.0).
+     */
+    warnings?: Array<string>;
     /**
      * Unique identifier for the trust list
      */
@@ -8364,7 +8375,7 @@ export type TrustListControllerUpdateTrustListErrors = {
      */
     404: unknown;
     /**
-     * Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId
+     * Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId; or (code TRUST_LIST_PROFILE_IN_USE) the list publishes wallet providers that the issuance configuration checks wallet and key attestations against, and the body sets another profile than wallet-providers
      */
     409: unknown;
 };
@@ -8392,7 +8403,9 @@ export type TrustListControllerExportTrustListErrors = {
 };
 
 export type TrustListControllerExportTrustListResponses = {
-    200: TrustListCreateDto;
+    200: {
+        [key: string]: unknown;
+    };
 };
 
 export type TrustListControllerExportTrustListResponse = TrustListControllerExportTrustListResponses[keyof TrustListControllerExportTrustListResponses];

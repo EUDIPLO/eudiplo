@@ -144,6 +144,12 @@
                 <mat-hint>{{ profileHint }}</mat-hint>
                 <mat-error>{{ fieldError('profile') }}</mat-error>
               </mat-form-field>
+              @if (profileChangeWarning; as warning) {
+                <p class="profile-warning" role="status">
+                  <mat-icon class="hint-icon" aria-hidden="true">warning</mat-icon>
+                  <span>{{ warning }}</span>
+                </p>
+              }
             </div>
           </mat-card-content>
         </mat-card>
@@ -161,7 +167,7 @@
           <mat-card-content class="field-stack">
             <div class="field-row">
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>Scheme Name *</mat-label>
+                <mat-label>Scheme Name</mat-label>
                 <input matInput formControlName="name" placeholder="e.g., Example EAA providers" />
                 <mat-hint>Published as "EU:" followed by this name</mat-hint>
                 <mat-error>{{
@@ -180,7 +186,7 @@
             <div formGroupName="operatorAddress" class="field-stack">
               <div class="field-row">
                 <mat-form-field appearance="outline">
-                  <mat-label>Street Address *</mat-label>
+                  <mat-label>Street Address</mat-label>
                   <input matInput formControlName="streetAddress" />
                   <mat-icon matSuffix>home</mat-icon>
                   <mat-error>{{
@@ -188,15 +194,10 @@
                   }}</mat-error>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
-                  <mat-label>Country *</mat-label>
+                  <mat-label>Country</mat-label>
                   <input matInput formControlName="country" placeholder="e.g., DE" />
                   <mat-icon matSuffix>flag</mat-icon>
-                  <mat-error>{{
-                    fieldError(
-                      'scheme.operatorAddress.country',
-                      'Enter a two-letter country code in capital letters, for example DE.'
-                    )
-                  }}</mat-error>
+                  <mat-error>{{ schemeCountryError() }}</mat-error>
                 </mat-form-field>
               </div>
               <div class="field-row">
@@ -215,13 +216,13 @@
               </div>
               <div class="field-row">
                 <mat-form-field appearance="outline">
-                  <mat-label>E-mail Address *</mat-label>
+                  <mat-label>E-mail Address</mat-label>
                   <input matInput type="email" formControlName="contactUri" />
                   <mat-icon matSuffix>contact_mail</mat-icon>
                   <mat-error>{{ schemeAddressError('contactUri') }}</mat-error>
                 </mat-form-field>
                 <mat-form-field appearance="outline">
-                  <mat-label>Website *</mat-label>
+                  <mat-label>Website</mat-label>
                   <input matInput type="url" formControlName="website" />
                   <mat-icon matSuffix>public</mat-icon>
                   <mat-error>{{ schemeAddressError('website') }}</mat-error>
@@ -239,10 +240,24 @@
             <h4>Scheme Documents</h4>
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Scheme Information URI</mat-label>
-              <input matInput type="url" formControlName="informationUri" />
+              <input
+                matInput
+                type="url"
+                [required]="etsiProfile"
+                formControlName="informationUri"
+              />
               <mat-icon matSuffix>link</mat-icon>
-              <mat-hint>Leave empty to publish the public URL of the list</mat-hint>
-              <mat-error>{{ uriError('scheme.informationUri') }}</mat-error>
+              <mat-hint>{{
+                etsiProfile
+                  ? 'Where users find information about the scheme and the list'
+                  : 'Leave empty to publish the public URL of the list'
+              }}</mat-hint>
+              <mat-error>{{
+                uriError(
+                  'scheme.informationUri',
+                  'Enter where users find information about the scheme and the list.'
+                )
+              }}</mat-error>
             </mat-form-field>
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Previous Versions URI</mat-label>
@@ -250,7 +265,7 @@
               <mat-icon matSuffix>history</mat-icon>
               <mat-hint>{{
                 etsiProfile
-                  ? 'Where all previous instances of the list are archived; ETSI TS 119 602 Annexes D and E require it'
+                  ? 'Leave empty to publish the endpoint that serves the previous versions of the list'
                   : 'Optional: where previous instances of the list are archived'
               }}</mat-hint>
               <mat-error>{{ uriError('scheme.previousVersionsUri') }}</mat-error>
@@ -265,7 +280,7 @@
             </mat-radio-group>
             @if (form.get('scheme.policyKind')?.value === 'legalNotice') {
               <mat-form-field appearance="outline">
-                <mat-label>Legal Notice *</mat-label>
+                <mat-label>Legal Notice</mat-label>
                 <textarea matInput formControlName="legalNotice" rows="3"></textarea>
                 <mat-error>{{
                   fieldError('scheme.legalNotice', 'Enter the legal notice of the scheme.')
@@ -273,7 +288,7 @@
               </mat-form-field>
             } @else {
               <mat-form-field appearance="outline">
-                <mat-label>Policy URI *</mat-label>
+                <mat-label>Policy URI</mat-label>
                 <input matInput type="url" formControlName="policyUri" />
                 <mat-icon matSuffix>policy</mat-icon>
                 <mat-error>{{
@@ -384,6 +399,9 @@
                       @if (entity.get('infoName')?.value; as name) {
                         · {{ name }}
                       }
+                      @if (storedMixed && legacyWalletProviders.has(entity)) {
+                        <span class="legacy-tag">Wallet provider (10.x)</span>
+                      }
                     </mat-panel-title>
                     <mat-panel-description>
                       <!-- A collapsed panel still says when its fields or stored key chains need a look. -->
@@ -404,7 +422,7 @@
                       <h4>Wallet Solution</h4>
                       <div class="field-row">
                         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                          <mat-label>Wallet Solution Name *</mat-label>
+                          <mat-label>Wallet Solution Name</mat-label>
                           <input matInput formControlName="walletSolutionName" />
                           <mat-icon matSuffix>wallet</mat-icon>
                           <mat-hint>As published in the Official Journal</mat-hint>
@@ -417,7 +435,7 @@
                           }}</mat-error>
                         </mat-form-field>
                         <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                          <mat-label>Reference Number (URI) *</mat-label>
+                          <mat-label>Reference Number (URI)</mat-label>
                           <input
                             matInput
                             formControlName="walletSolutionUniqueIdentifier"
@@ -550,9 +568,10 @@
                     </div>
 
                     <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                      <mat-label>Information URI{{ etsiProfile ? ' *' : '' }}</mat-label>
+                      <mat-label>Information URI</mat-label>
                       <input
                         matInput
+                        [required]="etsiProfile"
                         formControlName="infoUri"
                         placeholder="e.g., https://issuer.example.com/about"
                       />
@@ -573,8 +592,13 @@
 
                     <div class="field-row">
                       <mat-form-field appearance="outline">
-                        <mat-label>Country{{ etsiProfile ? ' *' : '' }}</mat-label>
-                        <input matInput formControlName="infoCountry" placeholder="e.g., DE" />
+                        <mat-label>Country</mat-label>
+                        <input
+                          matInput
+                          [required]="etsiProfile"
+                          formControlName="infoCountry"
+                          placeholder="e.g., DE"
+                        />
                         <mat-icon matSuffix>flag</mat-icon>
                         <mat-error>{{
                           profileFieldError(
@@ -607,19 +631,38 @@
                         <mat-label>Street Address</mat-label>
                         <input
                           matInput
+                          [required]="etsiProfile"
                           formControlName="infoStreetAddress"
                           placeholder="e.g., Unter den Linden 1"
                         />
                         <mat-icon matSuffix>home</mat-icon>
                         <mat-error>{{
-                          fieldError('entities.' + i + '.infoStreetAddress')
+                          profileFieldError(
+                            i,
+                            'infoStreetAddress',
+                            'Enter the postal address of the provider.'
+                          )
                         }}</mat-error>
                       </mat-form-field>
                     </div>
 
+                    @if (etsiProfile) {
+                      <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Registration Identifier</mat-label>
+                        <input
+                          matInput
+                          formControlName="infoTradeName"
+                          placeholder="e.g., VATDE-123456789"
+                        />
+                        <mat-icon matSuffix>badge</mat-icon>
+                        <mat-hint>Published as TETradeName, where the provider has one</mat-hint>
+                        <mat-error>{{ fieldError('entities.' + i + '.infoTradeName') }}</mat-error>
+                      </mat-form-field>
+                    }
+
                     <div class="field-row">
                       <mat-form-field appearance="outline">
-                        <mat-label>E-mail Address *</mat-label>
+                        <mat-label>E-mail Address</mat-label>
                         <input
                           matInput
                           type="email"
@@ -630,7 +673,7 @@
                         <mat-error>{{ electronicAddressError(i, 'infoContactUri') }}</mat-error>
                       </mat-form-field>
                       <mat-form-field appearance="outline">
-                        <mat-label>Website *</mat-label>
+                        <mat-label>Website</mat-label>
                         <input
                           matInput
                           type="url"
@@ -643,9 +686,10 @@
                     </div>
 
                     <mat-form-field appearance="outline">
-                      <mat-label>Telephone{{ etsiProfile ? ' *' : '' }}</mat-label>
+                      <mat-label>Telephone</mat-label>
                       <input
                         matInput
+                        [required]="etsiProfile"
                         type="tel"
                         formControlName="infoPhone"
                         placeholder="e.g., +49-30-1234567"

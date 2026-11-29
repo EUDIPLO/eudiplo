@@ -646,7 +646,7 @@ const trustListV1ToV2: ConfigMigration = {
                 severity: "required-input",
                 code: "TRUST_LIST_WEBSITE_MISSING",
                 path: `${path}/website`,
-                message: `Add website after changing $schema to ${schemaUrl("TrustList", 2)}: ETSI TS 119 602 clause 6.5.3.2 requires a web site, and v1 has no such field. ${TRUST_LIST_WEBSITE_MESSAGE}`,
+                message: `Add website and write the file as TrustList v3 ($schema ${schemaUrl("TrustList", 3)}, which also needs scheme and profile): ETSI TS 119 602 clause 6.5.3.2 requires a web site, and v1 has no such field. ${TRUST_LIST_WEBSITE_MESSAGE}`,
             });
         });
         return { spec, issues };
@@ -664,8 +664,9 @@ const trustListV1ToV2: ConfigMigration = {
  * by a v2 file; set `profile` to `pid-providers` by hand. A mixed list cannot
  * be converted, and no v2 value supplies the scheme information, the wallet
  * solution or, on a wallet providers list, a missing country, telephone
- * number or information URI, so each is a required input: the step names
- * every field to add and migrateDocument keeps the v2 document.
+ * number, street address or information URI, so each is a required input:
+ * the step only reports, naming every field to add, and migrateDocument
+ * keeps the v2 document.
  */
 const trustListV2ToV3: ConfigMigration = {
     id: "trust-list-v3-profile-scheme",
@@ -697,14 +698,15 @@ const trustListV2ToV3: ConfigMigration = {
                 return rest;
             }),
         };
-        if (!object(spec.scheme)) {
-            issues.push({
-                severity: "required-input",
-                code: "TRUST_LIST_SCHEME_MISSING",
-                path: "/spec/scheme",
-                message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list. scheme.informationUri defaults to the public URL of the list.`,
-            });
-        }
+        // A v2 file has no scheme (the v2 schema refuses the field), so the
+        // step only reports: it always ends with this required input, and
+        // migrateDocument keeps the v2 document.
+        issues.push({
+            severity: "required-input",
+            code: "TRUST_LIST_SCHEME_MISSING",
+            path: "/spec/scheme",
+            message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list, and PID and wallet providers lists need scheme.informationUri. An eaa-providers list without informationUri publishes its public URL.`,
+        });
         if (profile) {
             for (const issue of trustListProfileIssues(migrated)) {
                 issues.push({

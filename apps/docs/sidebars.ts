@@ -76,6 +76,7 @@ const sidebars: SidebarsConfig = {
         'trust/eudi-hub',
         'trust/registration-certificates',
         'trust/trust-lists',
+        'trust/trust-list-profiles',
         'trust/federation',
         'trust/attestation',
         'trust/wallet-registrars',

@@ -273,9 +273,12 @@ contains the private keys of a `db` key chain and needs `keys:export`, which
 
 After a backend upgrade, files and bundles in an older format keep working on
 import, but upgrade them in your repository to stay on the current schemas.
-One exception: trust list files of 9.x (format v1) lack the web site that
-10.0 requires, so their import and `eudiplo config upgrade` stop until you
-rewrite them as v2 ([Upgrading from 9.x to 10.0](../upgrade/9.x-to-10.0.md#trust-lists-v1-files-must-be-rewritten)).
+The exception are trust list files: those of 9.x (format v1) lack the web
+site that 10.0 requires, and those of 10.x (format v2) lack the scheme
+information and the profile that 11.0 requires, so their import and
+`eudiplo config upgrade` stop until you rewrite them as v3
+([Lists stored by 10.x](../trust/trust-list-profiles.md#lists-stored-by-10x),
+[Upgrading from 10.x to 11.0](../upgrade/10.x-to-11.0.md#integrators-operators-and-wallets-managed-trust-lists-profiles-and-scheme-information)).
 
 ```bash
 eudiplo config upgrade acme.zip --dry-run

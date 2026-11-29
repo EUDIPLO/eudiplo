@@ -27,6 +27,10 @@ export const DEFAULT_TRUST_LIST_PROFILE: TrustListProfile = "eaa-providers";
 export const TRUST_LIST_PROFILE_DESCRIPTION =
     'Profile of the list, which decides the identifiers it publishes: "eaa-providers" (default) for providers of electronic attestations of attributes, with EUDIPLO-defined identifiers that `identifiers` can replace; "pid-providers" for PID providers (ETSI TS 119 602 Annex D); "wallet-providers" for wallet providers (Annex E). Every entity of the list is published under this profile.';
 
+/** Upper bounds of the free-text fields of a trust list, against oversized lists. */
+export const TRUST_LIST_TEXT_MAX_LENGTH = 512;
+export const TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH = 8192;
+
 /** The identifiers a list of a profile publishes. */
 export interface TrustListProfileIdentifiers {
     /** `LoTEType` (clause 6.3.3). */
@@ -58,9 +62,7 @@ export const TRUST_LIST_IDENTIFIER_KEYS = [
  * registers them (TS 119 602 Annex C.2 has no EAA list), so they are
  * EUDIPLO-defined defaults that a list may replace (`identifiers`).
  */
-export const TRUST_LIST_PROFILE_IDENTIFIERS: Readonly<
-    Record<TrustListProfile, Readonly<TrustListProfileIdentifiers>>
-> = {
+export const TRUST_LIST_PROFILE_IDENTIFIERS = {
     "eaa-providers": {
         loteType: "http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList", // NOSONAR: identifier URI, not fetched
         statusDeterminationApproach:
@@ -92,7 +94,9 @@ export const TRUST_LIST_PROFILE_IDENTIFIERS: Readonly<
         revocationServiceType:
             "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation", // NOSONAR: ETSI identifier URI, not fetched
     },
-};
+} as const satisfies Readonly<
+    Record<TrustListProfile, Readonly<TrustListProfileIdentifiers>>
+>;
 
 /**
  * The `TEInformationURI` prefix of Annexes D and E (Tables D.2 and E.2 c):
@@ -140,6 +144,9 @@ export function trustListProfileOfProviderTypes(
         : undefined;
 }
 
+export const TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE =
+    'Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a).';
+
 export const TRUST_LIST_PROFILE_MIXED_MESSAGE =
     'A trust list has one profile now: split the list into one with the wallet providers (profile "wallet-providers") and one with the attestation providers (profile "eaa-providers" or "pid-providers"), and point configurations that use the list to the right one.';
 
@@ -153,10 +160,13 @@ export const TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION =
     "Optional name of the scheme operator (SchemeOperatorName, clause 6.3.4). Defaults to the tenant name.";
 
 export const TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION =
-    "Optional URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Defaults to the public URL of the list.";
+    'URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on "pid-providers" and "wallet-providers" lists (Tables D.1 and E.1 a); an "eaa-providers" list without one publishes its public URL.';
 
 export const TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION =
-    "Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI. ETSI TS 119 602 Annexes D and E (Tables D.1 and E.1) require it for PID and wallet providers lists; EUDIPLO does not publish previous instances itself.";
+    'Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A "pid-providers" or "wallet-providers" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions.';
+
+export const TRUST_LIST_TRADE_NAME_DESCRIPTION =
+    "Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).";
 
 export const TRUST_LIST_SCHEME_POLICY_URI_DESCRIPTION =
     "URI of the policy under which the scheme operator operates, published as LoTEPolicy (PolicyOrLegalNotice, clause 6.3.11). Set either policyUri or legalNotice.";
@@ -199,6 +209,8 @@ export interface TrustListProfileIssue {
         | "TRUST_LIST_ENTITY_COUNTRY_MISSING"
         | "TRUST_LIST_ENTITY_PHONE_MISSING"
         | "TRUST_LIST_ENTITY_URI_MISSING"
+        | "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING"
+        | "TRUST_LIST_SCHEME_INFORMATION_URI_MISSING"
         | "TRUST_LIST_WALLET_SOLUTION_MISSING"
         | "TRUST_LIST_WALLET_SOLUTION_NOT_ALLOWED"
         | "TRUST_LIST_IDENTIFIERS_NOT_ALLOWED";
@@ -216,6 +228,7 @@ function annex(profile: TrustListProfile): string {
 export function trustListProfileIssues(spec: {
     profile?: unknown;
     identifiers?: unknown;
+    scheme?: unknown;
     entities?: unknown;
 }): TrustListProfileIssue[] {
     const profile = isTrustListProfile(spec.profile)
@@ -227,6 +240,21 @@ export function trustListProfileIssues(spec: {
             path: ["identifiers"],
             code: "TRUST_LIST_IDENTIFIERS_NOT_ALLOWED",
             message: TRUST_LIST_IDENTIFIERS_PROFILE_MESSAGE,
+        });
+    }
+    // Clause 6.3.7 and Tables D.1 and E.1 a): information about the scheme,
+    // which the public URL of the list is not.
+    if (
+        isEtsiTrustListProfile(profile) &&
+        spec.scheme &&
+        typeof spec.scheme === "object" &&
+        (spec.scheme as { informationUri?: unknown }).informationUri ===
+            undefined
+    ) {
+        issues.push({
+            path: ["scheme", "informationUri"],
+            code: "TRUST_LIST_SCHEME_INFORMATION_URI_MISSING",
+            message: `Add scheme.informationUri: a ${profile} list names where users find information about the scheme and the list (ETSI TS 119 602 clause 6.3.7, Table ${profile === "pid-providers" ? "D.1" : "E.1"} a).`,
         });
     }
     if (!Array.isArray(spec.entities)) return issues;
@@ -267,6 +295,13 @@ export function trustListProfileIssues(spec: {
                 path: ["entities", index, "info", "phone"],
                 code: "TRUST_LIST_ENTITY_PHONE_MISSING",
                 message: `Add phone: TEAddress needs the contact telephone number of the provider (${table} b).`,
+            });
+        }
+        if (info.streetAddress === undefined) {
+            issues.push({
+                path: ["entities", index, "info", "streetAddress"],
+                code: "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
+                message: `Add streetAddress: TEAddress needs the postal address of the provider (${table} a).`,
             });
         }
         if (info.uri === undefined) {

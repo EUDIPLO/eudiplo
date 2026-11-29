@@ -503,6 +503,11 @@ test.describe('create page', () => {
     // Only an attestation providers list replaces its identifiers.
     await expect(page.getByRole('region', { name: 'Identifiers' })).toHaveCount(0);
     await fillTrustListScheme(page);
+    // Annex E asks for the scheme information URI, which no default supplies.
+    await page
+      .getByRole('region', { name: 'Scheme Information' })
+      .getByRole('textbox', { name: 'Scheme Information URI' })
+      .fill('https://operator.example/scheme');
     await page.getByRole('button', { name: 'Add Internal Entity' }).click();
     const entity = page.getByRole('region', { name: /Internal Entity #1/ });
     await entity.getByRole('combobox', { name: /^Issuer Key Chain/ }).click();
@@ -531,6 +536,7 @@ test.describe('create page', () => {
     await entity.getByRole('textbox', { name: 'Information URI' }).fill('https://example.com/terms');
     await entity.getByRole('textbox', { name: 'Country' }).fill('DE');
     await entity.getByRole('textbox', { name: 'Telephone' }).fill('+49-30-1234567');
+    await entity.getByRole('textbox', { name: 'Street Address' }).fill('Example Street 1');
     await save.click();
     await expect(page).toHaveURL(/\/trust-list\/wallets$/);
     await expect(page.getByText('Wallet providers (ETSI TS 119 602 Annex E)')).toBeVisible();

@@ -5,7 +5,9 @@ import {
     TRUST_LIST_WEBSITE_PATTERN,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
 import {
+    TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
     TRUST_LIST_PROFILE_IDENTIFIERS,
+    TRUST_LIST_TEXT_MAX_LENGTH,
     TRUST_LIST_SCHEME_COUNTRY_DESCRIPTION,
     TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
     TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION,
@@ -22,13 +24,24 @@ import { ApiProperty } from "@nestjs/swagger";
  * Address of the scheme operator (ETSI TS 119 602 clause 6.3.5)
  */
 export class TrustListSchemeOperatorAddress {
-    @ApiProperty({ description: TRUST_LIST_STREET_ADDRESS_DESCRIPTION })
+    @ApiProperty({
+        description: TRUST_LIST_STREET_ADDRESS_DESCRIPTION,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+    })
     streetAddress!: string;
 
-    @ApiProperty({ required: false, description: "Optional locality or city." })
+    @ApiProperty({
+        required: false,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+        description: "Optional locality or city.",
+    })
     locality?: string;
 
-    @ApiProperty({ required: false, description: "Optional postal code." })
+    @ApiProperty({
+        required: false,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+        description: "Optional postal code.",
+    })
     postalCode?: string;
 
     @ApiProperty({
@@ -65,11 +78,15 @@ export class TrustListSchemeOperatorAddress {
  * Scheme information of a trust list (ETSI TS 119 602 clause 6.3)
  */
 export class TrustListScheme {
-    @ApiProperty({ description: TRUST_LIST_SCHEME_NAME_DESCRIPTION })
+    @ApiProperty({
+        description: TRUST_LIST_SCHEME_NAME_DESCRIPTION,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
+    })
     name!: string;
 
     @ApiProperty({
         required: false,
+        maxLength: TRUST_LIST_TEXT_MAX_LENGTH,
         description: TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION,
     })
     operatorName?: string;
@@ -102,6 +119,7 @@ export class TrustListScheme {
 
     @ApiProperty({
         required: false,
+        maxLength: TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
         description: TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION,
     })
     legalNotice?: string;

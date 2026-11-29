@@ -165,7 +165,10 @@ describe('TrustListEditComponent save', () => {
 
   it('asks a wallet providers list for the Annex E fields and sends the wallet solution', async () => {
     const component = createPage();
-    component.form.patchValue({ profile: 'wallet-providers' });
+    component.form.patchValue({
+      profile: 'wallet-providers',
+      scheme: { informationUri: 'https://operator.example/scheme' },
+    });
     const entity = component.entitiesArray.at(0);
 
     for (const name of [
@@ -174,6 +177,7 @@ describe('TrustListEditComponent save', () => {
       'infoCountry',
       'infoPhone',
       'infoUri',
+      'infoStreetAddress',
     ]) {
       expect(entity.get(name)?.hasError('required')).toBe(true);
     }
@@ -186,6 +190,7 @@ describe('TrustListEditComponent save', () => {
       infoCountry: 'DE',
       infoPhone: '+49-30-1234567',
       infoUri: 'https://example.com/terms',
+      infoStreetAddress: 'Example Street 1',
     });
     await component.onSubmit();
 
@@ -197,11 +202,67 @@ describe('TrustListEditComponent save', () => {
       uniqueIdentifier: 'urn:example:wallet:1',
     });
 
-    // Back to eaa-providers, the fields are optional again.
+    // Back to eaa-providers, the wallet solution is disabled and the phone optional again.
     component.form.patchValue({ profile: 'eaa-providers' });
     entity.patchValue({ walletSolutionName: '', infoPhone: '' });
-    expect(entity.get('walletSolutionName')?.valid).toBe(true);
+    expect(entity.get('walletSolutionName')?.disabled).toBe(true);
     expect(entity.get('infoPhone')?.valid).toBe(true);
+  });
+
+  it('does not let hidden fields of another profile or policy kind block Save', async () => {
+    const component = createPage();
+    // Invalid in the identifiers, which only an eaa-providers list shows, and a policy URI that
+    // the legal notice replaces.
+    component.form.patchValue({ identifiers: { loteType: 'not a uri' } });
+    component.form.patchValue({
+      profile: 'pid-providers',
+      scheme: {
+        informationUri: 'https://operator.example/scheme',
+        policyKind: 'legalNotice',
+        policyUri: 'not a uri',
+        legalNotice: 'Notice',
+      },
+    });
+    component.entitiesArray.at(0).patchValue({
+      infoCountry: 'DE',
+      infoPhone: '+49-30-1234567',
+      infoUri: 'https://example.com/terms',
+      infoStreetAddress: 'Example Street 1',
+      infoTradeName: 'VATDE-123456789',
+      walletSolutionName: '',
+    });
+    expect(component.form.get('identifiers')?.disabled).toBe(true);
+    expect(component.entitiesArray.at(0).get('walletSolutionName')?.disabled).toBe(true);
+
+    await component.onSubmit();
+
+    const body = await sentBody();
+    expect(body['profile']).toBe('pid-providers');
+    expect(body['identifiers']).toBeUndefined();
+    expect(body['scheme']).toMatchObject({ legalNotice: 'Notice' });
+    expect(body['scheme']).not.toHaveProperty('policyUri');
+    expect(body['entities'][0].info.tradeName).toBe('VATDE-123456789');
+    expect(body['entities'][0]).not.toHaveProperty('walletSolution');
+  });
+
+  it('asks PID lists for the scheme information URI and the street address', () => {
+    const component = createPage();
+    component.form.patchValue({ profile: 'pid-providers' });
+
+    expect(component.form.get('scheme.informationUri')?.hasError('required')).toBe(true);
+    expect(component.entitiesArray.at(0).get('infoStreetAddress')?.hasError('required')).toBe(true);
+    component.form.patchValue({ profile: 'eaa-providers' });
+    expect(component.form.get('scheme.informationUri')?.valid).toBe(true);
+  });
+
+  it('refuses a scheme country the API does not accept and names the exceptions', () => {
+    const component = createPage();
+    const country = component.form.get('scheme.operatorAddress.country')!;
+    country.setValue('XX');
+    country.markAsTouched();
+    expect(component.schemeCountryError()).toContain('"UK" for the United Kingdom');
+    country.setValue('EL');
+    expect(country.valid).toBe(true);
   });
 
   it('shows rejected fields under the field, and lists the rest', async () => {
@@ -514,6 +575,65 @@ describe('TrustListEditComponent loading the trust list', () => {
         'Enter a website; ETSI TS 119 602 requires one.',
       ])
     );
+  });
+
+  it('says under Profile what saving another profile than the stored one changes', async () => {
+    answers.trustList = {
+      status: 200,
+      body: {
+        ...trustList,
+        profile: 'wallet-providers',
+        entityConfig: [trustList.entityConfig[1]],
+      },
+    };
+    const { harness, component, page } = await render();
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+    harness.detectChanges();
+    expect(page.querySelector('.profile-warning')).toBeNull();
+
+    component.form.patchValue({ profile: 'eaa-providers' });
+    harness.detectChanges();
+
+    expect(page.querySelector('.profile-warning')?.textContent).toContain(
+      'Published as Wallet providers (ETSI TS 119 602 Annex E) so far'
+    );
+    expect(page.querySelector('.profile-warning')?.textContent).toContain(
+      'The wallet solutions of the entities are removed.'
+    );
+  });
+
+  it('labels the wallet providers of a mixed 10.x list and asks once before saving it as one profile', async () => {
+    answers.trustList = {
+      status: 200,
+      body: {
+        ...trustList,
+        entityConfig: [
+          trustList.entityConfig[0],
+          { ...trustList.entityConfig[1], providerType: 'wallet-provider' },
+        ],
+        upgradeIssues: [
+          { path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split the list.' },
+        ],
+      },
+    };
+    const { harness, component, page, snackBar } = await render();
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(component.loading).toBe(false);
+      expect(component.loadingKeyChains).toBe(false);
+    });
+    harness.detectChanges();
+
+    const tags = [...page.querySelectorAll('.legacy-tag')].map((tag) => tag.textContent?.trim());
+    expect(tags).toEqual(['Wallet provider (10.x)']);
+
+    await component.onSubmit();
+    expect(saveRequests).toBe(0);
+    expect(snackBar.mock.lastCall?.[0]).toContain(
+      'This list mixed wallet providers and attestation providers in 10.x.'
+    );
+    await component.onSubmit();
+    expect(saveRequests).toBe(1);
   });
 
   it('lists what a wallet providers list stored by 10.x lacks and marks those fields', async () => {
@@ -1456,7 +1576,7 @@ describe('TrustListEditComponent loading the trust list', () => {
         'ID is required',
         'Enter the name of the scheme.',
         'Enter the street address.',
-        'Enter a two-letter country code in capital letters, for example DE.',
+        'Enter the country of the scheme operator, for example DE.',
         'Enter an e-mail address; ETSI TS 119 602 requires one.',
         'Enter a website; ETSI TS 119 602 requires one.',
         'Enter the URI of the policy of the scheme.',

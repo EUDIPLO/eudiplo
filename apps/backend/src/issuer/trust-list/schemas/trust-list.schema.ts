@@ -39,6 +39,10 @@ import {
     TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
     TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
     TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
+    TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
+    TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE,
+    TRUST_LIST_TEXT_MAX_LENGTH,
+    TRUST_LIST_TRADE_NAME_DESCRIPTION,
     trustListProfileIssues,
 } from "@eudiplo/config-format/trust-list-profile.js";
 import { z } from "zod";
@@ -56,6 +60,7 @@ const TrustListWalletSolutionSchema = z
         name: z
             .string()
             .min(1)
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
             .describe(TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION),
         uniqueIdentifier: trustListUri(
             TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
@@ -69,9 +74,18 @@ const TrustListSchemeOperatorAddressSchema = z
         streetAddress: z
             .string()
             .min(1)
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
             .describe(TRUST_LIST_STREET_ADDRESS_DESCRIPTION),
-        locality: z.string().optional().describe("Optional locality or city."),
-        postalCode: z.string().optional().describe("Optional postal code."),
+        locality: z
+            .string()
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
+            .optional()
+            .describe("Optional locality or city."),
+        postalCode: z
+            .string()
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
+            .optional()
+            .describe("Optional postal code."),
         country: z
             .enum(TRUST_LIST_COUNTRY_CODES as [string, ...string[]], {
                 error: TRUST_LIST_COUNTRY_MESSAGE,
@@ -116,10 +130,15 @@ const TrustListSchemeOperatorAddressSchema = z
 
 const TrustListSchemeSchema = z
     .object({
-        name: z.string().min(1).describe(TRUST_LIST_SCHEME_NAME_DESCRIPTION),
+        name: z
+            .string()
+            .min(1)
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
+            .describe(TRUST_LIST_SCHEME_NAME_DESCRIPTION),
         operatorName: z
             .string()
             .min(1)
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
             .optional()
             .describe(TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION),
         operatorAddress: TrustListSchemeOperatorAddressSchema,
@@ -135,6 +154,7 @@ const TrustListSchemeSchema = z
         legalNotice: z
             .string()
             .min(1)
+            .max(TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH)
             .optional()
             .describe(TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION),
     })
@@ -219,7 +239,15 @@ const TrustListEntityInfoSchema = z
         streetAddress: z
             .string()
             .optional()
-            .describe("Optional street address."),
+            .describe(
+                `Optional street address. ${TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE}`,
+            ),
+        tradeName: z
+            .string()
+            .min(1)
+            .max(TRUST_LIST_TEXT_MAX_LENGTH)
+            .optional()
+            .describe(TRUST_LIST_TRADE_NAME_DESCRIPTION),
         contactUri: z
             .string({ error: TRUST_LIST_EMAIL_MESSAGE })
             .regex(

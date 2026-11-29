@@ -85,7 +85,20 @@ read v3 files.
 ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). v1 has no
 `website`, so the v1 step only reports: it stops with the required input
 `TRUST_LIST_WEBSITE_MISSING` at `/spec/entities/<index>/info/website` and names
-the other values to change; rewrite the file as v2. 9.x cannot read v2 files.
+the other values to change; rewrite the file as v3. 9.x cannot read v2 files.
+
+**TrustList v3** comes with EUDIPLO 11.0. It replaces the entities'
+`providerType` with one `profile` per list (`eaa-providers`, `pid-providers`,
+`wallet-providers`) and adds the required `scheme`, the optional `identifiers`
+of an `eaa-providers` list, `walletSolution` on the entities of a wallet
+providers list and `info.tradeName`; PID and wallet providers lists also need
+`scheme.informationUri` and each entity's `country`, `phone`, `streetAddress`
+and `uri` ([Trust List Profiles](../trust/trust-list-profiles.md)). No v2
+value supplies the scheme, so the v2 step only reports: it stops with
+`TRUST_LIST_SCHEME_MISSING` at `/spec/scheme`, `TRUST_LIST_PROFILE_MIXED` at
+`/spec/entities` for a list that mixed wallet and attestation providers, and
+the missing fields of each wallet provider; rewrite the file as v3. 10.x
+cannot read v3 files.
 
 **PresentationConfig v4** came with EUDIPLO 10.0. It adds the optional
 `allowedOrigins`, the web origins that may request the presentation over the

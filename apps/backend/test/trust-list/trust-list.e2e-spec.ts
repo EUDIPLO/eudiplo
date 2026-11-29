@@ -2176,4 +2176,164 @@ describe("Trust List e2e Tests", () => {
             expect(response.text.split(".").length).toBe(3);
         });
     });
+
+    describe("ETSI profiles", () => {
+        const annexEntity = (walletSolution = false) => ({
+            type: "internal" as const,
+            issuerKeyChainId: "c3f24b6e-9b71-4b62-8d37-5f1a2c9e47ad",
+            revocationKeyChainId: "1f8c6b29-a4d3-4e7f-b2a0-9c5d13e8f746",
+            info: {
+                name: "Annex Provider",
+                contactUri: "info@example.com",
+                website: "https://example.com/",
+                country: "DE",
+                phone: "+49-30-1234567",
+                streetAddress: "Example Street 1",
+                uri: "https://example.com/terms",
+            },
+            ...(walletSolution
+                ? {
+                      walletSolution: {
+                          name: "Example Wallet",
+                          uniqueIdentifier: "urn:example:wallet:1",
+                      },
+                  }
+                : {}),
+        });
+        const scheme = {
+            ...TEST_TRUST_LIST_SCHEME,
+            informationUri: "https://operator.example/scheme",
+        };
+        const payload = (jwt: string) =>
+            JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
+        /** The path of a URL below PUBLIC_URL, which the test app serves. */
+        const path = (url: string) => new URL(url).pathname;
+
+        test("the self pointer and the previous versions URI serve the list through the public route", async () => {
+            const server = ctx.app.getHttpServer();
+            const auth = `Bearer ${ctx.authToken}`;
+            const id = "pid-annex-d";
+            await request(server)
+                .post("/trust-list")
+                .set("Authorization", auth)
+                .send({
+                    id,
+                    profile: "pid-providers",
+                    scheme,
+                    entities: [annexEntity()],
+                })
+                .expect(201);
+
+            const first = await request(server)
+                .get(`/issuers/root/trust-list/${id}`)
+                .expect(200);
+            const info = payload(first.text).LoTE.ListAndSchemeInformation;
+            const location = info.PointersToOtherLoTE[0].LoTELocation;
+            expect(location).toBe(
+                `http://localhost:3000/issuers/root/trust-list/${id}`,
+            );
+            await expect(
+                request(server).get(path(location)).expect(200),
+            ).resolves.toMatchObject({ text: first.text });
+            const versions = info.SchemeInformationURI[1].uriValue;
+            expect(versions).toBe(`${location}/versions`);
+            await expect(
+                request(server).get(path(versions)).expect(200),
+            ).resolves.toMatchObject({ body: [] });
+
+            // The next version keeps the first one at its sequence number.
+            await request(server)
+                .put(`/trust-list/${id}`)
+                .set("Authorization", auth)
+                .send({
+                    profile: "pid-providers",
+                    scheme,
+                    entities: [annexEntity()],
+                })
+                .expect(200);
+            const listed = await request(server)
+                .get(path(versions))
+                .expect(200);
+            expect(listed.body).toEqual([
+                { sequenceNumber: 1, url: `${versions}/1` },
+            ]);
+            await expect(
+                request(server)
+                    .get(path(`${versions}/1`))
+                    .expect(200),
+            ).resolves.toMatchObject({ text: first.text });
+            await request(server)
+                .get(path(`${versions}/7`))
+                .expect(404);
+            await request(server)
+                .get("/issuers/root/trust-list/unknown-list/versions")
+                .expect(404);
+
+            await request(server)
+                .delete(`/trust-list/${id}`)
+                .set("Authorization", auth)
+                .expect(204);
+        });
+
+        test("refuses a profile change that takes the wallet providers of the issuance configuration", async () => {
+            const server = ctx.app.getHttpServer();
+            const auth = `Bearer ${ctx.authToken}`;
+            const id = "wallet-annex-e";
+            await request(server)
+                .post("/trust-list")
+                .set("Authorization", auth)
+                .send({
+                    id,
+                    profile: "wallet-providers",
+                    scheme,
+                    entities: [annexEntity(true)],
+                })
+                .expect(201);
+            const issuerConfig = (lists: object[]) =>
+                request(server)
+                    .post("/issuer/config")
+                    .set("Authorization", auth)
+                    .send({
+                        authorizationServers: [
+                            { id: "issuer-built-in", type: "built-in" },
+                        ],
+                        walletProviderTrustLists: lists,
+                    })
+                    .expect(201);
+            await issuerConfig([{ trustListId: id }]);
+
+            const refused = await request(server)
+                .put(`/trust-list/${id}`)
+                .set("Authorization", auth)
+                .send({
+                    profile: "eaa-providers",
+                    scheme,
+                    entities: [annexEntity()],
+                })
+                .expect(409);
+            expect(refused.body.code).toBe("TRUST_LIST_PROFILE_IN_USE");
+            expect(refused.body.message).toBe(
+                `Trust list "${id}" publishes the wallet providers that the issuance configuration (wallet provider trust lists) checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.`,
+            );
+            expect(refused.body.references).toEqual([
+                { kind: "IssuanceConfig" },
+            ]);
+            // An update that keeps the profile is accepted.
+            await request(server)
+                .put(`/trust-list/${id}`)
+                .set("Authorization", auth)
+                .send({
+                    profile: "wallet-providers",
+                    scheme,
+                    entities: [annexEntity(true)],
+                })
+                .expect(200);
+
+            await issuerConfig([]);
+            await request(server)
+                .delete(`/trust-list/${id}`)
+                .set("Authorization", auth)
+                .expect(204);
+        });
+    });
 });

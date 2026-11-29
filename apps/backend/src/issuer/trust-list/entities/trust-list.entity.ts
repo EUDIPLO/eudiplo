@@ -55,10 +55,12 @@ export class TrustList {
      */
     @ApiProperty({
         type: () => TrustListScheme,
-        description: TRUST_LIST_SCHEME_DESCRIPTION,
+        required: false,
+        nullable: true,
+        description: `${TRUST_LIST_SCHEME_DESCRIPTION} Null on a list stored by an earlier release until it is updated.`,
     })
     @Column({ type: "json", nullable: true })
-    scheme!: TrustListScheme;
+    scheme!: TrustListScheme | null;
 
     /**
      * Identifiers an `eaa-providers` list publishes instead of the defaults
@@ -86,6 +88,19 @@ export class TrustList {
     })
     @Column({ type: "json", nullable: true })
     upgradeIssues?: TrustListUpgradeIssue[] | null;
+
+    /**
+     * What a create or update noticed but did not refuse, for example a
+     * signing certificate whose subject does not match the scheme (clause
+     * 6.8.0). Only in the response of that request; not stored.
+     */
+    @ApiProperty({
+        type: [String],
+        required: false,
+        description:
+            "Only in the response of a create or update: what it noticed but did not refuse, for example that the subject of the signing certificate does not name the scheme territory EU and the scheme operator (ETSI TS 119 602 clause 6.8.0).",
+    })
+    warnings?: string[];
 
     /**
      * The tenant ID for which the VP request is made.

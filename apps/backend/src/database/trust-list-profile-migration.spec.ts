@@ -99,6 +99,7 @@ describe("AddTrustListProfile1787250000000", () => {
             upgradeIssues: [
                 "scheme TRUST_LIST_SCHEME_MISSING",
                 "entities.0.walletSolution TRUST_LIST_WALLET_SOLUTION_MISSING",
+                "entities.0.info.streetAddress TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
             ],
             jwt: "published",
         });
@@ -114,7 +115,61 @@ describe("AddTrustListProfile1787250000000", () => {
             "entities.0.walletSolution TRUST_LIST_WALLET_SOLUTION_MISSING",
             "entities.0.info.country TRUST_LIST_ENTITY_COUNTRY_MISSING",
             "entities.0.info.phone TRUST_LIST_ENTITY_PHONE_MISSING",
+            "entities.0.info.streetAddress TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
             "entities.0.info.uri TRUST_LIST_ENTITY_URI_MISSING",
+        ]);
+    });
+
+    test("stores exactly the issues it stored when it was written", async () => {
+        // The derivation is frozen in the migration; this pins its output,
+        // messages included, against later changes of the TrustList rules.
+        await insert("wallet", [
+            entity("wallet-provider", {
+                country: "DE",
+                phone: "+49-30-1",
+                uri: "https://example.com/terms",
+            }),
+        ]);
+        await insert("mixed", [entity("wallet-provider"), entity()]);
+
+        await run();
+
+        const issues = async (id: string) => {
+            const [row] = await dataSource.query(
+                `SELECT "upgradeIssues" FROM "trust_list" WHERE "id" = ?`,
+                [id],
+            );
+            return JSON.parse(row.upgradeIssues);
+        };
+        const scheme = {
+            path: "scheme",
+            code: "TRUST_LIST_SCHEME_MISSING",
+            message:
+                "Add the scheme information: the scheme name, the address of the scheme operator and a policy URI or legal notice (ETSI TS 119 602 clause 6.3.0). Until then the list stays published as before.",
+        };
+        await expect(issues("wallet")).resolves.toEqual([
+            scheme,
+            {
+                path: "entities.0.walletSolution",
+                code: "TRUST_LIST_WALLET_SOLUTION_MISSING",
+                message:
+                    "Add walletSolution with the name and reference number of the wallet solution: a wallet providers list publishes them as ServiceName and ServiceUniqueIdentifier (ETSI TS 119 602 Table E.3).",
+            },
+            {
+                path: "entities.0.info.streetAddress",
+                code: "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
+                message:
+                    "Add streetAddress: TEAddress needs the postal address of the provider (ETSI TS 119 602 Table E.2 a).",
+            },
+        ]);
+        await expect(issues("mixed")).resolves.toEqual([
+            scheme,
+            {
+                path: "entities",
+                code: "TRUST_LIST_PROFILE_MIXED",
+                message:
+                    "The list mixes wallet providers and attestation providers, which this release refuses. Split it into one list per profile; until then it stays published as before.",
+            },
         ]);
     });
 

@@ -14,12 +14,13 @@ import {
 import {
     BadRequestException,
     ConflictException,
+    Inject,
     Injectable,
     Logger,
     NotFoundException,
 } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
+import * as x509 from "@peculiar/x509";
 import {
     createLote,
     type ListAndSchemeInformation,
@@ -66,7 +67,12 @@ import {
     TrustListInputError,
     type TrustListInputIssue,
 } from "./domain/trust-list-input.js";
-import { TrustListInUseError } from "./domain/trust-list-reference.js";
+import {
+    managedTrustListUrl,
+    managedTrustListVersionsUrl,
+    TrustListInUseError,
+    TrustListProfileInUseError,
+} from "./domain/trust-list-reference.js";
 import {
     trustListKeyChainUsageRefusal,
     trustListSigningKeyChain,
@@ -88,7 +94,11 @@ import type {
 import { TrustList } from "./entities/trust-list.entity.js";
 import { TrustListVersion } from "./entities/trust-list-version.entity.js";
 import { TrustListCreateSchema } from "./schemas/trust-list.schema.js";
-import { trustListConfig } from "./trust-list-config.js";
+import { type TrustListConfig, trustListConfig } from "./trust-list-config.js";
+import {
+    TRUST_LIST_SETTINGS,
+    type TrustListSettings,
+} from "./trust-list-settings.js";
 
 /** Default language for trust list entries */
 const DEFAULT_LANG = "en";
@@ -150,14 +160,72 @@ function trustListIdentifiers(
 }
 
 /** What {@link TrustListService.createList} publishes besides the entities. */
-export interface TrustListContent {
+interface TrustListContent {
     profile: TrustListProfile;
     scheme: TrustListScheme;
-    identifiers?: TrustListIdentifiers | null;
+    /** The identifiers of the profile, with the list's own in their place. */
+    identifiers: TrustListProfileIdentifiers;
     /** The public URL of the list. */
     url: string;
+    /** Where the public endpoint lists the previous versions of the list. */
+    versionsUrl: string;
     /** The certificate that signs the list, Base64 DER. */
     signerCertificate: string;
+}
+
+/** A previous version of a managed list, as the public endpoint lists it. */
+export interface PublicTrustListVersion {
+    sequenceNumber: number;
+    /** Where the public endpoint serves the signed version. */
+    url: string;
+}
+
+/**
+ * Whether a stored list publishes wallet providers: a wallet providers list,
+ * or a list of 10.x that still mixes them with attestation providers.
+ */
+function publishesWalletProviders(list: TrustList): boolean {
+    return (
+        list.profile === "wallet-providers" ||
+        (list.entityConfig ?? []).some(
+            (entity) =>
+                (entity as { providerType?: unknown }).providerType ===
+                "wallet-provider",
+        )
+    );
+}
+
+/**
+ * What the subject of the signing certificate says against clause 6.8.0:
+ * its country should be the scheme territory and its organization the
+ * scheme operator. A warning, not a refusal: EUDIPLO signs with the tenant's
+ * key chain, whose certificate it does not issue for the scheme.
+ */
+function signerSubjectWarnings(
+    certificatePem: string | undefined,
+    operatorName: string,
+): string[] {
+    if (!certificatePem) return [];
+    let subject: x509.Name;
+    try {
+        subject = new x509.X509Certificate(certificatePem).subjectName;
+    } catch {
+        return [];
+    }
+    const country = subject.getField("C");
+    const organization = subject.getField("O");
+    const warnings: string[] = [];
+    if (!country.includes(SCHEME_TERRITORY)) {
+        warnings.push(
+            `The subject of the signing certificate names country ${country.length ? country.join(", ") : "none"}, not the scheme territory ${SCHEME_TERRITORY} (ETSI TS 119 602 clause 6.8.0).`,
+        );
+    }
+    if (!organization.includes(operatorName)) {
+        warnings.push(
+            `The subject of the signing certificate names organization ${organization.length ? organization.map((name) => JSON.stringify(name)).join(", ") : "none"}, not the scheme operator ${JSON.stringify(operatorName)} (ETSI TS 119 602 clause 6.8.0).`,
+        );
+    }
+    return warnings;
 }
 
 /**
@@ -241,7 +309,8 @@ export class TrustListService {
         private readonly tenantRepository: Repository<TenantEntity>,
         configImportOrchestrator: ConfigImportOrchestratorService,
         private readonly references: TrustListReferences,
-        private readonly configService: ConfigService,
+        @Inject(TRUST_LIST_SETTINGS)
+        private readonly settings: TrustListSettings,
     ) {
         configImportOrchestrator.register(
             "status-lists",
@@ -317,7 +386,7 @@ export class TrustListService {
     async exportTrustList(
         tenantId: string,
         id: string,
-    ): Promise<TrustListCreateDto> {
+    ): Promise<TrustListConfig> {
         // The export is a configuration file, and a tenant folder resolves
         // `${VAR}` in it: stored text, the ID included, keeps its `${` only
         // in the escaped form `$${`.
@@ -343,8 +412,79 @@ export class TrustListService {
         const tenant = await this.tenantRepository.findOneByOrFail({
             id: tenantId,
         });
+        await this.checkProfileChange(existing, values);
 
         return this.buildAndSaveTrustList(values, tenant, existing);
+    }
+
+    /**
+     * A list that publishes wallet providers must keep doing so while the
+     * issuance configuration checks wallet and key attestations against it:
+     * another profile would publish no wallet provider, so every attestation
+     * would fail. Not atomic, like the delete check.
+     * @throws TrustListProfileInUseError naming the referencing configuration
+     */
+    private async checkProfileChange(
+        existing: TrustList,
+        values: TrustListCreateDto,
+    ): Promise<void> {
+        const profile = values.profile ?? DEFAULT_TRUST_LIST_PROFILE;
+        if (
+            profile === "wallet-providers" ||
+            !publishesWalletProviders(existing)
+        ) {
+            return;
+        }
+        const references = (
+            await this.references.find({
+                tenantId: existing.tenantId,
+                id: existing.id,
+            })
+        ).filter((reference) => reference.kind === "IssuanceConfig");
+        if (references.length > 0) {
+            throw new TrustListProfileInUseError(existing.id, references);
+        }
+    }
+
+    /**
+     * The previous versions of a managed list, for the public endpoint that
+     * Tables D.1 and E.1 b) ask for: the version history, newest first.
+     * @throws NotFoundException when the tenant has no such list
+     */
+    async getPublicVersions(
+        tenantId: string,
+        id: string,
+    ): Promise<PublicTrustListVersion[]> {
+        const versions = await this.getVersionHistory(tenantId, id);
+        const base = managedTrustListVersionsUrl(this.settings.publicUrl, {
+            tenantId,
+            id,
+        });
+        return versions.map(({ sequenceNumber }) => ({
+            sequenceNumber,
+            url: `${base}/${sequenceNumber}`,
+        }));
+    }
+
+    /**
+     * The signed JWT of a previous version of a managed list.
+     * @throws NotFoundException when the list or the version does not exist
+     */
+    async getPublicVersionJwt(
+        tenantId: string,
+        id: string,
+        sequenceNumber: number,
+    ): Promise<string> {
+        const version = Number.isSafeInteger(sequenceNumber)
+            ? await this.trustListVersionRepo.findOne({
+                  where: { tenantId, trustListId: id, sequenceNumber },
+                  select: { jwt: true },
+              })
+            : null;
+        if (!version) {
+            throw new NotFoundException("Trust list version not found");
+        }
+        return version.jwt;
     }
 
     /**
@@ -501,14 +641,12 @@ export class TrustListService {
         existing?: TrustList,
     ): Promise<TrustList> {
         const profile = config.profile ?? DEFAULT_TRUST_LIST_PROFILE;
+        const identifiers = trustListIdentifiers(profile, config.identifiers);
         const { signer, entries } = await this.checkedEntries(
             tenant.id,
             config,
             existing,
-            {
-                profile,
-                identifiers: trustListIdentifiers(profile, config.identifiers),
-            },
+            { profile, identifiers },
         );
         const cert = signer ?? (await this.defaultSigner(tenant.id, existing));
 
@@ -548,21 +686,30 @@ export class TrustListService {
             {
                 profile,
                 scheme: config.scheme,
-                identifiers: config.identifiers,
+                identifiers,
                 url: this.publicUrl(tenant.id, trustList.id),
+                versionsUrl: managedTrustListVersionsUrl(
+                    this.settings.publicUrl,
+                    { tenantId: tenant.id, id: trustList.id },
+                ),
                 signerCertificate: this.formatPem(cert.crt[0]),
             },
         );
         trustList.jwt = await this.generateJwt(trustList);
+        const warnings = signerSubjectWarnings(
+            cert.crt[0],
+            config.scheme.operatorName ?? tenant.name,
+        );
         if (!previous) {
             // Inserted, never saved: a concurrent create of the same ID must
             // not replace the stored list. Folder imports delete first.
-            return insertNew(
+            const inserted = await insertNew(
                 this.trustListRepo,
                 trustList,
                 { tenantId: trustList.tenantId, id: trustList.id },
                 () => new ResourceIdTaken("Trust list", trustList.id),
             );
+            return warnings.length ? { ...inserted, warnings } : inserted;
         }
 
         const published = await this.publishNextVersion(previous, {
@@ -582,7 +729,8 @@ export class TrustListService {
                 `Trust list ${previous.id} was modified concurrently; retry the update`,
             );
         }
-        return this.get(previous.tenantId, previous.id);
+        const saved = await this.get(previous.tenantId, previous.id);
+        return warnings.length ? { ...saved, warnings } : saved;
     }
 
     /** The LoTE entry of an entity whose input {@link checkedEntries} accepted. */
@@ -1037,6 +1185,10 @@ export class TrustListService {
             TRUST_LIST_ENTITY_INFORMATION_URI_PREFIX[profile];
         for (const lang of langs) {
             entityBuilder.name(info.name, lang);
+            if (info.tradeName) {
+                // Tables D.2 and E.2: the official registration identifier.
+                entityBuilder.tradeName(info.tradeName, lang);
+            }
             if (info.uri) {
                 entityBuilder.infoUri(info.uri, lang);
             }
@@ -1086,7 +1238,7 @@ export class TrustListService {
      * wallet providers lists, a pointer to the list itself (Tables D.1 and
      * E.1).
      */
-    createList(
+    private createList(
         tenant: Pick<TenantEntity, "id" | "name">,
         entities: LoTETrustedEntity[],
         sequenceNumber: number,
@@ -1094,8 +1246,12 @@ export class TrustListService {
     ): LoteDocument {
         const issuedAt = new Date();
         const nextUpdate = trustListNextUpdate(issuedAt);
-        const { scheme, profile } = content;
-        const identifiers = trustListIdentifiers(profile, content.identifiers);
+        const { scheme, profile, identifiers } = content;
+        const etsiProfile = isEtsiTrustListProfile(profile);
+        // Tables D.1 and E.1 b): where all previous instances are retrieved.
+        const previousVersionsUri =
+            scheme.previousVersionsUri ??
+            (etsiProfile ? content.versionsUrl : undefined);
         const operatorName = [
             {
                 lang: DEFAULT_LANG,
@@ -1154,13 +1310,8 @@ export class TrustListService {
                     lang: DEFAULT_LANG,
                     uriValue: scheme.informationUri ?? content.url,
                 },
-                ...(scheme.previousVersionsUri
-                    ? [
-                          {
-                              lang: DEFAULT_LANG,
-                              uriValue: scheme.previousVersionsUri,
-                          },
-                      ]
+                ...(previousVersionsUri
+                    ? [{ lang: DEFAULT_LANG, uriValue: previousVersionsUri }]
                     : []),
             ],
             LoTEType: identifiers.loteType,
@@ -1185,7 +1336,7 @@ export class TrustListService {
                           },
                       },
                   ],
-            ...(isEtsiTrustListProfile(profile)
+            ...(etsiProfile
                 ? {
                       PointersToOtherLoTE: [
                           {
@@ -1216,11 +1367,8 @@ export class TrustListService {
     }
 
     /** The URL the public endpoint serves the list at. */
-    publicUrl(tenantId: string, id: string): string {
-        const base = (this.configService.get<string>("PUBLIC_URL") ?? "")
-            .trim()
-            .replace(/\/+$/, "");
-        return `${base}/issuers/${encodeURIComponent(tenantId)}/trust-list/${encodeURIComponent(id)}`;
+    private publicUrl(tenantId: string, id: string): string {
+        return managedTrustListUrl(this.settings.publicUrl, { tenantId, id });
     }
 
     /**

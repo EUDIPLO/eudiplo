@@ -36,6 +36,7 @@ import { AllowDeferredTransactionWithoutHolderKey1786700000000 } from "../src/da
 import { AddWalletInstanceRevocation1786800000000 } from "../src/database/migrations/1786800000000-AddWalletInstanceRevocation.js";
 import { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "../src/database/migrations/1787000000000-AddAllowUntrustedIssuersToPresentationConfig.js";
 import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migrations/1787100000000-AddRetiredKeysToKeyChain.js";
+import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1386,6 +1387,184 @@ describe("Migration tests", () => {
 
             test("fixes country and lang in a json column and is idempotent", async () => {
                 await expectNormalized(dataSource);
+            });
+        });
+    });
+
+    describe("AddTrustListProfile1787250000000", () => {
+        const entity = (providerType?: string) => ({
+            type: "internal",
+            issuerKeyChainId: "issuer",
+            revocationKeyChainId: "status",
+            ...(providerType ? { providerType } : {}),
+            info: {
+                name: "Example",
+                contactUri: "info@example.com",
+                website: "https://example.com/",
+                country: "DE",
+                phone: "+49-30-1",
+                streetAddress: "Example Street 1",
+                uri: "https://example.com/terms",
+            },
+        });
+        const lists: Array<[string, unknown[]]> = [
+            ["eaa", [entity(), entity("attestation-provider")]],
+            ["wallet", [entity("wallet-provider")]],
+            ["mixed", [entity("wallet-provider"), entity()]],
+        ];
+
+        /** `trust_list` as 10.x stored it: `entityConfig` and `data` are `json` on PostgreSQL. */
+        async function seed(dataSource: DataSource, jsonType: string) {
+            await dataSource.query(
+                `CREATE TABLE "trust_list" ("id" varchar NOT NULL, "tenantId" varchar NOT NULL, "entityConfig" ${jsonType}, "data" ${jsonType}, "jwt" varchar NOT NULL, PRIMARY KEY ("id", "tenantId"))`,
+            );
+            const param = (n: number) =>
+                dataSource.options.type === "postgres" ? `$${n}` : "?";
+            for (const [id, entities] of lists) {
+                await dataSource.query(
+                    `INSERT INTO "trust_list" ("id", "tenantId", "entityConfig", "data", "jwt") VALUES (${param(1)}, 't', ${param(2)}, ${param(3)}, ${param(4)})`,
+                    [
+                        id,
+                        JSON.stringify(entities),
+                        JSON.stringify({ LoTE: { id } }),
+                        `${id}-jwt`,
+                    ],
+                );
+            }
+        }
+
+        async function expectMigrated(dataSource: DataSource) {
+            const log = vi.spyOn(console, "log").mockImplementation(() => {});
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const migration = new AddTrustListProfile1787250000000();
+            const run = async (step: "up" | "down") => {
+                const queryRunner = dataSource.createQueryRunner();
+                try {
+                    await migration[step](queryRunner);
+                } finally {
+                    await queryRunner.release();
+                }
+            };
+            const read = (value: unknown) =>
+                typeof value === "string" ? JSON.parse(value) : value;
+            try {
+                await run("up");
+                await run("up");
+
+                const stored: Array<Record<string, unknown>> =
+                    await dataSource.query(
+                        `SELECT "id", "profile", "entityConfig", "upgradeIssues", "data", "jwt" FROM "trust_list" ORDER BY "id"`,
+                    );
+                expect(
+                    stored.map((row) => ({
+                        id: row.id,
+                        profile: row.profile,
+                        entityConfig: read(row.entityConfig),
+                        issues: (
+                            read(row.upgradeIssues) as Array<{ code: string }>
+                        ).map((issue) => issue.code),
+                        data: read(row.data),
+                        jwt: row.jwt,
+                    })),
+                ).toEqual([
+                    {
+                        id: "eaa",
+                        profile: "eaa-providers",
+                        entityConfig: [entity(), entity()],
+                        issues: ["TRUST_LIST_SCHEME_MISSING"],
+                        data: { LoTE: { id: "eaa" } },
+                        jwt: "eaa-jwt",
+                    },
+                    {
+                        id: "mixed",
+                        profile: "eaa-providers",
+                        // Kept, so the operator sees which entity was which.
+                        entityConfig: [entity("wallet-provider"), entity()],
+                        issues: [
+                            "TRUST_LIST_SCHEME_MISSING",
+                            "TRUST_LIST_PROFILE_MIXED",
+                        ],
+                        data: { LoTE: { id: "mixed" } },
+                        jwt: "mixed-jwt",
+                    },
+                    {
+                        id: "wallet",
+                        profile: "wallet-providers",
+                        entityConfig: [entity()],
+                        issues: [
+                            "TRUST_LIST_SCHEME_MISSING",
+                            "TRUST_LIST_WALLET_SOLUTION_MISSING",
+                        ],
+                        data: { LoTE: { id: "wallet" } },
+                        jwt: "wallet-jwt",
+                    },
+                ]);
+
+                await run("down");
+                const reverted: Array<Record<string, unknown>> =
+                    await dataSource.query(
+                        `SELECT * FROM "trust_list" ORDER BY "id"`,
+                    );
+                expect(
+                    reverted.map((row) => [row.id, read(row.entityConfig)]),
+                ).toEqual([
+                    ["eaa", [entity(), entity()]],
+                    ["mixed", [entity("wallet-provider"), entity()]],
+                    ["wallet", [entity("wallet-provider")]],
+                ]);
+                expect(reverted[0]).not.toHaveProperty("profile");
+                expect(reverted[0]).not.toHaveProperty("upgradeIssues");
+            } finally {
+                log.mockRestore();
+                warn.mockRestore();
+            }
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(join(tmpdir(), "eudiplo-migration-test-"));
+                dataSource = await new DataSource({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                }).initialize();
+                await seed(dataSource, "text");
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+            });
+
+            test("derives the profile, keeps the published list, is idempotent and reverts", async () => {
+                await expectMigrated(dataSource);
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let postgresContainer: StartedPostgreSqlContainer;
+
+            beforeAll(async () => {
+                postgresContainer = await new PostgreSqlContainer(
+                    "postgres:alpine",
+                ).start();
+                dataSource = await new DataSource({
+                    type: "postgres",
+                    url: postgresContainer.getConnectionUri(),
+                }).initialize();
+                await seed(dataSource, "json");
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("derives the profile in json columns, is idempotent and reverts", async () => {
+                await expectMigrated(dataSource);
             });
         });
     });

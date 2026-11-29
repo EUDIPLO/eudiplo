@@ -58,7 +58,10 @@ export async function createTrustList(
       id,
       description,
       profile,
-      scheme: TEST_TRUST_LIST_SCHEME,
+      scheme:
+        profile === 'wallet-providers'
+          ? { ...TEST_TRUST_LIST_SCHEME, informationUri: 'https://operator.example/scheme' }
+          : TEST_TRUST_LIST_SCHEME,
       entities: [
         {
           type: 'external',
@@ -70,6 +73,7 @@ export async function createTrustList(
             website: 'https://example.com/',
             country: 'DE',
             phone: '+49-30-1234567',
+            streetAddress: 'Example Street 1',
             uri: 'https://example.com/terms',
           },
           ...walletSolution,

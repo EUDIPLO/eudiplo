@@ -1733,7 +1733,7 @@ describe("TrustList v1 to v2", () => {
         expect(issues(result)).toEqual([websiteMissing(0), websiteMissing(1)]);
         expect(result.migrations).toEqual([]);
         expect(result.document.$schema).toBe(schemaUrl("TrustList", 1));
-        expect(result.issues[0].message).toContain(schemaUrl("TrustList", 2));
+        expect(result.issues[0].message).toContain(schemaUrl("TrustList", 3));
     });
 
     it("asks for the e-mail address an entity lacks", () => {
@@ -1998,6 +1998,11 @@ describe("TrustList v2 to v3", () => {
             },
             {
                 severity: "required-input",
+                code: "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
+                path: "/spec/entities/0/info/streetAddress",
+            },
+            {
+                severity: "required-input",
                 code: "TRUST_LIST_ENTITY_URI_MISSING",
                 path: "/spec/entities/0/info/uri",
             },
@@ -2030,7 +2035,10 @@ describe("TrustList v2 to v3", () => {
             spec: {
                 id: "list",
                 profile: "wallet-providers",
-                scheme,
+                scheme: {
+                    ...scheme,
+                    informationUri: "https://example.com/scheme",
+                },
                 entities: [
                     entity({
                         info: {
@@ -2038,6 +2046,8 @@ describe("TrustList v2 to v3", () => {
                             country: "DE",
                             phone: "+49-30-1234567",
                             uri: "https://example.com/terms",
+                            streetAddress: "Example Street 1",
+                            tradeName: "VATDE-123456789",
                         },
                         walletSolution: {
                             name: "Example Wallet",

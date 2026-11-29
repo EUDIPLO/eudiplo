@@ -9,12 +9,16 @@ import * as x509 from "@peculiar/x509";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { LoteParserService } from "../../trust/lote-parser.service.js";
-import { ServiceTypeIdentifiers } from "../../trust/types.js";
+import {
+    isCredentialIssuerServiceType,
+    ServiceTypeIdentifiers,
+} from "../../trust/types.js";
 import { TrustListReferences } from "./application/trust-list-references.js";
 import { TrustListInputError } from "./domain/trust-list-input.js";
 import {
     type ManagedTrustList,
     TrustListInUseError,
+    TrustListProfileInUseError,
     type TrustListReference,
 } from "./domain/trust-list-reference.js";
 import type { TrustListCreateDto } from "./dto/trust-list-create.dto.js";
@@ -191,7 +195,7 @@ function createService(
         } as any,
         { register: vi.fn() } as any,
         references,
-        { get: vi.fn(() => PUBLIC_URL) } as any,
+        { publicUrl: PUBLIC_URL },
     );
     // Lists of tests that do not name a scheme get one.
     const create = service.create.bind(service);
@@ -352,6 +356,8 @@ describe("TrustListService", () => {
                           country: "DE",
                           phone: "+49-30-1234567",
                           uri: "https://example.com/terms",
+                          streetAddress: "Example Street 1",
+                          tradeName: "VATDE-123456789",
                       },
                       ...(profile === "wallet-providers"
                           ? {
@@ -789,8 +795,7 @@ describe("TrustListService", () => {
                         profile,
                         scheme: {
                             ...testScheme,
-                            previousVersionsUri:
-                                "https://operator.example/archive",
+                            informationUri: "https://operator.example/scheme",
                         },
                     });
 
@@ -800,8 +805,94 @@ describe("TrustListService", () => {
                     );
                     expect(result.issues).toEqual([]);
                     expect(result.valid).toBe(true);
+                    // Tables D.1 and E.1: the scheme, then the endpoint that
+                    // serves the previous versions; D.2/E.2: the trade name.
+                    expect(
+                        lote.ListAndSchemeInformation.SchemeInformationURI,
+                    ).toEqual([
+                        {
+                            lang: "en",
+                            uriValue: "https://operator.example/scheme",
+                        },
+                        { lang: "en", uriValue: `${listUrl}/versions` },
+                    ]);
+                    expect(
+                        lote.TrustedEntitiesList?.[0].TrustedEntityInformation
+                            .TETradeName,
+                    ).toEqual([{ lang: "en", value: "VATDE-123456789" }]);
                 },
             );
+
+            it("documents that EUDIPLO's own verifier ignores a custom issuance service type", async () => {
+                const lote = await published({
+                    identifiers: {
+                        issuanceServiceType:
+                            "https://rulebook.example/SvcType/Issuance",
+                    },
+                });
+                const { entities } = new LoteParserService().parse(
+                    lote,
+                    "custom",
+                );
+                // The list is read, but no service counts as a credential
+                // issuer: presentations against it fail as untrusted.
+                expect(
+                    entities
+                        .flatMap((entity) => entity.services)
+                        .filter((svc) =>
+                            isCredentialIssuerServiceType(
+                                svc.serviceTypeIdentifier,
+                            ),
+                        ),
+                ).toEqual([]);
+            });
+
+            it("warns when the signing certificate does not name the scheme territory and operator", async () => {
+                const { service, certService } = createService([]);
+                const keys = await globalThis.crypto.subtle.generateKey(
+                    { name: "ECDSA", namedCurve: "P-256" },
+                    true,
+                    ["sign", "verify"],
+                );
+                const pem = async (name: string) =>
+                    (
+                        await x509.X509CertificateGenerator.createSelfSigned({
+                            name,
+                            keys,
+                            signingAlgorithm: {
+                                name: "ECDSA",
+                                hash: "SHA-256",
+                            },
+                        })
+                    ).toString("pem");
+                certService.find.mockResolvedValue({
+                    ...trustListKey("tenant-trust-list-key"),
+                    crt: [await pem("CN=Signer, O=Other, C=DE")],
+                });
+
+                const warned = await service.create(
+                    { id: "warned", entities: [profileEntity(undefined)] },
+                    { id: "tenant", name: "Tenant" },
+                );
+                expect(warned.warnings).toEqual([
+                    expect.stringContaining(
+                        "names country DE, not the scheme territory EU",
+                    ),
+                    expect.stringContaining(
+                        'organization "Other", not the scheme operator "Tenant"',
+                    ),
+                ]);
+
+                certService.find.mockResolvedValue({
+                    ...trustListKey("tenant-trust-list-key"),
+                    crt: [await pem("CN=Signer, O=Tenant, C=EU")],
+                });
+                const matching = await service.create(
+                    { id: "matching", entities: [profileEntity(undefined)] },
+                    { id: "tenant", name: "Tenant" },
+                );
+                expect(matching.warnings).toBeUndefined();
+            });
 
             it("publishes the Annex E elements of a wallet provider", async () => {
                 const lote = await published({ profile: "wallet-providers" });
@@ -1578,6 +1669,154 @@ describe("TrustListService", () => {
             await expect(
                 service.getVersionHistory("tenant", "list"),
             ).rejects.toBeInstanceOf(NotFoundException);
+        });
+    });
+
+    describe("lists stored by 10.x", () => {
+        const issues = [
+            { path: "scheme", code: "TRUST_LIST_SCHEME_MISSING", message: "x" },
+        ];
+        const entity = {
+            type: "internal",
+            issuerKeyChainId: "issuer-key",
+            revocationKeyChainId: "status-key",
+            info: {
+                name: "Issuer",
+                contactUri: "info@example.com",
+                website: "https://example.com/",
+            },
+        };
+        const migrated = (overrides: Partial<TrustList> = {}) =>
+            storedList("list", inDays(5), {
+                profile: "eaa-providers",
+                scheme: null,
+                upgradeIssues: issues,
+                entityConfig: [entity],
+                ...overrides,
+            } as unknown as Partial<TrustList>);
+        const keyChains = () =>
+            new Map([
+                [
+                    "issuer-key",
+                    {
+                        id: "issuer-key",
+                        crt: [externalPem],
+                        keyChain: { usageType: KeyUsageType.Attestation },
+                    },
+                ],
+                [
+                    "status-key",
+                    {
+                        id: "status-key",
+                        crt: [externalPem],
+                        keyChain: { usageType: KeyUsageType.StatusList },
+                    },
+                ],
+            ]);
+        let externalPem: string;
+
+        beforeAll(async () => {
+            x509.cryptoProvider.set(globalThis.crypto);
+            const keys = await globalThis.crypto.subtle.generateKey(
+                { name: "ECDSA", namedCurve: "P-256" },
+                true,
+                ["sign", "verify"],
+            );
+            externalPem = (
+                await x509.X509CertificateGenerator.createSelfSigned({
+                    name: "CN=Issuer",
+                    keys,
+                    signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
+                })
+            ).toString("pem");
+        });
+
+        it("renews a list without scheme with its stored content and keeps its upgrade issues", async () => {
+            const { service, store } = createService([migrated()]);
+
+            await expect(service.renewDueTrustLists(now)).resolves.toBe(1);
+
+            expect(store.get("list")).toMatchObject({
+                sequenceNumber: 3,
+                scheme: null,
+                upgradeIssues: issues,
+                data: { LoTE: { TrustedEntitiesList: entities } },
+            });
+        });
+
+        it("clears the upgrade issues with the first update and keeps the 10.x version", async () => {
+            const { service, store, versions, certService } = createService([
+                migrated(),
+            ]);
+            certService.getCertificatesByIds.mockResolvedValue(keyChains());
+
+            await service.update("tenant", "list", {
+                entities: [entity as TrustListCreateDto["entities"][number]],
+            });
+
+            expect(store.get("list")).toMatchObject({
+                sequenceNumber: 3,
+                upgradeIssues: null,
+                scheme: testScheme,
+            });
+            expect(versions).toEqual([
+                expect.objectContaining({
+                    sequenceNumber: 2,
+                    jwt: "list-jwt-2",
+                }),
+            ]);
+        });
+
+        it("refuses to take its wallet providers from a list the issuance configuration uses", async () => {
+            const references = new TrustListReferences();
+            references.register({
+                kind: "IssuanceConfig",
+                findReferences: async () => [{ kind: "IssuanceConfig" }],
+            } as never);
+            const wallet = migrated({
+                profile: "wallet-providers",
+                upgradeIssues: null,
+            } as Partial<TrustList>);
+            const { service, store } = createService(
+                [wallet],
+                undefined,
+                [],
+                references,
+            );
+
+            const error = await service
+                .update("tenant", "list", {
+                    profile: "eaa-providers",
+                    entities: [
+                        entity as TrustListCreateDto["entities"][number],
+                    ],
+                })
+                .catch((caught: unknown) => caught);
+
+            expect(error).toBeInstanceOf(TrustListProfileInUseError);
+            expect((error as Error).message).toBe(
+                'Trust list "list" publishes the wallet providers that the issuance configuration (wallet provider trust lists) checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.',
+            );
+            expect(store.get("list")!.sequenceNumber).toBe(2);
+        });
+
+        it("exports a list without scheme without the key, which an import refuses at scheme", async () => {
+            const { service } = createService([
+                migrated({
+                    description: null,
+                } as unknown as Partial<TrustList>),
+            ]);
+
+            const exported = JSON.parse(
+                JSON.stringify(await service.exportTrustList("tenant", "list")),
+            );
+
+            expect(exported).not.toHaveProperty("scheme");
+            const result = TrustListCreateSchema.safeParse(exported);
+            expect(result.success).toBe(false);
+            expect(result.error?.issues.map((issue) => issue.path)).toEqual([
+                ["scheme"],
+            ]);
         });
     });
 
