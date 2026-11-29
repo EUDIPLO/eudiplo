@@ -133,8 +133,9 @@ describe("EUDIPLO CLI", () => {
         output.stdout = "";
         expect(await runCli(["config", "validate", "--help"], context)).toBe(0);
         expect(output.stdout).toContain(
-            'scope                 "tenant" for one tenant folder or "tenants"',
+            'scope                   "tenant" for one tenant folder or "tenants"',
         );
+        expect(output.stdout).toContain("--secret-policy <file>");
         expect(output.stdout).toContain(
             "the folder to validate (required with a scope)",
         );

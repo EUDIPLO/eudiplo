@@ -1,12 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import {
-    KMS_TENANT_VARIABLES,
-    parseTenantKmsVariables,
-    refusedConfigVariable,
-} from "../../../platform/config/config-variable-scope.js";
+    CONFIG_TEMPLATE_POLICY,
+    type ConfigTemplatePolicy,
+} from "../../../platform/config/config-template-policy.js";
+import { refusedConfigVariable } from "../../../platform/config/config-variable-scope.js";
 import {
     createValidationException,
     findRefusedEnvPlaceholderIssues,
@@ -56,7 +56,8 @@ interface TenantKmsSnapshot {
  * Which variables a file may name depends on who can write it (see
  * `config-variable-scope.ts`): the global file is the operator's, a tenant
  * file can be written through the API by that tenant's administrators and
- * only resolves the variables the operator listed in `KMS_TENANT_VARIABLES`.
+ * resolves only the variables every tenant file may use: the built-in ones
+ * and those `templates.tenant` of the secret policy lists.
  * For the same reason a tenant file may only name the files of the host
  * listed in `KMS_TENANT_FILES`, and gets AWS credentials from the backend's
  * environment only with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` (see
@@ -68,16 +69,15 @@ export class KmsConfigService {
     private readonly logger = new Logger(KmsConfigService.name);
     private readonly globalConfig: KmsConfig;
     private readonly tenantConfigCache = new Map<string, TenantKmsSnapshot>();
-    private readonly tenantVariables: ReadonlySet<string>;
     private readonly tenantAllowances: TenantKmsAllowances;
 
     constructor(
         private readonly configService: ConfigService,
         private readonly outboundUrlPolicy: OutboundUrlPolicyService,
+        // Provided by SecretsModule, which KeyModule imports.
+        @Inject(CONFIG_TEMPLATE_POLICY)
+        private readonly templatePolicy: ConfigTemplatePolicy,
     ) {
-        this.tenantVariables = parseTenantKmsVariables(
-            this.configService.get<string>(KMS_TENANT_VARIABLES),
-        );
         this.tenantAllowances = {
             files: parseTenantKmsFiles(
                 this.configService.get<string>(KMS_TENANT_FILES),
@@ -129,7 +129,7 @@ export class KmsConfigService {
     }
 
     private readonly refuseInTenantFile = (name: string) =>
-        refusedConfigVariable(name, "tenant-kms", this.tenantVariables);
+        refusedConfigVariable(name, "tenant-kms", this.templatePolicy.tenant);
 
     getDefaultProviderId(tenantId?: string): string {
         return this.getConfig(tenantId).defaultProvider || DEFAULT_PROVIDER_ID;
@@ -315,7 +315,7 @@ export class KmsConfigService {
                 // accept an identifier with a placeholder.
                 const reportVariables = (issues: { message: string }[]) =>
                     this.logger.error(
-                        `${path} cannot be loaded, so the tenant's key operations fail: ${[...new Set(issues.map((issue) => issue.message))].join("; ")}. If you did not write these placeholders, treat the named variables as disclosed.`,
+                        `${path} cannot be loaded, so the tenant's key operations fail: ${[...new Set(issues.map((issue) => issue.message))].join("; ")}. The file waits for the operator: list a variable the operator approves for every tenant in templates.tenant of the secret policy, or replace the placeholder with a secret reference or the value.`,
                     );
                 const identifiers = findKmsIdentifierPlaceholderIssues(spec);
                 if (identifiers.length > 0) {

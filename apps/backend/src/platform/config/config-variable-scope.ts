@@ -7,7 +7,9 @@ import { VALIDATION_SCHEMA } from "./combined.schema.js";
  * - `global`: written by the operator for the whole instance (the global
  *   `kms.json`).
  * - `tenant`: a file of a tenant's configuration folder.
- * - `tenant-kms`: the tenant's `kms.json`, the one tenant file the API writes.
+ * - `tenant-kms`: the tenant's `kms.json`, the one tenant file the API
+ *   writes. Its placeholders follow the rule of every tenant file; it only
+ *   has no `${VAR:default}` form and no escaped form.
  */
 export type ConfigFileScope = "global" | "tenant" | "tenant-kms";
 
@@ -17,7 +19,7 @@ export type ConfigFileScope = "global" | "tenant" | "tenant-kms";
  *
  * - `none` (default): no file. The variable configures EUDIPLO itself.
  * - `global`: global files only.
- * - `any`: every file.
+ * - `any`: every file, also those of tenant folders.
  */
 export type PlaceholderScope = "none" | "global" | "any";
 
@@ -27,18 +29,13 @@ const PLACEHOLDER_SCOPES: readonly PlaceholderScope[] = [
     "any",
 ];
 
-const VARIABLE_NAME = /^[A-Z0-9_]+$/;
-
-/** Name of the setting that lists the variables a tenant `kms.json` may use. */
-export const KMS_TENANT_VARIABLES = "KMS_TENANT_VARIABLES";
-
 /**
  * Credentials the AWS SDK and the Azure identity library read from the
  * environment for the identity of the instance, with the provider's name.
- * EUDIPLO declares none of them, so the schema does not refuse them. A file
- * of a tenant folder cannot name them, unless the secret policy's
- * `templates.tenant` lists one by name; the global `kms.json` can, and a
- * tenant `kms.json` only if the operator lists them.
+ * EUDIPLO declares none of them, so the schema does not refuse them. The
+ * global `kms.json` can name them; a file of a tenant folder only when the
+ * secret policy's `templates.tenant` lists one by its exact name, as a
+ * prefix never covers them.
  */
 export const CLOUD_CREDENTIAL_VARIABLES: ReadonlyMap<string, string> = new Map([
     ["AWS_ACCESS_KEY_ID", "AWS"],
@@ -95,6 +92,18 @@ export function declaredScopes(): ReadonlyMap<string, PlaceholderScope> {
 }
 
 /**
+ * The variables EUDIPLO itself lets every file of a tenant folder use
+ * without an entry in `templates.tenant`: those its schema declares with
+ * `placeholder: "any"` (`PUBLIC_URL`).
+ */
+export function builtInTenantVariables(): string[] {
+    return [...declaredScopes()]
+        .filter(([, scope]) => scope === "any")
+        .map(([name]) => name)
+        .sort();
+}
+
+/**
  * Who may not name a setting of EUDIPLO declared with `scope`: everyone
  * (`never`), everyone but the operator's instance-wide files
  * (`instance-only`), or nobody (undefined, also for a variable EUDIPLO does
@@ -114,18 +123,18 @@ export function settingRefusal(
  * Why a file of `scope` may not use the environment variable `name` as a
  * `${NAME}` placeholder, or undefined when it may.
  *
- * Variables EUDIPLO declares follow their {@link PlaceholderScope}. Other
- * variables are the operator's own: every file may use them, except a tenant
- * `kms.json`, which needs them listed in `tenantKmsVariables`, and except
- * {@link CLOUD_CREDENTIAL_VARIABLES} in the other files of a tenant folder.
- * When the operator's secret policy lists `tenantTemplates`, the other
- * files of a tenant folder may use only the variables it lists instead.
+ * Variables EUDIPLO declares follow their {@link PlaceholderScope}. Global
+ * files may use every other variable: they are the operator's. A file of a
+ * tenant folder, its `kms.json` included, may use only the variables
+ * {@link builtInTenantVariables} names and those the operator lists in
+ * `templates.tenant` of the secret policy (`tenantTemplates`). A secret
+ * belongs in a typed secret reference (`${env:…}`, `${vault:…}`), which the
+ * secret policy grants instead.
  */
 export function refusedConfigVariable(
     name: string,
     scope: ConfigFileScope,
-    tenantKmsVariables: ReadonlySet<string> = new Set(),
-    tenantTemplates?: readonly string[],
+    tenantTemplates: readonly string[] = [],
 ): string | undefined {
     const declaredScope = declaredScopes().get(name);
     if (declaredScope === "any") return undefined;
@@ -136,45 +145,21 @@ export function refusedConfigVariable(
     if (setting === "instance-only") {
         return `\${${name}} names a setting of EUDIPLO itself, which only the global kms.json can use`;
     }
-    if (declaredScope !== undefined) return undefined;
-    if (scope === "tenant" && tenantTemplates) {
-        return templateAllowed(name, tenantTemplates)
-            ? undefined
-            : `\${${name}} is not listed in templates.tenant of the secret policy, so a file of a tenant folder cannot use it`;
-    }
-    const provider = CLOUD_CREDENTIAL_VARIABLES.get(name);
-    if (scope === "tenant" && provider) {
-        return `\${${name}} holds the ${provider} credentials of the instance, which a file of a tenant folder cannot use`;
-    }
-    if (scope === "tenant-kms" && !tenantKmsVariables.has(name)) {
-        return `\${${name}} is not listed in ${KMS_TENANT_VARIABLES}, so a tenant kms.json cannot use it`;
-    }
-    return undefined;
+    if (declaredScope !== undefined || scope === "global") return undefined;
+    if (templateAllowed(name, tenantTemplates)) return undefined;
+    return tenantVariableRefusal(name);
 }
 
 /**
- * The variable names of a `KMS_TENANT_VARIABLES` value (comma-separated).
- *
- * @throws when an entry is no variable name, or names a variable EUDIPLO
- * declares: listing it would not make it usable.
+ * The refusal of `${name}` in a file of a tenant folder, with the two ways
+ * out: a typed secret reference for a secret, `templates.tenant` for a value
+ * the operator approves.
  */
-export function parseTenantKmsVariables(value: unknown): Set<string> {
-    const names = String(value ?? "")
-        .split(",")
-        .map((name) => name.trim())
-        .filter(Boolean);
-    for (const name of names) {
-        if (!VARIABLE_NAME.test(name)) {
-            throw new Error(
-                `${KMS_TENANT_VARIABLES}: '${name}' is not a variable name (A-Z, 0-9 and _)`,
-            );
-        }
-        const declaredScope = declaredScopes().get(name);
-        if (declaredScope !== undefined && declaredScope !== "any") {
-            throw new Error(
-                `${KMS_TENANT_VARIABLES}: ${name} is a setting of EUDIPLO itself and cannot be made available to tenant kms.json files`,
-            );
-        }
-    }
-    return new Set(names);
+function tenantVariableRefusal(name: string): string {
+    const provider = CLOUD_CREDENTIAL_VARIABLES.get(name);
+    const what = provider
+        ? `holds the ${provider} credentials of the instance`
+        : "is not available to tenants";
+    const listed = provider ? `${name} by its exact name` : name;
+    return `\${${name}} ${what}, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as \${env:${name}} or \${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list ${listed} in templates.tenant of the secret policy`;
 }

@@ -1036,7 +1036,7 @@ export type KmsStoredTenantConfigResponseDto = {
      */
     tenantConfig: KmsConfigDto | null;
     /**
-     * Why the backend does not load the stored file, for example a variable that `KMS_TENANT_VARIABLES` does not list, a file of the backend's host or a server the tenant may not use; the same reason `GET /api/key-chain/providers/config` answers with 400. Absent when the file loads or the tenant has none. While it is set, the tenant's key operations fail until the file is replaced with `PUT` or removed with `DELETE /api/key-chain/providers/config`.
+     * Why the backend does not load the stored file, for example a variable a tenant file may not use, a file of the backend's host or a server the tenant may not use; the same reason `GET /api/key-chain/providers/config` answers with 400. Absent when the file loads or the tenant has none. While it is set, the tenant's key operations fail until the file is replaced with `PUT` or removed with `DELETE /api/key-chain/providers/config`.
      */
     refusedReason?: string;
 };

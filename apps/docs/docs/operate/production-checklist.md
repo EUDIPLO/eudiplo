@@ -29,11 +29,15 @@ again after major upgrades. Each item links to the guide that explains it.
       `root`/`root`.
 - [ ] No demo tenant or bundled demo keys (`eudiplo demo`, `--demo-tenant`,
       `--template demo`) are deployed.
-- [ ] Secrets in tenant config files are `${VAR}` placeholders, not literal values
+- [ ] Secrets in tenant config files are not literal values: credentials of
+      webhooks, attribute providers, chained authorization servers and KMS
+      providers are [secret references](secret-references.md), other values
+      `${VAR}` placeholders of variables that `templates.tenant` of the
+      secret policy lists
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
-      A tenant `kms.json` resolves your own variables only if
-      `KMS_TENANT_VARIABLES` lists them
-      ([KMS](kms.md#placeholders-in-a-tenant-kmsjson)).
+- [ ] `templates.tenant` lists only variables every tenant may read: it
+      applies to all tenant folders, their `kms.json` included
+      ([secret policy](secret-references.md#placeholders-in-tenant-folders)).
 
 ## Network and TLS
 

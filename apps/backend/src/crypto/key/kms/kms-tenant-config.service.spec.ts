@@ -225,7 +225,7 @@ describe("KmsTenantConfigService", () => {
             getConfig.mockImplementation((tenantId?: string) => {
                 if (tenantId)
                     throw new BadRequestException(
-                        "tenant 'tenant-a' kms.json: TENANT_VAULT_URL is not listed in KMS_TENANT_VARIABLES",
+                        "tenant 'tenant-a' kms.json: ${TENANT_VAULT_URL} is not available to tenants",
                     );
                 return global;
             });
@@ -245,7 +245,7 @@ describe("KmsTenantConfigService", () => {
                     ],
                 },
                 refusedReason:
-                    "tenant 'tenant-a' kms.json: TENANT_VAULT_URL is not listed in KMS_TENANT_VARIABLES",
+                    "tenant 'tenant-a' kms.json: ${TENANT_VAULT_URL} is not available to tenants",
             });
             expect(JSON.stringify(view)).not.toContain("stored-token");
         });
@@ -631,8 +631,7 @@ describe("KmsTenantConfigService", () => {
             const service = createService();
             resolveTenantConfig.mockImplementationOnce(() => {
                 throw new BadRequestException({
-                    message:
-                        "${UNLISTED} is not listed in KMS_TENANT_VARIABLES",
+                    message: "${UNLISTED} is not available to tenants",
                     errors: [{ code: "refused_environment_variable" }],
                 });
             });

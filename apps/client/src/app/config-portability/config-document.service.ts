@@ -78,7 +78,7 @@ export class ConfigDocumentService {
       const placeholders = await this.download(kind, id);
       // Secrets are `${…}` placeholders: variables for a config folder, values for an upload.
       if (placeholders.length) {
-        const message = `Configuration downloaded. Its secrets are placeholders (${placeholders.join(', ')}): set them in the backend's environment for a config folder, or replace them with the values before importing the file under Config Portability.`;
+        const message = `Configuration downloaded. Its secrets are placeholders (${placeholders.join(', ')}): for a config folder, set them in the backend's environment and list them in templates.tenant of the secret policy, or replace them with secret references or the values; replace them with the values before importing the file under Config Portability.`;
         // Open until closed, whatever its length: this is the only place that names the variables.
         this.snackBar.open(message, 'Close', { duration: 0 });
       } else {

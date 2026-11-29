@@ -143,7 +143,7 @@ describe('ConfigDocumentService', () => {
       await service.downloadWithFeedback('WebhookEndpoint', 'hook');
 
       expect(snackBar.open).toHaveBeenCalledWith(
-        "Configuration downloaded. Its secrets are placeholders (HOOK_SECRET, HOOK_TOKEN): set them in the backend's environment for a config folder, or replace them with the values before importing the file under Config Portability.",
+        "Configuration downloaded. Its secrets are placeholders (HOOK_SECRET, HOOK_TOKEN): for a config folder, set them in the backend's environment and list them in templates.tenant of the secret policy, or replace them with secret references or the values; replace them with the values before importing the file under Config Portability.",
         'Close',
         // The only place that names the variables: it stays until closed.
         { duration: 0 }

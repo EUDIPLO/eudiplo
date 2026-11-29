@@ -15,7 +15,7 @@ const placeholderNames = (value: string) => [
  * The API returns identifiers as they are and never treats them as secrets,
  * so a resolved one would show the variable's value to everyone who may read
  * the tenant's providers. No tenant `kms.json` may hold one, whoever wrote it
- * and whatever `KMS_TENANT_VARIABLES` lists.
+ * and whatever `templates.tenant` of the secret policy lists.
  *
  * @param config the configuration as stored, before placeholders are resolved.
  */

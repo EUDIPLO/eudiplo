@@ -64,7 +64,13 @@ Create these four files in `config/membership-files/`.
 }
 ```
 
-`tenant:admin` includes every role of the tenant: it lets the client read the configuration operations and export the tenant, opens the issuer screens of the Web Client and lets `doctor` read the KMS provider health. The secret is a placeholder that the backend fills from its environment.
+`tenant:admin` includes every role of the tenant: it lets the client read the configuration operations and export the tenant, opens the issuer screens of the Web Client and lets `doctor` read the KMS provider health. The secret is a placeholder that the backend fills from its environment. A tenant file may name only the variables the operator allows, so allow this one in a secret policy file, `config/secret-policy.json`, next to the tenant folder:
+
+```json
+{ "templates": { "tenant": ["MEMBERSHIP_FILES_ADMIN_SECRET"] } }
+```
+
+`templates.tenant` lists the variables that the files of every tenant folder may name, besides `PUBLIC_URL` ([secret policy](../operate/secret-references.md#placeholders-in-tenant-folders)); the file is not part of any tenant.
 
 `key-chains/membership-signing.json`, the key that signs the credentials:
 
@@ -121,15 +127,17 @@ Create these four files in `config/membership-files/`.
 }
 ```
 
-Then generate the client secret, store it in the env file that the backend reads, and validate the folder:
+Then generate the client secret, store it and the path of the policy file in the env file that the backend reads, and validate the folder:
 
 ```bash
 export MEMBERSHIP_FILES_ADMIN_SECRET="$(openssl rand -hex 32)"
 echo "MEMBERSHIP_FILES_ADMIN_SECRET=$MEMBERSHIP_FILES_ADMIN_SECRET" >> .eudiplo.env
-eudiplo config tenant validate membership-files --instance cookbook
+echo "SECRET_POLICY_FILE=/app/config/secret-policy.json" >> .eudiplo.env
+eudiplo config tenant validate membership-files --instance cookbook \
+  --secret-policy config/secret-policy.json
 ```
 
-The validator checks every file against its schema and resolves `${…}` placeholders from your shell environment, as the backend does from its own. Keep this shell open: the next steps use the variable.
+The backend reads `config/` as `/app/config`. The validator checks every file against its schema, resolves `${…}` placeholders from your shell environment, as the backend does from its own, and with `--secret-policy` refuses a variable the policy does not list, as the backend does. Keep this shell open: the next steps use the variable.
 
 **Checkpoint:** the validation prints `PASS membership-files`, `Validated 1 tenant(s) and 5 configuration file(s).` and `No errors found.`
 
@@ -171,7 +179,8 @@ Sign in to the Web Client (`eudiplo open --instance cookbook`) with **Client ID*
 Change the file instead. In `issuance/credentials/membership.json`, rename the display from `Membership` to `Membership card`, then:
 
 ```bash
-eudiplo config tenant validate membership-files --instance cookbook
+eudiplo config tenant validate membership-files --instance cookbook \
+  --secret-policy config/secret-policy.json
 eudiplo restart --instance cookbook --service eudiplo
 curl -s http://localhost:3000/.well-known/openid-credential-issuer/issuers/membership-files \
   | jq '.credential_configurations_supported.membership.credential_metadata.display'
@@ -209,16 +218,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx @eudiplo/cli@10 config validate tenants ./config
-      - run: npx @eudiplo/cli@10 config upgrade ./config --check
+      - run: npx @eudiplo/cli@11 config validate tenants ./config --secret-policy ./config/secret-policy.json
+      - run: npx @eudiplo/cli@11 config upgrade ./config --check
 ```
 
-Use the CLI major version that matches your backend, and for `config plan` and `config import` a CLI on the same side as the backend of the fix that writes placeholder text as `$${` ([Exports](../upgrade/10.x-fixes.md#exports-placeholder-text-is-written-in-an-escaped-form)). The dummy value only lets the placeholder resolve; the real secret stays on the instance ([Validate in CI](../operate/configuration-as-code.md#validate-in-ci)). The backend runs a few checks that the schemas cannot express, so an import can still fail on a folder that passed (see [Troubleshooting](#troubleshooting)). The upgrade check also fails when a newer 10.x CLI raises a format version; upgrade the files only once the instance runs that release too ([Upgrade old files](../operate/configuration-as-code.md#upgrade-old-files)).
+Use the CLI major version that matches your backend, and for `config plan` and `config import` a CLI on the same side as the backend of the fix that writes placeholder text as `$${` ([Exports](../upgrade/10.x-fixes.md#exports-placeholder-text-is-written-in-an-escaped-form)). The dummy value only lets the placeholder resolve; the real secret stays on the instance ([Validate in CI](../operate/configuration-as-code.md#validate-in-ci)). The backend runs a few checks that the schemas cannot express, so an import can still fail on a folder that passed (see [Troubleshooting](#troubleshooting)). The upgrade check also fails when a newer 11.x CLI raises a format version; upgrade the files only once the instance runs that release too ([Upgrade old files](../operate/configuration-as-code.md#upgrade-old-files)).
 
 **Checkpoint:** the job's commands pass locally without the real secret, and on GitHub the workflow passes:
 
 ```bash
-MEMBERSHIP_FILES_ADMIN_SECRET=ci-placeholder eudiplo config validate tenants ./config && eudiplo config upgrade ./config --check
+MEMBERSHIP_FILES_ADMIN_SECRET=ci-placeholder eudiplo config validate tenants ./config --secret-policy ./config/secret-policy.json && eudiplo config upgrade ./config --check
 ```
 
 ## Step 7: Check the whole deployment
@@ -237,6 +246,7 @@ eudiplo doctor --instance cookbook
 | --- | --- | --- |
 | `Unresolved placeholder ${MEMBERSHIP_FILES_ADMIN_SECRET}` from `validate` | The variable is not set in this shell or CI job | Export it, or set a dummy value in CI. |
 | The metadata does not list `membership`, and the backend log shows `Failed to import tenant` | A check of the backend refused a file, for example `Authorization server id 'built-in' is reserved`, or a file cannot be imported, which the message names as `<file>: <reason>` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 200`. When the message names an operation report, `eudiplo config operations` shows the resource that failed; the ones before it stay applied. Fix the file and restart. |
+| The import fails with `${MEMBERSHIP_FILES_ADMIN_SECRET} is not available to tenants` | `SECRET_POLICY_FILE` is missing from `.eudiplo.env`, or `config/secret-policy.json` does not list the variable | Add it, then run `eudiplo up --instance cookbook`. |
 | The import fails with an unresolved placeholder | The variable is missing from `.eudiplo.env`, or you ran `restart` after adding it | Add it, then run `eudiplo up --instance cookbook`. |
 | A file change has no effect | `CONFIG_IMPORT_MODE` is still `create`, or the resource was detached or changed through the API (`RESOURCE_DETACHED`, `STALE_GENERATION` in the log) | Set `upsert` and run `eudiplo up`; reattach the resource ([Configuration as code](../operate/configuration-as-code.md#configuration-model)). |
 | A config command answers `401` | The token in `EUDIPLO_TOKEN` expired | Request a new token as in step 4. |

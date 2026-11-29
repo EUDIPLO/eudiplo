@@ -133,11 +133,13 @@ A folder of a tenant that does not exist yet is imported only if it contains
 `info.json`. String values can reference environment variables as `${VAR}` or
 `${VAR:default}`; with the default `CONFIG_VARIABLE_STRICT=skip`, an unresolved
 placeholder fails the import of that tenant while other tenants continue. A
-placeholder cannot name a variable that configures EUDIPLO itself, such as
-`MASTER_SECRET`
-([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
-To allow only the variables you list instead, set `templates.tenant` in the
-[secret policy](secret-references.md#placeholders-in-tenant-folders).
+placeholder of a tenant folder can name only `PUBLIC_URL` and the variables
+you list in `templates.tenant` of the
+[secret policy](secret-references.md#placeholders-in-tenant-folders), never a
+variable that configures EUDIPLO itself, such as `MASTER_SECRET`
+([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use));
+any other variable fails the import of that tenant too. Write a tenant's
+credentials as [secret references](secret-references.md) instead.
 Restart the backend to apply changed files. The folder layout is listed in the
 [format reference](../reference/config-bundle-format.md#tenant-folder-layout).
 
@@ -165,7 +167,9 @@ The client stays `file-managed`, its old secret stops working, and the new one
 is shown once in the result. Later startups keep the secret while the content of the
 file does not change; a newer `$schema` alone, as `eudiplo config upgrade`
 writes it, keeps it too. To skip this step, give the secret in the file as an environment
-variable, for example `"secret": "${SHOP_BACKEND_SECRET}"`.
+variable, for example `"secret": "${SHOP_BACKEND_SECRET}"`, and list
+`SHOP_BACKEND_SECRET` in `templates.tenant` of the
+[secret policy](secret-references.md#placeholders-in-tenant-folders).
 
 ## Validate in CI
 
@@ -186,16 +190,15 @@ backend, the validator resolves `${VAR}` placeholders from its environment and
 fails on one without a value or default, so give the CI job a dummy value for
 each; the real secrets stay on the instance. Of the rules on
 [which variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use),
-the validator checks only those it can know without the instance: it fails on
-the AWS and Azure credential variables in a file other than `kms.json`, and
-warns for every variable a tenant `kms.json` names other than `PUBLIC_URL`, because the backend
-resolves it only if the instance lists it in `KMS_TENANT_VARIABLES`. It does
-not know the variables that configure EUDIPLO itself; the backend refuses
-those on import. Nor does it read the instance's
-[secret policy](secret-references.md#placeholders-in-tenant-folders): with
-`templates.tenant` set, a folder that passes can still fail on an unlisted
-variable, and a cloud credential the policy lists by name fails validation
-although the backend resolves it. A file the backend skips does not
+the validator checks those it can know. Given the instance's
+[secret policy](secret-references.md#placeholders-in-tenant-folders) with
+`--secret-policy <file>`, it fails on every variable other than `PUBLIC_URL`
+that `templates.tenant` does not list, with the backend's reason. Without it,
+it fails on the AWS and Azure credential variables of the instance (although
+the backend resolves one the policy lists by its exact name) and warns for
+every other variable but `PUBLIC_URL`, because the backend resolves it only
+if the policy lists it. It does not know the variables that configure
+EUDIPLO itself; the backend refuses those on import, listed or not. A file the backend skips does not
 fail validation: a `registrar.json` left from the removed sandbox registrar
 integration prints `warning registrar.json: …` under its tenant, and the JSON
 report lists it in the tenant's `warnings[]` (`file`, `message`).
@@ -214,11 +217,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx @eudiplo/cli@10 config validate tenants ./config
-      - run: npx @eudiplo/cli@10 config upgrade ./config --check
+      - run: npx @eudiplo/cli@11 config validate tenants ./config --secret-policy ./secret-policy.json
+      - run: npx @eudiplo/cli@11 config upgrade ./config --check
 ```
 
-Use the CLI major version that matches your backend, and for `config plan` and
+`--secret-policy` takes a copy of the instance's secret policy file
+(`SECRET_POLICY_FILE`), so that the job refuses the variables the backend
+refuses; it holds no secret. Use the CLI major version that matches your backend, and for `config plan` and
 `config import` a CLI on the same side as the backend of the fix that writes
 placeholder text as `$${`
 ([Exports](../upgrade/10.x-fixes.md#exports-placeholder-text-is-written-in-an-escaped-form)). For completion and inline
@@ -261,7 +266,11 @@ for the config folder. The API is
 `GET /api/config-bundles/resources/<kind>/<id>/document`
 ([single resources](../reference/config-bundle-format.md#single-resources)).
 Secrets are `${…}` placeholders, as in a bundle export; the Web Client names
-the environment variables to set when the file goes into the config folder.
+them after the download. In the config folder, a placeholder resolves only if
+the variable is set in the backend's environment and listed in
+`templates.tenant` of the
+[secret policy](secret-references.md#placeholders-in-tenant-folders); or
+replace it with a [secret reference](secret-references.md) or the value.
 **Choose bundle or document** under **Settings > Config Portability** also
 takes the file and plans it like a bundle with that one resource; there,
 replace each placeholder with its value first

@@ -48,7 +48,7 @@ policy was set is read as a reference from then on.
 
 ## The policy file
 
-The policy file says which sources exist, what each tenant may name and, optionally, which variables the [placeholders of tenant folders](#placeholders-in-tenant-folders) may use. An
+The policy file says which sources exist, what each tenant may name and, optionally, which variables besides `PUBLIC_URL` the [placeholders of tenant folders](#placeholders-in-tenant-folders) may use. An
 `instance` key next to `tenants` holds the grants of the global `kms.json`
 ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). EUDIPLO reads it once at startup and does not start when it is
 invalid. It is not part of any tenant configuration and cannot be changed
@@ -93,7 +93,10 @@ only the tenant's own secrets there.
   (`kv/eudiplo/acme/shop`) or one key (`kv/eudiplo/acme/shop#token`).
 - `env` grants are a variable name or a prefix ending in `*` (`ACME_*`).
   `tenants.*` cannot have `env` grants, and no grant covers EUDIPLO's own
-  settings or, for a tenant, the cloud credentials of the instance.
+  settings. For a tenant, a prefix never covers the cloud credentials of the
+  instance (`AWS_SECRET_ACCESS_KEY` and the others in
+  [variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use));
+  a grant of the exact name does.
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
   of the listed origins. Fields are written `<Kind>:<path>`:
@@ -130,33 +133,46 @@ EUDIPLO's Vault token or AppRole read access to the granted paths only.
 
 ### Placeholders in tenant folders
 
-By default, a `${VAR}` placeholder in a file of a tenant folder may name any
-variable that is no setting of EUDIPLO and no cloud credential of the instance
-([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
-That deny-list cannot know your own secrets. With `templates.tenant`, the
-files of every tenant folder may name only the variables you list:
+A `${VAR}` placeholder in a file of a tenant folder, the tenant's `kms.json`
+included, may name only `PUBLIC_URL` and the variables `templates.tenant`
+lists ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
+Without `templates.tenant`, and without a policy file, tenant files can name
+no variable of yours. List the variables the operator approves for every
+tenant:
 
 ```json
 {
-    "templates": { "tenant": ["PUBLIC_URL", "SHOP_*"] }
+    "templates": { "tenant": ["SHOP_*", "PARTNER_PORTAL_URL"] }
 }
 ```
 
 - An entry is a variable name or a prefix ending in `*`. A prefix never covers
   the cloud credentials of the instance (`AWS_SECRET_ACCESS_KEY` and the
-  others in the table linked above); list one by name to allow it.
+  others in the table linked above); list one by its exact name to allow it.
+- Every tenant may use every listed variable. For a secret of one tenant, use
+  a [reference](#reference-syntax) in a field that takes one instead, which
+  the grants of that tenant cover.
 - Settings of EUDIPLO keep their own rules: `PUBLIC_URL` is always available,
   the others never, listed or not.
 - A file that names a variable not on the list fails the import of its tenant,
-  as any refused placeholder does; other tenants continue.
-- It applies to the files of tenant folders read by the backend. The `kms.json`
-  of a tenant keeps `KMS_TENANT_VARIABLES`, the global `kms.json` its own
-  rules, and the CLI resolves placeholders of a folder it sends from its own
-  environment (`--allow-env`).
-- `templates` needs `tenant`; `["*"]` writes out the default rule.
-- Without `templates`, the default above applies, as in earlier versions.
+  as any refused placeholder does; other tenants continue. A tenant `kms.json`
+  stored through the API that names one is not loaded, and the tenant's key
+  operations fail until it is replaced.
+- The global `kms.json` keeps its own rules, and the CLI resolves placeholders
+  of a folder it sends from its own environment (`--allow-env`).
+- `templates` needs `tenant`. `["*"]` allows every variable that is no
+  setting of EUDIPLO and no cloud credential of the instance. For the files
+  of a tenant folder other than `kms.json`, that is the rule of EUDIPLO 10
+  without `templates`; it also opens every such variable to the placeholders
+  of each tenant `kms.json`, which EUDIPLO 10 limited to
+  `KMS_TENANT_VARIABLES`. Only the operator can write those placeholders: the
+  API accepts no new ones in a `kms.json`.
 - A policy file set only for `templates` also turns secret references on:
   with no grants, every [reference](#reference-syntax) is then refused.
+
+`eudiplo config validate tenants ./config --secret-policy <file>` checks the
+folders against the list
+([validate in CI](configuration-as-code.md#validate-in-ci)).
 
 ## When a value is read
 

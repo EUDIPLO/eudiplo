@@ -58,8 +58,9 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    [`eudiplo config tenant validate`](configuration-as-code.md#validate-in-ci).
    A folder with errors exits with `1` and is not sent, and so is a folder
    with a symbolic link that points outside it or does not resolve. The
-   rules on which variables a file of `CONFIG_FOLDER` can use do not apply
-   here, because the CLI fills in the placeholders (step 2).
+   rules on which variables a file of `CONFIG_FOLDER` can use
+   (`templates.tenant` of the secret policy) do not apply here, because the
+   CLI fills in the placeholders (step 2).
 2. It fills in `${VAR}` placeholders from the variables named in
    `--allow-env` (see below). A placeholder without a value is named in a
    warning and sent as it is; the plan blocks that resource with

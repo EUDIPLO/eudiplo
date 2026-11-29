@@ -1,0 +1,121 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import type { INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
+
+/**
+ * Without SECRET_POLICY_FILE, the `${VAR}` placeholders of tenant folder
+ * files may name only `PUBLIC_URL`: a variable of the operator, set or not,
+ * fails the import of its tenant, and other tenants continue.
+ */
+describe("Tenant folder placeholders without a secret policy", () => {
+    let app: INestApplication;
+    let runtimeFolder: string;
+    const publicTenant = "placeholders-public-url";
+    const refusedTenant = "placeholders-operator-variable";
+    const keys = [
+        "CONFIG_FOLDER",
+        "CONFIG_IMPORT_MODE",
+        "FOLDER",
+        "SECRET_POLICY_FILE",
+        "E2E_X",
+    ];
+    const before = Object.fromEntries(
+        keys.map((key) => [key, process.env[key]]),
+    );
+
+    const write = (path: string, document: unknown) => {
+        mkdirSync(join(path, ".."), { recursive: true });
+        writeFileSync(path, JSON.stringify(document));
+    };
+
+    beforeAll(async () => {
+        runtimeFolder = mkdtempSync(join(tmpdir(), "eudiplo-placeholders-"));
+        const tenantFolder = (id: string, url: string) => {
+            const tenant = join(runtimeFolder, "config", id);
+            write(join(tenant, "info.json"), {
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: id, description: "Placeholder default" },
+            });
+            write(join(tenant, "clients", "admin.json"), {
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: `${id}-admin`,
+                    secret: "placeholders-admin-secret",
+                    roles: ["issuance:manage"],
+                },
+            });
+            write(join(tenant, "webhook-endpoints", "hook.json"), {
+                $schema: schemaUrl("WebhookEndpoint"),
+                metadata: { generation: 1 },
+                spec: { id: "hook", name: "hook", url, auth: { type: "none" } },
+            });
+        };
+        // The same files, except for the variable named.
+        tenantFolder(publicTenant, "${PUBLIC_URL}/hooks");
+        tenantFolder(refusedTenant, "${E2E_X}");
+
+        // Set, so that only the rule refuses it.
+        process.env.E2E_X = "https://hooks.example.com/operator";
+        delete process.env.SECRET_POLICY_FILE;
+        Object.assign(process.env, {
+            CONFIG_FOLDER: join(runtimeFolder, "config"),
+            CONFIG_IMPORT_MODE: "create",
+            FOLDER: runtimeFolder,
+        });
+        // Imported after the environment is set, so the startup import runs.
+        const { AppModule } = await import("../../src/app.module.js");
+        const moduleFixture = await Test.createTestingModule({
+            imports: [AppModule],
+        }).compile();
+        app = moduleFixture.createNestApplication();
+        await app.init();
+    }, 60_000);
+
+    afterAll(async () => {
+        await app?.close();
+        rmSync(runtimeFolder, { recursive: true, force: true });
+        for (const key of keys) {
+            if (before[key] === undefined) delete process.env[key];
+            else process.env[key] = before[key];
+        }
+    });
+
+    const token = (tenant: string) =>
+        request(app.getHttpServer())
+            .post("/api/oauth2/token")
+            .send({
+                grant_type: "client_credentials",
+                client_id: `${tenant}-admin`,
+                client_secret: "placeholders-admin-secret",
+            });
+
+    it("imports a tenant folder whose files name only PUBLIC_URL", async () => {
+        const issued = await token(publicTenant).expect(201);
+        const response = await request(app.getHttpServer())
+            .get("/issuer/webhook-endpoints/hook")
+            .set("Authorization", `Bearer ${issued.body.access_token}`)
+            .expect(200);
+        expect(response.body.url).toBe(`${process.env.PUBLIC_URL}/hooks`);
+    });
+
+    it("does not import a tenant folder whose file names a variable of the operator", async () => {
+        await token(refusedTenant).expect(401);
+        await expect(
+            app
+                .get(ConfigFolderBundleService)
+                .applyTenantFolder(refusedTenant, "upsert"),
+        ).rejects.toMatchObject({
+            message: expect.stringContaining(
+                "webhook-endpoints/hook.json: ${E2E_X} is not available to tenants",
+            ),
+        });
+    });
+});

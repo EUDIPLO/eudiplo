@@ -8,10 +8,10 @@ export const CONFIG_TEMPLATE_POLICY = Symbol("CONFIG_TEMPLATE_POLICY");
 export interface ConfigTemplatePolicy {
     /**
      * Variables the files of every tenant folder may use: names
-     * (`PUBLIC_URL`) and prefixes ending in `*` (`SHOP_*`). Undefined when
-     * the policy file sets none: then every variable that is no setting of
-     * EUDIPLO and no cloud credential of the instance may be used, as
-     * before.
+     * (`SHOP_URL`) and prefixes ending in `*` (`SHOP_*`), on top of the
+     * variables EUDIPLO lets every tenant file use (`PUBLIC_URL`).
+     * Undefined when the policy file sets none: then the files of tenant
+     * folders may use only those built-in variables.
      */
     tenant?: readonly string[];
 }

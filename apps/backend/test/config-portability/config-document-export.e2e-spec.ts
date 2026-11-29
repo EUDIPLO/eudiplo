@@ -51,6 +51,7 @@ describe("single-resource configuration documents", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
+        "SECRET_POLICY_FILE",
     ] as const;
     const originalEnvironment = Object.fromEntries(
         overridden.map((key) => [key, process.env[key]]),
@@ -115,6 +116,22 @@ describe("single-resource configuration documents", () => {
         process.env.CONFIG_FOLDER = configRoot;
         process.env.CONFIG_IMPORT_MODE = "create";
         process.env.FOLDER = runtimeFolder;
+        // The downloaded client documents name their secrets as placeholders
+        // named after their kind, which a tenant folder resolves only when listed.
+        const policyFile = join(runtimeFolder, "secret-policy.json");
+        writeFileSync(
+            policyFile,
+            JSON.stringify({
+                templates: {
+                    tenant: [
+                        "CLIENT_*",
+                        "WEBHOOKENDPOINT_*",
+                        "ATTRIBUTEPROVIDER_*",
+                    ],
+                },
+            }),
+        );
+        process.env.SECRET_POLICY_FILE = policyFile;
 
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({

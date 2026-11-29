@@ -511,8 +511,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   });
 
   describe('a stored configuration the backend refuses', () => {
-    const reason =
-      "tenant 'kms-e2e' kms.json: providers[0] ('vault').vaultToken names TENANT_TOKEN, which is not listed in KMS_TENANT_VARIABLES";
+    const reason = "tenant 'kms-e2e' kms.json: ${TENANT_TOKEN} is not available to tenants";
     const refused = { stored: true, tenantConfig: tenantProviders, refusedReason: reason };
     const fixed = { providers: [{ id: 'db', type: 'db' }] };
 

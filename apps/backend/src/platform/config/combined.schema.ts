@@ -15,6 +15,7 @@ import { LOG_VALIDATION_SCHEMA } from "../observability/log-validation.schema.js
 import { SECRETS_VALIDATION_SCHEMA } from "../secrets/secrets-validation.schema.js";
 import { CONFIG_VALIDATION_SCHEMA } from "./config-validation.schema.js";
 import { CORS_VALIDATION_SCHEMA } from "./cors-validation.schema.js";
+import { removedSettingError } from "./removed-settings.js";
 import {
     removedSkipFlagError,
     SKIP_VALIDATION_SCHEMA,
@@ -47,6 +48,11 @@ export const VALIDATION_SCHEMA = BASE_VALIDATION_SCHEMA.concat(
     .concat(TLS_VALIDATION_SCHEMA)
     .concat(SKIP_VALIDATION_SCHEMA)
     .custom((env, helpers) => {
-        const removed = removedSkipFlagError(env);
-        return removed ? helpers.message({ custom: removed }) : env;
+        const removed = [removedSkipFlagError(env), removedSettingError(env)]
+            .filter(Boolean)
+            .join(" ");
+        // As a variable: the messages hold `${`, which a Joi template would parse.
+        return removed
+            ? helpers.message({ custom: "{{#removed}}" }, { removed })
+            : env;
     });

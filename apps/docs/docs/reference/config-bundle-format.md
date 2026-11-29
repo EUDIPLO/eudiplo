@@ -338,7 +338,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | `${…}` placeholder | `SECRET_REQUIRED`        | In a tenant folder set the environment variable of the backend, in a CLI folder import name it in `--allow-env`; in a bundle sent to the API replace the value ([placeholders and the API](#placeholders-and-the-api)). KMS credentials: through the API replace the value; in a tenant folder also list the variable in `KMS_TENANT_VARIABLES` ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | `${…}` placeholder | `SECRET_REQUIRED`        | In a tenant folder set the environment variable of the backend, in a CLI folder import name it in `--allow-env`; in a bundle sent to the API replace the value ([placeholders and the API](#placeholders-and-the-api)). A tenant folder resolves the variable only if `templates.tenant` of the [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders) lists it ([variables a file can use](#variables-a-file-can-use)); or replace the placeholder with a [secret reference](../operate/secret-references.md). KMS credentials: through the API replace the value ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)) |
 | Client secrets (stored as bcrypt hash)                                | `${…}` placeholder                                           | `CLIENT_SECRET_REQUIRED` | Supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets` |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -387,35 +387,53 @@ placeholders are handled according to `CONFIG_VARIABLE_STRICT`:
 
 ### Variables a file can use
 
-A placeholder can name an environment variable of your own, such as `${SHOP_BACKEND_SECRET}`, with the exceptions in the table below.
+Who wrote a file decides which environment variables of the backend its
+placeholders can name. The global `kms.json` is the operator's and can name
+the operator's own variables. A file of a tenant folder, the tenant's
+`kms.json` included, can name only the variables EUDIPLO lets every tenant
+file use, `PUBLIC_URL`, and those the operator lists in `templates.tenant` of
+the [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders).
 The variables that configure EUDIPLO itself
 ([environment variables](environment-variables.md)) are not available to
-configuration files, so that a file cannot hand a secret such as
-`MASTER_SECRET` to a URL it names. The same holds in the files of a tenant
-folder other than `kms.json` for the credentials the AWS SDK and the Azure
-identity library read from the environment for the instance, unless the
-operator's [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders)
-lists one by name:
+tenant files at all, listed or not, so that a file cannot hand a secret such
+as `MASTER_SECRET` to a URL it names.
 
-| Variable                                   | Tenant folder files | Tenant `kms.json`                               | Global `kms.json` |
-| ------------------------------------------ | ------------------- | ----------------------------------------------- | ----------------- |
-| `PUBLIC_URL`                               | resolved            | resolved                                        | resolved          |
-| `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_REGION`  | refused             | refused                                         | resolved          |
-| Every other variable of EUDIPLO            | refused             | refused                                         | refused           |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_PASSWORD` | refused, unless `templates.tenant` lists it by name | resolved only if listed in `KMS_TENANT_VARIABLES` | resolved |
-| Your own variables                         | resolved, or only if listed in `templates.tenant` of the [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders) | resolved only if listed in `KMS_TENANT_VARIABLES` | resolved        |
+| Variable                                   | Files of a tenant folder, `kms.json` included | Global `kms.json` |
+| ------------------------------------------ | --------------------------------------------- | ----------------- |
+| `PUBLIC_URL`                               | resolved                                      | resolved          |
+| `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_REGION`  | refused                                       | resolved          |
+| Every other variable of EUDIPLO            | refused                                       | refused           |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_PASSWORD` | refused, unless `templates.tenant` lists it by its exact name | resolved |
+| Your own variables, such as `SHOP_BACKEND_SECRET` | refused, unless `templates.tenant` lists it or a prefix of it | resolved |
 
 A file that names a refused variable is rejected, with every value of
-`CONFIG_VARIABLE_STRICT` and also for `${VAR:default}`: in a tenant folder the
-import of this tenant fails, also when the file is the tenant's `kms.json`,
-which in addition is not loaded for key operations
-([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)). A
-tenant `kms.json` with `${VAR:default}` fails the import in the same way:
+`CONFIG_VARIABLE_STRICT` and also for `${VAR:default}`: the import of its
+tenant fails, also when the file is the tenant's `kms.json`, which in addition
+is not loaded for key operations
+([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
+Other tenants continue. The log names the file and the variable:
+
+```text
+[acme] Failed to import tenant: clients/shop-backend.json: ${SHOP_BACKEND_SECRET} is not available to tenants, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as ${env:SHOP_BACKEND_SECRET} or ${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list SHOP_BACKEND_SECRET in templates.tenant of the secret policy
+```
+
+There are two ways out:
+
+- **A secret** in a field that takes [secret references](../operate/secret-references.md#where-references-are-read)
+  (the API key of a webhook endpoint or attribute provider, the upstream client
+  secret of a chained authorization server, the credentials of a KMS provider):
+  write `${env:SHOP_TOKEN}` or `${vault:…}` instead of `${SHOP_TOKEN}`. The
+  secret policy grants it per tenant, and the value is read when it is used,
+  not stored.
+- **Any other value** the operator approves for every tenant, such as a URL,
+  or a client secret, which takes no reference: list the variable in
+  `templates.tenant`.
+
+A tenant `kms.json` with `${VAR:default}` fails the import in the same way:
 `kms.json` has no default form. So does one with a placeholder in
 `defaultProvider` or the `id` of a provider, whatever the variable. To
-use the value of a refused variable, set a variable of your own to the same
-value and name that one; if the secret policy sets `templates.tenant`, list
-that variable there too.
+use the value of a refused setting of EUDIPLO, set a variable of your own to
+the same value, list it in `templates.tenant` and name that one.
 
 ### Placeholders and the API
 
@@ -560,8 +578,10 @@ Portability** accepts it in place of a bundle.
 Secrets are `${…}` placeholders as in a bundle export
 ([secret and key policy](#secret-and-key-policy)); with the default
 `CONFIG_VARIABLE_STRICT=skip`, a folder import fails for that tenant until the
-environment variables are set, and for `kms.json` listed in
-`KMS_TENANT_VARIABLES`. The Web Client names them after the download.
+environment variables are set and listed in `templates.tenant` of the
+[secret policy](../operate/secret-references.md#placeholders-in-tenant-folders),
+or until you replace them with the values or with secret references. The Web
+Client names them after the download.
 Image references name
 the file, which has to be in the folder's `images/` or already stored on the
 target instance. Unlike a bundle, a `KeyChain` document of a key held in the

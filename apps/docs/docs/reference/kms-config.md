@@ -14,9 +14,9 @@ Every object is strict: unknown fields are rejected. In the two files, string
 values accept `${VAR}` placeholders (upper-case letters, digits and `_`),
 resolved from the backend's environment; a file that references an unset or
 empty variable is rejected. So is a file that references a variable it may not
-use: a tenant file resolves only the variables listed in
-`KMS_TENANT_VARIABLES` and never in `defaultProvider` or the `id` of a
-provider, and neither file resolves the variables of EUDIPLO
+use: a tenant file resolves only `PUBLIC_URL` and the variables
+`templates.tenant` of the secret policy lists, and never in `defaultProvider`
+or the `id` of a provider; neither file resolves the variables of EUDIPLO
 itself, apart from a few
 ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)).
 The body of `PUT /api/key-chain/providers/config` accepts no new placeholders
