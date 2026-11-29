@@ -4,7 +4,7 @@ title: Presentation Configuration
 
 import SchemaReference from "@site/src/components/SchemaReference";
 
-Fields of a presentation configuration, as accepted by `POST /api/verifier/config` and in `config/<tenant>/presentation/<id>.json`. `PATCH /api/verifier/config/{id}` accepts the same fields, all optional. For the task-oriented guide see [Configure Verification](../presentation/configure-verification.md).
+Fields of a presentation configuration, as accepted by `POST /api/verifier/config` and in the `spec` of `config/<tenant>/presentation/<id>.json`. `PATCH /api/verifier/config/{id}` accepts the same fields, all optional. For the task-oriented guide see [Configure Verification](../presentation/configure-verification.md).
 
 ## Fields
 

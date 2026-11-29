@@ -88,7 +88,7 @@ export class ConfigDocumentValidationService {
         if (!schema) return identityIssues;
         const value =
             document.kind === "KeyChain"
-                ? this.migrationService.unwrapForLegacyImporter(document)
+                ? this.migrationService.importerSpec(document)
                 : document.spec;
         const result = schema.safeParse(value);
         if (result.success) return identityIssues;

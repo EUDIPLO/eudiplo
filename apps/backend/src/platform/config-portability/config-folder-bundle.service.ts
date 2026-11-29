@@ -36,7 +36,10 @@ import {
 } from "../config-import/config-import-orchestrator.service.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleApplyService } from "./config-bundle-apply.service.js";
-import { ConfigMigrationService } from "./config-migration.service.js";
+import {
+    BareConfigFileError,
+    ConfigMigrationService,
+} from "./config-migration.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
 import type {
     ConfigBundle,
@@ -67,9 +70,10 @@ interface ConfigFolderInvalidResponse {
     /**
      * The blocking issues of the file, as the plan of a bundle reports them
      * for a document: the migration's required inputs or validation errors,
-     * each naming the resource; else one `CONFIG_FILE_INVALID` issue with the
-     * reason, for a file that is no JSON, holds another resource kind or has
-     * an unresolved placeholder.
+     * each naming the resource; one `BARE_CONFIG_FILE` issue for a file
+     * without the document envelope; else one `CONFIG_FILE_INVALID` issue
+     * with the reason, for a file that is no JSON, holds another resource
+     * kind or has an unresolved placeholder.
      */
     issues: ConfigMigrationIssue[];
 }
@@ -381,23 +385,14 @@ export class ConfigFolderBundleService {
                 );
             }
         }
-        const fileId = filePath
-            .split(/[\\/]/)
-            .pop()!
-            .replace(/\.json$/i, "");
-        const singletonId = this.resourceRegistry.get(
+        const fileName = filePath.split(/[\\/]/).pop()!;
+        const input = this.migrationService.documentOfFile(
             resource.kind,
-        ).singletonId;
-        const id = String(
-            (payload.metadata as Record<string, unknown> | undefined)?.id ??
-                singletonId ??
-                payload.id ??
-                payload.clientId ??
-                fileId,
+            payload,
+            "file" in resource
+                ? resource.file
+                : `${resource.directory}/${fileName}`,
         );
-        const input = this.migrationService.isDocument(payload)
-            ? payload
-            : this.migrationService.wrapLegacy(resource.kind, payload, id);
         const result = this.migrationService.upgradeFile(input);
         if (result.document.kind !== resource.kind) {
             throw new Error(
@@ -408,17 +403,34 @@ export class ConfigFolderBundleService {
             (issue) => issue.severity !== "warning",
         );
         if (blocking.length > 0) {
-            // The ID of the plan item a bundle would report; a document
-            // without one is named after its file.
             const owner = {
                 kind: result.document.kind,
-                id: documentId(result.document) ?? id,
+                id: this.ownerId(result.document, payload, fileName),
             };
             throw new BlockingIssuesError(
                 blocking.map((issue) => ({ ...issue, resource: owner })),
             );
         }
         return { document: result.document, issues: result.issues };
+    }
+
+    /**
+     * The ID of the plan item a bundle would report for a file's document;
+     * a document without one is named after its file.
+     */
+    private ownerId(
+        document: ConfigDocument,
+        payload: Record<string, unknown>,
+        fileName: string,
+    ): string {
+        return (
+            documentId(document) ??
+            String(
+                (payload.metadata as Record<string, unknown> | undefined)?.id ??
+                    this.resourceRegistry.get(document.kind).singletonId ??
+                    fileName.replace(/\.json$/i, ""),
+            )
+        );
     }
 
     private resourceFiles(
@@ -482,8 +494,21 @@ function invalidFile(
     error: unknown,
 ): BadRequestException {
     const file = relative(tenantRoot, filePath).split(sep).join("/");
+    const invalid = (reason: string, issues: ConfigMigrationIssue[]) => {
+        const response: ConfigFolderInvalidResponse = {
+            code: "CONFIG_FOLDER_INVALID",
+            message: `${file}: ${reason}`,
+            file,
+            issues,
+        };
+        return new BadRequestException(response, { cause: error });
+    };
+    // Its message names the file, which the response names already.
+    if (error instanceof BareConfigFileError)
+        return invalid(error.issue.message, [error.issue]);
     const reason = error instanceof Error ? error.message : String(error);
-    const issues: ConfigMigrationIssue[] =
+    return invalid(
+        reason,
         error instanceof BlockingIssuesError
             ? error.issues
             : [
@@ -493,14 +518,8 @@ function invalidFile(
                       path: "",
                       message: reason,
                   },
-              ];
-    const response: ConfigFolderInvalidResponse = {
-        code: "CONFIG_FOLDER_INVALID",
-        message: `${file}: ${reason}`,
-        file,
-        issues,
-    };
-    return new BadRequestException(response, { cause: error });
+              ],
+    );
 }
 
 /**

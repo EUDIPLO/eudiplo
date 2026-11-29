@@ -71,7 +71,7 @@ The schema is strict: unknown fields, such as an inline `webhook` or `registrati
 | Change fields         | `PATCH /api/verifier/config/{id}`: omitted fields keep their value, `null` clears a field       |
 | Delete                | `DELETE /api/verifier/config/{id}`                                                             |
 
-To manage configurations as files, place them in `config/<tenant>/presentation/<id>.json`; the file name becomes the ID. See [Configuration as Code](../operate/configuration-as-code.md).
+To manage configurations as files, place them in `config/<tenant>/presentation/<id>.json` as `PresentationConfig` documents, with this JSON as `spec` ([document envelope](../reference/config-bundle-format.md#document-envelope)); **Download configuration** on a configuration's page saves one. See [Configuration as Code](../operate/configuration-as-code.md).
 
 ## Send results to your backend
 

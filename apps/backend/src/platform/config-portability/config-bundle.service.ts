@@ -496,7 +496,7 @@ export class ConfigBundleService {
                 $schema: schemaUrl(document.kind),
                 path:
                     definition.bundlePath ??
-                    `${definition.legacyFolders.at(-1)}/${resourceId(document)}.json`,
+                    `${definition.directory}/${resourceId(document)}.json`,
                 sha256: sha256(serialized),
                 ownership: document.metadata.ownership ?? "unmanaged",
                 generation: document.metadata.generation ?? 1,

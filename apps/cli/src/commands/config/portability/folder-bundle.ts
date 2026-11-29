@@ -8,6 +8,8 @@ import {
     type ConfigBundleAsset,
 } from "@eudiplo/config-format/config-bundle.js";
 import {
+    acceptsBareConfigFile,
+    bareConfigFileIssue,
     type ConfigFile,
     type ConfigResourceKind,
     isConfigDocument,
@@ -335,6 +337,9 @@ async function loadDocument(
         env,
         kind === "KmsConfig" ? "none" : "keep",
     ).value;
+    // Only a kms.json may be bare; the validation refuses other bare files.
+    if (!isConfigDocument(resolved) && !acceptsBareConfigFile(kind))
+        throw new Error(`${file}: ${bareConfigFileIssue(kind).message}`);
     const document = normalizeDocument(
         isConfigDocument(resolved) ? resolved : wrapBare(kind, resolved, file),
     );

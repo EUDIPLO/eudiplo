@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,8 +15,14 @@ import { CreateClientDto } from "../../src/auth/client/dto/create-client.dto.js"
 import { CreateClientSchema } from "../../src/auth/client/schemas/client.schema.js";
 import { ConfigImportService } from "../../src/platform/config-import/config-import.service.js";
 import { ConfigImportModeService } from "../../src/platform/config-import/config-import-mode.service.js";
+import { ConfigMigrationService } from "../../src/platform/config-portability/config-migration.service.js";
+import { ConfigResourceRegistry } from "../../src/platform/config-portability/config-resource.registry.js";
 
-function createConfigServiceStub(configFolder: string, importMode = "create") {
+function createConfigServiceStub(
+    configFolder: string,
+    importMode = "create",
+    strict = "ignore",
+) {
     return {
         getOrThrow: (key: string) => {
             if (key === "CONFIG_FOLDER") {
@@ -28,7 +35,7 @@ function createConfigServiceStub(configFolder: string, importMode = "create") {
                 return importMode;
             }
             if (key === "CONFIG_VARIABLE_STRICT") {
-                return "ignore";
+                return strict;
             }
             return undefined;
         },
@@ -238,5 +245,85 @@ describe("ConfigImportService", () => {
 
         expect(checkExists).not.toHaveBeenCalled();
         expect(processItem).not.toHaveBeenCalled();
+    });
+
+    describe("with the migration service", () => {
+        const importer = (strict = "ignore") => {
+            const config = createConfigServiceStub(tmpRoot, "create", strict);
+            const registry = new ConfigResourceRegistry();
+            return new ConfigImportService(
+                config,
+                new ConfigImportModeService(config),
+                new ConfigMigrationService(registry),
+                undefined,
+                registry,
+            );
+        };
+        const writeClients = () => {
+            const folder = join(tmpRoot, "tenant-a", "clients");
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(
+                join(folder, "bare.json"),
+                JSON.stringify({ clientId: "bare", roles: ["issuance:offer"] }),
+            );
+            writeFileSync(
+                join(folder, "document.json"),
+                JSON.stringify({
+                    $schema: schemaUrl("Client"),
+                    metadata: { generation: 1 },
+                    spec: { clientId: "document", roles: ["issuance:offer"] },
+                }),
+            );
+        };
+        const options = (processItem: ReturnType<typeof vi.fn>) => ({
+            subfolder: "clients",
+            fileExtension: ".json",
+            validationSchema: CreateClientSchema,
+            resourceType: "client config",
+            checkExists: vi.fn().mockResolvedValue(false),
+            processItem,
+        });
+
+        it("skips a bare client file with a reason naming it and imports the documents", async () => {
+            writeClients();
+            const error = vi
+                .spyOn(Logger.prototype, "error")
+                .mockImplementation(() => undefined);
+            const processItem = vi.fn();
+
+            await importer().importConfigsForTenant(
+                "tenant-a",
+                options(processItem),
+            );
+
+            expect(processItem).toHaveBeenCalledTimes(1);
+            expect(processItem.mock.calls[0]).toContainEqual(
+                expect.objectContaining({ clientId: "document" }),
+            );
+            expect(error).toHaveBeenCalledWith(
+                expect.stringMatching(
+                    /Failed to import client config bare\.json .*: clients\/bare\.json: The file holds only the Client content, without the document envelope .*eudiplo config upgrade/,
+                ),
+            );
+        });
+
+        it("aborts on a bare client file with CONFIG_VARIABLE_STRICT=abort", async () => {
+            writeClients();
+            vi.spyOn(Logger.prototype, "error").mockImplementation(
+                () => undefined,
+            );
+            const processItem = vi.fn();
+
+            await expect(
+                importer("abort").importConfigsForTenant(
+                    "tenant-a",
+                    options(processItem),
+                ),
+            ).rejects.toMatchObject({
+                file: "clients/bare.json",
+                issue: expect.objectContaining({ code: "BARE_CONFIG_FILE" }),
+            });
+            expect(processItem).not.toHaveBeenCalled();
+        });
     });
 });

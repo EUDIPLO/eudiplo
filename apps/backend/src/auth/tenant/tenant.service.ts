@@ -256,13 +256,11 @@ export class TenantService implements OnApplicationBootstrap {
         const payload = readConfigFileValues(
             JSON.parse(raw) as Record<string, unknown>,
         ).value;
-        const document = this.configMigrationService.isDocument(payload)
-            ? payload
-            : this.configMigrationService.wrapLegacy(
-                  "Tenant",
-                  payload,
-                  "tenant",
-              );
+        const document = this.configMigrationService.documentOfFile(
+            "Tenant",
+            payload,
+            "info.json",
+        );
         const result = this.configMigrationService.upgrade(document);
         if (result.document.kind !== "Tenant")
             throw new Error("Expected Tenant configuration");
@@ -280,9 +278,7 @@ export class TenantService implements OnApplicationBootstrap {
             );
         }
         return {
-            spec: this.configMigrationService.unwrapForLegacyImporter(
-                result.document,
-            ),
+            spec: this.configMigrationService.importerSpec(result.document),
             document: result.document,
         };
     }

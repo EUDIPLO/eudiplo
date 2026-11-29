@@ -29,14 +29,29 @@ Every portable resource is one JSON document:
 
 Tenant, KMS and issuance settings and the key chain defaults exist
 once per tenant and have no ID.
-In tenant config folders, the importer also accepts *bare* files (only the
-`spec` content) at the known paths and wraps them; a document with an unknown
-`$schema` or a newer version than the backend supports is rejected. A bare file
-names no version, so it is read as version 1, except key chain, key chain
-defaults, KMS, tenant and presentation files
-([format versions](#resource-types-and-versions)): prefer documents, which
+Every file of a tenant config folder must be such a document; a document with
+an unknown `$schema` or a newer version than the backend supports is rejected.
+A *bare* file, which holds only the `spec` content, is refused with
+`BARE_CONFIG_FILE` and fails the folder like any other file that does not
+import ([tenant folder layout](#tenant-folder-layout)). The one exception is
+`kms.json`: the backend writes the tenant's `kms.json` in that form when its KMS
+settings change through the API or a bundle, and reads both forms
+([KMS Config](kms-config.md)), and is read as the version given below. Up to
+10.x the importer wrapped bare files and, since they name no version, read
+them as version 1, except key chain, key chain defaults, credential, KMS,
+tenant and presentation files with fields of a later version (below).
+`eudiplo config upgrade <config-folder>` wraps them the same way, so the
+documents it writes mean what the files meant to 10.x. A bare file with a
+field that only a later version has, which 10.x therefore refused, gets the
+first version with that field: a presentation file with
+`allowUntrustedIssuers` becomes v6, and a trust list file with `website` or
+`phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` writes it,
+v2. The upgrade leaves a bare `kms.json` as it is.
+`eudiplo config validate` refuses the other bare files with the backend's
+message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
-download buttons write ([single resources](#single-resources)).
+download buttons write documents ([single resources](#single-resources)).
+Bundles and single documents sent to the API always need the envelope.
 
 ## Resource types and versions
 
@@ -85,15 +100,18 @@ read v3 files.
 ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). v1 has no
 `website`, so the v1 step only reports: it stops with the required input
 `TRUST_LIST_WEBSITE_MISSING` at `/spec/entities/<index>/info/website` and names
-the other values to change; rewrite the file as v2. 9.x cannot read v2 files.
+the other values to change; rewrite the file as v2. `eudiplo config upgrade` wraps a bare trust
+list file with `website` or `phone` in an entity's `info` as v2 (10.x read it
+as v1 and refused it). 9.x cannot read v2 files.
 
 **PresentationConfig v4** came with EUDIPLO 10.0. It adds the optional
 `allowedOrigins`, the web origins that may request the presentation over the
 Digital Credentials API ([Allowed origins](../presentation/configure-verification.md#allowed-origins-digital-credentials-api)),
 and `format`, `signingCertificates` and `schemeTerritories` in `etsi_tl` values
 for ETSI TS 119 612 Trusted Lists ([Trusted Lists for QEAAs](../trust/trust-lists.md#trusted-lists-for-qeaas)).
-A v3 document is migrated unchanged, and a bare presentation file with
-`allowedOrigins`, or with an `etsi_tl` value that has `format`, is read as v4.
+A v3 document is migrated unchanged, and `eudiplo config upgrade` wraps a bare presentation file with
+`allowedOrigins`, or with an `etsi_tl` value that has `format`, as v4 (as 10.x
+read it).
 9.x cannot read v4 files.
 
 **PresentationConfig v5** came with EUDIPLO 10.0. `registration_cert` holds the
@@ -105,9 +123,9 @@ fields when no `registration_cert` is set), drops `id` and the other `body`
 fields with the warning `REGISTRATION_CERT_FIELD_REMOVED`, drops purposes
 without language or text with `REGISTRATION_CERT_PURPOSE_INCOMPLETE`, and warns
 with `REGISTRATION_CERT_NOT_REQUESTED` when the certificate was requested from
-the registrar and no `jwt` is set. A bare presentation file with
-`registration_cert.purpose` or `.privacy_policy` is read as v5. 9.x cannot read
-v5 files.
+the registrar and no `jwt` is set. `eudiplo config upgrade` wraps a bare presentation file with
+`registration_cert.purpose` or `.privacy_policy` as v5 (as 10.x read it). 9.x
+cannot read v5 files.
 
 **PresentationConfig v6** came with EUDIPLO 11.0. It adds the optional
 `allowUntrustedIssuers`, which replaces the removed `SKIP_TRUST_AUTHORITY`
@@ -115,8 +133,9 @@ environment variable ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers
 A v5 file is a valid v6 file, except that a credential query without
 `trusted_authorities` stops the v5 to v6 step with
 `TRUSTED_AUTHORITY_REQUIRED`: add a trusted authority to the query, or change
-`$schema` to v6 and set `allowUntrustedIssuers` to `true`. A bare presentation
-file with `allowUntrustedIssuers` is read as v6. 10.x cannot read v6 files.
+`$schema` to v6 and set `allowUntrustedIssuers` to `true`. `eudiplo config upgrade` wraps a bare
+presentation file with `allowUntrustedIssuers` as v6 (10.x read it as v5 and
+refused it). 10.x cannot read v6 files.
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional
 `walletAttestationStatusCheckMode` (`strict`, `best_effort` or `disabled`) to the
@@ -194,9 +213,9 @@ is written until you remove or change it. 9.x cannot read v4 files.
 **CredentialConfig v5** came with EUDIPLO 10.1. It adds the optional `format`
 (`date`, `date-time`) on `string` claim fields, which mDOC issuance encodes as
 `full-date` (CBOR tag 1004) or `tdate` (CBOR tag 0); see
-[Dates](../issuance/claims.md#dates). The v4 to v5 step changes nothing, and a
-bare credential configuration file with `format` on a field, nested ones
-included, is read as v5. 10.0 cannot read v5 files.
+[Dates](../issuance/claims.md#dates). The v4 to v5 step changes nothing, and
+`eudiplo config upgrade` wraps a bare credential configuration file with `format` on a field, nested
+ones included, as v5 (as 10.x read it). 10.0 cannot read v5 files.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -208,14 +227,14 @@ For `regenerate` it is the type of the new key chain, like
 becomes an internal chain. For the other key sources, and for a `regenerate`
 key source with both, it must match the key chain they describe, or the plan
 reports `KEY_CHAIN_TYPE_MISMATCH`. A v1 document is migrated unchanged;
-9.x cannot read v2 files. A bare key chain file with `type`, as
-`GET /api/key-chain/{id}/export` writes it, is read as v2.
+9.x cannot read v2 files. `eudiplo config upgrade` wraps a bare key chain file with `type`, as
+`GET /api/key-chain/{id}/export` writes it, as v2 (as 10.x read it).
 
 **KeyChain v4** came with EUDIPLO 10.0. It adds the usage type `authorizationServer`
 for the key chains that sign access tokens
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
-A v3 document is migrated unchanged; a bare key chain file with usage type
-`authorizationServer` is read as v4.
+A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
+type `authorizationServer` as v4 (as 10.x read it).
 
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key
@@ -233,17 +252,17 @@ an entry is set.
 entry `authorizationServer`: the key chain with usage type `authorizationServer` that signs the
 access tokens of authorization servers without `token.signingKeyId`
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
-A v1 document is migrated unchanged; a bare `key-chain-defaults.json` with
-`authorizationServer` is read as v2.
+A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
+`key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
 
 **Tenant v4** came with EUDIPLO 10.0 as well. Tenant v2 and v3, which only
 development builds of 10.0 wrote, kept the default key chains in `info.json`
 (`defaultAccessKeyChainId`, then `defaultKeyChains`); v4 moves them to
 `KeyChainDefaults`. The upgrade to v4 drops the field with the warning
 `DEFAULT_KEY_CHAINS_MOVED` and does not apply it; move the value to
-`key-chain-defaults.json`. A v1 document is migrated unchanged. A bare
-`info.json` with `defaultKeyChains` is read as v3, one with
-`defaultAccessKeyChainId` as v2. 9.x cannot read v2 to v4 files.
+`key-chain-defaults.json`. A v1 document is migrated unchanged.
+`eudiplo config upgrade` wraps a bare `info.json` with `defaultKeyChains` as v3 and one with
+`defaultAccessKeyChainId` as v2 (as 10.x read them). 9.x cannot read v2 to v4 files.
 
 **Client v2** came with EUDIPLO 10.0 as well. It accepts the roles
 `audit:read`, `sessions:read`, `credentials:status` and `keys:manage`. A v1
@@ -279,6 +298,8 @@ Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
 name contains `\` or is `kms.json`, which is skipped with a warning; a tenant
 that does not exist yet is created only if its folder contains `info.json`.
+Each file is a [document](#document-envelope); only `kms.json` may hold the
+bare `spec`.
 
 ```text
 <CONFIG_FOLDER>/

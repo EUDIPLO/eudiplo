@@ -119,15 +119,13 @@ export class ConfigImportService {
                     const payload = this.replacePlaceholders(
                         JSON.parse(raw),
                     ) as Record<string, unknown>;
-                    const fileId = file.replace(/\.json$/i, "");
-                    const wrapped = this.migrationService.isDocument(payload)
-                        ? payload
-                        : this.migrationService.wrapLegacy(
-                              resourceKind,
-                              payload,
-                              String(payload.id ?? payload.clientId ?? fileId),
-                          );
-                    const upgraded = this.migrationService.upgrade(wrapped);
+                    const upgraded = this.migrationService.upgrade(
+                        this.migrationService.documentOfFile(
+                            resourceKind,
+                            payload,
+                            `${options.subfolder}/${file}`,
+                        ),
+                    );
                     const blocking = upgraded.issues.filter(
                         (issue) => issue.severity !== "warning",
                     );
@@ -146,7 +144,7 @@ export class ConfigImportService {
                             `Expected ${resourceKind} configuration`,
                         );
                     portableDocument = upgraded.document;
-                    data = this.migrationService.unwrapForLegacyImporter(
+                    data = this.migrationService.importerSpec(
                         upgraded.document,
                     ) as T;
                 } else if (options.loadData) {

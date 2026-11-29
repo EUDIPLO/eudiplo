@@ -65,10 +65,13 @@ reattach a trust list, they answer `400` with the code
 `CONFIG_FOLDER_INVALID`, the `file` relative to the tenant folder and the
 blocking `issues` of that file, each with the JSON pointer `path`, the issue
 `code` and the `resource`, in the shape the [plan](#plan-and-import) of a
-bundle uses for a `blocked` item. A file that cannot be read as a
+bundle uses for a `blocked` item. A file without the document envelope
+(`$schema`, `metadata`, `spec`), other than `kms.json`, gets one issue
+`BARE_CONFIG_FILE` that tells you to run `eudiplo config upgrade`
+([Upgrade old files](#upgrade-old-files)). Another file that cannot be read as a
 document, for example one that is no JSON, holds another resource kind or has
-an unresolved `${VAR}` placeholder, gets one issue `CONFIG_FILE_INVALID` with
-the reason as its `message`, an empty `path` and no `resource`. The startup
+an unresolved `${VAR}` placeholder, gets one issue `CONFIG_FILE_INVALID`. Both
+have the reason as their `message`, an empty `path` and no `resource`. The startup
 import logs the same `message` as `Failed to import tenant`, without an
 operation report, since nothing was applied. Fix the file and plan again:
 
@@ -276,6 +279,11 @@ import, but upgrade them in your repository to stay on the current schemas.
 One exception: trust list files of 9.x (format v1) lack the web site that
 10.0 requires, so their import and `eudiplo config upgrade` stop until you
 rewrite them as v2 ([Upgrading from 9.x to 10.0](../upgrade/9.x-to-10.0.md#trust-lists-v1-files-must-be-rewritten)).
+Another: from 11.0, files of a tenant folder without the document envelope
+(*bare* files, which hold only the `spec`) no longer import, except
+`kms.json`. Run `eudiplo config upgrade` on the folder to turn them into
+documents of the version 10.x read them as
+([document envelope](../reference/config-bundle-format.md#document-envelope)).
 
 ```bash
 eudiplo config upgrade acme.zip --dry-run

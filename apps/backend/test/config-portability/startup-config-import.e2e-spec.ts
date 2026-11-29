@@ -1313,15 +1313,13 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
-    it("imports a bare key chain export with type from a config folder, upgraded from KeyChain v2", async () => {
-        const apply = app.get(ConfigBundleApplyService);
-        const dataSource = app.get(DataSource);
-        const keyChains = dataSource.getRepository(KeyChainEntity);
+    it("refuses a bare key chain export in a config folder with BARE_CONFIG_FILE", async () => {
+        const keyChains = app.get(DataSource).getRepository(KeyChainEntity);
         const ca = await keyWithCertificate("Key chain CA", true);
         const id = "bare-internal-chain";
         const folder = join(runtimeFolder, "bare-key-chain-export");
         mkdirSync(join(folder, "key-chains"), { recursive: true });
-        // The form of GET /api/key-chain/{id}/export.
+        // The form of GET /api/key-chain/{id}/export, which 10.x imported.
         writeFileSync(
             join(folder, "key-chains", `${id}.json`),
             JSON.stringify({
@@ -1334,25 +1332,38 @@ describe("startup configuration reconciliation", () => {
         );
 
         try {
-            const bundle = app
-                .get(ConfigFolderBundleService)
-                .buildBundle("demo", folder);
-            // Read as v2 (it has `type`), then upgraded to the current format.
-            expect(bundle.documents[0].$schema).toBe(schemaUrl("KeyChain"));
-            await apply.apply("demo", bundle, "upsert");
-
-            const stored = await keyChains.findOneByOrFail({
-                tenantId: "demo",
-                id,
+            let thrown: unknown;
+            try {
+                app.get(ConfigFolderBundleService).buildBundle("demo", folder);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(
+                (thrown as { getStatus?: () => number })?.getStatus?.(),
+            ).toBe(400);
+            const response = (
+                thrown as { getResponse: () => Record<string, any> }
+            ).getResponse();
+            expect(response).toMatchObject({
+                code: "CONFIG_FOLDER_INVALID",
+                file: `key-chains/${id}.json`,
+                message: expect.stringMatching(
+                    new RegExp(
+                        `^key-chains/${id}\\.json: The file holds only the KeyChain content, without the document envelope .*eudiplo config upgrade`,
+                    ),
+                ),
+                issues: [
+                    expect.objectContaining({
+                        severity: "error",
+                        code: "BARE_CONFIG_FILE",
+                    }),
+                ],
             });
-            expect(stored.hasInternalCa()).toBe(true);
-            expect(stored.rootCertificate).toBe(ca.certificate);
+            // The private key is not repeated.
+            expect(JSON.stringify(response)).not.toContain(String(ca.jwk.d));
+            expect(await keyChains.countBy({ tenantId: "demo", id })).toBe(0);
         } finally {
             rmSync(folder, { recursive: true, force: true });
-            await keyChains.delete({ tenantId: "demo", id });
-            await dataSource
-                .getRepository(ConfigResourceMetadataEntity)
-                .delete({ tenantId: "demo", kind: "KeyChain", resourceId: id });
         }
     });
 

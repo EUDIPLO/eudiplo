@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import {
+    bareConfigFileIssue,
+    type ConfigResourceKind,
+    schemaUrl,
+} from "@eudiplo/config-format/config-format.js";
 import { describe, expect, it } from "vitest";
 import { CLOUD_CREDENTIAL_VARIABLES } from "../src/commands/config/validate/validator.js";
 import { runCli } from "../src/runtime.js";
@@ -166,7 +170,7 @@ describe("eudiplo config validate tenant(s)", () => {
             await writeTenantInfo(tenantDir, { name: "Root Tenant" });
             await writeFile(
                 join(tenantDir, "key-chain-defaults.json"),
-                JSON.stringify(spec),
+                JSON.stringify(document("KeyChainDefaults", spec)),
                 "utf8",
             );
 
@@ -238,7 +242,7 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stdout).toContain("roles");
     });
 
-    it("refuses two display entries for one locale in a credential file without $schema", async () => {
+    it("refuses two display entries for one locale in a credential file", async () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
@@ -266,7 +270,7 @@ describe("eudiplo config validate tenant(s)", () => {
         );
     });
 
-    it("explains an unreadable display color in a credential file without $schema", async () => {
+    it("explains an unreadable display color in a credential file", async () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
@@ -374,43 +378,6 @@ describe("eudiplo config validate tenant(s)", () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        // 1000 characters as a value, the maximum; 1001 as the file writes it.
-        const description = `${"x".repeat(989)}$\${VARIABLE}`;
-        const anchor = (text: string) => ({
-            id: "anchor",
-            entityId: "https://anchor.example",
-            description: text,
-            jwks: { keys: [{ kty: "EC", kid: "anchor-key" }] },
-        });
-        await writeResource(
-            tenantDir,
-            "federation-trust-anchors",
-            "anchor.json",
-            anchor(description),
-        );
-
-        expect(
-            await runCli(["config", "validate", "tenant", tenantDir], context),
-        ).toBe(0);
-        expect(output.stdout).not.toContain("Unresolved placeholder");
-
-        output.stdout = "";
-        await writeResource(
-            tenantDir,
-            "federation-trust-anchors",
-            "anchor.json",
-            anchor(`x${description}`),
-        );
-        expect(
-            await runCli(["config", "validate", "tenant", tenantDir], context),
-        ).toBe(1);
-        expect(output.stdout).toContain("description");
-    });
-
-    it("checks a value at its maximum length that contains $${ as the value, also in a file with $schema", async () => {
-        const { context, output, cwd } = await createContext();
-        const tenantDir = join(cwd, "root");
-        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         const description = `${"x".repeat(989)}$\${VARIABLE}`;
         const anchor = (text: string) => ({
             $schema: schemaUrl("FederationTrustAnchor"),
@@ -444,6 +411,62 @@ describe("eudiplo config validate tenant(s)", () => {
             await runCli(["config", "validate", "tenant", tenantDir], context),
         ).toBe(1);
         expect(output.stdout).toContain("description");
+    });
+
+    it.each([
+        ["info.json", "Tenant", { name: "Root Tenant" }],
+        [
+            "clients/root.json",
+            "Client",
+            { clientId: "root", roles: ["issuance:manage"] },
+        ],
+        ["key-chain-defaults.json", "KeyChainDefaults", { access: "access" }],
+    ])(
+        "refuses a bare %s with the message of the backend",
+        async (file, kind, spec) => {
+            const { context, output, cwd } = await createContext();
+            const tenantDir = join(cwd, "root");
+            await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+            await mkdir(join(tenantDir, "clients"), { recursive: true });
+            await writeFile(
+                join(tenantDir, file),
+                JSON.stringify(spec),
+                "utf8",
+            );
+
+            const code = await runCli(
+                ["config", "validate", "tenant", tenantDir, "--format", "json"],
+                context,
+            );
+
+            expect(code).toBe(1);
+            const [tenant] = JSON.parse(output.stdout).tenants;
+            expect(tenant.errors).toEqual([
+                {
+                    file,
+                    message: bareConfigFileIssue(kind as ConfigResourceKind)
+                        .message,
+                },
+            ]);
+            expect(tenant.errors[0].message).toContain(
+                "eudiplo config upgrade",
+            );
+        },
+    );
+
+    it("accepts a bare kms.json, which the backend writes itself", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeKms(tenantDir, "token");
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir],
+            context,
+        );
+
+        expect(code).toBe(0);
+        expect(output.stdout).toContain("PASS root");
     });
 
     it("reads $${ in a kms.json as a $ and a placeholder, which has no escaped form", async () => {
@@ -684,6 +707,24 @@ describe("eudiplo config validate tenant(s)", () => {
     });
 });
 
+/** The kind of the files of each folder the tests write. */
+const FOLDER_KINDS: Record<string, ConfigResourceKind> = {
+    clients: "Client",
+    "issuance/credentials": "CredentialConfig",
+    "federation-trust-anchors": "FederationTrustAnchor",
+};
+
+/** A spec as a document of the current version; a document unchanged. */
+function document(kind: ConfigResourceKind, payload: unknown): unknown {
+    return payload && typeof payload === "object" && "$schema" in payload
+        ? payload
+        : {
+              $schema: schemaUrl(kind),
+              metadata: { generation: 1 },
+              spec: payload,
+          };
+}
+
 async function writeTenantInfo(
     tenantDir: string,
     payload: unknown,
@@ -691,7 +732,7 @@ async function writeTenantInfo(
     await mkdir(tenantDir, { recursive: true });
     await writeFile(
         join(tenantDir, "info.json"),
-        JSON.stringify(payload, null, 2),
+        JSON.stringify(document("Tenant", payload), null, 2),
         "utf8",
     );
 }
@@ -723,7 +764,7 @@ async function writeResource(
     await mkdir(directory, { recursive: true });
     await writeFile(
         join(directory, fileName),
-        JSON.stringify(payload, null, 2),
+        JSON.stringify(document(FOLDER_KINDS[subfolder], payload), null, 2),
         "utf8",
     );
 }

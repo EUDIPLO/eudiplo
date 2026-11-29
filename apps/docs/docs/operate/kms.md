@@ -533,7 +533,7 @@ On a shared provider, EUDIPLO keeps a tenant to its own keys:
   tenant on that provider hold. For any other key the plan is blocked
   (`KMS_REFERENCE_REFUSED`), the import answers `400`, and the key signs
   nothing. To attach a key you created in the KMS yourself, put the key chain
-  file into `<CONFIG_FOLDER>/<tenant-id>/key-chains/`; the startup import and a
+  document into `<CONFIG_FOLDER>/<tenant-id>/key-chains/`; the startup import and a
   [reattach](./configuration-as-code.md) of that file accept any key the
   provider reaches.
 - **A tenant's own provider does not give way to a shared one under its key

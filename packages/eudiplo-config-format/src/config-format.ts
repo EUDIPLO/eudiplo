@@ -147,7 +147,15 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
 }
 
 /**
- * The format version a bare file (a spec without envelope) is read as: v1,
+ * The format version that `eudiplo config upgrade` gives a bare file (a spec
+ * without envelope). For every bare file that the import of 10.x could read,
+ * it is the version 10.x read it as, so that wrapping the file keeps its
+ * meaning. A bare file that holds a field only a later version has was
+ * refused by the version 10.x guessed, whose schema does not allow the field;
+ * such a file gets the first version that has the field instead, which is
+ * the only one it can mean. The backend uses this only for `kms.json`
+ * ({@link acceptsBareConfigFile}); it refuses other bare files
+ * ({@link bareConfigFileIssue}). The version is v1,
  * except a key chain with `type`, which KeyChain v2 added and which the bare
  * key chain export writes (v3 for usage type `federation`, which KeyChain v3
  * added, v4 for `authorizationServer`, which KeyChain v4 added), and a KMS configuration with a provider that sets
@@ -160,9 +168,12 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowedOrigins` or an `etsi_tl` value with `format`, which
  * PresentationConfig v4 added, or with `registration_cert.purpose` or
  * `registration_cert.privacy_policy`, which PresentationConfig v5 added, or
- * with `allowUntrustedIssuers`, which PresentationConfig v6 added, and a
- * credential configuration with `format` on a claim field, which
- * CredentialConfig v5 added.
+ * with `allowUntrustedIssuers`, which PresentationConfig v6 added (10.x read
+ * such a file as v5 and refused it), a credential configuration with `format`
+ * on a claim field, which CredentialConfig v5 added, and a trust list with an
+ * entity whose `info` has `website` or `phone`, which TrustList v2 added and
+ * which `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose
+ * step to v2 always stops on the missing web site).
  */
 export function bareFileVersion(
     kind: ConfigResourceKind,
@@ -174,6 +185,7 @@ export function bareFileVersion(
         return "type" in spec ? 2 : 1;
     }
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
+    if (kind === "TrustList") return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     if (kind === "PresentationConfig") {
         if ("allowUntrustedIssuers" in spec) return 6;
@@ -201,6 +213,21 @@ export function bareFileVersion(
             : 1;
     }
     return 1;
+}
+/**
+ * Whether an entity of the trust list spec has `info.website` or
+ * `info.phone`, which TrustList v2 added. The v1 entity info allows neither.
+ */
+function hasTrustListV2EntityInfo(spec: Record<string, unknown>): boolean {
+    return (
+        Array.isArray(spec.entities) &&
+        spec.entities.some(
+            (entity) =>
+                object(entity) &&
+                object(entity.info) &&
+                ("website" in entity.info || "phone" in entity.info),
+        )
+    );
 }
 /** Whether a claim field, nested ones included, declares a `format` (CredentialConfig v5). */
 function hasClaimFieldFormat(fields: unknown): boolean {
@@ -1133,6 +1160,34 @@ export const RETIRED_TENANT_FOLDER_FILES: readonly {
 }[] = [{ file: "registrar.json", issue: registrarConfigRemoved("registrar.json") }];
 
 const RETIRED_ISSUE_CODES = new Set(["REGISTRAR_CONFIG_REMOVED"]);
+
+/**
+ * Whether a configuration folder file of this kind may hold only its `spec`
+ * (a bare file). Only `kms.json` may: the backend writes the tenant's
+ * `kms.json` in that form when its KMS settings are changed through the API or
+ * a bundle, and reads both forms when it loads the file.
+ */
+export function acceptsBareConfigFile(kind: ConfigResourceKind): boolean {
+    return kind === "KmsConfig";
+}
+
+/**
+ * The error for a configuration folder file that holds only the `spec` of a
+ * resource, without `$schema`. Up to 10.x the importer wrapped such a file
+ * and guessed its version ({@link bareFileVersion}); from 11.0 it refuses
+ * it, and `eudiplo config upgrade` writes the document instead. The caller
+ * names the file.
+ */
+export function bareConfigFileIssue(
+    kind: ConfigResourceKind,
+): ConfigMigrationIssue {
+    return {
+        severity: "error",
+        code: "BARE_CONFIG_FILE",
+        path: "",
+        message: `The file holds only the ${kind} content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run \`eudiplo config upgrade <config-folder>\` to turn such files into documents.`,
+    };
+}
 
 /**
  * The warning for a document or manifest entry whose `$schema` names a

@@ -1,4 +1,10 @@
 {
+  "$schema": "https://eudiplo.dev/schemas/v4/TenantConfigFile.schema.json",
+  "metadata": {
+    "generation": 1
+  },
+  "spec": {
     "name": "HAIP Test Tenant",
     "description": "Tenant for HAIP conformance tests with wallet attestation and DPoP"
+  }
 }

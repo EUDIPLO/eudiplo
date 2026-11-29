@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runPortabilityCommand } from "../src/commands/config/portability/action.js";
 import type { CliConfig, CommandContext } from "../src/types.js";
@@ -293,14 +294,22 @@ describe("config plan / import outcomes", () => {
         await mkdir(join(tenant, "clients"), { recursive: true });
         await writeFile(
             join(tenant, "info.json"),
-            JSON.stringify({ name: "Acme" }),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "Acme" },
+            }),
         );
         await writeFile(
             join(tenant, "clients", "portal.json"),
             JSON.stringify({
-                clientId: "portal",
-                secret: "${PORTAL_SECRET}",
-                roles: ["issuance:manage"],
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "portal",
+                    secret: "${PORTAL_SECRET}",
+                    roles: ["issuance:manage"],
+                },
             }),
         );
         respond(

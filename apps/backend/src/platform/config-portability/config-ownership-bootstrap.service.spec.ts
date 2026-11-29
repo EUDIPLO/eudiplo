@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +9,9 @@ vi.mock("node:fs", () => ({
 }));
 
 import { existsSync, readFileSync } from "node:fs";
+import { ConfigMigrationService } from "./config-migration.service.js";
 import { ConfigOwnershipBootstrapService } from "./config-ownership-bootstrap.service.js";
+import { ConfigResourceRegistry } from "./config-resource.registry.js";
 
 describe("ConfigOwnershipBootstrapService", () => {
     beforeEach(() => {
@@ -31,7 +35,8 @@ describe("ConfigOwnershipBootstrapService", () => {
             ownershipService as any,
             {
                 isDocument: vi.fn(() => false),
-                wrapLegacy: vi.fn(() => ({ metadata: {} })),
+                documentOfFile: vi.fn(() => ({})),
+                normalize: vi.fn(() => ({ metadata: {} })),
             } as any,
             { resolve: vi.fn(() => "enabled") } as any,
             {
@@ -82,7 +87,8 @@ describe("ConfigOwnershipBootstrapService", () => {
             ownershipService as any,
             {
                 isDocument: vi.fn(() => false),
-                wrapLegacy: vi.fn(() => ({ metadata: {} })),
+                documentOfFile: vi.fn(() => ({})),
+                normalize: vi.fn(() => ({ metadata: {} })),
             } as any,
             { resolve: vi.fn(() => "enabled") } as any,
             {
@@ -136,7 +142,8 @@ describe("ConfigOwnershipBootstrapService", () => {
                 upgrade: vi.fn(() => {
                     throw new Error("unsupported document");
                 }),
-                wrapLegacy: vi.fn(() => ({ metadata: {} })),
+                documentOfFile: vi.fn(() => ({})),
+                normalize: vi.fn(() => ({ metadata: {} })),
             } as any,
             { resolve: vi.fn(() => "enabled") } as any,
             {
@@ -162,5 +169,49 @@ describe("ConfigOwnershipBootstrapService", () => {
         expect(ownershipService.markApplied).toHaveBeenCalledWith(
             expect.objectContaining({ tenantId: "tenant-b" }),
         );
+    });
+
+    it.each([
+        ["a bare kms.json, as the backend writes it", { providers: [] }, 1],
+        [
+            "a KmsConfig document",
+            {
+                $schema: schemaUrl("KmsConfig"),
+                metadata: { generation: 4 },
+                spec: { providers: [] },
+            },
+            4,
+        ],
+    ])("records %s with its generation", async (_, content, generation) => {
+        vi.mocked(existsSync).mockReturnValue(true);
+        const raw = JSON.stringify(content);
+        vi.mocked(readFileSync).mockReturnValue(Buffer.from(raw));
+        const ownershipService = {
+            findStored: vi.fn().mockResolvedValue(null),
+            markApplied: vi.fn().mockResolvedValue(undefined),
+        };
+        const service = new ConfigOwnershipBootstrapService(
+            { get: vi.fn(() => "/config") } as any,
+            ownershipService as any,
+            new ConfigMigrationService(new ConfigResourceRegistry()),
+            { resolve: vi.fn(() => "enabled") } as any,
+            { find: vi.fn().mockResolvedValue([{ id: "tenant-a" }]) } as any,
+        );
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+
+        await service.onApplicationBootstrap();
+
+        expect(warn).not.toHaveBeenCalled();
+        expect(ownershipService.markApplied).toHaveBeenCalledWith({
+            tenantId: "tenant-a",
+            kind: "KmsConfig",
+            resourceId: "kms",
+            ownership: "file-managed",
+            generation,
+            source: "folder:/config/tenant-a",
+            sourceHash: createHash("sha256").update(raw).digest("hex"),
+        });
     });
 });

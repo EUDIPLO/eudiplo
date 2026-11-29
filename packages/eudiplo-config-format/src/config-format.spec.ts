@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+    acceptsBareConfigFile,
+    bareConfigFileIssue,
     bareFileVersion,
     CONFIG_FORMATS,
     CONFIG_RESOURCE_KINDS,
@@ -431,8 +433,72 @@ describe("portable schema identity and migrations", () => {
             },
             1,
         ],
+        [
+            "TrustList",
+            {
+                entities: [
+                    { type: "external", info: { name: "A" } },
+                    { type: "external", info: { name: "B", website: "https://b.example/" } },
+                ],
+            },
+            2,
+        ],
+        [
+            "TrustList",
+            { entities: [{ type: "external", info: { name: "A", phone: "+49-30-1" } }] },
+            2,
+        ],
+        [
+            "TrustList",
+            { entities: [{ type: "external", info: { name: "A", contactUri: "a@example.com" } }] },
+            1,
+        ],
+        ["TrustList", { entities: "none" }, 1],
     ] as const)("reads a bare %s file %o as v%i", (kind, spec, version) => {
         expect(bareFileVersion(kind, spec)).toBe(version);
+    });
+
+    it("wraps a bare trust list export as v2, which needs no upgrade input", () => {
+        const spec = {
+            id: "providers",
+            entities: [
+                {
+                    type: "external",
+                    issuerCertPem: "-----BEGIN CERTIFICATE-----",
+                    revocationCertPem: "-----BEGIN CERTIFICATE-----",
+                    info: {
+                        name: "Provider",
+                        contactUri: "info@example.com",
+                        website: "https://example.com/",
+                    },
+                },
+            ],
+        };
+        const version = bareFileVersion("TrustList", spec);
+        const result = migrateDocument(
+            { $schema: schemaUrl("TrustList", version), spec },
+            () => [],
+        );
+
+        expect(version).toBe(2);
+        expect(result.issues).toEqual([]);
+        expect(result.document.spec).toEqual(spec);
+    });
+
+    it("accepts only a bare kms.json, which the backend writes itself", () => {
+        expect(
+            CONFIG_RESOURCE_KINDS.filter((kind) => acceptsBareConfigFile(kind)),
+        ).toEqual(["KmsConfig"]);
+    });
+
+    it("refuses other bare files with BARE_CONFIG_FILE and names the upgrade", () => {
+        expect(bareConfigFileIssue("PresentationConfig")).toEqual({
+            severity: "error",
+            code: "BARE_CONFIG_FILE",
+            path: "",
+            message:
+                "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.",
+        });
     });
 
     it("upgrades a v1 credential configuration to v5 unchanged", () => {
