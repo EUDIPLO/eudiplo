@@ -44,6 +44,7 @@ import type {
 } from "../../src/platform/config-portability/config-resource.types.js";
 import { ConfigResourceMetadataEntity } from "../../src/platform/config-portability/entities/config-resource-metadata.entity.js";
 import { documentBundle, documentsBundle } from "../shared/config-bundle.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 describe("startup configuration reconciliation", () => {
     let app: INestApplication;
@@ -303,6 +304,7 @@ describe("startup configuration reconciliation", () => {
             .set("Authorization", authorization)
             .send({
                 keyChainId: signerKeyChain.body.id,
+                scheme: TEST_TRUST_LIST_SCHEME,
                 entities: [
                     {
                         type: "internal",

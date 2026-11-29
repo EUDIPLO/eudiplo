@@ -225,11 +225,7 @@ describe("Hosted wallet provider trust", () => {
             .get(TrustListService)
             .findOne(tenantId, "oidf-wallet-providers");
         expect(list.sequenceNumber).toBe(2);
-        expect(
-            list.entityConfig?.every(
-                (entity) => entity.providerType === "wallet-provider",
-            ),
-        ).toBe(true);
+        expect(list.profile).toBe("wallet-providers");
     });
     test("signs with the selected key chain when the tenant has multiple list signers", async () => {
         const signer = await generateCaSignedJwk({
@@ -264,7 +260,7 @@ describe("Hosted wallet provider trust", () => {
         ).resolves.toMatchObject({ entities: expect.any(Array) });
     });
 
-    test("keeps credential-provider service types when providerType is omitted", async () => {
+    test("publishes the EAA service types when the profile is eaa-providers", async () => {
         const lists = app.get(TrustListService);
         const config = await lists.exportTrustList(
             tenantId,
@@ -272,8 +268,9 @@ describe("Hosted wallet provider trust", () => {
         );
         const list = await lists.update(tenantId, config.id!, {
             ...config,
+            profile: "eaa-providers",
             entities: config.entities.map(
-                ({ providerType: _type, ...entity }) => entity,
+                ({ walletSolution: _solution, ...entity }) => entity,
             ),
         });
         const payload = decodeJwt(list.jwt) as any;

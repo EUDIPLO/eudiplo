@@ -56,7 +56,7 @@ rejects versions newer than its own.
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 1               |           |
-| `TrustList`          | `TrustListConfigFile`         | 2               |           |
+| `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
 | `StatusList`         | `StatusListConfigFile`        | 1               |           |
 

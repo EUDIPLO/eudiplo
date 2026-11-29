@@ -10,6 +10,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 import { documentsBundle } from "../shared/config-bundle.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 /**
  * A tenant folder file resolves `${VAR}` from the backend's environment.
@@ -425,6 +426,7 @@ describe("placeholder text in configuration stored through the API", () => {
                 id,
                 keyChainId,
                 description: "${OTHER_TENANT_API_KEY}",
+                scheme: TEST_TRUST_LIST_SCHEME,
                 entities: [
                     {
                         type: "internal",

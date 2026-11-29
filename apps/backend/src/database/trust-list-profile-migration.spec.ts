@@ -1,0 +1,159 @@
+import { DataSource } from "typeorm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { AddTrustListProfile1787250000000 } from "./migrations/1787250000000-AddTrustListProfile.js";
+
+describe("AddTrustListProfile1787250000000", () => {
+    let dataSource: DataSource;
+
+    beforeEach(async () => {
+        dataSource = await new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+        }).initialize();
+        await dataSource.query(
+            `CREATE TABLE "trust_list" ("id" varchar NOT NULL, "tenantId" varchar NOT NULL, "entityConfig" text, "data" text, "jwt" varchar NOT NULL, PRIMARY KEY ("id", "tenantId"))`,
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    afterEach(async () => {
+        await dataSource.destroy();
+        vi.restoreAllMocks();
+    });
+
+    const insert = (id: string, entities: unknown) =>
+        dataSource.query(
+            `INSERT INTO "trust_list" ("id", "tenantId", "entityConfig", "data", "jwt") VALUES (?, 't', ?, '{"LoTE":{}}', 'published')`,
+            [id, entities === null ? null : JSON.stringify(entities)],
+        );
+    const stored = async (id: string) => {
+        const [row] = await dataSource.query(
+            `SELECT * FROM "trust_list" WHERE "id" = ?`,
+            [id],
+        );
+        const json = (value: string | null) =>
+            value === null ? null : JSON.parse(value);
+        return {
+            profile: row.profile,
+            entityConfig: json(row.entityConfig),
+            upgradeIssues: json(row.upgradeIssues)?.map(
+                ({ path, code }: { path: string; code: string }) =>
+                    `${path} ${code}`,
+            ),
+            scheme: json(row.scheme),
+            data: json(row.data),
+            jwt: row.jwt,
+        };
+    };
+    const entity = (providerType?: string, info = {}) => ({
+        type: "internal",
+        issuerKeyChainId: "issuer",
+        revocationKeyChainId: "status",
+        ...(providerType ? { providerType } : {}),
+        info: {
+            name: "Example",
+            contactUri: "info@example.com",
+            website: "https://example.com/",
+            ...info,
+        },
+    });
+    const run = async () => {
+        const queryRunner = dataSource.createQueryRunner();
+        const migration = new AddTrustListProfile1787250000000();
+        await migration.up(queryRunner);
+        // Idempotent: a second run changes nothing.
+        await migration.up(queryRunner);
+        await queryRunner.release();
+    };
+
+    test("derives the profile, drops providerType and keeps the published list", async () => {
+        await insert("eaa", [entity(), entity("attestation-provider")]);
+        await insert("wallet", [
+            entity("wallet-provider", {
+                country: "DE",
+                phone: "+49-30-1",
+                uri: "https://example.com/terms",
+            }),
+        ]);
+
+        await run();
+
+        await expect(stored("eaa")).resolves.toEqual({
+            profile: "eaa-providers",
+            entityConfig: [entity(), entity()],
+            upgradeIssues: ["scheme TRUST_LIST_SCHEME_MISSING"],
+            scheme: null,
+            data: { LoTE: {} },
+            jwt: "published",
+        });
+        await expect(stored("wallet")).resolves.toMatchObject({
+            profile: "wallet-providers",
+            entityConfig: [
+                entity(undefined, {
+                    country: "DE",
+                    phone: "+49-30-1",
+                    uri: "https://example.com/terms",
+                }),
+            ],
+            upgradeIssues: [
+                "scheme TRUST_LIST_SCHEME_MISSING",
+                "entities.0.walletSolution TRUST_LIST_WALLET_SOLUTION_MISSING",
+            ],
+            jwt: "published",
+        });
+    });
+
+    test("names the Annex E fields a wallet provider lacks", async () => {
+        await insert("wallet", [entity("wallet-provider")]);
+
+        await run();
+
+        expect((await stored("wallet")).upgradeIssues).toEqual([
+            "scheme TRUST_LIST_SCHEME_MISSING",
+            "entities.0.walletSolution TRUST_LIST_WALLET_SOLUTION_MISSING",
+            "entities.0.info.country TRUST_LIST_ENTITY_COUNTRY_MISSING",
+            "entities.0.info.phone TRUST_LIST_ENTITY_PHONE_MISSING",
+            "entities.0.info.uri TRUST_LIST_ENTITY_URI_MISSING",
+        ]);
+    });
+
+    test("keeps the provider types of a mixed list and flags it", async () => {
+        const entities = [entity("wallet-provider"), entity()];
+        await insert("mixed", entities);
+
+        await run();
+
+        await expect(stored("mixed")).resolves.toMatchObject({
+            profile: "eaa-providers",
+            entityConfig: entities,
+            upgradeIssues: [
+                "scheme TRUST_LIST_SCHEME_MISSING",
+                "entities TRUST_LIST_PROFILE_MIXED",
+            ],
+            jwt: "published",
+        });
+    });
+
+    test("restores providerType for wallet providers lists on down", async () => {
+        await insert("wallet", [entity("wallet-provider")]);
+        await insert("eaa", [entity()]);
+        await run();
+
+        const queryRunner = dataSource.createQueryRunner();
+        await new AddTrustListProfile1787250000000().down(queryRunner);
+        await queryRunner.release();
+
+        const [wallet] = await dataSource.query(
+            `SELECT * FROM "trust_list" WHERE "id" = 'wallet'`,
+        );
+        expect(JSON.parse(wallet.entityConfig)).toEqual([
+            entity("wallet-provider"),
+        ]);
+        expect(wallet).not.toHaveProperty("profile");
+        const [eaa] = await dataSource.query(
+            `SELECT * FROM "trust_list" WHERE "id" = 'eaa'`,
+        );
+        expect(JSON.parse(eaa.entityConfig)).toEqual([entity()]);
+    });
+});

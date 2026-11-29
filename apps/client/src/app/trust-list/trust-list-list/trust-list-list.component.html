@@ -53,6 +53,10 @@
             <th mat-header-cell *matHeaderCellDef>Version</th>
             <td mat-cell *matCellDef="let list">
               <span class="version">v{{ list.sequenceNumber }}</span>
+              @if (list.upgradeIssues?.length) {
+                <!-- A list stored by an earlier release is published as before until it is edited. -->
+                <span class="needs-update">Needs update</span>
+              }
             </td>
           </ng-container>
 

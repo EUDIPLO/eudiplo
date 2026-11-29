@@ -1873,10 +1873,19 @@ describe("TrustList v1 to v2", () => {
         });
 
         expect(validateConfigDocument(v2)).toEqual([]);
-        expect(migrateDocument(v2, validateConfigDocument)).toMatchObject({
-            migrations: [],
-            issues: [],
-        });
+        // Up to v3, which asks for the scheme information only.
+        const result = migrateDocument(v2, validateConfigDocument);
+        expect(result.migrations).toEqual([]);
+        expect(issues(result)).toEqual([
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_SCHEME_MISSING",
+                path: "/spec/scheme",
+            },
+        ]);
+        expect(
+            migrateDocument(v2, validateConfigDocument, undefined, 2),
+        ).toMatchObject({ migrations: [], issues: [] });
         expect(
             validateConfigDocument(
                 document(2, { ...address, contactUri: "mailto:info@example.com" }),
@@ -1905,6 +1914,170 @@ describe("TrustList v1 to v2", () => {
         { ...address, phone: "0301234567" },
     ])("refuses the v2 electronic address %j", (info) => {
         expect(validateConfigDocument(document(2, info))).not.toEqual([]);
+    });
+});
+
+describe("TrustList v2 to v3", () => {
+    const info = {
+        name: "Example",
+        contactUri: "info@example.com",
+        website: "https://example.com/",
+    };
+    const entity = (extra: Record<string, unknown> = {}) => ({
+        type: "internal",
+        issuerKeyChainId: "issuer",
+        revocationKeyChainId: "status",
+        info,
+        ...extra,
+    });
+    const v2 = (entities: unknown[]) =>
+        normalizeDocument({
+            $schema: schemaUrl("TrustList", 2),
+            spec: { id: "list", entities },
+        });
+    const scheme = {
+        name: "Example EAA providers",
+        operatorAddress: {
+            streetAddress: "Example Street 1",
+            country: "DE",
+            contactUri: "info@example.com",
+            website: "https://example.com/",
+        },
+        policyUri: "https://example.com/policy",
+    };
+    const codes = (result: ReturnType<typeof migrateDocument>) =>
+        result.issues.map(({ severity, code, path }) => ({
+            severity,
+            code,
+            path,
+        }));
+    const migrate = (entities: unknown[]) =>
+        migrateDocument(v2(entities), validateConfigDocument);
+
+    it("asks for the scheme of an attestation provider list and keeps the v2 file", () => {
+        const result = migrate([
+            entity(),
+            entity({ providerType: "attestation-provider" }),
+        ]);
+
+        expect(codes(result)).toEqual([
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_SCHEME_MISSING",
+                path: "/spec/scheme",
+            },
+        ]);
+        expect(result.migrations).toEqual([]);
+        expect(result.document.$schema).toBe(schemaUrl("TrustList", 2));
+        expect(result.issues[0].message).toContain(schemaUrl("TrustList", 3));
+    });
+
+    it("asks for the Annex E fields of a wallet provider list", () => {
+        const result = migrate([entity({ providerType: "wallet-provider" })]);
+
+        expect(codes(result)).toEqual([
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_SCHEME_MISSING",
+                path: "/spec/scheme",
+            },
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_WALLET_SOLUTION_MISSING",
+                path: "/spec/entities/0/walletSolution",
+            },
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_ENTITY_COUNTRY_MISSING",
+                path: "/spec/entities/0/info/country",
+            },
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_ENTITY_PHONE_MISSING",
+                path: "/spec/entities/0/info/phone",
+            },
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_ENTITY_URI_MISSING",
+                path: "/spec/entities/0/info/uri",
+            },
+        ]);
+    });
+
+    it("stops at a list that mixes wallet and attestation providers", () => {
+        const result = migrate([
+            entity({ providerType: "wallet-provider" }),
+            entity(),
+        ]);
+
+        expect(codes(result)).toEqual([
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_PROFILE_MIXED",
+                path: "/spec/entities",
+            },
+            {
+                severity: "required-input",
+                code: "TRUST_LIST_SCHEME_MISSING",
+                path: "/spec/scheme",
+            },
+        ]);
+    });
+
+    it("accepts v3 files with a profile, scheme and wallet solution, and leaves them as they are", () => {
+        const v3 = normalizeDocument({
+            $schema: schemaUrl("TrustList", 3),
+            spec: {
+                id: "list",
+                profile: "wallet-providers",
+                scheme,
+                entities: [
+                    entity({
+                        info: {
+                            ...info,
+                            country: "DE",
+                            phone: "+49-30-1234567",
+                            uri: "https://example.com/terms",
+                        },
+                        walletSolution: {
+                            name: "Example Wallet",
+                            uniqueIdentifier: "urn:example:wallet:1",
+                        },
+                    }),
+                ],
+            },
+        });
+
+        expect(validateConfigDocument(v3)).toEqual([]);
+        expect(migrateDocument(v3, validateConfigDocument)).toMatchObject({
+            migrations: [],
+            issues: [],
+        });
+    });
+
+    it.each([
+        { providerType: "wallet-provider" },
+        { walletSolution: { name: "x" } },
+    ])("refuses the v3 entity field %j", (extra) => {
+        expect(
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("TrustList", 3),
+                    spec: { id: "list", scheme, entities: [entity(extra)] },
+                }),
+            ),
+        ).not.toEqual([]);
+    });
+
+    it("refuses a v3 file without scheme", () => {
+        expect(
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("TrustList", 3),
+                    spec: { id: "list", entities: [entity()] },
+                }),
+            ),
+        ).not.toEqual([]);
     });
 });
 

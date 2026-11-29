@@ -221,9 +221,10 @@ describe('wallet attestation configuration round trips', () => {
       {
         id: 'wallet-providers',
         description: 'Wallets',
-        entityConfig: [{ providerType: 'wallet-provider' }],
+        profile: 'wallet-providers',
+        entityConfig: [{}],
       },
-      { id: 'issuers', entityConfig: [{ providerType: 'attestation-provider' }] },
+      { id: 'issuers', profile: 'eaa-providers', entityConfig: [{}] },
     ] as unknown as TrustList[];
 
     function withLists(fetch: () => Promise<TrustList[]>) {

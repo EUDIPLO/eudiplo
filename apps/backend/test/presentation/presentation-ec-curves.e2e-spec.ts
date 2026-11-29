@@ -29,6 +29,7 @@ import {
     expectJwsSignedWithX5c,
     pemChainToX5c,
 } from "../utils-ec.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 /** Fixture key chains reused by the ES384 / ES512 trust lists. */
 const TRUST_LIST_KEY_CHAIN_ID = "570852d7-7e7f-40af-a0e3-a6ebffd75ed0";
@@ -201,6 +202,7 @@ describe("Presentation - ES384 / ES512 key chains (e2e)", () => {
                     id: trustListId,
                     description: `${alg} PID issuer`,
                     keyChainId: TRUST_LIST_KEY_CHAIN_ID,
+                    scheme: TEST_TRUST_LIST_SCHEME,
                     entities: [
                         {
                             type: "internal",

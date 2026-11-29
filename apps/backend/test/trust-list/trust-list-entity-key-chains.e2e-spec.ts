@@ -24,6 +24,7 @@ import {
     documentsBundle,
 } from "../shared/config-bundle.js";
 import { getTenantAdminToken, readConfig } from "../utils.js";
+import { TEST_TRUST_LIST_SCHEME } from "./trust-list-scheme.fixture.js";
 
 const tenant = "trust-list-entity-key-chains";
 const trustListKeyChain = "570852d7-7e7f-40af-a0e3-a6ebffd75ed0";
@@ -55,7 +56,13 @@ function trustListDocument(
         kind: "TrustList",
         id,
         path: `trust-lists/${id}.json`,
-        spec: { id, description, keyChainId: trustListKeyChain, entities },
+        spec: {
+            id,
+            description,
+            keyChainId: trustListKeyChain,
+            scheme: TEST_TRUST_LIST_SCHEME,
+            entities,
+        },
     };
 }
 
@@ -89,7 +96,13 @@ describe("Trust list entity key chain usage types (e2e)", () => {
         return api()
             [method](method === "post" ? "/trust-list" : `/trust-list/${id}`)
             .set("Authorization", auth)
-            .send({ id, description, keyChainId: trustListKeyChain, entities });
+            .send({
+                id,
+                description,
+                keyChainId: trustListKeyChain,
+                scheme: TEST_TRUST_LIST_SCHEME,
+                entities,
+            });
     }
 
     async function plan(

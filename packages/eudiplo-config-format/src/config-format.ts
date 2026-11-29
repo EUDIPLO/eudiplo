@@ -22,6 +22,11 @@ import {
     trustListCountryCode,
     trustListLanguageTag,
 } from "./trust-list-entity-info.js";
+import {
+    TRUST_LIST_PROFILE_MIXED_MESSAGE,
+    trustListProfileIssues,
+    trustListProfileOfProviderTypes,
+} from "./trust-list-profile.js";
 
 import {
     rolesBeforeRoleModel11,
@@ -63,7 +68,7 @@ export const CONFIG_FORMATS = {
         file: "WebhookEndpointConfigFile",
         version: 1,
     },
-    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 2 },
+    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
     FederationTrustAnchor: {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
@@ -649,6 +654,72 @@ const trustListV1ToV2: ConfigMigration = {
 };
 
 /**
+ * TrustList v3 replaces the `providerType` of each entity with one `profile`
+ * per list (`eaa-providers`, `pid-providers`, `wallet-providers`) and adds
+ * the scheme information of ETSI TS 119 602 clause 6.3.0 (`scheme`), which
+ * every list publishes, and the wallet solution of each wallet provider
+ * (`walletSolution`, Table E.3). The profile is derived from the
+ * `providerType` values: `wallet-providers` when every entity is a wallet
+ * provider, else `eaa-providers`. A PID list cannot be told from an EAA list
+ * by a v2 file; set `profile` to `pid-providers` by hand. A mixed list cannot
+ * be converted, and no v2 value supplies the scheme information, the wallet
+ * solution or, on a wallet providers list, a missing country, telephone
+ * number or information URI, so each is a required input: the step names
+ * every field to add and migrateDocument keeps the v2 document.
+ */
+const trustListV2ToV3: ConfigMigration = {
+    id: "trust-list-v3-profile-scheme",
+    kind: "TrustList",
+    from: 2,
+    to: 3,
+    migrate(spec) {
+        const entities = Array.isArray(spec.entities) ? spec.entities : [];
+        const issues: ConfigMigrationIssue[] = [];
+        const profile = trustListProfileOfProviderTypes(
+            entities.map((entity) =>
+                object(entity) ? entity.providerType : undefined,
+            ),
+        );
+        if (!profile) {
+            issues.push({
+                severity: "required-input",
+                code: "TRUST_LIST_PROFILE_MIXED",
+                path: "/spec/entities",
+                message: `The list mixes wallet providers and attestation providers. ${TRUST_LIST_PROFILE_MIXED_MESSAGE}`,
+            });
+        }
+        const migrated: Record<string, unknown> = {
+            ...spec,
+            ...(profile ? { profile } : {}),
+            entities: entities.map((entity) => {
+                if (!object(entity) || !profile) return entity;
+                const { providerType: _, ...rest } = entity;
+                return rest;
+            }),
+        };
+        if (!object(spec.scheme)) {
+            issues.push({
+                severity: "required-input",
+                code: "TRUST_LIST_SCHEME_MISSING",
+                path: "/spec/scheme",
+                message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list. scheme.informationUri defaults to the public URL of the list.`,
+            });
+        }
+        if (profile) {
+            for (const issue of trustListProfileIssues(migrated)) {
+                issues.push({
+                    severity: "required-input",
+                    code: issue.code,
+                    path: `/spec/${issue.path.join("/")}`,
+                    message: issue.message,
+                });
+            }
+        }
+        return { spec: migrated, issues };
+    },
+};
+
+/**
  * IssuanceConfig v7 removes `registrationCertificate.mode` and `.renewal`:
  * EUDIPLO no longer generates issuer registration certificates at the
  * sandbox registrar, it advertises the configured `jwt` only. Both fields are
@@ -1086,6 +1157,7 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     presentationConfigV4ToV5,
     presentationConfigV5ToV6,
     trustListV1ToV2,
+    trustListV2ToV3,
 ];
 export function schemaUrl(
     kind: ConfigResourceKind,

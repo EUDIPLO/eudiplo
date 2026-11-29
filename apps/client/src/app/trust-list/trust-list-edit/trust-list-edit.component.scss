@@ -80,6 +80,28 @@ app-config-ownership-notice {
   }
 }
 
+// A list stored by an earlier release lists what it lacks above the form
+.upgrade-card {
+  margin-bottom: 16px;
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 8%, var(--mat-sys-surface));
+
+  .info-icon {
+    flex: none;
+    color: var(--mat-sys-tertiary);
+  }
+}
+
+.upgrade-issues {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.policy-kind {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
 .info-row {
   display: flex;
   align-items: flex-start;

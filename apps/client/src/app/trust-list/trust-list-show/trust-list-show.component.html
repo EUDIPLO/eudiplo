@@ -52,6 +52,28 @@
       </div>
     </header>
 
+    @if (trustList.upgradeIssues?.length) {
+      <mat-card appearance="outlined" class="upgrade-card" role="status">
+        <mat-card-content>
+          <div class="upgrade-row">
+            <mat-icon class="upgrade-icon">update</mat-icon>
+            <div>
+              <strong>This list needs an update</strong>
+              <p>
+                It was stored by an earlier release and is still published with its previous
+                content. Edit it to add what this release needs:
+              </p>
+              <ul class="upgrade-issues">
+                @for (issue of trustList.upgradeIssues; track issue.path + issue.message) {
+                  <li>{{ issue.message }}</li>
+                }
+              </ul>
+            </div>
+          </div>
+        </mat-card-content>
+      </mat-card>
+    }
+
     <!-- Overview: what the list is, its numbers and where it is published -->
     <mat-card appearance="outlined" class="hero">
       <mat-card-header>
@@ -61,6 +83,10 @@
       </mat-card-header>
       <mat-card-content>
         <div class="metadata-grid">
+          <div class="metadata-item">
+            <span class="label">Profile</span>
+            <span class="value">{{ profileLabel }}</span>
+          </div>
           <div class="metadata-item">
             <span class="label">Version</span>
             <span class="value">{{ trustList.sequenceNumber }}</span>
@@ -120,6 +146,72 @@
                 configurations for instance-independent references.</span
               >
             </p>
+          </div>
+        }
+      </mat-card-content>
+    </mat-card>
+
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-icon mat-card-avatar>account_balance</mat-icon>
+        <mat-card-title>Scheme Information</mat-card-title>
+      </mat-card-header>
+      <mat-card-content>
+        @if (trustList.scheme; as scheme) {
+          <div class="metadata-grid card-content-top">
+            <div class="metadata-item">
+              <span class="label">Scheme Name</span>
+              <span class="value">EU:{{ scheme.name }}</span>
+            </div>
+            <div class="metadata-item">
+              <span class="label">Scheme Operator</span>
+              <span class="value">{{ scheme.operatorName || 'Tenant name' }}</span>
+            </div>
+            <div class="metadata-item">
+              <span class="label">Operator Address</span>
+              <span class="value"
+                >{{ scheme.operatorAddress.streetAddress }}, {{ scheme.operatorAddress.postalCode }}
+                {{ scheme.operatorAddress.locality }} {{ scheme.operatorAddress.country }}</span
+              >
+            </div>
+            <div class="metadata-item">
+              <span class="label">Operator Contact</span>
+              <span class="value"
+                >{{ scheme.operatorAddress.contactUri }} · {{ scheme.operatorAddress.website
+                }}{{
+                  scheme.operatorAddress.phone ? ' · ' + scheme.operatorAddress.phone : ''
+                }}</span
+              >
+            </div>
+            <div class="metadata-item">
+              <span class="label">Scheme Information URI</span>
+              <span class="value">{{ scheme.informationUri || publicUrl || 'Public URL' }}</span>
+            </div>
+            @if (scheme.previousVersionsUri) {
+              <div class="metadata-item">
+                <span class="label">Previous Versions</span>
+                <span class="value">{{ scheme.previousVersionsUri }}</span>
+              </div>
+            }
+            <div class="metadata-item">
+              <span class="label">{{ scheme.policyUri ? 'Policy' : 'Legal Notice' }}</span>
+              <span class="value">{{ scheme.policyUri || scheme.legalNotice }}</span>
+            </div>
+          </div>
+        } @else {
+          <p class="url-description">
+            No scheme information yet. The list is published as before until it is edited.
+          </p>
+        }
+        @if (identifierOverrides.length) {
+          <h3>Identifiers</h3>
+          <div class="metadata-grid">
+            @for (entry of identifierOverrides; track entry.label) {
+              <div class="metadata-item">
+                <span class="label">{{ entry.label }}</span>
+                <span class="value">{{ entry.value }}</span>
+              </div>
+            }
           </div>
         }
       </mat-card-content>

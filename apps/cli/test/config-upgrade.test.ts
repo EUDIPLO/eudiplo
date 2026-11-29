@@ -512,6 +512,54 @@ describe("config upgrade", () => {
         await expect(access(`${source}.upgraded.json`)).rejects.toThrow();
     });
 
+    it("blocks a v2 trust list upgrade on the scheme, the profile of a mixed list and the Annex E fields", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "trust-list.json");
+        const entity = (providerType?: string) => ({
+            type: "internal",
+            issuerKeyChainId: "issuer",
+            revocationKeyChainId: "status",
+            ...(providerType ? { providerType } : {}),
+            info: {
+                name: "Example",
+                contactUri: "info@example.com",
+                website: "https://example.com/",
+            },
+        });
+
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("TrustList", 2),
+                spec: { id: "wallets", entities: [entity("wallet-provider")] },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        for (const line of [
+            "/spec/scheme: required-input TRUST_LIST_SCHEME_MISSING",
+            "/spec/entities/0/walletSolution: required-input TRUST_LIST_WALLET_SOLUTION_MISSING",
+            "/spec/entities/0/info/phone: required-input TRUST_LIST_ENTITY_PHONE_MISSING",
+        ]) {
+            expect(output.stderr).toContain(line);
+        }
+        await expect(access(`${source}.upgraded.json`)).rejects.toThrow();
+
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("TrustList", 2),
+                spec: {
+                    id: "mixed",
+                    entities: [entity("wallet-provider"), entity()],
+                },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        expect(output.stderr).toContain(
+            "/spec/entities: required-input TRUST_LIST_PROFILE_MIXED",
+        );
+    });
+
     it("upgrades a v2 credential configuration without unsupported constraint keywords", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "pid.json");

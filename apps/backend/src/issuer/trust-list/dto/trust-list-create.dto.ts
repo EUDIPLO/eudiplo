@@ -12,12 +12,31 @@ import {
     TRUST_LIST_WEBSITE_PATTERN,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
 import {
+    TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
+} from "@eudiplo/config-format/trust-list-profile.js";
+import {
     ApiExtraModels,
     ApiProperty,
     getSchemaPath,
     OmitType,
 } from "@nestjs/swagger";
 import { TrustList } from "../entities/trust-list.entity.js";
+
+/**
+ * The wallet solution of a wallet provider (ETSI TS 119 602 Table E.3)
+ */
+export class TrustListWalletSolution {
+    @ApiProperty({ description: TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION })
+    name!: string;
+
+    @ApiProperty({
+        format: "uri",
+        description: TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
+    })
+    uniqueIdentifier!: string;
+}
 
 /**
  * Entity information for certificates (metadata for TEInformation)
@@ -84,15 +103,13 @@ class InternalTrustListEntity {
 
     revocationKeyChainId!: string;
 
-    @ApiProperty({
-        enum: ["attestation-provider", "wallet-provider"],
-        required: false,
-        default: "attestation-provider",
-        description: "Provider role published in the trust list.",
-    })
-    providerType?: "attestation-provider" | "wallet-provider";
-
     info!: TrustListEntityInfo;
+
+    @ApiProperty({
+        required: false,
+        description: TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
+    })
+    walletSolution?: TrustListWalletSolution;
 }
 
 /**
@@ -106,15 +123,13 @@ class ExternalTrustListEntity {
 
     revocationCertPem!: string;
 
-    @ApiProperty({
-        enum: ["attestation-provider", "wallet-provider"],
-        required: false,
-        default: "attestation-provider",
-        description: "Provider role published in the trust list.",
-    })
-    providerType?: "attestation-provider" | "wallet-provider";
-
     info!: TrustListEntityInfo;
+
+    @ApiProperty({
+        required: false,
+        description: TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
+    })
+    walletSolution?: TrustListWalletSolution;
 }
 
 export type TrustListEntity = InternalTrustListEntity | ExternalTrustListEntity;
@@ -134,6 +149,7 @@ export class TrustListCreateDto extends OmitType(TrustList, [
     "updatedAt",
     "entityConfig",
     "id",
+    "upgradeIssues",
 ] as const) {
     id?: string;
 

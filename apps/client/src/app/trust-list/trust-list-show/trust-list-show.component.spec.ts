@@ -135,6 +135,27 @@ describe('TrustListShowComponent public URL', () => {
     );
     expect(fixture.nativeElement.textContent).toContain('did not report its public URL');
   });
+
+  it('shows the profile, the scheme information and what a list of an earlier release lacks', async () => {
+    Object.assign(trustList, {
+      profile: 'pid-providers',
+      scheme: null,
+      upgradeIssues: [{ path: 'scheme', code: 'TRUST_LIST_SCHEME_MISSING', message: 'Add it.' }],
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+      expect(text).toContain('PID providers (ETSI TS 119 602 Annex D)');
+      expect(text).toContain('This list needs an update');
+      expect(text).toContain('Add it.');
+      expect(text).toContain('No scheme information yet.');
+    } finally {
+      for (const key of ['profile', 'scheme', 'upgradeIssues']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+    }
+  });
 });
 
 describe('TrustListShowComponent references', () => {

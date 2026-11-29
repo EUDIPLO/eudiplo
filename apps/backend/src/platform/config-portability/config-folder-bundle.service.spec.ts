@@ -334,6 +334,16 @@ describe("ConfigFolderBundleService", () => {
                     metadata: { generation: 1 },
                     spec: {
                         id: "good",
+                        scheme: {
+                            name: "Example scheme",
+                            operatorAddress: {
+                                streetAddress: "Example Street 1",
+                                country: "DE",
+                                contactUri: "info@example.com",
+                                website: "https://example.com/",
+                            },
+                            policyUri: "https://example.com/policy",
+                        },
                         entities: [
                             {
                                 type: "internal",

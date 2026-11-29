@@ -4,15 +4,25 @@ import {
     trustListTelUri,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
 import {
+    DEFAULT_TRUST_LIST_PROFILE,
+    isEtsiTrustListProfile,
+    TRUST_LIST_ENTITY_INFORMATION_URI_PREFIX,
+    TRUST_LIST_PROFILE_IDENTIFIERS,
+    type TrustListProfile,
+    type TrustListProfileIdentifiers,
+} from "@eudiplo/config-format/trust-list-profile.js";
+import {
     BadRequestException,
     ConflictException,
     Injectable,
     Logger,
     NotFoundException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import {
     createLote,
+    type ListAndSchemeInformation,
     type LoTE,
     type TrustedEntity as LoTETrustedEntity,
     type LoteDocument,
@@ -43,7 +53,6 @@ import {
 } from "../../platform/config-import/config-import-orchestrator.service.js";
 import { ResourceIdTaken } from "../../shared/domain/conflict-error.js";
 import { loadConfigDto } from "../../shared/utils/config-file-loader.util.js";
-import { LoteTypes } from "../../trust/domain/lote-profiles.js";
 import { TrustListReferences } from "./application/trust-list-references.js";
 import {
     entityKeyChainReferences,
@@ -69,24 +78,87 @@ import {
 } from "./domain/trust-list-validity.js";
 import {
     TrustListCreateDto,
-    TrustListEntity,
     TrustListEntityInfo,
+    TrustListWalletSolution,
 } from "./dto/trust-list-create.dto.js";
+import type {
+    TrustListIdentifiers,
+    TrustListScheme,
+} from "./dto/trust-list-scheme.dto.js";
 import { TrustList } from "./entities/trust-list.entity.js";
 import { TrustListVersion } from "./entities/trust-list-version.entity.js";
 import { TrustListCreateSchema } from "./schemas/trust-list.schema.js";
 import { trustListConfig } from "./trust-list-config.js";
 
-enum ServiceTypeIdentifier {
-    WalletIssuance = "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance", // NOSONAR: ETSI identifier URI, not fetched
-    WalletRevocation = "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation", // NOSONAR: ETSI identifier URI, not fetched
-    PIDIssuance = "http://uri.etsi.org/19602/SvcType/PID/Issuance", // NOSONAR: ETSI identifier URI, not fetched
-    EaaIssuance = "http://uri.etsi.org/19602/SvcType/EAA/Issuance", // NOSONAR: ETSI identifier URI, not fetched
-    EaaRevocation = "http://uri.etsi.org/19602/SvcType/EAA/Revocation", // NOSONAR: ETSI identifier URI, not fetched
-}
-
 /** Default language for trust list entries */
 const DEFAULT_LANG = "en";
+
+/** The territory every managed list declares (clause 6.3.10). */
+const SCHEME_TERRITORY = "EU";
+
+/**
+ * The media type of the list a `PointersToOtherLoTE` pointer names: the
+ * public endpoint serves the list as a JWS in compact serialization
+ * (JAdES compact, Annexes D.4 and E.4).
+ */
+const LIST_MIME_TYPE = "application/jwt";
+
+/** Service names of lists whose profile does not name the services. */
+const SERVICE_NAMES: Record<
+    Exclude<TrustListProfile, "wallet-providers">,
+    { issuance: string; revocation: string }
+> = {
+    "eaa-providers": {
+        issuance: "EAA-Issuance-Service",
+        revocation: "EAA-Revocation-Service",
+    },
+    "pid-providers": {
+        issuance: "PID-Issuance-Service",
+        revocation: "PID-Revocation-Service",
+    },
+};
+
+/** What the profile of a list decides about each of its entities. */
+interface TrustListEntityProfile {
+    profile: TrustListProfile;
+    identifiers: TrustListProfileIdentifiers;
+}
+
+/**
+ * The identifiers a list publishes: those of its profile, with the
+ * `identifiers` of an `eaa-providers` list in place of the defaults.
+ */
+function trustListIdentifiers(
+    profile: TrustListProfile,
+    overrides: TrustListIdentifiers | undefined | null,
+): TrustListProfileIdentifiers {
+    const defaults = TRUST_LIST_PROFILE_IDENTIFIERS[profile];
+    if (profile !== "eaa-providers" || !overrides) return { ...defaults };
+    return {
+        loteType: overrides.loteType ?? defaults.loteType,
+        statusDeterminationApproach:
+            overrides.statusDeterminationApproach ??
+            defaults.statusDeterminationApproach,
+        schemeTypeCommunityRules:
+            overrides.schemeTypeCommunityRules ??
+            defaults.schemeTypeCommunityRules,
+        issuanceServiceType:
+            overrides.issuanceServiceType ?? defaults.issuanceServiceType,
+        revocationServiceType:
+            overrides.revocationServiceType ?? defaults.revocationServiceType,
+    };
+}
+
+/** What {@link TrustListService.createList} publishes besides the entities. */
+export interface TrustListContent {
+    profile: TrustListProfile;
+    scheme: TrustListScheme;
+    identifiers?: TrustListIdentifiers | null;
+    /** The public URL of the list. */
+    url: string;
+    /** The certificate that signs the list, Base64 DER. */
+    signerCertificate: string;
+}
 
 /**
  * The languages an entity's text is published in: its own language first
@@ -103,7 +175,18 @@ type TrustListVersionChanges = Pick<
     TrustList,
     "sequenceNumber" | "data" | "jwt"
 > &
-    Partial<Pick<TrustList, "description" | "keyChainId" | "entityConfig">>;
+    Partial<
+        Pick<
+            TrustList,
+            | "description"
+            | "keyChainId"
+            | "entityConfig"
+            | "profile"
+            | "scheme"
+            | "identifiers"
+            | "upgradeIssues"
+        >
+    >;
 
 /**
  * A value that the input check of this list found, such as the certificate of
@@ -158,6 +241,7 @@ export class TrustListService {
         private readonly tenantRepository: Repository<TenantEntity>,
         configImportOrchestrator: ConfigImportOrchestratorService,
         private readonly references: TrustListReferences,
+        private readonly configService: ConfigService,
     ) {
         configImportOrchestrator.register(
             "status-lists",
@@ -416,10 +500,15 @@ export class TrustListService {
         tenant: Pick<TenantEntity, "id" | "name">,
         existing?: TrustList,
     ): Promise<TrustList> {
+        const profile = config.profile ?? DEFAULT_TRUST_LIST_PROFILE;
         const { signer, entries } = await this.checkedEntries(
             tenant.id,
             config,
             existing,
+            {
+                profile,
+                identifiers: trustListIdentifiers(profile, config.identifiers),
+            },
         );
         const cert = signer ?? (await this.defaultSigner(tenant.id, existing));
 
@@ -439,6 +528,11 @@ export class TrustListService {
         trustList.description = config.description;
         trustList.keyChainId = cert.id;
         trustList.entityConfig = config.entities;
+        trustList.profile = profile;
+        trustList.scheme = config.scheme;
+        trustList.identifiers = config.identifiers;
+        // A list that meets this release's requirements needs no upgrade.
+        trustList.upgradeIssues = null;
 
         // Increment sequence number on updates
         if (existing) {
@@ -451,9 +545,13 @@ export class TrustListService {
             tenant,
             entries,
             trustList.sequenceNumber,
-            config.entities.every(
-                (entity) => entity.providerType === "wallet-provider",
-            ),
+            {
+                profile,
+                scheme: config.scheme,
+                identifiers: config.identifiers,
+                url: this.publicUrl(tenant.id, trustList.id),
+                signerCertificate: this.formatPem(cert.crt[0]),
+            },
         );
         trustList.jwt = await this.generateJwt(trustList);
         if (!previous) {
@@ -471,6 +569,10 @@ export class TrustListService {
             description: trustList.description,
             keyChainId: trustList.keyChainId,
             entityConfig: trustList.entityConfig,
+            profile: trustList.profile,
+            scheme: trustList.scheme,
+            identifiers: trustList.identifiers ?? null,
+            upgradeIssues: null,
             sequenceNumber: trustList.sequenceNumber,
             data: trustList.data,
             jwt: trustList.jwt,
@@ -489,6 +591,7 @@ export class TrustListService {
         index: number,
         keyChainCertificates: ReadonlyMap<string, CertificateInfo>,
         externalCertificates: ReadonlyMap<number, ExternalEntityCertificates>,
+        listProfile: TrustListEntityProfile,
     ): LoTETrustedEntity {
         if (entity.type === "internal") {
             // Internal: certificates of the key chains read above
@@ -504,7 +607,8 @@ export class TrustListService {
                     "Key chain",
                 ),
                 entity.info,
-                entity.providerType,
+                listProfile,
+                entity.walletSolution,
             );
         }
         // External: the certificates parsed above, never the input as given
@@ -517,7 +621,8 @@ export class TrustListService {
             issuerCertPem,
             revocationCertPem,
             entity.info,
-            entity.providerType,
+            listProfile,
+            entity.walletSolution,
         );
     }
 
@@ -532,11 +637,25 @@ export class TrustListService {
         now: Date,
     ): Promise<boolean> {
         const sequenceNumber = (trustList.sequenceNumber || 1) + 1;
+        const current = lote.ListAndSchemeInformation.PointersToOtherLoTE
+            ? withSelfPointer(
+                  lote,
+                  this.publicUrl(trustList.tenantId, trustList.id),
+                  this.formatPem(
+                      (
+                          await this.certService.getCertificateById(
+                              trustList.tenantId,
+                              trustList.keyChainId,
+                          )
+                      ).crt[0],
+                  ),
+              )
+            : lote;
         const data: LoteDocument = {
             LoTE: {
-                ...lote,
+                ...current,
                 ListAndSchemeInformation: {
-                    ...lote.ListAndSchemeInformation,
+                    ...current.ListAndSchemeInformation,
                     LoTESequenceNumber: sequenceNumber,
                     ListIssueDateTime: trustListDateTime(now),
                     NextUpdate: trustListDateTime(trustListNextUpdate(now)),
@@ -612,6 +731,7 @@ export class TrustListService {
         tenantId: string,
         config: TrustListCreateDto,
         existing: TrustList | undefined,
+        listProfile: TrustListEntityProfile,
     ): Promise<{ signer?: CertificateInfo; entries: LoTETrustedEntity[] }> {
         const external = externalEntityCertificates(config.entities);
         const references = entityKeyChainReferences(config.entities);
@@ -665,6 +785,7 @@ export class TrustListService {
                 config.entities,
                 certificates,
                 external.certificates,
+                listProfile,
             ),
         };
     }
@@ -679,6 +800,7 @@ export class TrustListService {
         entities: TrustListCreateDto["entities"],
         keyChainCertificates: ReadonlyMap<string, CertificateInfo>,
         externalCertificates: ReadonlyMap<number, ExternalEntityCertificates>,
+        listProfile: TrustListEntityProfile,
     ): LoTETrustedEntity[] {
         const entries: LoTETrustedEntity[] = [];
         const issues: TrustListInputIssue[] = [];
@@ -690,6 +812,7 @@ export class TrustListService {
                         index,
                         keyChainCertificates,
                         externalCertificates,
+                        listProfile,
                     ),
                 );
             } catch (error) {
@@ -850,68 +973,80 @@ export class TrustListService {
         issuerCert: CertificateInfo,
         revocationCert: CertificateInfo,
         info: TrustListEntityInfo,
-        providerType?: TrustListEntity["providerType"],
+        listProfile: TrustListEntityProfile,
+        walletSolution?: TrustListWalletSolution,
     ): LoTETrustedEntity {
         return this.createEntityFromData(
             this.formatCertEntities(issuerCert),
             this.formatCertEntities(revocationCert),
             info,
-            providerType,
+            listProfile,
+            walletSolution,
         );
     }
 
     /**
-     * Create a LoTE trusted entity using the @owf/eudi-lote builders
+     * Create a LoTE trusted entity using the @owf/eudi-lote builders. The
+     * profile of the list decides the service types and names, and for PID
+     * and wallet providers lists the `TEInformationURI` of Annexes D and E.
+     * The body schema has checked the fields the profile needs.
      */
     private createEntityFromData(
         issuerCertBase64: string | string[],
         revocationCertBase64: string | string[],
         info: TrustListEntityInfo,
-        providerType?: TrustListEntity["providerType"],
+        { profile, identifiers }: TrustListEntityProfile,
+        walletSolution?: TrustListWalletSolution,
     ): LoTETrustedEntity {
         const langs = trustListEntityLanguages(info.lang);
-        const walletProvider = providerType === "wallet-provider";
+        const names =
+            profile === "wallet-providers"
+                ? {
+                      // Table E.3: the name of the wallet solution.
+                      issuance: walletSolution!.name,
+                      revocation: walletSolution!.name,
+                  }
+                : SERVICE_NAMES[profile];
+        // Table E.3: the reference number of the wallet solution.
+        const extensions = walletSolution
+            ? [{ ServiceUniqueIdentifier: walletSolution.uniqueIdentifier }]
+            : [];
 
         // Service names are English labels, so they are published in English only.
-        const issuanceService = withCertificates(service(), issuerCertBase64)
-            .name(
-                walletProvider
-                    ? "Wallet-Issuance-Service"
-                    : "EAA-Issuance-Service",
-                DEFAULT_LANG,
-            )
-            .type(
-                walletProvider
-                    ? ServiceTypeIdentifier.WalletIssuance
-                    : ServiceTypeIdentifier.EaaIssuance,
-            )
+        const issuanceService = withExtensions(
+            withCertificates(service(), issuerCertBase64),
+            extensions,
+        )
+            .name(names.issuance, DEFAULT_LANG)
+            .type(identifiers.issuanceServiceType)
             .build();
 
-        const revocationService = withCertificates(
-            service(),
-            revocationCertBase64,
+        const revocationService = withExtensions(
+            withCertificates(service(), revocationCertBase64),
+            extensions,
         )
-            .name(
-                walletProvider
-                    ? "Wallet-Revocation-Service"
-                    : "EAA-Revocation-Service",
-                DEFAULT_LANG,
-            )
-            .type(
-                walletProvider
-                    ? ServiceTypeIdentifier.WalletRevocation
-                    : ServiceTypeIdentifier.EaaRevocation,
-            )
+            .name(names.revocation, DEFAULT_LANG)
+            .type(identifiers.revocationServiceType)
             .build();
 
         const entityBuilder = trustedEntity()
             .addService(issuanceService)
             .addService(revocationService);
 
+        const informationUriPrefix =
+            TRUST_LIST_ENTITY_INFORMATION_URI_PREFIX[profile];
         for (const lang of langs) {
             entityBuilder.name(info.name, lang);
             if (info.uri) {
                 entityBuilder.infoUri(info.uri, lang);
+            }
+            if (informationUriPrefix && info.country) {
+                // Tables D.2 and E.2 c): the Member State responsible for
+                // the provider.
+                entityBuilder.infoUri(
+                    `${informationUriPrefix}${info.country}`,
+                    lang,
+                );
             }
             // Postal address is required by @owf/eudi-lote - use "EU" as default country
             entityBuilder.postalAddress(
@@ -933,7 +1068,8 @@ export class TrustListService {
         }
         const entity = entityBuilder.build();
         if (info.phone) {
-            // The optional telephone number; the builder has no method for
+            // The telephone number, which PID and wallet providers lists
+            // require (Tables D.2 and E.2 b); the builder has no method for
             // it. TEAddress exists, since the postal address is always set.
             for (const lang of langs) {
                 entity.TrustedEntityInformation.TEAddress!.TEElectronicAddress.push(
@@ -945,46 +1081,146 @@ export class TrustListService {
     }
 
     /**
-     * Create a LoTE document using @owf/eudi-lote
+     * Create a LoTE document using @owf/eudi-lote, with explicit scheme
+     * information (ETSI TS 119 602 clause 6.3.0, Table 1) and, for PID and
+     * wallet providers lists, a pointer to the list itself (Tables D.1 and
+     * E.1).
      */
     createList(
         tenant: Pick<TenantEntity, "id" | "name">,
         entities: LoTETrustedEntity[],
-        sequenceNumber = 1,
-        walletProviders = false,
+        sequenceNumber: number,
+        content: TrustListContent,
     ): LoteDocument {
         const issuedAt = new Date();
         const nextUpdate = trustListNextUpdate(issuedAt);
-
-        return createLote(
+        const { scheme, profile } = content;
+        const identifiers = trustListIdentifiers(profile, content.identifiers);
+        const operatorName = [
             {
-                SchemeOperatorName: [
-                    {
-                        lang: DEFAULT_LANG,
-                        value: tenant.name,
-                    },
-                ],
-                LoTEType: walletProviders
-                    ? LoteTypes.WalletProviders
-                    : LoteTypes.EAAProviders,
-                StatusDeterminationApproach: walletProviders
-                    ? "http://uri.etsi.org/19602/WalletProvidersList/StatusDetn/EU" // NOSONAR: ETSI identifier URI, not fetched
-                    : "http://uri.etsi.org/19602/EUEAAProvidersList/StatusDetn/EU", // NOSONAR: ETSI identifier URI, not fetched
-                SchemeTypeCommunityRules: [
-                    {
-                        lang: DEFAULT_LANG,
-                        uriValue: walletProviders
-                            ? "http://uri.etsi.org/19602/WalletProvidersList/schemerules/EU" // NOSONAR: ETSI identifier URI, not fetched
-                            : "http://uri.etsi.org/19602/EUEAAProviders/schemerules/EU", // NOSONAR: ETSI identifier URI, not fetched
-                    },
-                ],
-                SchemeTerritory: "EU",
-                ListIssueDateTime: trustListDateTime(issuedAt),
-                NextUpdate: trustListDateTime(nextUpdate),
-                LoTESequenceNumber: sequenceNumber,
+                lang: DEFAULT_LANG,
+                value: scheme.operatorName ?? tenant.name,
             },
-            entities,
-        );
+        ];
+        const schemeRules = [
+            {
+                lang: DEFAULT_LANG,
+                uriValue: identifiers.schemeTypeCommunityRules,
+            },
+        ];
+        const address = scheme.operatorAddress;
+
+        const info: Partial<ListAndSchemeInformation> = {
+            SchemeOperatorName: operatorName,
+            SchemeOperatorAddress: {
+                SchemeOperatorPostalAddress: [
+                    {
+                        lang: DEFAULT_LANG,
+                        StreetAddress: address.streetAddress,
+                        ...(address.locality
+                            ? { Locality: address.locality }
+                            : {}),
+                        ...(address.postalCode
+                            ? { PostalCode: address.postalCode }
+                            : {}),
+                        Country: address.country,
+                    },
+                ],
+                SchemeOperatorElectronicAddress: [
+                    {
+                        lang: DEFAULT_LANG,
+                        uriValue: trustListMailtoUri(address.contactUri),
+                    },
+                    { lang: DEFAULT_LANG, uriValue: address.website },
+                    ...(address.phone
+                        ? [
+                              {
+                                  lang: DEFAULT_LANG,
+                                  uriValue: trustListTelUri(address.phone),
+                              },
+                          ]
+                        : []),
+                ],
+            },
+            // Clause 6.3.6: "CC:EN_name_value", CC being the territory.
+            SchemeName: [
+                {
+                    lang: DEFAULT_LANG,
+                    value: `${SCHEME_TERRITORY}:${scheme.name}`,
+                },
+            ],
+            SchemeInformationURI: [
+                {
+                    lang: DEFAULT_LANG,
+                    uriValue: scheme.informationUri ?? content.url,
+                },
+                ...(scheme.previousVersionsUri
+                    ? [
+                          {
+                              lang: DEFAULT_LANG,
+                              uriValue: scheme.previousVersionsUri,
+                          },
+                      ]
+                    : []),
+            ],
+            LoTEType: identifiers.loteType,
+            StatusDeterminationApproach:
+                identifiers.statusDeterminationApproach,
+            SchemeTypeCommunityRules: schemeRules,
+            SchemeTerritory: SCHEME_TERRITORY,
+            PolicyOrLegalNotice: scheme.policyUri
+                ? [
+                      {
+                          LoTEPolicy: {
+                              lang: DEFAULT_LANG,
+                              uriValue: scheme.policyUri,
+                          },
+                      },
+                  ]
+                : [
+                      {
+                          LoTELegalNotice: {
+                              lang: DEFAULT_LANG,
+                              value: scheme.legalNotice ?? "",
+                          },
+                      },
+                  ],
+            ...(isEtsiTrustListProfile(profile)
+                ? {
+                      PointersToOtherLoTE: [
+                          {
+                              LoTELocation: content.url,
+                              ServiceDigitalIdentities: [
+                                  selfPointerIdentity(
+                                      content.signerCertificate,
+                                  ),
+                              ],
+                              LoTEQualifiers: [
+                                  {
+                                      LoTEType: identifiers.loteType,
+                                      SchemeOperatorName: operatorName,
+                                      SchemeTypeCommunityRules: schemeRules,
+                                      SchemeTerritory: SCHEME_TERRITORY,
+                                      MimeType: LIST_MIME_TYPE,
+                                  },
+                              ],
+                          },
+                      ],
+                  }
+                : {}),
+            ListIssueDateTime: trustListDateTime(issuedAt),
+            NextUpdate: trustListDateTime(nextUpdate),
+            LoTESequenceNumber: sequenceNumber,
+        };
+        return createLote(info as Parameters<typeof createLote>[0], entities);
+    }
+
+    /** The URL the public endpoint serves the list at. */
+    publicUrl(tenantId: string, id: string): string {
+        const base = (this.configService.get<string>("PUBLIC_URL") ?? "")
+            .trim()
+            .replace(/\/+$/, "");
+        return `${base}/issuers/${encodeURIComponent(tenantId)}/trust-list/${encodeURIComponent(id)}`;
     }
 
     /**
@@ -1044,4 +1280,58 @@ function withCertificates<
         builder.addCertificate(certificate);
     }
     return builder;
+}
+
+/** The service builder with every extension added, in order. */
+function withExtensions<
+    Builder extends { addExtension(extension: unknown): Builder },
+>(builder: Builder, extensions: readonly unknown[]): Builder {
+    for (const extension of extensions) builder.addExtension(extension);
+    return builder;
+}
+
+/** The digital identity of a list's signing certificate (clause 6.3.13 b). */
+function selfPointerIdentity(certificateBase64: string) {
+    return {
+        X509Certificates: [
+            {
+                encoding: "urn:ietf:params:tls-cert-type:x509",
+                specRef: "RFC5280",
+                val: certificateBase64,
+            },
+        ],
+    };
+}
+
+/**
+ * The list with the pointer to itself (Tables D.1 and E.1) naming the
+ * certificate that signs it now, which a key rotation of the signing key
+ * chain may have changed since the list was built. A list without such a
+ * pointer is returned as it is.
+ */
+function withSelfPointer(
+    lote: LoTE,
+    url: string,
+    signerCertificate: string,
+): LoTE {
+    const pointers = lote.ListAndSchemeInformation.PointersToOtherLoTE;
+    if (!pointers?.some((pointer) => pointer.LoTELocation === url)) {
+        return lote;
+    }
+    return {
+        ...lote,
+        ListAndSchemeInformation: {
+            ...lote.ListAndSchemeInformation,
+            PointersToOtherLoTE: pointers.map((pointer) =>
+                pointer.LoTELocation === url
+                    ? {
+                          ...pointer,
+                          ServiceDigitalIdentities: [
+                              selfPointerIdentity(signerCertificate),
+                          ],
+                      }
+                    : pointer,
+            ),
+        },
+    };
 }

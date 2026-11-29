@@ -48,6 +48,7 @@ import {
   presentationConfigReferencesTrustList,
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
+import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 
 interface EntityInfo {
@@ -106,6 +107,22 @@ type TrustListEntity = InternalEntity | ExternalEntity;
 export class TrustListShowComponent implements OnInit {
   /** Creating, changing and deleting it needs issuance:manage or presentation:manage; reading needs less. */
   readonly writeRoles = SHARED_WRITE_ROLES;
+
+  /** How the page names the profile of the list. */
+  get profileLabel(): string {
+    const profile = this.trustList?.profile ?? 'eaa-providers';
+    return TRUST_LIST_PROFILE_OPTIONS.find((option) => option.value === profile)?.label ?? profile;
+  }
+
+  /** The identifiers an eaa-providers list publishes instead of the EUDIPLO-defined defaults. */
+  get identifierOverrides(): { label: string; value: string }[] {
+    const identifiers = this.trustList?.identifiers;
+    if (!identifiers) return [];
+    return IDENTIFIER_FIELDS.filter((field) => identifiers[field.key]).map((field) => ({
+      label: field.label,
+      value: identifiers[field.key]!,
+    }));
+  }
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);

@@ -69,6 +69,19 @@ Create the list in the Web Client under **Cryptographic Assets → Trust Lists**
 {
     "id": "membership-issuers",
     "description": "Issuers of membership credentials",
+    "profile": "eaa-providers",
+    "scheme": {
+        "name": "Example Club membership issuers",
+        "operatorAddress": {
+            "streetAddress": "Clubstrasse 1",
+            "locality": "Berlin",
+            "postalCode": "10115",
+            "country": "DE",
+            "contactUri": "trust@club.example",
+            "website": "https://club.example/trust"
+        },
+        "policyUri": "https://club.example/trust/policy"
+    },
     "entities": [
         {
             "type": "internal",
@@ -96,12 +109,64 @@ Create the list in the Web Client under **Cryptographic Assets → Trust Lists**
 }
 ```
 
+- `profile` and `scheme` decide the identifiers and the scheme information the list publishes ([Profiles](#profiles), [Scheme information](#scheme-information)).
 - **Internal** entities reference key chains of this tenant. EUDIPLO lists the last certificate of each chain, the root CA for internal and external CA chains, so the entry survives key rotation; it also lists the last certificate of each replaced chain that differs from it, such as the earlier self-signed certificates of a standalone key chain, until that chain expires ([Certificate validity covers the credentials](keys-and-certificates.md#certificate-validity-covers-the-credentials)). `issuerKeyChainId` must name a key chain with usage type `attestation`, and `revocationKeyChainId` one with `statusList` or `attestation`, since [status lists](../issuance/revocation.md#manage-status-lists) are signed with the attestation key chain when they are pinned to it or the tenant has no status list key chain. Otherwise `POST` and `PUT` answer `400`, with an entry per field in `errors` (`path` `["entities", <index>, "issuerKeyChainId"]` or `revocationKeyChainId`), and a [configuration bundle or config folder](../operate/configuration-as-code.md#plan-and-import) is blocked with `KEY_CHAIN_USAGE_MISMATCH`. A key chain that the stored list already names in that field is still accepted, so lists saved before 10.0 can be updated: the plan only warns about it, as it does for a list the import skips, for example a detached one. EUDIPLO checks only the usage type: name the key chains that sign the issuer's credentials and its status lists, as wallets and verifiers check signatures against these certificates. A status list that is not pinned is signed by one of the tenant's `statusList` key chains, else by one of its `attestation` key chains, without a defined order; with several key chains of that usage type, pin the issuer's status lists (`keyChainId`) to the key chain named in `revocationKeyChainId`. In the Web Client, the **Issuer Key Chain** select offers `attestation` key chains, and the **Revocation Key Chain** select offers `statusList` key chains and, after them, `attestation` ones, with a hint on which status lists an `attestation` key chain signs. Both selects mark a stored key chain of another usage type, or one that no longer exists.
 - **External** entities carry the certificates of issuers outside this tenant, as PEM or Base64 DER.
 - `info` describes the entity in the published list, as ETSI TS 119 602 requires: `country` is an ISO 3166-1 alpha-2 code in capital letters (clause 6.1.5), with `UK` for the United Kingdom, `EL` for Greece and `EU` for the European Union, and defaults to `EU`; `lang` is an IETF RFC 5646 language tag in lower case (clause 6.1.4), for example `en` or `de-at`, and defaults to `en`, for the entity's name, postal address, electronic address and information URI. With another language, for example `de-at`, the list publishes these texts in that language and again under `en` with the same text, since every list supports English (clause 6.1.4); give the name in a form English readers recognize, such as the legal name. Service names are English labels and are published under `en` only. `uri` is an absolute URI written as a URL parser serializes it, for example with spaces percent-encoded. `contactUri` and `website` are required, because clause 6.5.3.2 makes an e-mail address and a web site mandatory in the entity's `TEElectronicAddress`: `contactUri` is one e-mail address in ASCII characters, bare (`info@example.com`) or as a `mailto:` URI, published as `mailto:info@example.com`; `website` is an absolute `http` or `https` URI in serialized form, for example `https://example.com/`; the optional `phone` is a number in international form without spaces, for example `+49-30-1234567` or `tel:+49-30-1234567`, published as a `tel:` URI. All three are published per language like the other texts. `uri` is published separately, as `TEInformationURI`. Other values, such as `country` `de`, `GB` or `Germany` or `lang` `EN`, answer `400` with an entry at `["entities", <index>, "info", <field>]` in `errors`, and the [plan](../operate/configuration-as-code.md#plan-and-import) of a configuration bundle or config folder blocks the document; a missing `contactUri` or `website` answers the same way. Trust list files of format v1 (9.x) have no `website` field, so their upgrade on import always stops with the required input `TRUST_LIST_WEBSITE_MISSING` per entity: change `$schema` to `https://eudiplo.dev/schemas/v2/TrustListConfigFile.schema.json`, add `website` and fix the other values the upgrade names: `TRUST_LIST_CONTACT_URI_MISSING` or `TRUST_LIST_CONTACT_URI_INVALID` for the e-mail address, `TRUST_LIST_COUNTRY_INVALID` or `TRUST_LIST_LANGUAGE_INVALID`, whose message names the value to write when only the case or `GB`/`GR` is wrong (for example `UK` for `gb`), or `TRUST_LIST_URI_INVALID`. The list carries `ListIssueDateTime` and `NextUpdate` in whole UTC seconds, for example `2026-11-06T12:00:00Z` (clause 6.1.3).
 - The list is signed with the `trustList` key chain in `keyChainId`. Without `keyChainId`, a new list uses a `trustList` key chain of the tenant, so create one first ([Keys and Certificates](keys-and-certificates.md)), and an update keeps the key chain the list is signed with. That key chain must still have usage type `trustList`: if a key chain import with its ID gave it another usage type, the update fails until it names a `trustList` key chain in `keyChainId`. The API answers `409`. In the Web Client, **Any trust list key chain of the tenant** (create) and **Keep the current key chain** (edit) leave `keyChainId` out; the form does not save while the signing key chain it names or keeps is gone or lacks usage type `trustList`, or while a new list has no `trustList` key chain to use. When the tenant has none, it links to create one. The [plan](../operate/configuration-as-code.md#plan-and-import) of a configuration bundle or config folder blocks a `TrustList` document that would change such a list, or that names a key chain without usage type `trustList` in `keyChainId`, with `KEY_CHAIN_USAGE_MISMATCH`, so the import applies nothing; a startup import skips the tenant and logs the issue. The plan takes the usage type from a `KeyChain` document of the same bundle that the import writes, else from the stored key chain. A document that leaves the list unchanged gets the issue only as a warning, as the import does not write the list; it shows in a bundle plan (`eudiplo config plan` or **Plan and validate** in the Web Client), not in the startup log.
 
-`POST` and `PUT` check the whole body before they sign the list and answer `400` with an entry per refused field in `errors`, each with `path`, `code` and `message`. `path` is an array, for example `["keyChainId"]` or `["entities", 0, "issuerKeyChainId"]`. Entries at `info` itself follow only once no other field is refused. `country`, `lang`, `uri`, `contactUri`, `website` and `phone` that do not fit (see above) are refused earlier by the body schema, also with `400` at their path:
+### Profiles
+
+Each list has one `profile`, which decides the identifiers it publishes and the entity fields it needs. Every entity of the list is published under it, so a list cannot mix wallet providers with credential issuers.
+
+| `profile` | Follows | `LoTEType` | Service types | Each entity also needs |
+| --- | --- | --- | --- | --- |
+| `eaa-providers` (default) | no ETSI profile | `http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList` | `http://uri.etsi.org/19602/SvcType/EAA/Issuance`, `.../EAA/Revocation` | nothing more |
+| `pid-providers` | ETSI TS 119 602 Annex D | `http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList` | `http://uri.etsi.org/19602/SvcType/PID/Issuance`, `.../PID/Revocation` | `info.country`, `info.phone`, `info.uri` |
+| `wallet-providers` | ETSI TS 119 602 Annex E | `http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList` | `http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance`, `.../WalletSolution/Revocation` | `info.country`, `info.phone`, `info.uri`, `walletSolution` |
+
+`pid-providers` and `wallet-providers` lists publish their annex's `StatusDeterminationApproach` (`http://uri.etsi.org/19602/PIDProvidersList/StatusDetn/EU`, `.../WalletProvidersList/StatusDetn/EU`) and `SchemeTypeCommunityRules` (`http://uri.etsi.org/19602/PIDProviders/schemerules/EU`, `.../WalletProvidersList/schemerules/EU`), and the annex's elements:
+
+- `PointersToOtherLoTE` with one pointer to the list itself (Tables D.1 and E.1): its public URL, the certificate that signs it, its type, operator name, scheme rules, territory `EU` and media type `application/jwt`. A renewal names the certificate that signs it then.
+- `TEInformationURI` of each entity: `info.uri`, the web page with the provider's policies, terms and conditions, and `http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<country>` or `.../WalletProvider/<country>`, with `info.country` as the Member State responsible for the provider (Tables D.2 and E.2 a and c). `info.phone` goes into `TEAddress` (b).
+- For a wallet provider, `walletSolution` (Table E.3): `name`, published as `ServiceName` of both services, and `uniqueIdentifier`, the reference number of the wallet solution as the Commission publishes it in the Official Journal, written as an absolute URI such as a URN and published in the `ServiceUniqueIdentifier` extension of both services. Other profiles refuse `walletSolution`.
+
+A list of these two profiles passes the profile validation of `@owf/eudi-lote` (`validateLoteProfile` with `EuPidProvidersList` or `EuWalletProvidersList`). The annexes also want `TETradeName` with the provider's registration identifier where one exists and, in `SchemeInformationURI`, a URI where all previous instances of the list can be retrieved: EUDIPLO does not publish previous instances, so set `scheme.previousVersionsUri` to where you archive them. `HistoricalInformationPeriod` is never set.
+
+The identifiers of `eaa-providers` are EUDIPLO-defined: they use ETSI's `http://uri.etsi.org/19602/` namespace, but ETSI TS 119 602 V1.1.1 registers list types, status approaches and scheme rules only for its annexes D to I (Annex C.2), and its clause 6.6.1 expects a URI registered and described by the scheme operator or another entity. A scheme or rulebook that defines its own URIs sets them in `identifiers`; every field is optional and an absolute URI, and only an `eaa-providers` list takes it:
+
+| `identifiers` field | Published as | Default |
+| --- | --- | --- |
+| `loteType` | `LoTEType` | `http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList` |
+| `statusDeterminationApproach` | `StatusDeterminationApproach` | `http://uri.etsi.org/19602/EUEAAProvidersList/StatusDetn/EU` |
+| `schemeTypeCommunityRules` | `SchemeTypeCommunityRules`: the policy or rules the providers are approved against | `http://uri.etsi.org/19602/EUEAAProviders/schemerules/EU` |
+| `issuanceServiceType` | `ServiceTypeIdentifier` of the issuer certificates | `http://uri.etsi.org/19602/SvcType/EAA/Issuance` |
+| `revocationServiceType` | `ServiceTypeIdentifier` of the revocation certificates | `http://uri.etsi.org/19602/SvcType/EAA/Revocation` |
+
+Wallets and verifiers compare these URIs exactly. EUDIPLO's own presentation checks accept only the issuance types in [How a trust list is used](#how-a-trust-list-is-used), so a list with another `issuanceServiceType` names issuers that EUDIPLO itself does not trust. Draft ETSI EN 319 602 V1.1.3 adds the generic issuance type `http://uri.etsi.org/19602/commons/EAA`; EUDIPLO keeps `SvcType/EAA/Issuance` as default until the EN is published. EAA issuers are not published under the Pub-EAA profile (Annex H), which is for public sector bodies notified by a Member State.
+
+The EUDIPLO verifier reads a credential whose issuer is listed under `PID/Issuance` as a PID, so a PID without status information whose validity period is longer than 24 hours is rejected under `statusCheckMode: strict` ([`statusCheckMode`](../reference/presentation-configuration.md)).
+
+### Scheme information
+
+Every list carries explicit scheme information (ETSI TS 119 602 clause 6.3.0, Table 1), from `scheme`, in English:
+
+| `scheme` field | Published as | |
+| --- | --- | --- |
+| `name` | `SchemeName`, as `EU:<name>` (clause 6.3.6, `EU` being the list's `SchemeTerritory`) | required; unique among the schemes of the operator, without a territory prefix |
+| `operatorName` | `SchemeOperatorName` (clause 6.3.4) | defaults to the tenant name |
+| `operatorAddress` | `SchemeOperatorAddress` (clause 6.3.5): `streetAddress`, `locality`, `postalCode` and `country` as postal address, `contactUri` (e-mail address, published as `mailto:`), `website` and `phone` (published as `tel:`) as electronic address | required: `streetAddress`, `country`, `contactUri`, `website`; the formats are those of the entity info |
+| `informationUri` | first `SchemeInformationURI` (clause 6.3.7) | defaults to the public URL of the list, `<PUBLIC_URL>/issuers/<tenant>/trust-list/<id>` |
+| `previousVersionsUri` | second `SchemeInformationURI`: where all previous instances of the list can be retrieved | optional; Annexes D and E require it |
+| `policyUri` or `legalNotice` | `PolicyOrLegalNotice` (clause 6.3.11): `LoTEPolicy` with the URI, or `LoTELegalNotice` with the text | exactly one of them is required |
+
+`SchemeTerritory` is always `EU`. In the Web Client, the **Profile** select is under **Basic Information**, the scheme fields are in the **Scheme Information** section, the **Identifiers** section appears for `eaa-providers`, and a wallet providers entity has a **Wallet Solution** group.
+
+### Lists stored by 10.x
+
+A list stored by 10.x has no scheme information and, for a wallet providers list, no wallet solution. Up to 10.x a list was a wallet providers list only when every entity had `providerType` `wallet-provider`; 11.0 gives each stored list that profile, every other list `eaa-providers`, and removes `providerType`. Such a list is not rebuilt: it stays published with its 10.x content, and renewals keep re-issuing that content, until an update supplies what it lacks. `GET /api/trust-list/{id}` lists that in `upgradeIssues` (`path`, `code`, `message`), the Web Client shows it on the list's page and marks the fields on the edit form, and the startup log names the lists once. Codes: `TRUST_LIST_SCHEME_MISSING` on every such list, `TRUST_LIST_WALLET_SOLUTION_MISSING`, `TRUST_LIST_ENTITY_COUNTRY_MISSING`, `TRUST_LIST_ENTITY_PHONE_MISSING` and `TRUST_LIST_ENTITY_URI_MISSING` per entity of a wallet providers list, and `TRUST_LIST_PROFILE_MIXED` on a list that mixed wallet and attestation providers, which keeps its `providerType` values: split it into one list per profile. The first successful update publishes the list to the current rules and clears `upgradeIssues`. A 10.x list of PID issuers becomes `eaa-providers`; change its profile to `pid-providers` to publish it under Annex D.
+
+`POST` and `PUT` check the whole body before they sign the list and answer `400` with an entry per refused field in `errors`, each with `path`, `code` and `message`. `path` is an array, for example `["keyChainId"]` or `["entities", 0, "issuerKeyChainId"]`. Entries at `info` itself follow only once no other field is refused. `country`, `lang`, `uri`, `contactUri`, `website` and `phone` that do not fit (see above), a missing or incomplete `scheme`, `providerType`, and the fields a [profile](#profiles) needs or refuses are refused earlier by the body schema, also with `400` at their path, for example `["entities", 0, "walletSolution"]` or `["scheme", "policyUri"]`:
 
 | `code`                     | Field                                                                       | Refused value                                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -122,7 +187,7 @@ EUDIPLO publishes the signed JWT at `GET /issuers/{tenantId}/trust-list/{id}` wi
 
 `DELETE` refuses a list that configurations still use ([Delete a trust list](#delete-a-trust-list)). In the Web Client, the page of a list shows the credential configurations (with `issuance:read`) and the presentation configurations (with `presentation:read`) that reference it, and the delete button (**Delete list**) says so instead of sending the request. The page does not show `walletProviderTrustLists` of the issuance configuration; check those as described in [Wallet and Key Attestation](attestation.md#1-provide-wallet-provider-trust-lists).
 
-To manage lists as files, put them into `config/<tenant>/trust-lists/` as documents with `$schema` and `spec` ([Configuration as Code](../operate/configuration-as-code.md)): a file of the bare JSON is read as TrustList v1, which has no `website`. **Download configuration** in the Web Client saves a list as such a document ([single resources](../reference/config-bundle-format.md#single-resources)). `GET /api/trust-list/{id}/export` returns the bare JSON, written as a configuration file: a value that contained `${` reads `$${` in it, which `POST /api/trust-list` stores as sent ([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)).
+To manage lists as files, put them into `config/<tenant>/trust-lists/` as documents with `$schema` and `spec` ([Configuration as Code](../operate/configuration-as-code.md)): a file of the bare JSON is read as TrustList v1, which has no `website`. Files of format v2 (10.x) have `providerType` and no `scheme`, so their upgrade stops with the required inputs of [Lists stored by 10.x](#lists-stored-by-10x): change `$schema` to `https://eudiplo.dev/schemas/v3/TrustListConfigFile.schema.json`, set `profile` (the upgrade names `wallet-providers` for a list of wallet providers only), remove `providerType` and add the fields. **Download configuration** in the Web Client saves a list as such a document ([single resources](../reference/config-bundle-format.md#single-resources)). `GET /api/trust-list/{id}/export` returns the bare JSON, written as a configuration file: a value that contained `${` reads `$${` in it, which `POST /api/trust-list` stores as sent ([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)).
 
 ### Delete a trust list
 
@@ -162,7 +227,7 @@ Renewals and updates never publish the same sequence number twice. If a renewal 
 
 <SchemaReference name="trust-list" mode="table" />
 
-`data` is accepted but ignored; EUDIPLO builds the list content from `entities`.
+`data` is accepted but ignored; EUDIPLO builds the list content from `profile`, `scheme`, `identifiers` and `entities`.
 
 ## Use a trust list in a presentation
 

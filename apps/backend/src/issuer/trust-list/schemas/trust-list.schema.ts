@@ -19,7 +19,176 @@ import {
     TRUST_LIST_WEBSITE_MESSAGE,
     TRUST_LIST_WEBSITE_PATTERN,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
+import {
+    TRUST_LIST_IDENTIFIER_KEYS,
+    TRUST_LIST_IDENTIFIERS_DESCRIPTION,
+    TRUST_LIST_PROFILE_DESCRIPTION,
+    TRUST_LIST_PROFILE_IDENTIFIERS,
+    TRUST_LIST_PROFILES,
+    TRUST_LIST_SCHEME_COUNTRY_DESCRIPTION,
+    TRUST_LIST_SCHEME_DESCRIPTION,
+    TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
+    TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION,
+    TRUST_LIST_SCHEME_NAME_DESCRIPTION,
+    TRUST_LIST_SCHEME_OPERATOR_ADDRESS_DESCRIPTION,
+    TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION,
+    TRUST_LIST_SCHEME_POLICY_MESSAGE,
+    TRUST_LIST_SCHEME_POLICY_URI_DESCRIPTION,
+    TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION,
+    TRUST_LIST_STREET_ADDRESS_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
+    trustListProfileIssues,
+} from "@eudiplo/config-format/trust-list-profile.js";
 import { z } from "zod";
+
+/** An absolute URI in serialized form, as a trust list publishes it. */
+const trustListUri = (description: string) =>
+    z
+        // abort: a value that is no URL gets one error, not two.
+        .url({ abort: true })
+        .refine(isTrustListEntityUri, TRUST_LIST_URI_MESSAGE)
+        .describe(description);
+
+const TrustListWalletSolutionSchema = z
+    .object({
+        name: z
+            .string()
+            .min(1)
+            .describe(TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION),
+        uniqueIdentifier: trustListUri(
+            TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
+        ),
+    })
+    .describe(TRUST_LIST_WALLET_SOLUTION_DESCRIPTION)
+    .strict();
+
+const TrustListSchemeOperatorAddressSchema = z
+    .object({
+        streetAddress: z
+            .string()
+            .min(1)
+            .describe(TRUST_LIST_STREET_ADDRESS_DESCRIPTION),
+        locality: z.string().optional().describe("Optional locality or city."),
+        postalCode: z.string().optional().describe("Optional postal code."),
+        country: z
+            .enum(TRUST_LIST_COUNTRY_CODES as [string, ...string[]], {
+                error: TRUST_LIST_COUNTRY_MESSAGE,
+            })
+            .describe(TRUST_LIST_SCHEME_COUNTRY_DESCRIPTION),
+        contactUri: z
+            .string({ error: TRUST_LIST_EMAIL_MESSAGE })
+            .regex(
+                new RegExp(TRUST_LIST_EMAIL_PATTERN),
+                TRUST_LIST_EMAIL_MESSAGE,
+            )
+            .describe(
+                "E-mail address of the help line of the scheme operator, published as a mailto: URI (ETSI TS 119 602 clause 6.3.5.2).",
+            ),
+        website: z
+            .url({
+                protocol: /^https?$/,
+                abort: true,
+                error: TRUST_LIST_WEBSITE_MESSAGE,
+            })
+            .regex(new RegExp(TRUST_LIST_WEBSITE_PATTERN), {
+                error: TRUST_LIST_WEBSITE_MESSAGE,
+                abort: true,
+            })
+            .refine(isTrustListWebsite, TRUST_LIST_WEBSITE_MESSAGE)
+            .describe(
+                "Web site of the scheme operator, an absolute http or https URI (ETSI TS 119 602 clause 6.3.5.2).",
+            ),
+        phone: z
+            .string({ error: TRUST_LIST_PHONE_MESSAGE })
+            .regex(
+                new RegExp(TRUST_LIST_PHONE_PATTERN),
+                TRUST_LIST_PHONE_MESSAGE,
+            )
+            .optional()
+            .describe(
+                "Optional telephone number of the help line in international form, published as a tel: URI (ETSI TS 119 602 clause 6.3.5.2).",
+            ),
+    })
+    .describe(TRUST_LIST_SCHEME_OPERATOR_ADDRESS_DESCRIPTION)
+    .strict();
+
+const TrustListSchemeSchema = z
+    .object({
+        name: z.string().min(1).describe(TRUST_LIST_SCHEME_NAME_DESCRIPTION),
+        operatorName: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION),
+        operatorAddress: TrustListSchemeOperatorAddressSchema,
+        informationUri: trustListUri(
+            TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
+        ).optional(),
+        previousVersionsUri: trustListUri(
+            TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION,
+        ).optional(),
+        policyUri: trustListUri(
+            TRUST_LIST_SCHEME_POLICY_URI_DESCRIPTION,
+        ).optional(),
+        legalNotice: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION),
+    })
+    .describe(TRUST_LIST_SCHEME_DESCRIPTION)
+    .strict()
+    .superRefine((scheme, ctx) => {
+        if (
+            (scheme.policyUri === undefined) ===
+            (scheme.legalNotice === undefined)
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                path: [
+                    scheme.policyUri === undefined
+                        ? "policyUri"
+                        : "legalNotice",
+                ],
+                message: TRUST_LIST_SCHEME_POLICY_MESSAGE,
+            });
+        }
+    });
+
+const eaaDefaults = TRUST_LIST_PROFILE_IDENTIFIERS["eaa-providers"];
+
+const identifierDescriptions: Record<
+    (typeof TRUST_LIST_IDENTIFIER_KEYS)[number],
+    string
+> = {
+    loteType: "LoTEType (clause 6.3.3)",
+    statusDeterminationApproach: "StatusDeterminationApproach (clause 6.3.8)",
+    schemeTypeCommunityRules:
+        "SchemeTypeCommunityRules (clause 6.3.9): a URI that identifies the policy or rules the providers are approved against",
+    issuanceServiceType:
+        "ServiceTypeIdentifier of the issuer certificates (clause 6.6.1)",
+    revocationServiceType:
+        "ServiceTypeIdentifier of the revocation certificates (clause 6.6.1)",
+};
+
+const TrustListIdentifiersSchema = z
+    .object(
+        Object.fromEntries(
+            TRUST_LIST_IDENTIFIER_KEYS.map((key) => [
+                key,
+                trustListUri(
+                    `Optional ${identifierDescriptions[key]}. Defaults to ${eaaDefaults[key]}, which EUDIPLO defines.`,
+                ).optional(),
+            ]),
+        ) as Record<
+            (typeof TRUST_LIST_IDENTIFIER_KEYS)[number],
+            z.ZodOptional<ReturnType<typeof trustListUri>>
+        >,
+    )
+    .describe(TRUST_LIST_IDENTIFIERS_DESCRIPTION)
+    .strict();
 
 const TrustListEntityInfoSchema = z
     .object({
@@ -103,11 +272,8 @@ const InternalTrustListEntitySchema = z
             .describe(
                 "Key chain id for revocation/status list certificate material.",
             ),
-        providerType: z
-            .enum(["attestation-provider", "wallet-provider"])
-            .optional()
-            .describe("Provider role; defaults to attestation-provider."),
         info: TrustListEntityInfoSchema.describe("Entity metadata."),
+        walletSolution: TrustListWalletSolutionSchema.optional(),
     })
     .describe("Trust list entity referencing internal key chains.")
     .strict();
@@ -127,11 +293,8 @@ const ExternalTrustListEntitySchema = z
             .string()
             .min(1)
             .describe("Revocation/status certificate as PEM or Base64 DER."),
-        providerType: z
-            .enum(["attestation-provider", "wallet-provider"])
-            .optional()
-            .describe("Provider role; defaults to attestation-provider."),
         info: TrustListEntityInfoSchema.describe("Entity metadata."),
+        walletSolution: TrustListWalletSolutionSchema.optional(),
     })
     .describe("Trust list entity using externally supplied PEM certificates.")
     .strict();
@@ -149,6 +312,12 @@ export const TrustListCreateSchema = z
             .string()
             .optional()
             .describe("Optional trust list description."),
+        profile: z
+            .enum(TRUST_LIST_PROFILES)
+            .optional()
+            .describe(TRUST_LIST_PROFILE_DESCRIPTION),
+        scheme: TrustListSchemeSchema,
+        identifiers: TrustListIdentifiersSchema.optional(),
         keyChainId: z
             .string()
             .min(1)
@@ -171,4 +340,13 @@ export const TrustListCreateSchema = z
             .describe("Optional additional custom payload data."),
     })
     .describe("Payload for creating a trust list configuration.")
-    .strict();
+    .strict()
+    .superRefine((config, ctx) => {
+        for (const issue of trustListProfileIssues(config)) {
+            ctx.addIssue({
+                code: "custom",
+                path: issue.path,
+                message: issue.message,
+            });
+        }
+    });

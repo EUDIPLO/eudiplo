@@ -35,6 +35,18 @@ describe('TrustListEditComponent', () => {
   });
 });
 
+/** Scheme fields for tests that are not about them. */
+const testScheme = {
+  name: 'Test scheme',
+  operatorAddress: {
+    streetAddress: 'Example Street 1',
+    country: 'DE',
+    contactUri: 'operator@example.com',
+    website: 'https://operator.example/',
+  },
+  policyUri: 'https://operator.example/policy',
+};
+
 describe('TrustListEditComponent save', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
   let fetchStub: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -80,7 +92,7 @@ describe('TrustListEditComponent save', () => {
       new ErrorStateMatcher()
     );
     component.ngOnInit();
-    component.form.patchValue({ id: 'trust-list' });
+    component.form.patchValue({ id: 'trust-list', scheme: testScheme });
     component.addExternalEntity();
     component.entitiesArray.at(0).patchValue({
       issuerCertPem: 'pem',
@@ -102,6 +114,96 @@ describe('TrustListEditComponent save', () => {
     });
   });
 
+  /** A create page with the scheme filled in and one external entity. */
+  function createPage() {
+    const component = new TrustListEditComponent(
+      { snapshot: { paramMap: { get: () => null } } } as never,
+      { navigate: vi.fn() } as never,
+      snackBar as never,
+      { get: () => ({ destroyed: true }) } as never,
+      new ErrorStateMatcher()
+    );
+    component.ngOnInit();
+    component.form.patchValue({ id: 'trust-list', scheme: testScheme });
+    component.addExternalEntity();
+    component.entitiesArray.at(0).patchValue({
+      issuerCertPem: 'pem',
+      revocationCertPem: 'pem',
+      infoName: 'Example',
+      infoContactUri: 'info@example.com',
+      infoWebsite: 'https://example.com/',
+    });
+    return component;
+  }
+
+  async function sentBody(): Promise<Record<string, any>> {
+    const post = fetchStub.mock.calls.find(([input]) => (input as Request).method === 'POST');
+    return (post?.[0] as Request).clone().json();
+  }
+
+  it('sends the scheme, the profile and only the identifiers that are set', async () => {
+    const component = createPage();
+    component.form.patchValue({
+      scheme: { policyKind: 'legalNotice', legalNotice: 'Notice' },
+      identifiers: { issuanceServiceType: 'https://rulebook.example/SvcType/Issuance' },
+    });
+
+    await component.onSubmit();
+
+    const body = await sentBody();
+    expect(body['profile']).toBe('eaa-providers');
+    expect(body['scheme']).toEqual({
+      name: 'Test scheme',
+      operatorAddress: testScheme.operatorAddress,
+      legalNotice: 'Notice',
+    });
+    expect(body['identifiers']).toEqual({
+      issuanceServiceType: 'https://rulebook.example/SvcType/Issuance',
+    });
+    expect(body['entities'][0]).not.toHaveProperty('walletSolution');
+  });
+
+  it('asks a wallet providers list for the Annex E fields and sends the wallet solution', async () => {
+    const component = createPage();
+    component.form.patchValue({ profile: 'wallet-providers' });
+    const entity = component.entitiesArray.at(0);
+
+    for (const name of [
+      'walletSolutionName',
+      'walletSolutionUniqueIdentifier',
+      'infoCountry',
+      'infoPhone',
+      'infoUri',
+    ]) {
+      expect(entity.get(name)?.hasError('required')).toBe(true);
+    }
+    await component.onSubmit();
+    expect(fetchCalls('POST')).toBe(0);
+
+    entity.patchValue({
+      walletSolutionName: 'Example Wallet',
+      walletSolutionUniqueIdentifier: 'urn:example:wallet:1',
+      infoCountry: 'DE',
+      infoPhone: '+49-30-1234567',
+      infoUri: 'https://example.com/terms',
+    });
+    await component.onSubmit();
+
+    const body = await sentBody();
+    expect(body['profile']).toBe('wallet-providers');
+    expect(body['identifiers']).toBeUndefined();
+    expect(body['entities'][0].walletSolution).toEqual({
+      name: 'Example Wallet',
+      uniqueIdentifier: 'urn:example:wallet:1',
+    });
+
+    // Back to eaa-providers, the fields are optional again.
+    component.form.patchValue({ profile: 'eaa-providers' });
+    entity.patchValue({ walletSolutionName: '', infoPhone: '' });
+    expect(entity.get('walletSolutionName')?.valid).toBe(true);
+    expect(entity.get('infoPhone')?.valid).toBe(true);
+  });
+
   it('shows rejected fields under the field, and lists the rest', async () => {
     const component = new TrustListEditComponent(
       { snapshot: { paramMap: { get: () => null } } } as never,
@@ -111,7 +213,7 @@ describe('TrustListEditComponent save', () => {
       new ErrorStateMatcher()
     );
     component.ngOnInit();
-    component.form.patchValue({ id: 'trust-list' });
+    component.form.patchValue({ id: 'trust-list', scheme: testScheme });
     component.addExternalEntity();
     component.entitiesArray.at(0).patchValue({
       issuerCertPem: 'not a pem',
@@ -149,10 +251,20 @@ describe('TrustListEditComponent loading the trust list', () => {
     tenantId: 'membership-demo',
     description: 'Issuers accepted for membership checks',
     keyChainId: 'trust-list-signing',
+    profile: 'eaa-providers',
+    scheme: {
+      name: 'Membership issuers',
+      operatorAddress: {
+        streetAddress: 'Example Street 1',
+        country: 'DE',
+        contactUri: 'operator@example.com',
+        website: 'https://operator.example/',
+      },
+      policyUri: 'https://operator.example/policy',
+    },
     entityConfig: [
       {
         type: 'internal',
-        providerType: 'attestation-provider',
         issuerKeyChainId: 'issuer-keys',
         revocationKeyChainId: 'status-keys',
         info: {
@@ -163,7 +275,6 @@ describe('TrustListEditComponent loading the trust list', () => {
       },
       {
         type: 'external',
-        providerType: 'wallet-provider',
         issuerCertPem: 'issuer pem',
         revocationCertPem: 'revocation pem',
         info: {
@@ -405,6 +516,48 @@ describe('TrustListEditComponent loading the trust list', () => {
     );
   });
 
+  it('lists what a wallet providers list stored by 10.x lacks and marks those fields', async () => {
+    answers.trustList = {
+      status: 200,
+      body: {
+        ...trustList,
+        profile: 'wallet-providers',
+        scheme: null,
+        entityConfig: [trustList.entityConfig[1]],
+        upgradeIssues: [
+          { path: 'scheme', code: 'TRUST_LIST_SCHEME_MISSING', message: 'Add the scheme.' },
+          {
+            path: 'entities.0.walletSolution',
+            code: 'TRUST_LIST_WALLET_SOLUTION_MISSING',
+            message: 'Add walletSolution.',
+          },
+        ],
+      },
+    };
+    const { harness, component, page } = await render();
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+    harness.detectChanges();
+
+    const issues = [...page.querySelectorAll('.upgrade-issues li')].map((item) =>
+      item.textContent?.trim()
+    );
+    expect(issues).toEqual(['Add the scheme.', 'Add walletSolution.']);
+    const entity = component.entitiesArray.at(0);
+    expect(component.rejectedEntities.has(entity)).toBe(true);
+    expect(entity.get('walletSolutionName')?.touched).toBe(true);
+    expect(entity.get('infoCountry')?.hasError('required')).toBe(true);
+    expect(component.form.get('scheme.name')?.touched).toBe(true);
+    const errors = [...page.querySelectorAll('mat-error')].map((error) =>
+      error.textContent?.trim()
+    );
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        'Enter the name of the scheme.',
+        'Enter the name of the wallet solution.',
+      ])
+    );
+  });
+
   it('explains a missing e-mail address and web site under their fields', async () => {
     const { component } = await render();
     await vi.waitFor(() => expect(component.loading).toBe(false));
@@ -472,7 +625,6 @@ describe('TrustListEditComponent loading the trust list', () => {
       expect(component.entitiesArray.length).toBe(1);
       expect(component.entitiesArray.at(0).getRawValue()).toMatchObject({
         type: 'external',
-        providerType: 'attestation-provider',
         issuerCertPem: '-----BEGIN CERTIFICATE-----\nSVNTVUVS\n-----END CERTIFICATE-----',
         revocationCertPem: '-----BEGIN CERTIFICATE-----\nUkVWT0tF\n-----END CERTIFICATE-----',
         infoName: 'Published Issuer',
@@ -1291,7 +1443,7 @@ describe('TrustListEditComponent loading the trust list', () => {
       expect(saveRequests).toBe(0);
     });
 
-    it('asks for the ID and an entity on a new trust list, starting at the ID', async () => {
+    it('asks for the ID, the scheme and an entity on a new trust list, starting at the ID', async () => {
       const { harness, page, snackBar } = await renderForm('/trust-list/create');
 
       buttons(page, 'Create Trust List')[0].click();
@@ -1300,9 +1452,17 @@ describe('TrustListEditComponent loading the trust list', () => {
         harness.detectChanges();
         expect(document.activeElement?.getAttribute('formcontrolname')).toBe('id');
       });
-      expect(errors(page)).toEqual(['ID is required']);
+      expect(errors(page)).toEqual([
+        'ID is required',
+        'Enter the name of the scheme.',
+        'Enter the street address.',
+        'Enter a two-letter country code in capital letters, for example DE.',
+        'Enter an e-mail address; ETSI TS 119 602 requires one.',
+        'Enter a website; ETSI TS 119 602 requires one.',
+        'Enter the URI of the policy of the scheme.',
+      ]);
       expect(snackBar).toHaveBeenLastCalledWith(
-        'Check the highlighted fields in Basic Information. Add at least one trusted entity.',
+        'Check the highlighted fields in Basic Information, Scheme Information. Add at least one trusted entity.',
         'Close',
         expect.anything()
       );

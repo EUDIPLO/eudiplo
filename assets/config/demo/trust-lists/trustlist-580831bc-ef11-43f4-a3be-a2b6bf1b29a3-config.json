@@ -1,5 +1,5 @@
 {
-  "$schema": "https://eudiplo.dev/schemas/v2/TrustListConfigFile.schema.json",
+  "$schema": "https://eudiplo.dev/schemas/v3/TrustListConfigFile.schema.json",
   "metadata": {
     "generation": 1
   },
@@ -7,6 +7,19 @@
     "id": "580831bc-ef11-43f4-a3be-a2b6bf1b29a3",
     "description": "trust list for pid issuance",
     "keyChainId": "570852d7-7e7f-40af-a0e3-a6ebffd75ed0",
+    "profile": "pid-providers",
+    "scheme": {
+      "name": "EUDIPLO demo PID providers",
+      "operatorAddress": {
+        "streetAddress": "Example Street 1",
+        "locality": "Berlin",
+        "postalCode": "10115",
+        "country": "DE",
+        "contactUri": "info@example.com",
+        "website": "https://example.com/"
+      },
+      "legalNotice": "Demo list of the EUDIPLO demo tenant. It is not operated under any scheme and must not be trusted outside tests."
+    },
     "entities": [
       {
         "type": "internal",
@@ -15,8 +28,11 @@
         "info": {
           "name": "PID Provider",
           "locale": "en",
+          "country": "DE",
+          "uri": "https://example.com/terms",
           "contactUri": "info@example.com",
-          "website": "https://example.com/"
+          "website": "https://example.com/",
+          "phone": "+49-30-1234567"
         }
       }
     ]

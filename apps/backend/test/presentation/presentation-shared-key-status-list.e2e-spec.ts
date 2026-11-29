@@ -28,6 +28,7 @@ import {
     createKeyChain,
     pemChainToX5c,
 } from "../utils-ec.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 /** Fixture key chain that signs the trust list. */
 const TRUST_LIST_KEY_CHAIN_ID = "570852d7-7e7f-40af-a0e3-a6ebffd75ed0";
@@ -114,6 +115,7 @@ describe("Presentation - status list key chain sharing the issuer key (e2e)", ()
             id: trustListId,
             description: "PID issuer with a shared status list key",
             keyChainId: TRUST_LIST_KEY_CHAIN_ID,
+            scheme: TEST_TRUST_LIST_SCHEME,
             entities: [
                 {
                     type: "internal",
