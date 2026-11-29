@@ -14,7 +14,7 @@ request and keeps only in memory.
 Secret references are off until you set
 [`SECRET_POLICY_FILE`](../reference/environment-variables.md#secret-references).
 Without it, a value such as `${vault:…}` is an ordinary API key and is sent as
-written, as in earlier versions.
+written.
 
 ## Where references are read
 
@@ -24,6 +24,7 @@ written, as in earlier versions.
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
+| Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored, so a changed value applies with the next apply of the document. Without a policy, a client secret that is a reference is refused |
 
 The reference must be the whole value. A webhook defined in a session request
 (an offer's `credentialClaims.<id>.webhook`, a presentation request's `webhook`)
@@ -97,6 +98,9 @@ only the tenant's own secrets there.
   instance (`AWS_SECRET_ACCESS_KEY` and the others in
   [variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use));
   a grant of the exact name does.
+- Exports name a tenant's secrets `${env:<TENANT>__…}`, so `<TENANT>__*`
+  (for example `ACME__*` for `acme`) is the `env` grant that covers them
+  ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
   of the listed origins. Fields are written `<Kind>:<path>`:
@@ -161,12 +165,12 @@ tenant:
 - The global `kms.json` keeps its own rules, and the CLI resolves placeholders
   of a folder it sends from its own environment (`--allow-env`).
 - `templates` needs `tenant`. `["*"]` allows every variable that is no
-  setting of EUDIPLO and no cloud credential of the instance. For the files
-  of a tenant folder other than `kms.json`, that is the rule of EUDIPLO 10
-  without `templates`; it also opens every such variable to the placeholders
-  of each tenant `kms.json`, which EUDIPLO 10 limited to
-  `KMS_TENANT_VARIABLES`. Only the operator can write those placeholders: the
-  API accepts no new ones in a `kms.json`.
+  setting of EUDIPLO and no cloud credential of the instance, in every file of
+  every tenant folder, also in the placeholders of a tenant `kms.json`. Only
+  the operator writes those: the API accepts no new placeholders in a
+  `kms.json`.
+- Exports do not need `templates.tenant`: they name secrets as references in
+  the tenant's namespace ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - A policy file set only for `templates` also turns secret references on:
   with no grants, every [reference](#reference-syntax) is then refused.
 
@@ -211,5 +215,5 @@ configuration is not audited); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
 [configuration export](configuration-as-code.md#export-a-tenant) still replaces
-the value with a `${…}` placeholder, reference or not; set it again in the target. Sessions keep only the ID of a configured webhook endpoint, so
+a stored value with a reference in the tenant's namespace and keeps a stored reference as written ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Sessions keep only the ID of a configured webhook endpoint, so
 neither the reference nor the value is copied into session data.

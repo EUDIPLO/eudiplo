@@ -30,10 +30,10 @@ again after major upgrades. Each item links to the guide that explains it.
 - [ ] No demo tenant or bundled demo keys (`eudiplo demo`, `--demo-tenant`,
       `--template demo`) are deployed.
 - [ ] Secrets in tenant config files are not literal values: credentials of
-      webhooks, attribute providers, chained authorization servers and KMS
-      providers are [secret references](secret-references.md), other values
-      `${VAR}` placeholders of variables that `templates.tenant` of the
-      secret policy lists
+      webhooks, attribute providers, chained authorization servers, KMS
+      providers and clients are [secret references](secret-references.md) in
+      the tenant's own namespace, other values `${VAR}` placeholders of
+      variables that `templates.tenant` of the secret policy lists
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
 - [ ] `templates.tenant` lists only variables every tenant may read: it
       applies to all tenant folders, their `kms.json` included

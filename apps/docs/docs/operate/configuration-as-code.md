@@ -166,10 +166,12 @@ reattach it through the API as above, with `Client/shop-backend` in the path.
 The client stays `file-managed`, its old secret stops working, and the new one
 is shown once in the result. Later startups keep the secret while the content of the
 file does not change; a newer `$schema` alone, as `eudiplo config upgrade`
-writes it, keeps it too. To skip this step, give the secret in the file as an environment
-variable, for example `"secret": "${SHOP_BACKEND_SECRET}"`, and list
-`SHOP_BACKEND_SECRET` in `templates.tenant` of the
-[secret policy](secret-references.md#placeholders-in-tenant-folders).
+writes it, keeps it too. To skip this step, give the secret as a
+[secret reference](secret-references.md), for example
+`"secret": "${env:ACME__SHOP_BACKEND_SECRET}"`, and grant `ACME__*` to the
+tenant in the secret policy (`"tenants": { "acme": { "env": ["ACME__*"] } }`).
+EUDIPLO reads the value when the file is applied and stores only its hash; a
+changed value applies the next time the client's file is applied.
 
 ## Validate in CI
 
@@ -211,7 +213,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     env:
-      SHOP_BACKEND_SECRET: ci-placeholder   # one per ${…} placeholder
+      SHOP_URL: https://shop.example   # one per ${VAR} placeholder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -248,7 +250,9 @@ eudiplo config export --instance production --output acme.zip
 ```
 
 The export never contains secrets or database-held private keys. It replaces
-secrets with `${…}` placeholders and private keys with
+secrets with secret references such as `${env:ACME__CLIENT_SHOP_BACKEND_SECRET}`
+in the tenant's own namespace
+([exported secrets](../reference/config-bundle-format.md#exported-secrets)) and private keys with
 `keySource: { "type": "required" }`, and lists both as requirements in
 `manifest.json`; supply the values on the target instance or let the import
 generate them (see
@@ -265,16 +269,15 @@ list or a key chain saves the resource as a document named `<id>.json`, ready
 for the config folder. The API is
 `GET /api/config-bundles/resources/<kind>/<id>/document`
 ([single resources](../reference/config-bundle-format.md#single-resources)).
-Secrets are `${…}` placeholders, as in a bundle export; the Web Client names
-them after the download. In the config folder, a placeholder resolves only if
-the variable is set in the backend's environment and listed in
-`templates.tenant` of the
-[secret policy](secret-references.md#placeholders-in-tenant-folders); or
-replace it with a [secret reference](secret-references.md) or the value.
+Secrets are secret references to environment variables in the tenant's
+namespace, as in a bundle export; the Web Client names the variables after the
+download. Set them in the backend's environment and grant `<TENANT>__*` to the
+tenant in the [secret policy](secret-references.md#grants); `templates.tenant`
+is not needed
+([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 **Choose bundle or document** under **Settings > Config Portability** also
-takes the file and plans it like a bundle with that one resource; there,
-replace each placeholder with its value first
-([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)). A key chain document
+takes the file and plans it like a bundle with that one resource; without a
+secret policy, replace each reference with its value first. A key chain document
 contains the private keys of a `db` key chain and needs `keys:export`, which
 `tenant:admin` includes.
 

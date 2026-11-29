@@ -30,13 +30,14 @@ also without an extension.
 - **Stable output.** Keys are sorted and indented by two spaces, so exporting
   the same configuration again writes the same files and `git diff` shows only
   real changes.
-- **Secrets.** Placeholders and `keySource: { "type": "required" }` are written
-  as the export has them. Instead of a `manifest.json`, the command lists each
+- **Secrets.** Secret references and `keySource: { "type": "required" }` are
+  written as the export has them
+  ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Instead of a `manifest.json`, the command lists each
   value to supply with its file:
 
   ```text
   2 value(s) to supply before this folder can be imported:
-    clients/portal.json /spec/secret: ${CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
+    clients/portal.json /spec/secret: ${env:ACME__CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
     key-chains/signing.json /spec/keySource: private key (PRIVATE_KEY_REQUIRED)
   ```
 

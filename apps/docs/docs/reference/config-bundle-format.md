@@ -338,14 +338,40 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | `${…}` placeholder | `SECRET_REQUIRED`        | In a tenant folder set the environment variable of the backend, in a CLI folder import name it in `--allow-env`; in a bundle sent to the API replace the value ([placeholders and the API](#placeholders-and-the-api)). A tenant folder resolves the variable only if `templates.tenant` of the [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders) lists it ([variables a file can use](#variables-a-file-can-use)); or replace the placeholder with a [secret reference](../operate/secret-references.md). KMS credentials: through the API replace the value ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)) |
-| Client secrets (stored as bcrypt hash)                                | `${…}` placeholder                                           | `CLIENT_SECRET_REQUIRED` | Supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets` |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
 | Sessions, status values, caches                                       | not exported                                                 | -                        | -                                                                     |
 | Retired keys of a key chain: public keys and certificates of the signing keys a rotation replaced ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)) | not exported, in bundles, single key chain documents and `GET /api/key-chain/{id}/export` | - | An instance that gets the key chain from an export publishes only its active key, so what earlier keys signed no longer verifies against its OpenID Federation entity configuration or, for a standalone key chain, its trust lists |
 
-A secret that is not set, such as the API key of a webhook endpoint without authentication, is left out of the export and adds no requirement. Exception: with Keycloak (`OIDC` set and `OIDC_PROVIDER` unset or `keycloak`), Keycloak holds the client secrets, so every client gets the placeholder and `CLIENT_SECRET_REQUIRED`.
+### Exported secrets
+
+An export names each secret it leaves out as a secret reference to an
+environment variable in the tenant's own namespace,
+`${env:<TENANT>__<KIND>_<ID>_<PATH>}`, for example
+`${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}`. `<TENANT>` is the
+tenant ID in upper case with `_` for every character that is no letter or
+digit, and two underscores end it, so that one grant per tenant covers its
+secrets and no other tenant's:
+
+```json
+{ "tenants": { "acme": { "env": ["ACME__*"] } } }
+```
+
+The [secret policy](../operate/secret-references.md#grants) refuses two
+tenants whose prefixes overlap, such as `acme-shop` and `acme_shop`; grant one
+of them a narrower prefix then. Each requirement of the manifest names the
+variable (`placeholder`) and the reference (`reference`). Such a reference
+works in a tenant folder, in a bundle sent to the API and with
+`eudiplo config import`, which leaves it to the backend: `--allow-env` fills
+`${VAR}` placeholders only. Without a secret policy, replace each reference
+with the value; a client secret that is a reference is refused then, and in
+the other fields the reference would be kept as a literal. Another tenant
+cannot use a reference of this tenant: the policy refuses it, and the import
+fails with the reference and the reason, never the value.
+
+A secret that is not set, such as the API key of a webhook endpoint without authentication, is left out of the export and adds no requirement. Exception: with Keycloak (`OIDC` set and `OIDC_PROVIDER` unset or `keycloak`), Keycloak holds the client secrets, so every client gets the reference and `CLIENT_SECRET_REQUIRED`; the value of the reference is set as the client's secret in Keycloak when the document is applied.
 
 `regenerate` keeps the key chain ID but creates a new cryptographic identity:
 certificates and anything bound to the old key must be renewed. In `upsert` and
@@ -575,13 +601,10 @@ answers `404`. The **Download configuration** buttons of the Web Client save
 this document as `<id>.json`, and the import of **Settings > Config
 Portability** accepts it in place of a bundle.
 
-Secrets are `${…}` placeholders as in a bundle export
-([secret and key policy](#secret-and-key-policy)); with the default
-`CONFIG_VARIABLE_STRICT=skip`, a folder import fails for that tenant until the
-environment variables are set and listed in `templates.tenant` of the
-[secret policy](../operate/secret-references.md#placeholders-in-tenant-folders),
-or until you replace them with the values or with secret references. The Web
-Client names them after the download.
+Secrets are secret references as in a bundle export
+([exported secrets](#exported-secrets)): set the variables and grant
+`<TENANT>__*` to the tenant in the secret policy, or replace them with the
+values. The Web Client names them after the download.
 Image references name
 the file, which has to be in the folder's `images/` or already stored on the
 target instance. Unlike a bundle, a `KeyChain` document of a key held in the
