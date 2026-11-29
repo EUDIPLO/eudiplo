@@ -255,8 +255,13 @@ document is migrated unchanged; 9.x cannot read v2 files.
 `issuance:manage` or `presentation:manage`, unless it has `tenant:admin` or
 `tenants:manage`, so it keeps the access those roles had in 10.x; the
 migration reports each addition as a warning
-([role model](../upgrade/10.x-to-11.0.md#operators-role-model)). 10.x cannot
-read v3 files.
+([role model](../upgrade/10.x-to-11.0.md#operators-role-model)). In v3 an
+empty `allowedIssuanceConfigs` or `allowedPresentationConfigs` allows no
+configuration; migrating a v2 document removes an empty one, which allowed
+every configuration in 10.x, with the warning
+`CLIENT_EMPTY_ALLOW_LIST_REMOVED`
+([empty allow-lists](../upgrade/10.x-to-11.0.md#integrators-and-operators-empty-client-allow-lists-allow-no-configuration)).
+10.x cannot read v3 files.
 
 **KmsConfig v2** came with EUDIPLO 10.0 as well. It adds the optional
 `algorithms` and `defaultAlgorithm` of a provider, which limit the

@@ -747,7 +747,7 @@ export class Oid4vpService {
      * Per OID4VP spec Section 13.3, the nonce parameter is the walletNonce
      * from the URL path (not the session ID).
      * @param body
-     * @param nonce - walletNonce from the URL path (or session ID for legacy sessions)
+     * @param nonce - walletNonce from the URL path; a session ID is not accepted
      */
     @Span("oid4vp.getResponse")
     async getResponse(body: AuthorizationResponse, nonce: string) {

@@ -96,7 +96,13 @@
           @for (restriction of restrictions; track restriction.title) {
             <section class="restriction" [attr.aria-labelledby]="'restriction-' + $index">
               <h3 [id]="'restriction-' + $index">{{ restriction.title }}</h3>
-              @if (restriction.ids.length) {
+              @if (restriction.ids === null) {
+                <p class="unrestricted">
+                  <mat-icon aria-hidden="true">all_inclusive</mat-icon>
+                  All of them, including those created later
+                </p>
+              } @else if (restriction.ids.length) {
+                <p class="restricted-note">Only these:</p>
                 <ul class="config-list">
                   @for (id of restriction.ids; track id) {
                     <li>
@@ -105,9 +111,9 @@
                   }
                 </ul>
               } @else {
-                <p class="unrestricted">
-                  <mat-icon aria-hidden="true">all_inclusive</mat-icon>
-                  All of them, including those created later
+                <p class="no-access warning">
+                  <mat-icon aria-hidden="true">block</mat-icon>
+                  None: the client may use no {{ restriction.label }}
                 </p>
               }
             </section>

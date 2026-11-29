@@ -2,7 +2,7 @@ import type { ValidationIssue } from "../../../shared/common/zod/zod-schema.util
 import { HOLDS_ENV_PLACEHOLDER } from "./kms-tenant-restrictions.js";
 
 /** The variables `value` names, in both placeholder forms. */
-const placeholderNames = (value: string) => [
+export const placeholderNames = (value: string) => [
     ...new Set(
         [...value.matchAll(/\$\{([A-Z0-9_]+)[:}]/g)].map((match) => match[1]),
     ),

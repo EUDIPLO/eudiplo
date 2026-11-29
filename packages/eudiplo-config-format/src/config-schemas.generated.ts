@@ -9779,7 +9779,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             "description": "Roles assigned to the client. At least one role is required."
           },
           "allowedPresentationConfigs": {
-            "description": "Optional allow-list of presentation config ids this client can use.",
+            "description": "Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.",
             "anyOf": [
               {
                 "type": "array",
@@ -9794,7 +9794,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             ]
           },
           "allowedIssuanceConfigs": {
-            "description": "Optional allow-list of issuance config ids this client can use.",
+            "description": "Optional allow-list of issuance config ids this client can use. Absent or null: all of them; an empty list: none.",
             "anyOf": [
               {
                 "type": "array",

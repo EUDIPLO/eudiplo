@@ -14,6 +14,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
+import { configsOutsideAllowList } from "../../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
@@ -76,17 +77,16 @@ export class CredentialOfferController {
         @Body() body: OfferRequestDto,
         @Token() user: TokenPayload,
     ) {
-        // Check if client has restricted issuance configs
-        if (user.client?.allowedIssuanceConfigs?.length) {
-            const unauthorized = body.credentialConfigurationIds.filter(
-                (configId) =>
-                    !user.client!.allowedIssuanceConfigs!.includes(configId),
+        // The client's allow-list, when it has one, limits the configurations;
+        // an empty list allows none.
+        const unauthorized = configsOutsideAllowList(
+            user.client?.allowedIssuanceConfigs,
+            body.credentialConfigurationIds,
+        );
+        if (unauthorized.length > 0) {
+            throw new ForbiddenException(
+                `Client is not authorized to use issuance config(s): ${unauthorized.join(", ")}`,
             );
-            if (unauthorized.length > 0) {
-                throw new ForbiddenException(
-                    `Client is not authorized to use issuance config(s): ${unauthorized.join(", ")}`,
-                );
-            }
         }
 
         for (const [id, source] of Object.entries(

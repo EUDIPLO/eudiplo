@@ -961,6 +961,130 @@ describe("Issuance - Deferred Credential Flow", () => {
         expect(result.body.error).toBe("invalid_transaction_id");
     });
 
+    test("deferred: a client limited to other credential configurations, or to none, neither completes nor fails the transaction", async () => {
+        nock("http://localhost:8787")
+            .post("/deferred-limited", () => true)
+            .reply(200, { deferred: true, interval: 2 });
+        const offerResponse = await request(app.getHttpServer())
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                flow: "pre_authorized_code",
+                response_type: "uri",
+                credentialConfigurationIds: ["citizen"],
+                credentialClaims: {
+                    citizen: {
+                        type: "webhook",
+                        webhook: {
+                            url: "http://localhost:8787/deferred-limited",
+                            auth: { type: "none" },
+                        },
+                    },
+                },
+            })
+            .expect(201);
+        const holderKeyPair = await generateKeyPair("ES256", {
+            extractable: true,
+        });
+        const holderPrivateKeyJwk = await exportJWK(holderKeyPair.privateKey);
+        const holderPublicKeyJwk = await exportJWK(holderKeyPair.publicKey);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+                signJws: getSignJwsCallback([holderPrivateKeyJwk as Jwk]),
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(
+            offerResponse.body.uri,
+        );
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const { accessTokenResponse } =
+            await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+            });
+        const nonceResponse = await client.requestNonce({ issuerMetadata });
+        const { jwt: proofJwt } = await client.createCredentialRequestJwtProof({
+            issuerMetadata,
+            signer: {
+                method: "jwk",
+                alg: "ES256",
+                publicJwk: holderPublicKeyJwk,
+            } as JwsSignerJwk,
+            clientId,
+            issuedAt: new Date(),
+            credentialConfigurationId:
+                credentialOffer.credential_configuration_ids[0],
+            nonce: nonceResponse.c_nonce,
+        });
+        const credentialResponse = await client.retrieveCredentials({
+            accessToken: accessTokenResponse.access_token,
+            credentialConfigurationId:
+                credentialOffer.credential_configuration_ids[0],
+            issuerMetadata,
+            proofs: { jwt: [proofJwt] },
+        });
+        const transactionId =
+            credentialResponse.credentialResponse.transaction_id!;
+
+        const limitedToken = async (
+            id: string,
+            allowedIssuanceConfigs: string[],
+        ) => {
+            const created = await request(app.getHttpServer())
+                .post("/client")
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    clientId: id,
+                    roles: ["issuance:offer"],
+                    allowedIssuanceConfigs,
+                })
+                .expect(201);
+            const token = await request(app.getHttpServer())
+                .post("/api/oauth2/token")
+                .send({
+                    client_id: id,
+                    client_secret: created.body.clientSecret,
+                    grant_type: "client_credentials",
+                })
+                .expect(201);
+            return token.body.access_token as string;
+        };
+        for (const token of [
+            await limitedToken("deferred-limited-none", []),
+            await limitedToken("deferred-limited-other", ["pid"]),
+        ]) {
+            await request(app.getHttpServer())
+                .post(`/issuer/deferred/${transactionId}/complete`)
+                .set("Authorization", `Bearer ${token}`)
+                .send({ claims: { town: "Munich" } })
+                .expect(404);
+            await request(app.getHttpServer())
+                .post(`/issuer/deferred/${transactionId}/fail`)
+                .set("Authorization", `Bearer ${token}`)
+                .send({ error: "refused" })
+                .expect(404);
+        }
+
+        // Still pending: a client allowed to use the configuration completes it.
+        await request(app.getHttpServer())
+            .post(`/issuer/deferred/${transactionId}/complete`)
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ claims: { town: "Munich" } })
+            .expect(200);
+        const retrieval = await retrieveDeferredCredential(
+            app,
+            issuerMetadata,
+            accessTokenResponse.access_token,
+            transactionId,
+        );
+        expect(retrieval.statusCode).toBe(200);
+    });
+
     test("deferred: rejects attestation proof without x5c when trust list is configured", async () => {
         const trustListUrl =
             "http://localhost:8787/deferred-key-attestation-trust-list";

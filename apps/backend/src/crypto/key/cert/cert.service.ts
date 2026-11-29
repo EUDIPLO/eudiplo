@@ -53,8 +53,8 @@ export interface CertValidationResult {
 }
 
 /**
- * Virtual certificate entity for backward compatibility.
- * Maps KeyChainEntity data to the old CertEntity interface.
+ * Certificate chain of a key chain's active key, with the key chain it comes
+ * from. `id` and `keyId` are both the key chain ID.
  */
 export interface CertificateInfo {
     id: string;
@@ -66,11 +66,8 @@ export interface CertificateInfo {
 }
 
 /**
- * Service for managing certificates.
- *
- * In the new unified model, certificates are stored directly in KeyChainEntity
- * (activeCertificate, rootCertificate, previousCertificate).
- * This service provides a compatibility layer for existing consumers.
+ * Looks up and validates the certificates of key chains, which store them
+ * directly (activeCertificate, rootCertificate, previousCertificate).
  */
 @Injectable()
 export class CertService {

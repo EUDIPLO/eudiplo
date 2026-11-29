@@ -80,7 +80,14 @@ mat-card mat-card-content {
   }
 }
 
-.unrestricted {
+.restricted-note {
+  margin: 0 0 4px;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.unrestricted,
+.no-access {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -93,6 +100,11 @@ mat-card mat-card-content {
     height: 20px;
     font-size: 20px;
   }
+}
+
+// An empty list allows no config of its kind.
+.no-access {
+  color: var(--eudiplo-warning);
 }
 
 // The notices show only when they apply; without content they take no gap in the page

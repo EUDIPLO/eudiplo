@@ -55,13 +55,14 @@ export class ClientEntity {
 
     /**
      * Optional list of presentation config IDs this client is allowed to use.
-     * If null or empty, the client can use all presentation configs (backward compatible).
-     * Only relevant if the client has the 'presentation:request' role.
+     * Null (or absent) allows every presentation config; an empty list allows
+     * none. Only relevant if the client has the 'presentation:request' role.
      */
     @ApiPropertyOptional({
         type: [String],
+        nullable: true,
         description:
-            "List of presentation config IDs this client can use. If empty/null, all configs are allowed.",
+            "List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.",
         example: ["age-verification", "kyc-basic"],
     })
     @Column({ type: "json", nullable: true })
@@ -69,13 +70,14 @@ export class ClientEntity {
 
     /**
      * Optional list of issuance config IDs this client is allowed to use.
-     * If null or empty, the client can use all issuance configs (backward compatible).
-     * Only relevant if the client has the 'issuance:offer' role.
+     * Null (or absent) allows every issuance config; an empty list allows
+     * none. Only relevant if the client has the 'issuance:offer' role.
      */
     @ApiPropertyOptional({
         type: [String],
+        nullable: true,
         description:
-            "List of issuance config IDs this client can use. If empty/null, all configs are allowed.",
+            "List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.",
         example: ["pid", "mdl"],
     })
     @Column({ type: "json", nullable: true })

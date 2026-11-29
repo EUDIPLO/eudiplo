@@ -89,7 +89,6 @@ export type CredentialFormat =
  * Determines how SD-JWT credentials are signed and trust is established.
  * - "x5c": Include certificate chain in JWT header (certificate-based trust)
  * - "federation": Include issuer entity ID in 'iss' claim (federation-based trust)
- * - "auto": Legacy mode kept for backward compatibility (treated like x5c)
  */
 export const SdJwtTrustFormat = {
     X5C: "x5c",

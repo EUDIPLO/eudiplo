@@ -20,6 +20,7 @@ import { KeyRotationService } from "./key-rotation.service.js";
 import { KmsConfigService } from "./kms/kms-config.service.js";
 import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsProviderRegistry } from "./kms/kms-provider.registry.js";
+import { KmsSecretReservations } from "./kms/kms-secret-reservations.js";
 import { KmsTenantConfigService } from "./kms/kms-tenant-config.service.js";
 
 @Global()
@@ -39,6 +40,7 @@ export class KeyModule {
             providers: [
                 KmsConfigService,
                 KmsProviderRegistry,
+                KmsSecretReservations,
                 KmsTenantConfigService,
                 KmsKeyOwnershipService,
                 CertificateBuilderService,

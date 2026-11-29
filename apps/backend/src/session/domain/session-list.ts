@@ -1,3 +1,4 @@
+import { isConfigAllowListLimited } from "../../auth/client/domain/config-allow-list.js";
 import type { SessionStatus } from "./session-state.js";
 
 /** Presentation sessions have a `requestId`; issuance sessions have none. */
@@ -16,7 +17,8 @@ export function typeOfSession(session: {
 /**
  * The configurations a client is limited to, per session type: its
  * `allowedPresentationConfigs` and `allowedIssuanceConfigs`. An absent or
- * empty list is no limit for that type, as for creating offers and requests.
+ * null list is no limit for that type, and an empty list leaves out every
+ * session of that type, as for creating offers and requests.
  */
 export interface SessionConfigLimits {
     /** Presentation configuration ids, the `requestId` of the sessions. */
@@ -41,7 +43,7 @@ export function withinConfigLimits(
 ): boolean {
     const type = typeOfSession(session);
     const allowed = limits?.[type];
-    if (!allowed?.length) return true;
+    if (!isConfigAllowListLimited(allowed)) return true;
     if (type === "presentation")
         return allowed.includes(session.requestId as string);
     const ids = session.credentialConfigurationIds;
@@ -50,7 +52,10 @@ export function withinConfigLimits(
 
 /** Whether the limits leave out any session. */
 export function hasConfigLimits(limits?: SessionConfigLimits): boolean {
-    return !!(limits?.presentation?.length || limits?.issuance?.length);
+    return (
+        isConfigAllowListLimited(limits?.presentation) ||
+        isConfigAllowListLimited(limits?.issuance)
+    );
 }
 
 export const SESSION_SORT_FIELDS = [

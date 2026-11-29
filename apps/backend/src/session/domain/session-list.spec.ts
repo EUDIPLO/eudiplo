@@ -55,22 +55,40 @@ describe("withinConfigLimits", () => {
         ).toBe(true);
     });
 
-    it.each([undefined, {}, { presentation: [], issuance: null }])(
-        "keeps every session without limits (%j)",
-        (none) => {
-            expect(withinConfigLimits({ requestId: "mdl" }, none)).toBe(true);
-            expect(withinConfigLimits({}, none)).toBe(true);
-        },
-    );
+    it.each([
+        undefined,
+        {},
+        { presentation: null, issuance: null },
+        { presentation: undefined, issuance: undefined },
+    ])("keeps every session without limits (%j)", (none) => {
+        expect(withinConfigLimits({ requestId: "mdl" }, none)).toBe(true);
+        expect(withinConfigLimits({}, none)).toBe(true);
+    });
+
+    it("keeps no session of a type whose list is empty", () => {
+        const none = { presentation: [], issuance: null };
+        expect(withinConfigLimits({ requestId: "pid" }, none)).toBe(false);
+        expect(
+            withinConfigLimits({ credentialConfigurationIds: ["pid"] }, none),
+        ).toBe(true);
+        expect(
+            withinConfigLimits(
+                { credentialConfigurationIds: ["pid"] },
+                { issuance: [] },
+            ),
+        ).toBe(false);
+    });
 });
 
 describe("hasConfigLimits", () => {
-    it("tells limits that leave out sessions from empty ones", () => {
+    it("tells limits that leave out sessions from absent ones", () => {
         expect(hasConfigLimits(undefined)).toBe(false);
-        expect(hasConfigLimits({ presentation: [], issuance: null })).toBe(
+        expect(hasConfigLimits({ presentation: null, issuance: null })).toBe(
             false,
         );
         expect(hasConfigLimits({ presentation: ["pid"] })).toBe(true);
         expect(hasConfigLimits({ issuance: ["pid"] })).toBe(true);
+        // An empty list leaves out every session of its type.
+        expect(hasConfigLimits({ presentation: [] })).toBe(true);
     });
 });
