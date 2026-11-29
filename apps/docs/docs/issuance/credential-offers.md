@@ -88,7 +88,7 @@ The reference is stored in plaintext, unlike the claims, and stays when sessions
 
 ## Restrict clients
 
-A client with `allowedIssuanceConfigs` can only offer the listed credential configurations; other IDs answer `403`. See [Tenants and access](../operate/tenants-and-access.md).
+A client with `allowedIssuanceConfigs` can only offer the listed credential configurations; other IDs answer `403`, and an empty list allows none. See [Tenants and access](../operate/tenants-and-access.md).
 
 ## Request fields
 

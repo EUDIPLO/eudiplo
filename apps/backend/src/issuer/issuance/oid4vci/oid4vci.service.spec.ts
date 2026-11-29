@@ -576,14 +576,13 @@ describe("Oid4vciService credential request error mapping", () => {
         })) as { decrypted: boolean; decryptionJwk: unknown; payload: string };
         expect(decrypted.decrypted).toBe(true);
         expect(decrypted.decryptionJwk).toBe(advertisedJwk);
-        // zip is not advertised, so it is dropped; the legacy sibling alg is added.
+        // zip is not advertised, so it is dropped; nothing else changes.
         expect(JSON.parse(decrypted.payload)).toEqual({
             credential_configuration_id: "pid",
             proofs: {},
             credential_response_encryption: {
                 jwk: responseJwk,
                 enc: "A128GCM",
-                alg: "ECDH-ES",
             },
         });
     });

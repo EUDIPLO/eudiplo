@@ -347,7 +347,10 @@ decides what it may name:
 
 - The tenant chooses both the reference and the server the credential goes to,
   so only references in its own namespace are accepted. Its own secrets may go
-  to any server the outbound URL policy allows. A secret of the instance or of
+  to any server the outbound URL policy allows. Other fields of the tenant
+  cannot name a secret that the `kms.json` names, so a client without
+  `keys:export` cannot have a credential sent to its own server
+  ([Grants](secret-references.md#grants)). A secret of the instance or of
   another tenant is outside its namespace and is refused with `400` (plan issue
   `KMS_SETTING_REFUSED`). An operator secret it may use only for one server is
   a `bound` grant, checked against the server the credential is sent to

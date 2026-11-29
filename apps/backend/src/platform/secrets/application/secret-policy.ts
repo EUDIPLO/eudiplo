@@ -5,7 +5,12 @@ import {
 } from "@eudiplo/config-format/config-values.js";
 import { z } from "zod";
 import { SecretPolicyError } from "../domain/secret-errors.js";
-import type { SecretScope, SecretUse } from "../domain/secret-use.js";
+import {
+    fieldKind,
+    type SecretScope,
+    type SecretUse,
+} from "../domain/secret-use.js";
+import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource, SecretSourceType } from "../ports/secret-source.js";
 
 /** The key under `tenants` whose grants apply to every tenant. */
@@ -98,7 +103,8 @@ const templateRegion = (pattern: string) =>
  * - a reference inside one of its own namespaces (`tenants.<id>.<source>`,
  *   or `tenants["*"]` with `{tenant}` for every tenant, `instance.<source>`
  *   for the operator's files). The value is the scope's own: it may be sent
- *   wherever the outbound URL policy allows.
+ *   wherever the outbound URL policy allows, unless a kind reserves it
+ *   ({@link SecretReservations}): then only that kind's fields may name it.
  * - a reference of one of its bound grants, an operator secret the scope may
  *   only use in the listed fields and send to the listed origins.
  *
@@ -200,8 +206,15 @@ export class SecretPolicy {
             : this.sources.get(type as SecretSourceType);
     }
 
-    /** Why `use` may not name `reference`, or undefined when it may. */
-    refusal(reference: SecretReference, use: SecretUse): string | undefined {
+    /**
+     * Why `use` may not name `reference`, or undefined when it may.
+     * `reservations` are asked only for a reference of an own namespace.
+     */
+    refusal(
+        reference: SecretReference,
+        use: SecretUse,
+        reservations?: SecretReservations,
+    ): string | undefined {
         const { scope } = use;
         if (reference.source === "required")
             return "${required:…} marks a value that must be supplied and has none";
@@ -212,7 +225,7 @@ export class SecretPolicy {
         if (refused) return refused;
         const candidates = this.grantsOf(scope);
         if (inOwnNamespace(reference, source, candidates, scope.type))
-            return undefined;
+            return reservationRefusal(reference, use, reservations);
         return boundRefusal(reference, use, candidates);
     }
 
@@ -260,6 +273,19 @@ function inOwnNamespace(
             ),
         ),
     );
+}
+
+/** Why a kind that reserves `reference` keeps `use` from naming it. */
+function reservationRefusal(
+    reference: SecretReference,
+    use: SecretUse,
+    reservations: SecretReservations | undefined,
+): string | undefined {
+    if (!reservations) return undefined;
+    const reservedFor = reservations.reservedFor(reference, use);
+    if (reservedFor === undefined || fieldKind(use.field) === reservedFor)
+        return undefined;
+    return `${describeScope(use.scope)} keeps it to the fields of ${reservedFor}, not ${use.field}`;
 }
 
 /** Why no bound grant of the candidates allows `use`, or undefined. */

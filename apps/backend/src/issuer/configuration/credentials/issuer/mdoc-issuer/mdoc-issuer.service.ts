@@ -17,7 +17,6 @@ import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js"
 import type { KmsSigningAlg } from "../../../../../crypto/key/kms/kms-adapter.js";
 import { KeyUsageType } from "../../../../../crypto/key/types/key-usage-type.js";
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
-import { coseReadyJwk } from "../../../../../shared/utils/cose-key-jwk.util.js";
 import { parseX509Certificate } from "../../../../../shared/utils/x509-certificate-cache.js";
 import { mdocContext } from "../../../../../verifier/presentations/mdoc-context.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
@@ -220,12 +219,12 @@ export class MdocIssuerService {
 
         // Sign the mDOC
         const issuerSigned = await issuer.sign({
-            signingKey: CoseKey.fromJwk(coseReadyJwk(privateKey) as Jwk),
+            signingKey: CoseKey.fromJwk(privateKey as Jwk),
             certificates: certificateChain,
             algorithm: SignatureAlgorithm[signingAlg],
             digestAlgorithm: "SHA-256",
             deviceKeyInfo: {
-                deviceKey: DeviceKey.fromJwk(coseReadyJwk(deviceKey)),
+                deviceKey: DeviceKey.fromJwk(deviceKey),
             },
             validityInfo: { signed, validFrom, validUntil },
             status,

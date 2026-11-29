@@ -4,7 +4,8 @@ import { loginWithClientCredentials } from './support/login';
 import { holdRequests } from './support/routes';
 import { createTenant, tenantRequest, type TestTenant } from './support/tenants';
 
-// API clients: deleting one from its row of the API Clients page. Each test runs in a tenant of
+// API clients: deleting one from its row of the API Clients page, and limiting the configurations
+// one may use. Each test runs in a tenant of
 // its own whose admin client signs in and manages the tenant's other clients.
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -83,4 +84,74 @@ test('deletes an API client from its row and keeps the table while it runs', asy
   expect(deletes).toEqual([`/api/client/${shop}`]);
   expect(await clientIds()).not.toContain(shop);
   expect(await clientIds()).toContain(warehouse);
+});
+
+test('limits a client to no credential configs, warns about it and shows it', async ({ page }) => {
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto(`/clients/${shop}/edit`);
+  const access = page.getByRole('radiogroup', { name: 'Allowed Credential Configs' });
+  await expect(access.getByRole('radio', { name: 'All credential configs' })).toBeChecked();
+
+  await access.getByRole('radio', { name: 'Only selected credential configs' }).check();
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'None selected: the client may use no credential configs' })
+  ).toBeVisible();
+  // appConfigManaged holds clicks back until its ownership lookup has answered.
+  const update = page.getByRole('button', { name: 'Update Client' });
+  await expect(update).not.toHaveAttribute('aria-busy', 'true');
+  await update.click();
+  await expect(page.getByText('Client updated successfully')).toBeVisible();
+
+  const stored = await tenantRequest(tenant, 'GET', `/client/${shop}`);
+  const body = (await stored.json()) as {
+    allowedIssuanceConfigs?: string[] | null;
+    allowedPresentationConfigs?: string[] | null;
+  };
+  expect(body.allowedIssuanceConfigs).toEqual([]);
+  expect(body.allowedPresentationConfigs ?? null).toBeNull();
+
+  await page.goto(`/clients/${shop}`);
+  await expect(
+    page
+      .getByRole('paragraph')
+      .filter({ hasText: 'None: the client may use no credential configs' })
+  ).toBeVisible();
+  await expect(page.getByText('All of them, including those created later')).toBeVisible();
+});
+
+test('creates a client limited to no credential configs and shows None', async ({ page }) => {
+  const clientId = `${tenant.id}-none`;
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto('/clients/create');
+  await page.getByRole('textbox', { name: 'Client ID' }).fill(clientId);
+  await page.getByRole('combobox', { name: 'Roles' }).click();
+  await page.getByRole('option', { name: 'issuance:offer', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const access = page.getByRole('radiogroup', { name: 'Allowed Credential Configs' });
+  await access.getByRole('radio', { name: 'Only selected credential configs' }).check();
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'None selected: the client may use no credential configs' })
+  ).toBeVisible();
+
+  const create = page.getByRole('button', { name: 'Create Client' });
+  await expect(create).not.toHaveAttribute('aria-busy', 'true');
+  await create.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('link', { name: clientId, exact: true }).click();
+
+  await expect(page.getByRole('heading', { level: 1, name: clientId })).toBeVisible();
+  await expect(
+    page
+      .getByRole('paragraph')
+      .filter({ hasText: 'None: the client may use no credential configs' })
+  ).toBeVisible();
+  await expect(page.getByText('All of them, including those created later')).toBeVisible();
+  const stored = await tenantRequest(tenant, 'GET', `/client/${clientId}`);
+  expect(
+    ((await stored.json()) as { allowedIssuanceConfigs?: unknown }).allowedIssuanceConfigs
+  ).toEqual([]);
 });

@@ -21,6 +21,43 @@
   mat-form-field {
     width: 100%;
   }
+
+  .config-source-title {
+    font: var(--mat-sys-title-small);
+    color: var(--mat-sys-on-surface);
+  }
+
+  .config-mode {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+
+  .config-hint {
+    margin: 0;
+    font: var(--mat-sys-body-small);
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+// An empty list allows no config: the warning says so next to the select.
+@include page.status-line('.allows-none-warning');
+
+// An <output>, a polite live region, so screen readers announce the warning when it appears.
+.allows-none-status {
+  display: block;
+  width: 100%;
+
+  // Takes back the stack's gap while it is empty; it stays rendered as a live region.
+  &:empty {
+    margin-top: -8px;
+  }
+}
+
+.allows-none-warning {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 // The notices show only when they apply; without content they take no gap in the page

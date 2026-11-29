@@ -140,28 +140,63 @@
         <div class="section-intro">
           <h2 id="client-access-heading">Access</h2>
           <p>
-            Limit the configurations the client may use. Without a choice, it may use all of them.
+            Choose whether the client may use all configurations, including those created later, or
+            only the ones you select. Selecting none allows none.
           </p>
         </div>
         <mat-card appearance="outlined">
           <mat-card-content class="field-stack">
             @for (source of configSourceIds; track source) {
-              <div class="config-source">
-                <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                  <mat-label>{{ configSources[source].title }}</mat-label>
-                  <mat-select
-                    [formControlName]="configSources[source].control"
-                    multiple
-                    [attr.data-source]="source"
+              <div class="config-source" #accessGroup [attr.data-source]="source">
+                <span class="config-source-title" [id]="source + '-access-title'">{{
+                  configSources[source].title
+                }}</span>
+                <mat-radio-group
+                  class="config-mode"
+                  [formControlName]="configSources[source].modeControl"
+                  [attr.aria-labelledby]="source + '-access-title'"
+                  [attr.aria-describedby]="
+                    configMode(source) === 'all' ? source + '-access-hint' : null
+                  "
+                >
+                  <mat-radio-button value="all"
+                    >All {{ configSources[source].label }}</mat-radio-button
                   >
-                    @for (config of configOptions[source]; track config) {
-                      <mat-option [value]="config">{{
-                        config + (isMissingConfig(source, config) ? ' (not found)' : '')
-                      }}</mat-option>
-                    }
-                  </mat-select>
-                  <mat-hint>{{ configHint(source) }}</mat-hint>
-                </mat-form-field>
+                  <mat-radio-button value="list"
+                    >Only selected {{ configSources[source].label }}</mat-radio-button
+                  >
+                </mat-radio-group>
+                @if (configMode(source) === 'list') {
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                    <mat-label>{{ configSources[source].title }}</mat-label>
+                    <mat-select
+                      [formControlName]="configSources[source].control"
+                      multiple
+                      [attr.data-source]="source"
+                      placeholder="None"
+                    >
+                      @for (config of configOptions[source]; track config) {
+                        <mat-option [value]="config">{{
+                          config + (isMissingConfig(source, config) ? ' (not found)' : '')
+                        }}</mat-option>
+                      }
+                    </mat-select>
+                    <mat-hint>{{ configHint(source) }}</mat-hint>
+                  </mat-form-field>
+                } @else {
+                  <p class="config-hint" [id]="source + '-access-hint'">
+                    {{ configHint(source) }}
+                  </p>
+                }
+                <!-- Always rendered, so screen readers announce the warning when it appears -->
+                <output class="allows-none-status">
+                  @if (allowsNoConfig(source)) {
+                    <span class="allows-none-warning warning">
+                      <mat-icon aria-hidden="true">warning</mat-icon>
+                      <span>{{ noConfigWarning(source) }}</span>
+                    </span>
+                  }
+                </output>
                 @if (configStatus(source) === 'failed') {
                   <button
                     #retryButton
