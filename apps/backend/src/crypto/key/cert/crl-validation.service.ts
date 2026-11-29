@@ -1,4 +1,5 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { createHash } from "node:crypto";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -10,6 +11,63 @@ const CRL_MAX_BYTES = 20 * 1024 * 1024;
 const CRL_MAX_REDIRECTS = 5;
 
 /**
+ * Bounds of the caches. The service is shared by every tenant, and a tenant
+ * chooses the CRL distribution points of the certificates it uploads, so
+ * the caches must not grow with what a tenant asks for.
+ */
+export interface CrlCacheLimits {
+    /** CRLs kept at most; the least recently used go first. */
+    maxCrls: number;
+    /** Sum of the encoded sizes of the kept CRLs. */
+    maxCrlBytes: number;
+    /**
+     * How long a CRL is kept at most, whatever its `nextUpdate` says, so a
+     * CRL that claims a lifetime of years is fetched again.
+     */
+    maxCrlAgeMs: number;
+    /** Validation results kept at most; the least recently used go first. */
+    maxResults: number;
+    /**
+     * URLs whose newest `thisUpdate` is remembered, by a digest of the URL;
+     * the least recently used go first. Each takes under 100 bytes, so many
+     * more than {@link maxCrls}.
+     */
+    maxSeenCrls: number;
+}
+
+export const DEFAULT_CRL_CACHE_LIMITS: CrlCacheLimits = {
+    maxCrls: 256,
+    maxCrlBytes: 64 * 1024 * 1024,
+    maxCrlAgeMs: 24 * 60 * 60 * 1000,
+    maxResults: 10_000,
+    maxSeenCrls: 100_000,
+};
+
+/** Overrides {@link DEFAULT_CRL_CACHE_LIMITS}, for tests. */
+export const CRL_CACHE_LIMITS = Symbol("CRL_CACHE_LIMITS");
+
+/** Puts `key` last, the most recently used, and drops the oldest past `max`. */
+function remember<T>(
+    map: Map<string, T>,
+    key: string,
+    value: T,
+    max: number,
+    onDrop: (value: T) => void = () => {},
+): void {
+    const previous = map.get(key);
+    if (previous !== undefined) {
+        map.delete(key);
+        onDrop(previous);
+    }
+    map.set(key, value);
+    while (map.size > max) {
+        const [oldest, dropped] = map.entries().next().value as [string, T];
+        map.delete(oldest);
+        onDrop(dropped);
+    }
+}
+
+/**
  * Cached CRL with metadata.
  */
 interface CachedCrl {
@@ -19,6 +77,8 @@ interface CachedCrl {
     fetchedAt: number;
     /** Next update time from the CRL (if available) */
     nextUpdate?: Date;
+    /** Size of the encoded CRL, counted against `maxCrlBytes` */
+    bytes: number;
 }
 
 /**
@@ -54,7 +114,23 @@ export interface CrlValidationResult {
 @Injectable()
 export class CrlValidationService {
     private readonly logger = new Logger(CrlValidationService.name);
+    /** Verified CRLs by URL, least recently used first. */
     private readonly crlCache = new Map<string, CachedCrl>();
+    /** Sum of `bytes` of {@link crlCache}. */
+    private crlCacheBytes = 0;
+    /**
+     * The `thisUpdate` of the newest CRL accepted per URL, keyed by the
+     * SHA-256 of the URL. Kept apart from
+     * {@link crlCache}, whose entries a tenant can push out: a CRL issued
+     * before one already seen is refused, so an attacker on the plain HTTP
+     * path cannot serve an older CRL from before a revocation.
+     */
+    private readonly newestThisUpdate = new Map<string, number>();
+    /** Downloads in progress, so concurrent checks share one. */
+    private readonly fetching = new Map<
+        string,
+        Promise<{ crl: x509.X509Crl; bytes: number }>
+    >();
 
     /**
      * Short-lived cache for certificate validation results.
@@ -75,7 +151,16 @@ export class CrlValidationService {
     /** Timeout for CRL fetch in milliseconds */
     private readonly fetchTimeoutMs = 10000;
 
-    constructor(private readonly outboundUrlPolicy: OutboundUrlPolicyService) {}
+    private readonly limits: CrlCacheLimits;
+
+    constructor(
+        private readonly outboundUrlPolicy: OutboundUrlPolicyService,
+        @Optional()
+        @Inject(CRL_CACHE_LIMITS)
+        limits?: Partial<CrlCacheLimits>,
+    ) {
+        this.limits = { ...DEFAULT_CRL_CACHE_LIMITS, ...limits };
+    }
 
     /**
      * Check if a certificate is revoked according to its CRL.
@@ -103,11 +188,20 @@ export class CrlValidationService {
             const certFingerprint = await cert.getThumbprint("SHA-256");
             const cacheKey = Buffer.from(certFingerprint).toString("hex");
             const cached = this.certValidationCache.get(cacheKey);
-            if (
-                cached &&
-                Date.now() - cached.timestamp < this.certValidationCacheTtlMs
-            ) {
-                return { ...cached.result, fromCache: true };
+            if (cached) {
+                if (
+                    Date.now() - cached.timestamp <
+                    this.certValidationCacheTtlMs
+                ) {
+                    remember(
+                        this.certValidationCache,
+                        cacheKey,
+                        cached,
+                        this.limits.maxResults,
+                    );
+                    return { ...cached.result, fromCache: true };
+                }
+                this.certValidationCache.delete(cacheKey);
             }
 
             const crlUrls = this.extractCrlDistributionPoints(cert);
@@ -141,10 +235,7 @@ export class CrlValidationService {
                     isValid: false,
                     error: `Issuer certificate not in the chain; cannot verify the CRL of ${cert.subject}`,
                 };
-                this.certValidationCache.set(cacheKey, {
-                    result: noIssuerResult,
-                    timestamp: Date.now(),
-                });
+                this.rememberResult(cacheKey, noIssuerResult);
                 return noIssuerResult;
             }
 
@@ -157,10 +248,7 @@ export class CrlValidationService {
                         url,
                     );
                     // Cache the result
-                    this.certValidationCache.set(cacheKey, {
-                        result,
-                        timestamp: Date.now(),
-                    });
+                    this.rememberResult(cacheKey, result);
                     return result;
                 } catch (error: any) {
                     this.logger.warn(
@@ -175,10 +263,7 @@ export class CrlValidationService {
                 isValid: false,
                 error: `Failed to validate against any CRL: ${crlUrls.join(", ")}`,
             };
-            this.certValidationCache.set(cacheKey, {
-                result: failResult,
-                timestamp: Date.now(),
-            });
+            this.rememberResult(cacheKey, failResult);
             return failResult;
         } catch (error: any) {
             this.logger.error(
@@ -190,6 +275,15 @@ export class CrlValidationService {
                 error: `CRL validation failed: ${error.message}`,
             };
         }
+    }
+
+    private rememberResult(key: string, result: CrlValidationResult): void {
+        remember(
+            this.certValidationCache,
+            key,
+            { result, timestamp: Date.now() },
+            this.limits.maxResults,
+        );
     }
 
     /**
@@ -328,14 +422,18 @@ export class CrlValidationService {
         issuer: x509.X509Certificate,
         crlUrl: string,
     ): Promise<CrlValidationResult> {
-        const { crl, fromCache } = await this.getVerifiedCrl(
+        const { crl, fromCache, stale } = await this.getVerifiedCrl(
             crlUrl,
             cert,
             issuer,
         );
 
+        // Revocation is final (RFC 5280): a CRL its CA signed that lists the
+        // certificate counts however old it is. Only "not listed" needs a
+        // current CRL.
         const revoked = crl.findRevoked(cert);
         if (!revoked) {
+            if (stale) throw new Error(stale);
             return { isValid: true, fromCache };
         }
 
@@ -360,23 +458,98 @@ export class CrlValidationService {
         url: string,
         cert: x509.X509Certificate,
         issuer: x509.X509Certificate,
-    ): Promise<{ crl: x509.X509Crl; fromCache: boolean }> {
+    ): Promise<{ crl: x509.X509Crl; fromCache: boolean; stale?: string }> {
         const cached = this.crlCache.get(url);
         if (cached && this.isCacheValid(cached)) {
             this.logger.debug(`Using cached CRL for ${url}`);
             // Another certificate may name the same URL with a different issuer.
             await this.verifyCrl(cached.crl, cert, issuer);
+            this.storeCrl(url, cached);
             return { crl: cached.crl, fromCache: true };
         }
+        if (cached) this.dropCrl(url);
 
-        const crl = await this.fetchCrl(url);
+        const { crl, bytes } = await this.fetchShared(url);
         await this.verifyCrl(crl, cert, issuer);
-        this.crlCache.set(url, {
+        const stale = this.staleness(url, crl);
+        // A stale CRL is used for this check only, never kept.
+        if (stale) return { crl, fromCache: false, stale };
+        this.storeCrl(url, {
             crl,
             fetchedAt: Date.now(),
             nextUpdate: crl.nextUpdate,
+            bytes,
         });
         return { crl, fromCache: false };
+    }
+
+    /**
+     * Why `crl` is not current, or undefined when it is: its `nextUpdate`
+     * has passed, or it was issued before the newest CRL accepted from
+     * `url`. A current CRL becomes the newest one of `url`.
+     */
+    private staleness(url: string, crl: x509.X509Crl): string | undefined {
+        if (crl.nextUpdate && crl.nextUpdate.getTime() <= Date.now())
+            return `CRL at ${url} is outdated: its nextUpdate ${crl.nextUpdate.toISOString()} has passed`;
+        // A digest, so a long URL takes no more memory than a short one.
+        const key = createHash("sha256").update(url).digest("base64");
+        const issued = crl.thisUpdate.getTime();
+        const newest = this.newestThisUpdate.get(key);
+        if (newest !== undefined && issued < newest)
+            return `CRL at ${url} was issued before the CRL already seen there (${new Date(newest).toISOString()})`;
+        remember(
+            this.newestThisUpdate,
+            key,
+            Math.max(issued, newest ?? issued),
+            this.limits.maxSeenCrls,
+        );
+        return undefined;
+    }
+
+    /** One download per URL at a time; concurrent checks wait for it. */
+    private fetchShared(
+        url: string,
+    ): Promise<{ crl: x509.X509Crl; bytes: number }> {
+        let pending = this.fetching.get(url);
+        if (!pending) {
+            pending = this.fetchCrl(url).finally(() =>
+                this.fetching.delete(url),
+            );
+            this.fetching.set(url, pending);
+        }
+        return pending;
+    }
+
+    /**
+     * Keeps `entry` as the most recently used, then drops the least
+     * recently used until the count and byte limits hold. A CRL larger
+     * than the byte limit is not kept.
+     */
+    private storeCrl(url: string, entry: CachedCrl): void {
+        if (entry.bytes > this.limits.maxCrlBytes) {
+            this.dropCrl(url);
+            return;
+        }
+        remember(
+            this.crlCache,
+            url,
+            entry,
+            this.limits.maxCrls,
+            (dropped) => (this.crlCacheBytes -= dropped.bytes),
+        );
+        this.crlCacheBytes += entry.bytes;
+        for (const [oldest, dropped] of this.crlCache) {
+            if (this.crlCacheBytes <= this.limits.maxCrlBytes) break;
+            this.crlCache.delete(oldest);
+            this.crlCacheBytes -= dropped.bytes;
+        }
+    }
+
+    private dropCrl(url: string): void {
+        const entry = this.crlCache.get(url);
+        if (!entry) return;
+        this.crlCache.delete(url);
+        this.crlCacheBytes -= entry.bytes;
     }
 
     /**
@@ -413,7 +586,9 @@ export class CrlValidationService {
     /**
      * Fetch and parse a CRL from a URL.
      */
-    private async fetchCrl(url: string): Promise<x509.X509Crl> {
+    private async fetchCrl(
+        url: string,
+    ): Promise<{ crl: x509.X509Crl; bytes: number }> {
         this.logger.debug(`Fetching CRL from ${url}`);
 
         try {
@@ -439,7 +614,8 @@ export class CrlValidationService {
                 );
             }
 
-            return new x509.X509Crl(new Uint8Array(response.bytes));
+            const bytes = new Uint8Array(response.bytes);
+            return { crl: new x509.X509Crl(bytes), bytes: bytes.byteLength };
         } catch (error: any) {
             throw new Error(
                 `Failed to fetch CRL from ${url}: ${error?.message || error}`,
@@ -452,6 +628,7 @@ export class CrlValidationService {
      */
     private isCacheValid(cached: CachedCrl): boolean {
         const now = Date.now();
+        if (now - cached.fetchedAt >= this.limits.maxCrlAgeMs) return false;
 
         // If CRL has nextUpdate, use that as the expiry
         if (cached.nextUpdate) {
@@ -467,15 +644,24 @@ export class CrlValidationService {
      */
     clearCache(): void {
         this.crlCache.clear();
+        this.crlCacheBytes = 0;
+        this.certValidationCache.clear();
         this.logger.debug("CRL cache cleared");
     }
 
     /**
      * Get cache statistics.
      */
-    getCacheStats(): { size: number; urls: string[] } {
+    getCacheStats(): {
+        size: number;
+        bytes: number;
+        results: number;
+        urls: string[];
+    } {
         return {
             size: this.crlCache.size,
+            bytes: this.crlCacheBytes,
+            results: this.certValidationCache.size,
             urls: Array.from(this.crlCache.keys()),
         };
     }
