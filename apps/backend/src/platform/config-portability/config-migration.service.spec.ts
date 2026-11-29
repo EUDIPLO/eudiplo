@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ConfigMigrationService } from "./config-migration.service.js";
+import {
+    BareConfigFileError,
+    ConfigMigrationService,
+} from "./config-migration.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
 
 describe("ConfigMigrationService", () => {
@@ -16,44 +19,46 @@ describe("ConfigMigrationService", () => {
         ).toThrow(/no longer supports the registrar configuration/);
     });
 
+    const document = (
+        kind: string,
+        version: number,
+        spec: Record<string, unknown>,
+    ) => ({
+        $schema: `https://eudiplo.dev/schemas/v${version}/${kind}ConfigFile.schema.json`,
+        metadata: { generation: 1 },
+        spec,
+    });
+
     it("validates the values of a file, so that $${ counts as the two characters ${", () => {
-        const document = (description: string) =>
-            service.wrapLegacy(
-                "FederationTrustAnchor",
-                {
-                    id: "anchor",
-                    entityId: "https://anchor.example.com",
-                    // 1000 characters as a value, the maxLength.
-                    description,
-                    jwks: { keys: [{ kty: "EC", kid: "k1" }] },
-                },
-                "anchor",
-            );
+        const anchor = (description: string) =>
+            document("FederationTrustAnchor", 1, {
+                id: "anchor",
+                entityId: "https://anchor.example.com",
+                // 1000 characters as a value, the maxLength.
+                description,
+                jwks: { keys: [{ kty: "EC", kid: "k1" }] },
+            });
         const escaped = `$\${${"a".repeat(998)}`;
 
-        expect(service.upgradeFile(document(escaped)).issues).toEqual([]);
-        expect(service.upgradeFile(document(escaped)).document.spec).toEqual(
+        expect(service.upgradeFile(anchor(escaped)).issues).toEqual([]);
+        expect(service.upgradeFile(anchor(escaped)).document.spec).toEqual(
             expect.objectContaining({ description: escaped }),
         );
-        expect(service.upgrade(document(escaped)).issues).not.toEqual([]);
-        expect(service.upgradeFile(document(`${escaped}a`)).issues).not.toEqual(
+        expect(service.upgrade(anchor(escaped)).issues).not.toEqual([]);
+        expect(service.upgradeFile(anchor(`${escaped}a`)).issues).not.toEqual(
             [],
         );
     });
 
-    it("upgrades a bare legacy configuration to the current version", () => {
-        const input = service.wrapLegacy(
-            "IssuanceConfig",
-            {
+    it("upgrades a v1 document to the current version", () => {
+        const result = service.upgrade(
+            document("Issuance", 1, {
                 authorizationServers: [{ id: "issuer", type: "built-in" }],
                 walletProviderTrustLists: [
                     { url: "https://example.com/trust-list" },
                 ],
-            },
-            "issuance",
+            }),
         );
-
-        const result = service.upgrade(input);
 
         expect(result.document.$schema).toBe(
             "https://eudiplo.dev/schemas/v7/IssuanceConfigFile.schema.json",
@@ -72,37 +77,74 @@ describe("ConfigMigrationService", () => {
         expect(result.issues).toEqual([]);
     });
 
-    it("unwraps a key source for legacy importers", () => {
-        const input = service.wrapLegacy(
-            "KeyChain",
-            {
+    it("gives the importers a private key source as key", () => {
+        const jwk = { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" };
+        const result = service.upgrade(
+            document("KeyChain", 2, {
                 id: "issuer",
-                keySource: {
-                    type: "private-jwk",
-                    jwk: { kty: "EC", d: "private" },
-                },
-            },
-            "issuer",
+                usageType: "attestation",
+                type: "internalChain",
+                keySource: { type: "private-jwk", jwk },
+            }),
         );
 
-        const result = service.upgrade(input);
-
-        expect(result.document.$schema).toBe(
-            "https://eudiplo.dev/schemas/v1/KeyChainConfigFile.schema.json",
-        );
-        expect(service.unwrapForLegacyImporter(result.document)).toMatchObject({
+        expect(result.issues).toEqual([]);
+        expect(service.importerSpec(result.document)).toMatchObject({
             id: "issuer",
-            key: { kty: "EC", d: "private" },
+            type: "internalChain",
+            key: jwk,
         });
     });
 
-    it("reads a bare kms.json with provider algorithms as KmsConfig v2", () => {
-        const withAlgorithms = service.wrapLegacy("KmsConfig", {
-            providers: [{ id: "db", type: "db", algorithms: ["ES384"] }],
-        });
-        const without = service.wrapLegacy("KmsConfig", {
-            providers: [{ id: "db", type: "db" }],
-        });
+    it("refuses a bare file with BARE_CONFIG_FILE, naming the file", () => {
+        const read = () =>
+            service.documentOfFile(
+                "PresentationConfig",
+                { id: "age-check", dcql_query: { credentials: [] } },
+                "presentation/age-check.json",
+            );
+
+        expect(read).toThrow(BareConfigFileError);
+        expect(read).toThrow(
+            /^presentation\/age-check\.json: The file holds only the PresentationConfig content, without the document envelope .*eudiplo config upgrade/,
+        );
+        expect(() => read()).toThrow(
+            expect.objectContaining({
+                file: "presentation/age-check.json",
+                issue: expect.objectContaining({
+                    severity: "error",
+                    code: "BARE_CONFIG_FILE",
+                    path: "",
+                }),
+            }),
+        );
+    });
+
+    it("refuses a bare info.json as well", () => {
+        expect(() =>
+            service.documentOfFile("Tenant", { name: "Acme" }, "info.json"),
+        ).toThrow(BareConfigFileError);
+    });
+
+    it("returns a document of a file unchanged", () => {
+        const input = document("Tenant", 4, { name: "Acme" });
+
+        expect(service.documentOfFile("Tenant", input, "info.json")).toBe(
+            input,
+        );
+    });
+
+    it("reads a bare kms.json, which the backend writes itself, as v1 or v2", () => {
+        const withAlgorithms = service.documentOfFile(
+            "KmsConfig",
+            { providers: [{ id: "db", type: "db", algorithms: ["ES384"] }] },
+            "kms.json",
+        );
+        const without = service.documentOfFile(
+            "KmsConfig",
+            { providers: [{ id: "db", type: "db" }] },
+            "kms.json",
+        );
 
         expect(withAlgorithms.$schema).toBe(
             "https://eudiplo.dev/schemas/v2/KmsConfigFile.schema.json",
@@ -113,37 +155,10 @@ describe("ConfigMigrationService", () => {
         expect(service.upgrade(withAlgorithms).issues).toEqual([]);
     });
 
-    it("reads a bare key chain with type as KeyChain v2", () => {
-        const jwk = { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" };
-        const spec = { usageType: "attestation", key: jwk };
-
-        const withType = service.wrapLegacy(
-            "KeyChain",
-            { ...spec, type: "internalChain" },
-            "issuer",
-        );
-        const withoutType = service.wrapLegacy("KeyChain", spec, "issuer");
-
-        expect(withType.$schema).toBe(
-            "https://eudiplo.dev/schemas/v2/KeyChainConfigFile.schema.json",
-        );
-        expect(withoutType.$schema).toBe(
-            "https://eudiplo.dev/schemas/v1/KeyChainConfigFile.schema.json",
-        );
-        const result = service.upgrade(withType);
-        expect(result.issues).toEqual([]);
-        expect(service.unwrapForLegacyImporter(result.document)).toMatchObject({
-            type: "internalChain",
-            key: jwk,
-        });
-        expect(service.upgrade(withoutType)).toMatchObject({
-            issues: [],
-            migrations: [
-                "key-chain-v2-type",
-                "key-chain-v3-federation-usage",
-                "key-chain-v4-authorization-server-usage",
-            ],
-        });
+    it("refuses a file that holds no JSON object", () => {
+        expect(() =>
+            service.documentOfFile("KmsConfig", [], "kms.json"),
+        ).toThrow("The file holds no JSON object");
     });
 
     it("rejects configuration newer than this runtime", () => {

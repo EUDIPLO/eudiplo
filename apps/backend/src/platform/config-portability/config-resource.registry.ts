@@ -6,137 +6,143 @@ import { Injectable } from "@nestjs/common";
 import { KMS_SECRET_PATHS } from "../../crypto/key/schemas/kms-config.schema.js";
 import type { ConfigResourceKind } from "./config-resource.types.js";
 
-export interface ConfigResourceDefinition {
+interface ConfigResourceBase {
     kind: ConfigResourceKind;
     slug: string;
     currentVersion: number;
     importPhase: number;
     dependsOn: ConfigResourceKind[];
-    legacyFolders: string[];
-    bundlePath?: string;
     singletonId?: string;
     sensitivePaths: string[];
 }
 
-const DEFINITIONS: Omit<ConfigResourceDefinition, "slug" | "currentVersion">[] =
-    [
-        {
-            kind: "Tenant",
-            importPhase: 0,
-            dependsOn: [],
-            legacyFolders: ["info.json"],
-            bundlePath: "info.json",
-            singletonId: "tenant",
-            sensitivePaths: [],
-        },
-        {
-            kind: "Client",
-            importPhase: 30,
-            dependsOn: ["Tenant"],
-            legacyFolders: ["clients"],
-            sensitivePaths: ["secret"],
-        },
-        {
-            kind: "KmsConfig",
-            importPhase: 10,
-            dependsOn: ["Tenant"],
-            legacyFolders: ["kms.json"],
-            bundlePath: "kms.json",
-            singletonId: "kms",
-            sensitivePaths: [...KMS_SECRET_PATHS],
-        },
-        {
-            kind: "KeyChain",
-            importPhase: 20,
-            dependsOn: ["Tenant", "KmsConfig"],
-            legacyFolders: ["key-chains"],
-            sensitivePaths: ["keySource.jwk"],
-        },
-        {
-            kind: "KeyChainDefaults",
-            importPhase: 25,
-            dependsOn: ["Tenant", "KeyChain"],
-            legacyFolders: ["key-chain-defaults.json"],
-            bundlePath: "key-chain-defaults.json",
-            singletonId: "defaults",
-            sensitivePaths: [],
-        },
-        {
-            kind: "IssuanceConfig",
-            importPhase: 70,
-            dependsOn: [
-                "Tenant",
-                "KeyChain",
-                "AttributeProvider",
-                "WebhookEndpoint",
-                "FederationTrustAnchor",
-            ],
-            legacyFolders: ["issuance"],
-            bundlePath: "issuance/config.json",
-            singletonId: "issuance",
-            sensitivePaths: ["authorizationServers.*.upstream.clientSecret"],
-        },
-        {
-            kind: "CredentialConfig",
-            importPhase: 80,
-            dependsOn: [
-                "Tenant",
-                "KeyChain",
-                "AttributeProvider",
-                "WebhookEndpoint",
-            ],
-            legacyFolders: ["issuance/credentials"],
-            sensitivePaths: [],
-        },
-        {
-            kind: "PresentationConfig",
-            importPhase: 100,
-            dependsOn: [
-                "Tenant",
-                "KeyChain",
-                "WebhookEndpoint",
-                "TrustList",
-                "FederationTrustAnchor",
-            ],
-            legacyFolders: ["presentation"],
-            sensitivePaths: [],
-        },
-        {
-            kind: "AttributeProvider",
-            importPhase: 50,
-            dependsOn: ["Tenant"],
-            legacyFolders: ["attribute-providers"],
-            sensitivePaths: ["auth.config.value"],
-        },
-        {
-            kind: "WebhookEndpoint",
-            importPhase: 60,
-            dependsOn: ["Tenant"],
-            legacyFolders: ["webhook-endpoints"],
-            sensitivePaths: ["auth.config.value"],
-        },
-        {
-            kind: "FederationTrustAnchor",
-            importPhase: 65,
-            dependsOn: ["Tenant"],
-            legacyFolders: ["federation-trust-anchors"],
-            sensitivePaths: [],
-        },
-        {
-            kind: "TrustList",
-            importPhase: 90,
-            dependsOn: ["Tenant", "KeyChain"],
-            legacyFolders: ["trust-lists"],
-            sensitivePaths: [],
-        },
-        {
-            kind: "StatusList",
-            importPhase: 110,
-            dependsOn: ["Tenant", "KeyChain", "CredentialConfig"],
-            legacyFolders: ["issuance/status-lists"],
-            sensitivePaths: [],
-        },
-    ];
+/**
+ * Where a resource's documents go in a bundle: one fixed `bundlePath`, or one
+ * file per resource in `directory`, the directory of its files in a tenant
+ * folder too. Every kind has exactly one of them.
+ */
+type ConfigResourceLocation =
+    | { bundlePath: string; directory?: never }
+    | { directory: string; bundlePath?: never };
+
+export type ConfigResourceDefinition = ConfigResourceBase &
+    ConfigResourceLocation;
+
+const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
+    ConfigResourceLocation)[] = [
+    {
+        kind: "Tenant",
+        importPhase: 0,
+        dependsOn: [],
+        bundlePath: "info.json",
+        singletonId: "tenant",
+        sensitivePaths: [],
+    },
+    {
+        kind: "Client",
+        importPhase: 30,
+        dependsOn: ["Tenant"],
+        directory: "clients",
+        sensitivePaths: ["secret"],
+    },
+    {
+        kind: "KmsConfig",
+        importPhase: 10,
+        dependsOn: ["Tenant"],
+        bundlePath: "kms.json",
+        singletonId: "kms",
+        sensitivePaths: [...KMS_SECRET_PATHS],
+    },
+    {
+        kind: "KeyChain",
+        importPhase: 20,
+        dependsOn: ["Tenant", "KmsConfig"],
+        directory: "key-chains",
+        sensitivePaths: ["keySource.jwk"],
+    },
+    {
+        kind: "KeyChainDefaults",
+        importPhase: 25,
+        dependsOn: ["Tenant", "KeyChain"],
+        bundlePath: "key-chain-defaults.json",
+        singletonId: "defaults",
+        sensitivePaths: [],
+    },
+    {
+        kind: "IssuanceConfig",
+        importPhase: 70,
+        dependsOn: [
+            "Tenant",
+            "KeyChain",
+            "AttributeProvider",
+            "WebhookEndpoint",
+            "FederationTrustAnchor",
+        ],
+        bundlePath: "issuance/config.json",
+        singletonId: "issuance",
+        sensitivePaths: ["authorizationServers.*.upstream.clientSecret"],
+    },
+    {
+        kind: "CredentialConfig",
+        importPhase: 80,
+        dependsOn: [
+            "Tenant",
+            "KeyChain",
+            "AttributeProvider",
+            "WebhookEndpoint",
+        ],
+        directory: "issuance/credentials",
+        sensitivePaths: [],
+    },
+    {
+        kind: "PresentationConfig",
+        importPhase: 100,
+        dependsOn: [
+            "Tenant",
+            "KeyChain",
+            "WebhookEndpoint",
+            "TrustList",
+            "FederationTrustAnchor",
+        ],
+        directory: "presentation",
+        sensitivePaths: [],
+    },
+    {
+        kind: "AttributeProvider",
+        importPhase: 50,
+        dependsOn: ["Tenant"],
+        directory: "attribute-providers",
+        sensitivePaths: ["auth.config.value"],
+    },
+    {
+        kind: "WebhookEndpoint",
+        importPhase: 60,
+        dependsOn: ["Tenant"],
+        directory: "webhook-endpoints",
+        sensitivePaths: ["auth.config.value"],
+    },
+    {
+        kind: "FederationTrustAnchor",
+        importPhase: 65,
+        dependsOn: ["Tenant"],
+        directory: "federation-trust-anchors",
+        sensitivePaths: [],
+    },
+    {
+        kind: "TrustList",
+        importPhase: 90,
+        dependsOn: ["Tenant", "KeyChain"],
+        directory: "trust-lists",
+        sensitivePaths: [],
+    },
+    {
+        kind: "StatusList",
+        importPhase: 110,
+        dependsOn: ["Tenant", "KeyChain", "CredentialConfig"],
+        directory: "issuance/status-lists",
+        sensitivePaths: [],
+    },
+];
 
 @Injectable()
 export class ConfigResourceRegistry {

@@ -1315,15 +1315,13 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
-    it("imports a bare key chain export with type from a config folder, upgraded from KeyChain v2", async () => {
-        const apply = app.get(ConfigBundleApplyService);
-        const dataSource = app.get(DataSource);
-        const keyChains = dataSource.getRepository(KeyChainEntity);
+    it("refuses a bare key chain export in a config folder with BARE_CONFIG_FILE", async () => {
+        const keyChains = app.get(DataSource).getRepository(KeyChainEntity);
         const ca = await keyWithCertificate("Key chain CA", true);
         const id = "bare-internal-chain";
         const folder = join(runtimeFolder, "bare-key-chain-export");
         mkdirSync(join(folder, "key-chains"), { recursive: true });
-        // The form of GET /api/key-chain/{id}/export.
+        // The form of GET /api/key-chain/{id}/export, which 10.x imported.
         writeFileSync(
             join(folder, "key-chains", `${id}.json`),
             JSON.stringify({
@@ -1336,25 +1334,38 @@ describe("startup configuration reconciliation", () => {
         );
 
         try {
-            const bundle = app
-                .get(ConfigFolderBundleService)
-                .buildBundle("demo", folder);
-            // Read as v2 (it has `type`), then upgraded to the current format.
-            expect(bundle.documents[0].$schema).toBe(schemaUrl("KeyChain"));
-            await apply.apply("demo", bundle, "upsert");
-
-            const stored = await keyChains.findOneByOrFail({
-                tenantId: "demo",
-                id,
+            let thrown: unknown;
+            try {
+                app.get(ConfigFolderBundleService).buildBundle("demo", folder);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(
+                (thrown as { getStatus?: () => number })?.getStatus?.(),
+            ).toBe(400);
+            const response = (
+                thrown as { getResponse: () => Record<string, any> }
+            ).getResponse();
+            expect(response).toMatchObject({
+                code: "CONFIG_FOLDER_INVALID",
+                file: `key-chains/${id}.json`,
+                message: expect.stringMatching(
+                    new RegExp(
+                        `^key-chains/${id}\\.json: The file holds only the KeyChain content, without the document envelope .*eudiplo config upgrade`,
+                    ),
+                ),
+                issues: [
+                    expect.objectContaining({
+                        severity: "error",
+                        code: "BARE_CONFIG_FILE",
+                    }),
+                ],
             });
-            expect(stored.hasInternalCa()).toBe(true);
-            expect(stored.rootCertificate).toBe(ca.certificate);
+            // The private key is not repeated.
+            expect(JSON.stringify(response)).not.toContain(String(ca.jwk.d));
+            expect(await keyChains.countBy({ tenantId: "demo", id })).toBe(0);
         } finally {
             rmSync(folder, { recursive: true, force: true });
-            await keyChains.delete({ tenantId: "demo", id });
-            await dataSource
-                .getRepository(ConfigResourceMetadataEntity)
-                .delete({ tenantId: "demo", kind: "KeyChain", resourceId: id });
         }
     });
 
@@ -1991,6 +2002,82 @@ describe("startup configuration reconciliation", () => {
             await expect(
                 clients.existsBy({ tenantId, clientId }),
             ).resolves.toBe(true);
+        } finally {
+            rmSync(tenantFolder, { recursive: true, force: true });
+        }
+    });
+
+    it("answers a reattach plan with 400 BARE_CONFIG_FILE for a bare presentation file", async () => {
+        const appConfig = app.get(ConfigService);
+        const http = app.getHttpServer();
+        const tenantId = "reattach-bare-file";
+        const bootstrap = await request(http)
+            .post("/api/oauth2/token")
+            .send({
+                grant_type: "client_credentials",
+                client_id: appConfig.getOrThrow<string>("AUTH_CLIENT_ID"),
+                client_secret:
+                    appConfig.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            })
+            .expect(201);
+        const tenant = await request(http)
+            .post("/tenant")
+            .set("Authorization", `Bearer ${bootstrap.body.access_token}`)
+            .send({
+                id: tenantId,
+                name: "Reattach with a bare file",
+                roles: ["tenant:admin"],
+            })
+            .expect(201);
+        const token = await request(http)
+            .post("/api/oauth2/token")
+            .send({
+                grant_type: "client_credentials",
+                client_id: tenant.body.client.clientId,
+                client_secret: tenant.body.client.clientSecret,
+            })
+            .expect(201);
+        const tenantFolder = join(runtimeFolder, "config", tenantId);
+        mkdirSync(join(tenantFolder, "presentation"), { recursive: true });
+        writeFileSync(
+            join(tenantFolder, "presentation", "x.json"),
+            JSON.stringify({
+                id: "x",
+                allowUntrustedIssuers: true,
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            format: "dc+sd-jwt",
+                            meta: { vct_values: ["urn:eudi:pid:1"] },
+                        },
+                    ],
+                },
+            }),
+        );
+
+        try {
+            const plan = await request(http)
+                .post(
+                    "/config-bundles/resources/PresentationConfig/x/reattach/plan",
+                )
+                .set("Authorization", `Bearer ${token.body.access_token}`)
+                .expect(400);
+            const message =
+                "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
+            expect(plan.body).toEqual({
+                code: "CONFIG_FOLDER_INVALID",
+                message: `presentation/x.json: ${message}`,
+                file: "presentation/x.json",
+                issues: [
+                    {
+                        severity: "error",
+                        code: "BARE_CONFIG_FILE",
+                        path: "",
+                        message,
+                    },
+                ],
+            });
         } finally {
             rmSync(tenantFolder, { recursive: true, force: true });
         }

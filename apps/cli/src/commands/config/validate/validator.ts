@@ -1,14 +1,14 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
-    CONFIG_SINGLETON_IDS,
+    acceptsBareConfigFile,
+    bareConfigFileIssue,
+    bareDocument,
     type ConfigResourceKind,
     isConfigDocument,
     migrateDocument,
-    normalizeDocument,
     RETIRED_TENANT_FOLDER_FILES,
-    schemaUrl,
     serializeDocument,
 } from "@eudiplo/config-format/config-format.js";
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
@@ -278,6 +278,19 @@ async function validateResourceFile(
         return false;
     }
 
+    // A bare kms.json, which the backend writes in this form: wrapped and
+    // upgraded as the backend's folder import does (bareFileVersion).
+    if (
+        kind &&
+        acceptsBareConfigFile(kind) &&
+        !isConfigDocument(resolved) &&
+        resolved &&
+        typeof resolved === "object" &&
+        !Array.isArray(resolved)
+    ) {
+        resolved = bareDocument(kind, resolved as Record<string, unknown>);
+    }
+
     if (isConfigDocument(resolved)) {
         try {
             const result = migrateDocument(resolved, validateConfigDocument);
@@ -301,52 +314,14 @@ async function validateResourceFile(
             });
             return false;
         }
-    } else {
-        if (
-            kind &&
-            resolved &&
-            typeof resolved === "object" &&
-            !Array.isArray(resolved)
-        ) {
-            const spec = structuredClone(resolved) as Record<string, unknown>;
-            if (kind === "KeyChain" && spec.key && !spec.keySource) {
-                spec.keySource = { type: "private-jwk", jwk: spec.key };
-                delete spec.key;
-            }
-            if (!CONFIG_SINGLETON_IDS[kind])
-                spec[kind === "Client" ? "clientId" : "id"] ??= basename(
-                    relativeFile,
-                    ".json",
-                );
-            resolved = {
-                $schema: schemaUrl(kind),
-                metadata: { generation: 1 },
-                spec,
-            };
-            // Checked as the current version, so its rules beyond JSON Schema (one
-            // display entry per locale) and readable display color messages apply too.
-            if (kind === "CredentialConfig") {
-                let issues: ReturnType<typeof validateConfigDocument>;
-                try {
-                    issues = validateConfigDocument(
-                        normalizeDocument(resolved),
-                    );
-                } catch (error) {
-                    errors.push({
-                        file: relativeFile,
-                        message: (error as Error).message,
-                    });
-                    return false;
-                }
-                for (const issue of issues)
-                    errors.push({
-                        file: relativeFile,
-                        path: issue.path,
-                        message: issue.message,
-                    });
-                if (issues.length) return false;
-            }
-        }
+    } else if (kind && !acceptsBareConfigFile(kind)) {
+        // The backend refuses a file without the envelope; `config upgrade`
+        // writes the document.
+        errors.push({
+            file: relativeFile,
+            message: bareConfigFileIssue(kind).message,
+        });
+        return false;
     }
     const validate = getValidator(schemaFile);
     if (!validate(resolved)) {

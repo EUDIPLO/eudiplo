@@ -792,8 +792,8 @@ describe("config upgrade", () => {
         );
         expect(result.spec).toEqual(spec);
     });
-    it("reads a bare KMS configuration file with provider algorithms as v2", async () => {
-        const { cwd, context } = await setup();
+    it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
+        const { cwd, context, output } = await setup();
         const source = join(cwd, "bare-kms-folder");
         await mkdir(source, { recursive: true });
         await writeFile(
@@ -804,20 +804,114 @@ describe("config upgrade", () => {
                 spec: { name: "Example" },
             }),
         );
-        const spec = {
+        const kms = JSON.stringify({
             providers: [{ id: "db", type: "db", algorithms: ["ES384"] }],
-        };
-        await writeFile(join(source, "kms.json"), JSON.stringify(spec));
+        });
+        await writeFile(join(source, "kms.json"), kms);
+
+        expect(
+            await runCli(["config", "upgrade", source, "--check"], context),
+        ).toBe(0);
+        expect(output.stdout).toContain("kms.json: current");
+        expect(output.stdout).toContain("2 current, 0 require upgrading");
 
         expect(await runCli(["config", "upgrade", source], context)).toBe(0);
-        const result = JSON.parse(
+        expect(
             await readFile(join(`${source}.upgraded`, "kms.json"), "utf8"),
-        );
-        expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v2/KmsConfigFile.schema.json",
-        );
-        expect(result.spec).toEqual(spec);
+        ).toBe(kms);
     });
+
+    it("wraps a bare 10.x trust list export as v2 and stops at the v2 -> v3 step", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "trust-list-export");
+        await mkdir(join(source, "trust-lists"), { recursive: true });
+        // The form of GET /api/trust-list/{id}/export in 10.x.
+        await writeFile(
+            join(source, "trust-lists", "providers.json"),
+            JSON.stringify({
+                id: "providers",
+                description: "Attestation providers",
+                entities: [
+                    {
+                        type: "internal",
+                        issuerKeyChainId: "issuer",
+                        revocationKeyChainId: "revocation",
+                        info: {
+                            name: "Provider",
+                            contactUri: "info@example.com",
+                            website: "https://example.com/",
+                        },
+                    },
+                ],
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        // Read as v2, so the v1 web site check does not apply; v3 asks for the scheme.
+        expect(output.stderr).not.toContain("TRUST_LIST_WEBSITE_MISSING");
+        expect(output.stderr).toContain(
+            "/spec/scheme: required-input TRUST_LIST_SCHEME_MISSING",
+        );
+        await expect(
+            access(join(`${source}.upgraded`, "trust-lists", "providers.json")),
+        ).rejects.toThrow();
+    });
+
+    it("upgrades a bare 11.0 trust list export to a v3 document", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "trust-list-export");
+        await mkdir(join(source, "trust-lists"), { recursive: true });
+        // The form of GET /api/trust-list/{id}/export.
+        const spec = {
+            id: "providers",
+            description: "Attestation providers",
+            profile: "eaa-providers",
+            scheme: {
+                name: "Example EAA providers",
+                operatorAddress: {
+                    streetAddress: "Example Street 1",
+                    country: "DE",
+                    contactUri: "info@example.com",
+                    website: "https://example.com/",
+                },
+                informationUri: "https://example.com/scheme",
+                policyUri: "https://example.com/policy",
+            },
+            entities: [
+                {
+                    type: "internal",
+                    issuerKeyChainId: "issuer",
+                    revocationKeyChainId: "revocation",
+                    info: {
+                        name: "Provider",
+                        contactUri: "info@example.com",
+                        website: "https://example.com/",
+                    },
+                },
+            ],
+        };
+        await writeFile(
+            join(source, "trust-lists", "providers.json"),
+            JSON.stringify(spec),
+        );
+
+        expect(
+            await runCli(["config", "upgrade", source], context),
+            output.stderr,
+        ).toBe(0);
+        const result = JSON.parse(
+            await readFile(
+                join(`${source}.upgraded`, "trust-lists", "providers.json"),
+                "utf8",
+            ),
+        );
+        expect(result).toEqual({
+            $schema: schemaUrl("TrustList", 3),
+            metadata: { generation: 1 },
+            spec,
+        });
+    });
+
     it.each([
         ["a v1 registrar configuration file", 1],
         ["a bare registrar configuration file", undefined],
@@ -1155,6 +1249,114 @@ describe("config upgrade", () => {
             spec: { access: "access" },
         });
     });
+    it("turns the bare files that validate refuses into documents it accepts, read as 10.x read them", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "acme");
+        await mkdir(join(source, "clients"), { recursive: true });
+        await mkdir(join(source, "presentation"), { recursive: true });
+        await mkdir(join(source, "issuance", "credentials"), {
+            recursive: true,
+        });
+        await writeFile(
+            join(source, "info.json"),
+            JSON.stringify({ name: "Acme" }),
+        );
+        await writeFile(
+            join(source, "clients", "portal.json"),
+            JSON.stringify({ clientId: "portal", roles: ["issuance:offer"] }),
+        );
+        // `allowedOrigins` came with PresentationConfig v4, so 10.x read the
+        // file as v4, not v1.
+        await writeFile(
+            join(source, "presentation", "age.json"),
+            JSON.stringify({
+                id: "age",
+                allowedOrigins: ["https://shop.example"],
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            format: "dc+sd-jwt",
+                            meta: { vct_values: ["urn:eudi:pid:1"] },
+                            trusted_authorities: [
+                                {
+                                    type: "openid_federation",
+                                    values: ["https://anchor.example"],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            }),
+        );
+        // A claim field with `format` came with CredentialConfig v5.
+        await writeFile(
+            join(source, "issuance", "credentials", "pid.json"),
+            JSON.stringify({
+                config: {
+                    format: "dc+sd-jwt",
+                    display: [{ name: "PID", locale: "en-US" }],
+                },
+                fields: [
+                    {
+                        path: ["birthdate"],
+                        type: "string",
+                        format: "date",
+                    },
+                ],
+            }),
+        );
+
+        expect(
+            await runCli(["config", "validate", "tenant", source], context),
+        ).toBe(1);
+        for (const file of [
+            "info.json",
+            "clients/portal.json",
+            "presentation/age.json",
+            "issuance/credentials/pid.json",
+        ])
+            expect(output.stdout).toContain(file);
+        expect(output.stdout).toContain("eudiplo config upgrade");
+
+        output.stdout = "";
+        const target = join(cwd, "acme-upgraded");
+        expect(
+            await runCli(
+                ["config", "upgrade", source, "--output", target],
+                context,
+            ),
+            output.stderr,
+        ).toBe(0);
+        // The version 10.x read each file as, then the migrations from it.
+        expect(output.stdout).toContain(
+            "presentation/age.json: migration presentation-config-v5-registration-certificate",
+        );
+        expect(output.stdout).not.toContain(
+            "presentation/age.json: migration presentation-config-v2",
+        );
+        expect(output.stdout).not.toContain(
+            "pid.json: migration credential-config-v2",
+        );
+        const read = async (file: string) =>
+            JSON.parse(await readFile(join(target, file), "utf8"));
+        expect(await read("info.json")).toEqual({
+            $schema: schemaUrl("Tenant"),
+            metadata: { generation: 1 },
+            spec: { name: "Acme" },
+        });
+        // The ID comes from the file name, as the 10.x import gave it.
+        expect((await read("issuance/credentials/pid.json")).spec.id).toBe(
+            "pid",
+        );
+
+        output.stdout = "";
+        expect(
+            await runCli(["config", "validate", "tenant", target], context),
+        ).toBe(0);
+        expect(output.stdout).toContain("PASS acme-upgraded");
+    });
+
     it("validates the entire folder before writing any output", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "folder");

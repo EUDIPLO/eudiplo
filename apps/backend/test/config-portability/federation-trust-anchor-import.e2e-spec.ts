@@ -317,13 +317,14 @@ describe("configuration imports and federation trust anchors", () => {
         writeFileSync(
             join(folder, "federation-trust-anchors", "folder-ta.json"),
             JSON.stringify(
-                anchorSpec("folder-ta", "https://folder.example.org"),
+                anchorEntry("folder-ta", "https://folder.example.org").document,
             ),
         );
         writeFileSync(
             join(folder, "presentation", "from-folder.json"),
             JSON.stringify(
-                presentationSpec("from-folder", "https://folder.example.org"),
+                presentationEntry("from-folder", "https://folder.example.org")
+                    .document,
             ),
         );
         try {

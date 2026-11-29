@@ -191,6 +191,64 @@ describe("ConfigFolderBundleService", () => {
         }
     });
 
+    it("answers 400 with one BARE_CONFIG_FILE issue for a file without the document envelope", () => {
+        const { service } = createService();
+        const root = tenantFolder({
+            "presentation/age-check.json": JSON.stringify({
+                id: "age-check",
+                dcql_query: { credentials: [] },
+            }),
+        });
+        try {
+            let thrown: unknown;
+            try {
+                service.buildBundle("demo", root);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeInstanceOf(BadRequestException);
+            const message =
+                "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
+            expect((thrown as BadRequestException).getResponse()).toEqual({
+                code: "CONFIG_FOLDER_INVALID",
+                message: `presentation/age-check.json: ${message}`,
+                file: "presentation/age-check.json",
+                issues: [
+                    {
+                        severity: "error",
+                        code: "BARE_CONFIG_FILE",
+                        path: "",
+                        message,
+                    },
+                ],
+            });
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("reads a bare kms.json, which the backend writes itself", () => {
+        const { service } = createService();
+        const root = tenantFolder({
+            "kms.json": JSON.stringify({
+                defaultProvider: "db",
+                providers: [{ id: "db", type: "db" }],
+            }),
+        });
+        try {
+            const bundle = service.buildBundle("demo", root);
+
+            expect(bundle.documents).toEqual([
+                expect.objectContaining({
+                    $schema: schemaUrl("KmsConfig"),
+                    spec: expect.objectContaining({ defaultProvider: "db" }),
+                }),
+            ]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     it("answers 400 with one CONFIG_FILE_INVALID issue for an unresolved placeholder", () => {
         const reason =
             "/spec/secret: Unresolved placeholder ${SHOP_SECRET}: no environment value or default is available";
@@ -562,7 +620,7 @@ describe("ConfigFolderBundleService", () => {
         }
     });
 
-    it("uses stable IDs for legacy singleton configuration files and skips a registrar.json with a warning", () => {
+    it("uses stable IDs for singleton configuration files and skips a registrar.json with a warning", () => {
         const tenantRoot = tenantFolder({
             "registrar.json": JSON.stringify({
                 registrarUrl: "https://registrar.example.com/api",
@@ -572,9 +630,13 @@ describe("ConfigFolderBundleService", () => {
                 password: "test-password",
             }),
             "issuance/issuance.json": JSON.stringify({
-                authorizationServers: [
-                    { id: "issuer-built-in", type: "built-in" },
-                ],
+                $schema: schemaUrl("IssuanceConfig", 1),
+                metadata: { generation: 1 },
+                spec: {
+                    authorizationServers: [
+                        { id: "issuer-built-in", type: "built-in" },
+                    ],
+                },
             }),
         });
         const { service } = createService();

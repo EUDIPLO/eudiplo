@@ -444,7 +444,7 @@ describe("reviewed plans and replacement failures", () => {
         };
         service.kmsReferenceService = { unsupportedAlgorithm: vi.fn() };
         service.migrationService = {
-            unwrapForLegacyImporter: (document: any) => document.spec,
+            importerSpec: (document: any) => document.spec,
         };
         await expect(
             service.applyKeyChain("tenant", {

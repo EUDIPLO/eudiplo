@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { ConfigService } from "@nestjs/config";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import request from "supertest";
@@ -512,10 +513,19 @@ describe("Client token revocation (e2e)", () => {
             return join(configFolder, "root", "clients", `${id}.json`);
         }
 
+        /** A client document, as the folder needs it. */
+        function clientDocument(spec: Record<string, unknown>) {
+            return JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec,
+            });
+        }
+
         function importClient(secret: string, id = clientId) {
             writeFileSync(
                 clientFile(id),
-                JSON.stringify({
+                clientDocument({
                     clientId: id,
                     secret,
                     roles: [Role.IssuanceOffer],
@@ -546,7 +556,7 @@ describe("Client token revocation (e2e)", () => {
             const id = "imported-without-secret";
             writeFileSync(
                 clientFile(id),
-                JSON.stringify({ clientId: id, roles: [Role.IssuanceOffer] }),
+                clientDocument({ clientId: id, roles: [Role.IssuanceOffer] }),
             );
             const provider = ctx.app.get<ClientsProvider>(CLIENTS_PROVIDER);
             await provider.importForTenant("root");

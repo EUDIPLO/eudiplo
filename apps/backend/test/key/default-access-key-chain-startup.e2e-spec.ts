@@ -1,6 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { type INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { DataSource } from "typeorm";
@@ -33,6 +34,19 @@ const attestationKeyChain = "c3f24b6e-9b71-4b62-8d37-5f1a2c9e47ad";
 function restoreEnvironment(name: string, value: string | undefined): void {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
+}
+
+/** A configuration document of the current or the given version. */
+function document(
+    kind: "Tenant" | "KeyChainDefaults",
+    spec: Record<string, unknown>,
+    version?: number,
+) {
+    return {
+        $schema: schemaUrl(kind, version),
+        metadata: { generation: 1 },
+        spec,
+    };
 }
 
 /** A tenant folder with one fixture key chain and the given files. */
@@ -80,25 +94,37 @@ describe("default access key chain in a startup folder import", () => {
         cpSync(fixtures, named, { recursive: true });
         writeFileSync(
             join(named, "key-chain-defaults.json"),
-            JSON.stringify({ access: accessKeyChain }),
+            JSON.stringify(
+                document("KeyChainDefaults", { access: accessKeyChain }),
+            ),
         );
 
-        // An info.json of a development build of 10.0.
+        // An info.json of a development build of 10.0 (Tenant v3).
         tenantFolder(configRoot, "default-in-info", "access", {
-            "info.json": {
-                name: "Default in info.json",
-                defaultKeyChains: { access: accessKeyChain },
-            },
+            "info.json": document(
+                "Tenant",
+                {
+                    name: "Default in info.json",
+                    defaultKeyChains: { access: accessKeyChain },
+                },
+                3,
+            ),
         });
 
         tenantFolder(configRoot, "default-wrong-usage", "attestation", {
-            "info.json": { name: "Default with wrong usage" },
-            "key-chain-defaults.json": { access: attestationKeyChain },
+            "info.json": document("Tenant", {
+                name: "Default with wrong usage",
+            }),
+            "key-chain-defaults.json": document("KeyChainDefaults", {
+                access: attestationKeyChain,
+            }),
         });
 
         tenantFolder(configRoot, "default-detach", "access", {
-            "info.json": { name: "Default detached" },
-            "key-chain-defaults.json": { access: accessKeyChain },
+            "info.json": document("Tenant", { name: "Default detached" }),
+            "key-chain-defaults.json": document("KeyChainDefaults", {
+                access: accessKeyChain,
+            }),
         });
 
         process.env.CONFIG_FOLDER = configRoot;

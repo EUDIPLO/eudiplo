@@ -376,8 +376,9 @@ describe("placeholder text in configuration stored through the API", () => {
         );
     });
 
-    // The bare exports of these two endpoints are files of a tenant folder
-    // too (keys-and-certificates.md, trust-lists.md).
+    // The exports of these two endpoints are configuration files too: wrapped
+    // into a document, they go into a tenant folder (keys-and-certificates.md,
+    // trust-lists.md).
     const createKeyChain = async (usageType: string, description: string) =>
         (
             await request(http())
@@ -402,7 +403,17 @@ describe("placeholder text in configuration stored through the API", () => {
 
         // Changed in the file, so that the import has to write it.
         exported.description = `${exported.description} v2`;
-        writeFolderFile(id, exported, "key-chains");
+        // As `eudiplo config upgrade` wraps the export.
+        const { key, ...spec } = exported;
+        writeFolderFile(
+            id,
+            {
+                $schema: schemaUrl("KeyChain"),
+                metadata: { generation: 1 },
+                spec: { ...spec, keySource: { type: "private-jwk", jwk: key } },
+            },
+            "key-chains",
+        );
         await app
             .get(ConfigFolderBundleService)
             .applyTenantFolder(tenantId, "upsert");
@@ -463,8 +474,6 @@ describe("placeholder text in configuration stored through the API", () => {
         );
 
         exported.description = `${exported.description} v2`;
-        // A bare trust list file is read as TrustList v1, which has no
-        // `website`, so the export goes into the folder as a document.
         writeFolderFile(
             id,
             {
