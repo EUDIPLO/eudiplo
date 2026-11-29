@@ -110,9 +110,8 @@ export async function composeUser(
 
 /**
  * The global `config/kms.json` as a KmsConfig document at the current format
- * version. `config upgrade --check` reports every bare file as "upgrade
- * required", because the upgrade adds the envelope, so a bare file would fail
- * that check right after `init`.
+ * version, as every configuration file is written. `config upgrade --check`
+ * leaves a bare `kms.json` alone, but a document also names its version.
  */
 export function createGlobalKmsConfig(kms: ComposeKms): string {
     const providers: Array<Record<string, string>> = [

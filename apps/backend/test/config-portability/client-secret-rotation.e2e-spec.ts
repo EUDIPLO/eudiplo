@@ -42,7 +42,11 @@ describe("rotating the secret of another tenant's client", () => {
         mkdirSync(join(tenantFolder, "clients"), { recursive: true });
         writeFileSync(
             join(tenantFolder, "info.json"),
-            JSON.stringify({ name: folderTenant }),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: folderTenant },
+            }),
         );
         writeFileSync(
             join(tenantFolder, "clients", `${fileClient}.json`),
