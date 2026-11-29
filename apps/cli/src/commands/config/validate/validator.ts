@@ -516,6 +516,3 @@ function checkFolderVariable(
         message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
     };
 }
-
-// The rules come from the package the backend uses too.
-export { BUILT_IN_TENANT_VARIABLES, CLOUD_CREDENTIAL_VARIABLES };
