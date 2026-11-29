@@ -7,6 +7,7 @@
 ![License](https://img.shields.io/github/license/EUDIPLO/eudiplo)
 [![Website](https://img.shields.io/badge/website-eudiplo-blue)](https://eudiplo.dev)
 [![Docs](https://img.shields.io/badge/docs-eudiplo-blue)](https://docs.eudiplo.dev)
+[![Blog](https://img.shields.io/badge/blog-eudiplo-blue)](https://eudiplo.dev/blog/)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=EUDIPLO_eudiplo&metric=security_rating)](https://sonarcloud.io/project/overview?id=EUDIPLO_eudiplo)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=EUDIPLO_eudiplo&metric=alert_status)](https://sonarcloud.io/project/overview?id=EUDIPLO_eudiplo)
 [![Join our Discord](https://img.shields.io/discord/905194001349627914?label=Join%20our%20Discord&logo=discord&color=7289DA&labelColor=2C2F33)](https://discord.gg/5Q4bgBQABa)
@@ -172,6 +173,9 @@ Use the current documentation:
 
 The current documentation reflects the active release. For older releases,
 use the [legacy documentation archive](https://eudiplo.github.io/eudiplo/docs/latest/).
+
+Release notes, technical deep dives and stories from teams using EUDIPLO appear on the
+[blog](https://eudiplo.dev/blog/) ([RSS feed](https://eudiplo.dev/blog/rss.xml)).
 
 **Key sections:**
 
