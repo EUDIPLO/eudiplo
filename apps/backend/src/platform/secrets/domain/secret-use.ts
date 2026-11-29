@@ -18,3 +18,9 @@ export interface SecretUse {
     /** The URL the value is sent to, when it is sent somewhere. */
     destination?: string;
 }
+
+/** The kind of a `<Kind>:<path>` field, or the field when it has no kind. */
+export function fieldKind(field: string): string {
+    const colon = field.indexOf(":");
+    return colon === -1 ? field : field.slice(0, colon);
+}

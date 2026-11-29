@@ -1,6 +1,7 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
 import type { SecretUse } from "../domain/secret-use.js";
 import { SecretValue } from "../domain/secret-value.js";
+import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretResolver } from "./secret-resolver.js";
 
 export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
@@ -19,6 +20,15 @@ export class SecretReferences {
     /** Whether a secret policy is set. */
     get enabled(): boolean {
         return this.resolver !== undefined;
+    }
+
+    /**
+     * Has every later check and read also ask `reservations` which kind keeps a
+     * reference of a tenant's own namespace to itself. Without a policy no
+     * reference is read, so there is nothing to reserve.
+     */
+    reserve(reservations: SecretReservations): void {
+        this.resolver?.reserve(reservations);
     }
 
     /**
