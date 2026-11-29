@@ -13,8 +13,11 @@ request and keeps only in memory.
 
 Secret references are off until you set
 [`SECRET_POLICY_FILE`](../reference/environment-variables.md#secret-references).
-Without it, a value such as `${vault:…}` is an ordinary API key and is sent as
-written, as in earlier versions.
+Without it, no reference is read. A configuration file or bundle that holds
+one in a secret field is refused (plan issue `SECRET_REFERENCE_WITHOUT_POLICY`),
+so that its text never becomes the secret; only a value written directly
+through the API, such as `${vault:…}` as a webhook API key, is stored and sent
+as written.
 
 To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key as a secret reference](../cookbooks/secret-references.md).
 
@@ -26,6 +29,7 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
+| Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach. Without a policy, a client secret that is a reference is refused |
 
 The reference must be the whole value. A webhook defined in a session request
 (an offer's `credentialClaims.<id>.webhook`, a presentation request's `webhook`)
@@ -50,7 +54,7 @@ policy was set is read as a reference from then on.
 
 ## The policy file
 
-The policy file says which sources exist, what each tenant may name and, optionally, which variables the [placeholders of tenant folders](#placeholders-in-tenant-folders) may use. An
+The policy file says which sources exist, what each tenant may name and, optionally, which variables besides `PUBLIC_URL` the [placeholders of tenant folders](#placeholders-in-tenant-folders) may use. An
 `instance` key next to `tenants` holds the grants of the global `kms.json`
 ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). EUDIPLO reads it once at startup and does not start when it is
 invalid. It is not part of any tenant configuration and cannot be changed
@@ -68,7 +72,7 @@ through the API.
     "tenants": {
         "*": { "vault": ["kv/eudiplo/{tenant}/"] },
         "acme": {
-            "env": ["ACME_*"],
+            "env": ["ACME__*"],
             "bound": [
                 {
                     "ref": "${vault:kv/operator/crm#token}",
@@ -110,9 +114,16 @@ instead of the namespace.
   and must be a whole path segment.
 - `vault` grants are a path prefix ending in `/`, a secret
   (`kv/eudiplo/acme/shop`) or one key (`kv/eudiplo/acme/shop#token`).
-- `env` grants are a variable name or a prefix ending in `*` (`ACME_*`).
+- `env` grants are a variable name or a prefix ending in `*` (`ACME__*`;
+  `ACME_*` would also cover `ACME_SHOP__…` of a tenant `acme-shop`).
   `tenants.*` cannot have `env` grants, and no grant covers EUDIPLO's own
-  settings or, for a tenant, the cloud credentials of the instance.
+  settings. For a tenant, a prefix never covers the cloud credentials of the
+  instance (`AWS_SECRET_ACCESS_KEY` and the others in
+  [variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use));
+  a grant of the exact name does.
+- Exports name a tenant's secrets `${env:<TENANT>__…}`, so `<TENANT>__*`
+  (for example `ACME__*` for `acme`) is the `env` grant that covers them
+  ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
   of the listed origins. Fields are written `<Kind>:<path>`:
@@ -149,33 +160,46 @@ EUDIPLO's Vault token or AppRole read access to the granted paths only.
 
 ### Placeholders in tenant folders
 
-By default, a `${VAR}` placeholder in a file of a tenant folder may name any
-variable that is no setting of EUDIPLO and no cloud credential of the instance
-([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
-That deny-list cannot know your own secrets. With `templates.tenant`, the
-files of every tenant folder may name only the variables you list:
+A `${VAR}` placeholder in a file of a tenant folder, the tenant's `kms.json`
+included, may name only `PUBLIC_URL` and the variables `templates.tenant`
+lists ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
+Without `templates.tenant`, and without a policy file, tenant files can name
+no variable of yours. List the variables the operator approves for every
+tenant:
 
 ```json
 {
-    "templates": { "tenant": ["PUBLIC_URL", "SHOP_*"] }
+    "templates": { "tenant": ["SHOP_*", "PARTNER_PORTAL_URL"] }
 }
 ```
 
 - An entry is a variable name or a prefix ending in `*`. A prefix never covers
   the cloud credentials of the instance (`AWS_SECRET_ACCESS_KEY` and the
-  others in the table linked above); list one by name to allow it.
+  others in the table linked above); list one by its exact name to allow it.
+- Every tenant may use every listed variable. For a secret of one tenant, use
+  a [reference](#reference-syntax) in a field that takes one instead, which
+  the grants of that tenant cover.
 - Settings of EUDIPLO keep their own rules: `PUBLIC_URL` is always available,
   the others never, listed or not.
 - A file that names a variable not on the list fails the import of its tenant,
-  as any refused placeholder does; other tenants continue.
-- It applies to the files of tenant folders read by the backend. The `kms.json`
-  of a tenant keeps `KMS_TENANT_VARIABLES`, the global `kms.json` its own
-  rules, and the CLI resolves placeholders of a folder it sends from its own
-  environment (`--allow-env`).
-- `templates` needs `tenant`; `["*"]` writes out the default rule.
-- Without `templates`, the default above applies, as in earlier versions.
+  as any refused placeholder does; other tenants continue. A tenant `kms.json`
+  stored through the API that names one is not loaded, and the tenant's key
+  operations fail until it is replaced.
+- The global `kms.json` keeps its own rules, and the CLI resolves placeholders
+  of a folder it sends from its own environment (`--allow-env`).
+- `templates` needs `tenant`. `["*"]` allows every variable that is no
+  setting of EUDIPLO and no cloud credential of the instance, in every file of
+  every tenant folder, also in the placeholders of a tenant `kms.json`. Only
+  the operator writes those: the API accepts no new placeholders in a
+  `kms.json`.
+- Exports do not need `templates.tenant`: they name secrets as references in
+  the tenant's namespace ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - A policy file set only for `templates` also turns secret references on:
   with no grants, every [reference](#reference-syntax) is then refused.
+
+`eudiplo config validate tenants ./config --secret-policy <file>` checks the
+folders against the list
+([validate in CI](configuration-as-code.md#validate-in-ci)).
 
 ## When a value is read
 
@@ -183,7 +207,11 @@ files of every tenant folder may name only the variables you list:
   the authorization servers of the issuance configuration or a tenant
   `kms.json`, through the API, a bundle or a configuration folder, checks the
   reference against the policy without reading it. A bundle plan already
-  reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`). Through the API, a refused or
+  reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`), a
+  client secret whose reference is refused or has no value
+  (`SECRET_REFERENCE_REFUSED`, the one reference a plan reads), and, without a
+  policy, every reference in a secret field (`SECRET_REFERENCE_WITHOUT_POLICY`).
+  Through the API, a refused or
   malformed reference is answered with `400`; a bundle with one is refused when
   it is imported, not yet when it is planned; a configuration folder file with
   one is skipped and logged at startup, like any file that does not import,
@@ -214,5 +242,5 @@ configuration is not audited); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
 [configuration export](configuration-as-code.md#export-a-tenant) still replaces
-the value with a `${…}` placeholder, reference or not; set it again in the target. Sessions keep only the ID of a configured webhook endpoint, so
+a stored value with a reference in the tenant's namespace and keeps a stored reference as written ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Sessions keep only the ID of a configured webhook endpoint, so
 neither the reference nor the value is copied into session data.

@@ -6,6 +6,7 @@ import {
     type ConfigTemplatePolicy,
 } from "../config/config-template-policy.js";
 import {
+    builtInTenantVariables,
     CLOUD_CREDENTIAL_VARIABLES,
     declaredScopes,
 } from "../config/config-variable-scope.js";
@@ -32,9 +33,10 @@ const SECRET_SETTINGS = Symbol("SECRET_SETTINGS");
 /**
  * The operator's secret policy file (`SECRET_POLICY_FILE`): secret
  * references in secret fields, read under its grants, and what `${VAR}`
- * placeholders of tenant folders may name. Without the setting no
- * reference is read, every value is a literal, and placeholders follow the
- * rules they followed before. An invalid file stops the startup.
+ * placeholders of tenant folders may name besides the built-in variables.
+ * Without the setting no reference is read, every value is a literal, and
+ * the files of tenant folders may name only the built-in variables
+ * (builtInTenantVariables). An invalid file stops the startup.
  */
 export function loadSecretSettings(
     config: Pick<ConfigService, "get">,
@@ -65,7 +67,7 @@ export function loadSecretSettings(
     logger.log(`Secret references are read under the policy in ${path}`);
     if (templates.tenant)
         logger.log(
-            `Placeholders in tenant folders may name only: ${templates.tenant.join(", ") || "(none)"}`,
+            `Placeholders in tenant folders may name, besides ${builtInTenantVariables().join(", ")}: ${templates.tenant.join(", ") || "(none)"}`,
         );
     const references = new SecretReferences(
         new SecretResolver(policy, {

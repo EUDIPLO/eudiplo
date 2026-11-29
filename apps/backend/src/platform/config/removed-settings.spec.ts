@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { VALIDATION_SCHEMA } from "./combined.schema.js";
+import { builtInTenantVariables } from "./config-variable-scope.js";
+import { removedSettingError } from "./removed-settings.js";
+
+describe("removed settings", () => {
+    it("refuses KMS_TENANT_VARIABLES with a value and names the replacements", () => {
+        const error = removedSettingError({
+            KMS_TENANT_VARIABLES: "TENANT_A_VAULT_TOKEN",
+        });
+        expect(error).toContain(
+            "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
+        );
+        expect(error).toContain("templates.tenant");
+        // The package's built-in list, which equals the schema's (config-variable-scope.spec.ts).
+        expect(error).toContain(
+            `may name only ${builtInTenantVariables().join(", ")} and`,
+        );
+        expect(error).toContain("${env:NAME}");
+    });
+
+    it("accepts the setting unset or empty", () => {
+        expect(removedSettingError({})).toBeUndefined();
+        expect(
+            removedSettingError({ KMS_TENANT_VARIABLES: "" }),
+        ).toBeUndefined();
+        expect(
+            removedSettingError({ KMS_TENANT_VARIABLES: "  " }),
+        ).toBeUndefined();
+    });
+
+    it("makes the combined schema reject the environment, with the whole message", () => {
+        const { error } = VALIDATION_SCHEMA.validate(
+            {
+                KMS_TENANT_VARIABLES: "TENANT_A_VAULT_TOKEN",
+                MASTER_SECRET: "x".repeat(40),
+                AUTH_CLIENT_ID: "admin",
+                AUTH_CLIENT_SECRET: "secret",
+            },
+            { allowUnknown: true },
+        );
+        expect(error?.message).toBe(
+            removedSettingError({ KMS_TENANT_VARIABLES: "x" }),
+        );
+    });
+
+    it("reports a removed setting together with a removed SKIP_* flag", () => {
+        const { error } = VALIDATION_SCHEMA.validate(
+            {
+                KMS_TENANT_VARIABLES: "A",
+                SKIP_TRUST_AUTHORITY: "true",
+                MASTER_SECRET: "x".repeat(40),
+                AUTH_CLIENT_ID: "admin",
+                AUTH_CLIENT_SECRET: "secret",
+            },
+            { allowUnknown: true },
+        );
+        expect(error?.message).toContain("SKIP_TRUST_AUTHORITY was removed");
+        expect(error?.message).toContain(
+            "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
+        );
+    });
+});

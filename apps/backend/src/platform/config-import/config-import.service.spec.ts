@@ -24,9 +24,12 @@ describe("ConfigImportService.replacePlaceholders", () => {
         vi.stubEnv("WEBHOOK_KEY", "webhook-key");
     });
 
-    it("resolves the operator's variables and PUBLIC_URL in a tenant file", () => {
+    it("resolves PUBLIC_URL and the variables templates.tenant lists in a tenant file", () => {
         expect(
-            createService().replacePlaceholders({
+            createService(
+                {},
+                { tenant: ["WEBHOOK_*", "UNSET_*"] },
+            ).replacePlaceholders({
                 url: "${PUBLIC_URL}/hook",
                 auth: { value: "${WEBHOOK_KEY}" },
                 fallback: "${UNSET_VARIABLE:default}",
@@ -91,28 +94,32 @@ describe("ConfigImportService.replacePlaceholders", () => {
         },
     );
 
-    it("resolves only the variables the secret policy lists in a tenant file", () => {
-        const service = createService({}, { tenant: ["PUBLIC_URL"] });
-
-        expect(
-            service.replacePlaceholders({ url: "${PUBLIC_URL}/hook" }),
-        ).toEqual({
-            url: "https://issuer.example.com/hook",
-        });
-        expect(() =>
-            service.replacePlaceholders({ auth: { value: "${WEBHOOK_KEY}" } }),
-        ).toThrow("${WEBHOOK_KEY} is not listed in templates.tenant");
-        // Without templates in the policy, the deny-list decides as before.
-        expect(
-            createService({}, {}).replacePlaceholders({
-                auth: { value: "${WEBHOOK_KEY}" },
-            }),
-        ).toEqual({ auth: { value: "webhook-key" } });
-    });
+    it.each([undefined, {}, { tenant: [] }])(
+        "refuses every other variable in a tenant file, with the policy %j",
+        (templates) => {
+            expect(
+                createService({}, templates).replacePlaceholders({
+                    url: "${PUBLIC_URL}/hook",
+                }),
+            ).toEqual({ url: "https://issuer.example.com/hook" });
+            for (const mode of ["abort", "skip", "ignore"]) {
+                expect(() =>
+                    createService(
+                        { CONFIG_VARIABLE_STRICT: mode },
+                        templates,
+                    ).replacePlaceholders({
+                        auth: { value: "${WEBHOOK_KEY:fallback}" },
+                    }),
+                ).toThrow(
+                    /\$\{WEBHOOK_KEY\} is not available to tenants.*\$\{env:WEBHOOK_KEY\}.*list WEBHOOK_KEY in templates\.tenant/,
+                );
+            }
+        },
+    );
 
     it("reads $${ in a tenant file as the text ${ and no variable", () => {
         expect(
-            createService().replacePlaceholders({
+            createService({}, { tenant: ["WEBHOOK_KEY"] }).replacePlaceholders({
                 name: "Hook $${MASTER_SECRET}",
                 url: "https://example.com/?k=$${WEBHOOK_KEY}",
             }),
@@ -125,9 +132,10 @@ describe("ConfigImportService.replacePlaceholders", () => {
     it("hands the plan a file: escaped text stays escaped and a placeholder left unresolved stays one", () => {
         vi.stubEnv("TEMPLATE_VALUE", "a${WEBHOOK_KEY}b");
         expect(
-            createService({
-                CONFIG_VARIABLE_STRICT: "ignore",
-            }).replacePlaceholders(
+            createService(
+                { CONFIG_VARIABLE_STRICT: "ignore" },
+                { tenant: ["WEBHOOK_KEY", "TEMPLATE_VALUE", "UNSET_VARIABLE"] },
+            ).replacePlaceholders(
                 {
                     text: "Hook $${WEBHOOK_KEY}",
                     filled: "${WEBHOOK_KEY}",
@@ -158,8 +166,8 @@ describe("ConfigImportService.replacePlaceholders", () => {
         ).toThrow(/names a setting of EUDIPLO itself/);
     });
 
-    it("resolves only listed variables in a tenant kms.json", () => {
-        const service = createService({ KMS_TENANT_VARIABLES: "WEBHOOK_KEY" });
+    it("resolves in a tenant kms.json only the variables every tenant file may use", () => {
+        const service = createService({}, { tenant: ["WEBHOOK_KEY"] });
 
         expect(
             service.replacePlaceholders(
@@ -180,6 +188,12 @@ describe("ConfigImportService.replacePlaceholders", () => {
                 { token: "${OTHER_KEY}" },
                 "tenant-kms",
             ),
-        ).toThrow(/OTHER_KEY.*not listed in KMS_TENANT_VARIABLES/);
+        ).toThrow(/OTHER_KEY\} is not available to tenants/);
+        expect(
+            service.replacePlaceholders(
+                { url: "${PUBLIC_URL}/kms" },
+                "tenant-kms",
+            ),
+        ).toEqual({ url: "https://issuer.example.com/kms" });
     });
 });

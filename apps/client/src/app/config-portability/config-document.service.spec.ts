@@ -9,7 +9,7 @@ import { ConfigDocumentService } from './config-document.service';
 describe('ConfigDocumentService', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
 
-  function create(roles: string[]): ConfigDocumentService {
+  function create(roles: string[], tenantId: string | null = 'acme'): ConfigDocumentService {
     snackBar = { open: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
@@ -18,6 +18,7 @@ describe('ConfigDocumentService', () => {
           useValue: {
             hasRole: (role: string | string[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            getTenantId: () => tenantId,
           },
         },
         { provide: MatSnackBar, useValue: snackBar },
@@ -67,7 +68,7 @@ describe('ConfigDocumentService', () => {
     expect(JSON.parse(await files[0].text())).toEqual(document);
   });
 
-  it('names the placeholders an import of the document needs', async () => {
+  it('names the environment variables an import of the document needs', async () => {
     client.setConfig({
       fetch: async () =>
         new Response(
@@ -77,7 +78,7 @@ describe('ConfigDocumentService', () => {
               id: 'hook',
               // Stored text in its escaped form: no placeholder to set.
               name: 'Hook $${STORED_TEXT}',
-              auth: { config: { value: '${WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE}' } },
+              auth: { config: { value: '${env:ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE}' } },
             },
           }),
           { headers: { 'Content-Type': 'application/json' } }
@@ -91,7 +92,7 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('WebhookEndpoint', 'hook')
-      ).resolves.toEqual(['WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE']);
+      ).resolves.toEqual(['ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE']);
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
@@ -138,16 +139,28 @@ describe('ConfigDocumentService', () => {
 
     it('names the placeholders to set before an import, until closed', async () => {
       const service = create(['issuance:manage']);
-      vi.spyOn(service, 'download').mockResolvedValue(['HOOK_SECRET', 'HOOK_TOKEN']);
+      vi.spyOn(service, 'download').mockResolvedValue(['ACME__HOOK_SECRET', 'ACME__HOOK_TOKEN']);
 
       await service.downloadWithFeedback('WebhookEndpoint', 'hook');
 
       expect(snackBar.open).toHaveBeenCalledWith(
-        "Configuration downloaded. Its secrets are placeholders (HOOK_SECRET, HOOK_TOKEN): set them in the backend's environment for a config folder, or replace them with the values before importing the file under Config Portability.",
+        "Configuration downloaded. Its secrets are secret references to environment variables (ACME__HOOK_SECRET, ACME__HOOK_TOKEN). For a config folder, set them in the backend's environment and grant ACME__* to this tenant in the secret policy (tenants.<id>.env); templates.tenant is not needed. To import the file under Config Portability without a secret policy, replace them with the values.",
         'Close',
         // The only place that names the variables: it stays until closed.
         { duration: 0 }
       );
+    });
+
+    it.each([
+      ['acme-shop', 'grant ACME_SHOP__* to this tenant'],
+      [null, 'grant the prefix of this tenant to this tenant'],
+    ])('names the grant of tenant %s as the backend builds it', async (tenantId, grant) => {
+      const service = create(['issuance:manage'], tenantId);
+      vi.spyOn(service, 'download').mockResolvedValue(['ACME_SHOP__HOOK_SECRET']);
+
+      await service.downloadWithFeedback('WebhookEndpoint', 'hook');
+
+      expect(snackBar.open.mock.lastCall?.[0]).toContain(grant);
     });
 
     it("shows the backend's reason when the download fails", async () => {

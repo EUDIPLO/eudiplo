@@ -19,6 +19,10 @@ export function createValidateCommand(
                 .choices(["text", "json"])
                 .default("text"),
         )
+        .option(
+            "--secret-policy <file>",
+            "the instance's secret policy file (SECRET_POLICY_FILE): check placeholders against its templates.tenant instead of warning for each variable",
+        )
         .action(async (scope, path, options) => {
             const state = await loadCliState(context);
             const positionals = [scope, path].filter(

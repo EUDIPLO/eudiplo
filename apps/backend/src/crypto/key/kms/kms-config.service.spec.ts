@@ -19,9 +19,10 @@ describe("KmsConfigService", () => {
         vi.mocked(readdirSync).mockReturnValue([]);
     });
 
+    /** @param tenantTemplates templates.tenant of the secret policy, comma-separated. */
     function createService(
         configFolder = "/config",
-        tenantVariables = "",
+        tenantTemplates = "",
         tenantFiles = "",
         awsDefaultCredentials = false,
     ) {
@@ -29,9 +30,6 @@ describe("KmsConfigService", () => {
             get: vi.fn((key: string) => {
                 if (key === "CONFIG_FOLDER") {
                     return configFolder;
-                }
-                if (key === "KMS_TENANT_VARIABLES") {
-                    return tenantVariables;
                 }
                 if (key === "KMS_TENANT_FILES") {
                     return tenantFiles;
@@ -46,6 +44,7 @@ describe("KmsConfigService", () => {
         return new KmsConfigService(
             configService as any,
             new OutboundUrlPolicyService(configService as any),
+            tenantTemplates ? { tenant: tenantTemplates.split(",") } : {},
         );
     }
 
@@ -539,7 +538,10 @@ describe("KmsConfigService", () => {
             ["${MASTER_SECRET}", /MASTER_SECRET.*setting of EUDIPLO itself/],
             ["x${MASTER_SECRET}", /MASTER_SECRET.*setting of EUDIPLO itself/],
             ["${VAULT_TOKEN}", /VAULT_TOKEN.*only the global kms.json/],
-            ["${OPERATOR_SECRET}", /OPERATOR_SECRET.*KMS_TENANT_VARIABLES/],
+            [
+                "${OPERATOR_SECRET}",
+                /OPERATOR_SECRET\} is not available to tenants.*\$\{env:OPERATOR_SECRET\}.*templates\.tenant/,
+            ],
         ])("a tenant kms.json does not resolve %s", (vaultToken, reason) => {
             files({
                 "/config/tenant-a/kms.json": vault(
@@ -566,7 +568,7 @@ describe("KmsConfigService", () => {
             expect(service.getProviders("tenant-b")).toHaveLength(1);
         });
 
-        it("a tenant kms.json resolves the variables listed in KMS_TENANT_VARIABLES", () => {
+        it("a tenant kms.json resolves the variables templates.tenant of the secret policy lists", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://vault.example.com",
@@ -613,10 +615,21 @@ describe("KmsConfigService", () => {
             );
         });
 
-        it("does not start with a setting of EUDIPLO in KMS_TENANT_VARIABLES", () => {
-            files({});
-            expect(() => createService("/config", "MASTER_SECRET")).toThrow(
-                /KMS_TENANT_VARIABLES: MASTER_SECRET is a setting of EUDIPLO itself/,
+        it("a tenant kms.json resolves no variable of the operator without templates.tenant", () => {
+            files({
+                "/config/tenant-a/kms.json": vault(
+                    "https://vault.example.com",
+                    "${TENANT_TOKEN}",
+                ),
+            });
+            expect(() => createService().getProviders("tenant-a")).toThrow(
+                expect.objectContaining({
+                    response: expect.objectContaining({
+                        message: expect.stringContaining(
+                            "tenant 'tenant-a' kms.json: ${TENANT_TOKEN} is not available to tenants",
+                        ),
+                    }),
+                }),
             );
         });
 
@@ -761,6 +774,11 @@ describe("KmsConfigService", () => {
             expect(logged.mock.calls[0][0]).toMatch(
                 /\/config\/tenant-a\/kms\.json cannot be loaded.*MASTER_SECRET/,
             );
+            // It waits for the operator; it does not call the value disclosed.
+            expect(logged.mock.calls[0][0]).toContain(
+                "The file waits for the operator: list a variable the operator approves for every tenant in templates.tenant of the secret policy, or replace the placeholder with a secret reference or the value.",
+            );
+            expect(logged.mock.calls[0][0]).not.toContain("disclosed");
             expect(logged.mock.calls[0][0]).not.toContain("do-not-leak");
             logged.mockRestore();
         });

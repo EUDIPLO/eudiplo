@@ -23,7 +23,7 @@ const prefixOf = (pattern: string) =>
  * refused as for the `${VAR}` placeholders of configuration files
  * ({@link settingRefusal}). A prefix never covers a setting of EUDIPLO, nor
  * for a tenant the cloud credentials of the instance; the operator can only
- * grant those by name, as `KMS_TENANT_VARIABLES` does today.
+ * grant those by name, as `templates.tenant` does for `${VAR}` placeholders.
  */
 export class EnvSecretSource implements SecretSource {
     readonly type = "env";

@@ -15,8 +15,6 @@ import {
 } from "../config/config-template-policy.js";
 import {
     type ConfigFileScope,
-    KMS_TENANT_VARIABLES,
-    parseTenantKmsVariables,
     refusedConfigVariable,
 } from "../config/config-variable-scope.js";
 import { ConfigMigrationService } from "../config-portability/config-migration.service.js";
@@ -293,12 +291,6 @@ export class ConfigImportService {
             configured === "true" ||
             configured === "abort" ||
             configured === "skip";
-        const tenantKmsVariables =
-            scope === "tenant-kms"
-                ? parseTenantKmsVariables(
-                      this.configService.get<string>(KMS_TENANT_VARIABLES),
-                  )
-                : undefined;
         // A kms.json has no ${VAR:default} form: KmsConfigService keeps it as
         // text, so it must not resolve here either.
         if (scope === "tenant-kms" && holdsDefaultPlaceholder(input)) {
@@ -315,7 +307,6 @@ export class ConfigImportService {
                 const reason = refusedConfigVariable(
                     name,
                     scope,
-                    tenantKmsVariables,
                     this.templatePolicy?.tenant,
                 );
                 if (reason === undefined) return target[name];

@@ -6,11 +6,11 @@ import {
     resourceId,
     schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
-import type { INestApplication } from "@nestjs/common";
+import { type INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
     KeyChainEntity,
     KeyUsage,
@@ -51,6 +51,7 @@ describe("single-resource configuration documents", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
+        "SECRET_POLICY_FILE",
     ] as const;
     const originalEnvironment = Object.fromEntries(
         overridden.map((key) => [key, process.env[key]]),
@@ -115,6 +116,20 @@ describe("single-resource configuration documents", () => {
         process.env.CONFIG_FOLDER = configRoot;
         process.env.CONFIG_IMPORT_MODE = "create";
         process.env.FOLDER = runtimeFolder;
+        // The downloaded documents name their secrets as env references
+        // in each tenant's own namespace, `<TENANT>__*`, which the policy
+        // grants to that tenant only. No templates.tenant is needed.
+        const policyFile = join(runtimeFolder, "secret-policy.json");
+        writeFileSync(
+            policyFile,
+            JSON.stringify({
+                tenants: {
+                    demo: { env: ["DEMO__*"] },
+                    haip: { env: ["HAIP__*"] },
+                },
+            }),
+        );
+        process.env.SECRET_POLICY_FILE = policyFile;
 
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({
@@ -163,10 +178,16 @@ describe("single-resource configuration documents", () => {
                 expect(document.$schema).toBe(schemaUrl(resource.kind));
                 expect(normalizeDocument(document).kind).toBe(resource.kind);
                 expect(resourceId(document)).toBe(resource.id);
-                // Secrets are placeholders; the test environment supplies them.
+                // Secrets are references; the test environment supplies them.
+                expect(JSON.stringify(document)).not.toMatch(
+                    /\$\{[A-Z0-9_]+\}/,
+                );
                 for (const [, name] of JSON.stringify(document).matchAll(
-                    /\$\{([A-Za-z0-9_]+)\}/g,
+                    /\$\{env:([A-Z0-9_]+)\}/g,
                 )) {
+                    expect(name.startsWith(`${tenant.toUpperCase()}__`)).toBe(
+                        true,
+                    );
                     placeholders.add(name);
                     const secret = fixtureSecrets[resource.id];
                     expect(secret, `fixture secret of ${name}`).toBeDefined();
@@ -199,13 +220,133 @@ describe("single-resource configuration documents", () => {
                     `folder:${tenantRoot}`,
                 );
             expect(plan.issues).toEqual([]);
+            // A client compares the value of its reference with the stored
+            // hash. A webhook endpoint stored a literal API key, which the
+            // reference replaces once.
             expect(
                 plan.items
                     .filter((item) => item.action !== "unchanged")
                     .map((item) => `${item.kind}/${item.id}: ${item.action}`),
+            ).toEqual(
+                tenant === "haip"
+                    ? ["WebhookEndpoint/notification: update"]
+                    : [],
+            );
+            expect(JSON.stringify(plan)).not.toContain(adminSecret);
+            expect(JSON.stringify(plan)).not.toContain("foo-bar");
+
+            await folder.applyTenantFolder(tenant, "upsert");
+            // The value of the reference is the client's secret now.
+            await token(adminClientId(tenant), adminSecret);
+            const again = await app
+                .get(ConfigBundleService)
+                .plan(
+                    tenant,
+                    folder.buildBundle(tenant, tenantRoot),
+                    "upsert",
+                    `folder:${tenantRoot}`,
+                );
+            expect(
+                again.items.filter((item) => item.action !== "unchanged"),
             ).toEqual([]);
+            // The export names the reference again, not its value.
+            const hook = resources.find(
+                (resource) => resource.kind === "WebhookEndpoint",
+            );
+            if (hook) {
+                const exported = await download(
+                    auth,
+                    hook.kind,
+                    hook.id,
+                ).expect(200);
+                expect(JSON.stringify(exported.body)).toContain(
+                    "${env:HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
+                );
+                expect(JSON.stringify(exported.body)).not.toContain("foo-bar");
+            }
         },
     );
+
+    it("does not let another tenant's folder read a tenant's exported secret", async () => {
+        // haip's folder gets a client that names demo's exported reference.
+        const name = `DEMO__CLIENT_${adminClientId("demo").toUpperCase().replaceAll("-", "_")}_SECRET`;
+        // Set, as a round trip of demo would set it.
+        process.env[name] = adminSecret;
+        placeholders.add(name);
+        const file = join(configRoot, "haip", "clients", "intruder.json");
+        writeFileSync(
+            file,
+            JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "haip-intruder",
+                    secret: `\${env:${name}}`,
+                    roles: ["issuance:manage"],
+                },
+            }),
+        );
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            const folder = app.get(ConfigFolderBundleService);
+            const haipRoot = join(configRoot, "haip");
+            // The plan already says why, and is not applicable.
+            const plan = await app
+                .get(ConfigBundleService)
+                .plan(
+                    "haip",
+                    folder.buildBundle("haip", haipRoot),
+                    "upsert",
+                    `folder:${haipRoot}`,
+                );
+            expect(plan.applicable).toBe(false);
+            const intruder = plan.items.find(
+                (item) => item.id === "haip-intruder",
+            );
+            expect(intruder?.issues).toEqual([
+                expect.objectContaining({
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/secret",
+                    message: expect.stringContaining(
+                        `Client 'haip-intruder': \${env:${name}} is refused`,
+                    ),
+                }),
+            ]);
+            expect(JSON.stringify(plan)).not.toContain(adminSecret);
+
+            await expect(
+                folder.applyTenantFolder("haip", "upsert"),
+            ).rejects.toMatchObject({
+                response: expect.objectContaining({
+                    code: "CONFIG_APPLY_BLOCKED",
+                    plan: expect.objectContaining({
+                        issues: expect.arrayContaining([
+                            expect.objectContaining({
+                                code: "SECRET_REFERENCE_REFUSED",
+                                message: expect.stringContaining("is refused"),
+                            }),
+                        ]),
+                    }),
+                }),
+            });
+            const reasons = logged.mock.calls.map((call) => String(call[0]));
+            expect(reasons.join("\n")).not.toContain(adminSecret);
+            await request(app.getHttpServer())
+                .post("/api/oauth2/token")
+                .send({
+                    grant_type: "client_credentials",
+                    client_id: "haip-intruder",
+                    client_secret: adminSecret,
+                })
+                .expect(401);
+        } finally {
+            logged.mockRestore();
+            rmSync(file);
+        }
+    });
 
     it("keeps a plan current when a trust list is signed again", async () => {
         const service = app.get(ConfigBundleService);
