@@ -2,6 +2,8 @@ import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { hash } from "bcrypt";
 import { describe, expect, it } from "vitest";
 import { SecretReferences } from "../secrets/application/secret-references.js";
+import { SecretMissingError } from "../secrets/domain/secret-errors.js";
+import { SecretValue } from "../secrets/domain/secret-value.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
@@ -34,6 +36,74 @@ const client: ConfigDocument = {
     },
 };
 describe("configuration comparisons", () => {
+    describe("a client secret given as a secret reference", () => {
+        const reference = "${env:TENANT__CLIENT_CLIENT_SECRET}";
+        const referenced = {
+            ...client,
+            spec: { ...client.spec, secret: reference },
+        };
+        const withResolver = async (
+            resolve: () => Promise<SecretValue>,
+        ): Promise<ConfigBundleService> => {
+            const result = service({
+                ...client.spec,
+                secret: await hash("test-secret", 4),
+            });
+            Reflect.set(
+                result,
+                "secrets",
+                new SecretReferences({ resolve, check: () => {} } as any),
+            );
+            return result;
+        };
+
+        it("is unchanged while the reference holds the stored secret", async () => {
+            const result = await withResolver(
+                async () => new SecretValue("test-secret"),
+            );
+            expect(await result.compareDocument("tenant", referenced)).toEqual({
+                unchanged: true,
+                changes: [],
+            });
+        });
+
+        it("is a redacted change when the reference holds another secret", async () => {
+            const result = await withResolver(
+                async () => new SecretValue("other"),
+            );
+            const changed = await result.compareDocument("tenant", referenced);
+            expect(changed.unchanged).toBe(false);
+            expect(changed.changes).toEqual([
+                {
+                    path: "/spec/secret",
+                    before: "[redacted]",
+                    after: "[redacted]",
+                    redacted: true,
+                },
+            ]);
+            expect(JSON.stringify(changed)).not.toContain("other");
+        });
+
+        it("is a change when the reference cannot be read, which the plan blocks", async () => {
+            const result = await withResolver(async () => {
+                throw new SecretMissingError(reference);
+            });
+            expect(
+                (await result.compareDocument("tenant", referenced)).unchanged,
+            ).toBe(false);
+        });
+
+        it("fails the plan on another fault of the source", async () => {
+            const failure = new TypeError("source is broken");
+            const result = await withResolver(async () => {
+                throw failure;
+            });
+            await expect(
+                result.compareDocument("tenant", referenced),
+            ).rejects.toBe(failure);
+        });
+    });
+
     it("compares plaintext client input with its stored hash without revealing either", async () => {
         const current = {
             ...client.spec,

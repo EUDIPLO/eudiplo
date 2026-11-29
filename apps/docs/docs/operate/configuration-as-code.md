@@ -170,8 +170,10 @@ writes it, keeps it too. To skip this step, give the secret as a
 [secret reference](secret-references.md), for example
 `"secret": "${env:ACME__SHOP_BACKEND_SECRET}"`, and grant `ACME__*` to the
 tenant in the secret policy (`"tenants": { "acme": { "env": ["ACME__*"] } }`).
-EUDIPLO reads the value when the file is applied and stores only its hash; a
-changed value applies the next time the client's file is applied.
+EUDIPLO reads the value when the file is applied and stores only its hash. A
+restart does not apply an unchanged client file again, so after you rotate the
+variable apply the client from its file (**Apply from file** under
+**Settings > Config Portability**, or a reattach).
 
 ## Validate in CI
 

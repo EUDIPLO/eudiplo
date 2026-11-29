@@ -95,7 +95,9 @@ The tenant comes from the access token, not from the folder name.
 Planning a freshly exported folder against the same instance, whose backend
 has `SECRET_POLICY_FILE` with the `<TENANT>__*` grant and the exported
 variables set, shows every resource as `unchanged`: a client compares the
-value of its reference with the stored hash. A resource that stored a literal
+value of its reference with the stored hash, and stays `unchanged` only while
+the variable holds the secret the client already has; with another value it
+shows an `update` that replaces the client's secret. A resource that stored a literal
 API key or credential shows one `update`, which replaces the literal with the
 reference. A key chain with `"type": "required"` is blocked with
 `PRIVATE_KEY_REQUIRED`, as when the bundle export itself is planned. Without a

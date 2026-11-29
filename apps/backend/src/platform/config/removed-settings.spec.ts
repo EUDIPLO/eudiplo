@@ -12,7 +12,7 @@ describe("removed settings", () => {
             "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
         );
         expect(error).toContain("templates.tenant");
-        // The built-in variables come from the schema, not from the text.
+        // The package's built-in list, which equals the schema's (config-variable-scope.spec.ts).
         expect(error).toContain(
             `may name only ${builtInTenantVariables().join(", ")} and`,
         );

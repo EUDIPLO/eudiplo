@@ -39,15 +39,18 @@ export function shownReference(value: string): string | undefined {
  * Why a value of a secret field that is a secret reference cannot be used
  * while no secret policy is set, or undefined: without a policy no
  * reference is read, and its text would be stored as the secret, for a
- * client even as the secret it signs in with.
+ * client even as the secret it signs in with. Without a policy the text
+ * is not known to be a reference at all, so the reason names its source
+ * and `path`, never the text, which may be a literal secret.
  */
 export function referenceWithoutPolicy(
     secrets: SecretReferences,
     value: string,
+    path: string,
 ): string | undefined {
-    const shown = shownReference(value);
-    if (shown === undefined || secrets.enabled) return undefined;
-    return `${shown} is a secret reference, which is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.`;
+    const parsed = parseSecretReference(value);
+    if (!parsed || secrets.enabled) return undefined;
+    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.`;
 }
 
 /**
@@ -66,7 +69,11 @@ export async function clientSecretValue(
     clientId: string,
     value: string,
 ): Promise<string> {
-    const withoutPolicy = referenceWithoutPolicy(secrets, value);
+    const withoutPolicy = referenceWithoutPolicy(
+        secrets,
+        value,
+        "/spec/secret",
+    );
     if (withoutPolicy)
         throw new SecretFieldReferenceError(
             `Client '${clientId}': ${withoutPolicy}`,

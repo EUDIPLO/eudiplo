@@ -199,11 +199,12 @@ describe("Tenant folder placeholders without a secret policy", () => {
             expect.objectContaining({
                 code: "SECRET_REFERENCE_WITHOUT_POLICY",
                 path: "/spec/auth/config/value",
-                message: expect.stringContaining(
-                    `${reference} is a secret reference, which is read only while SECRET_POLICY_FILE is set`,
-                ),
+                message:
+                    "The env secret reference at /spec/auth/config/value is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.",
             }),
         ]);
         expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
+        // Nor the text of the reference, which might have been a literal.
+        expect(JSON.stringify(plan.body.issues)).not.toContain(reference);
     });
 });

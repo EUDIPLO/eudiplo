@@ -319,7 +319,19 @@ describe("single-resource configuration documents", () => {
 
             await expect(
                 folder.applyTenantFolder("haip", "upsert"),
-            ).rejects.toThrow();
+            ).rejects.toMatchObject({
+                response: expect.objectContaining({
+                    code: "CONFIG_APPLY_BLOCKED",
+                    plan: expect.objectContaining({
+                        issues: expect.arrayContaining([
+                            expect.objectContaining({
+                                code: "SECRET_REFERENCE_REFUSED",
+                                message: expect.stringContaining("is refused"),
+                            }),
+                        ]),
+                    }),
+                }),
+            });
             const reasons = logged.mock.calls.map((call) => String(call[0]));
             expect(reasons.join("\n")).not.toContain(adminSecret);
             await request(app.getHttpServer())

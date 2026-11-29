@@ -13,8 +13,11 @@ request and keeps only in memory.
 
 Secret references are off until you set
 [`SECRET_POLICY_FILE`](../reference/environment-variables.md#secret-references).
-Without it, a value such as `${vault:…}` is an ordinary API key and is sent as
-written.
+Without it, no reference is read. A configuration file or bundle that holds
+one in a secret field is refused (plan issue `SECRET_REFERENCE_WITHOUT_POLICY`),
+so that its text never becomes the secret; only a value written directly
+through the API, such as `${vault:…}` as a webhook API key, is stored and sent
+as written.
 
 ## Where references are read
 
@@ -24,7 +27,7 @@ written.
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
-| Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored, so a changed value applies with the next apply of the document. Without a policy, a client secret that is a reference is refused |
+| Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach. Without a policy, a client secret that is a reference is refused |
 
 The reference must be the whole value. A webhook defined in a session request
 (an offer's `credentialClaims.<id>.webhook`, a presentation request's `webhook`)
@@ -185,7 +188,11 @@ folders against the list
   the authorization servers of the issuance configuration or a tenant
   `kms.json`, through the API, a bundle or a configuration folder, checks the
   reference against the policy without reading it. A bundle plan already
-  reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`). Through the API, a refused or
+  reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`), a
+  client secret whose reference is refused or has no value
+  (`SECRET_REFERENCE_REFUSED`, the one reference a plan reads), and, without a
+  policy, every reference in a secret field (`SECRET_REFERENCE_WITHOUT_POLICY`).
+  Through the API, a refused or
   malformed reference is answered with `400`; a bundle with one is refused when
   it is imported, not yet when it is planned; a configuration folder file with
   one is skipped and logged at startup, like any file that does not import,

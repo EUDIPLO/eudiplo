@@ -57,22 +57,43 @@ describe("clientSecretValue", () => {
             ),
         ).rejects.toThrow(
             new SecretFieldReferenceError(
-                `Client 'shop': ${reference} is a secret reference, which is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.`,
+                "Client 'shop': The env secret reference at /spec/secret is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.",
             ),
         );
     });
 
-    it("never repeats a malformed reference, which may be a literal secret", async () => {
+    it("never repeats the text without a policy, which may be a literal secret", async () => {
+        for (const text of [reference, "${vault:kv/s3cret-literal}"]) {
+            const refusal = clientSecretValue(
+                new SecretReferences(),
+                "acme",
+                "shop",
+                text,
+            );
+            await expect(refusal).rejects.toBeInstanceOf(
+                SecretFieldReferenceError,
+            );
+            await expect(refusal).rejects.not.toThrow(text);
+            await expect(refusal).rejects.not.toThrow("ACME__");
+            await expect(refusal).rejects.not.toThrow("s3cret-literal");
+        }
+    });
+
+    it("names a malformed reference by its source and fault while a policy is set", async () => {
         const malformed = "${vault:kv/s3cret-literal}";
         const refusal = clientSecretValue(
-            new SecretReferences(),
+            withPolicy(async () => {
+                throw new SecretReferenceInvalidError(
+                    "a vault reference names the key inside the secret after #",
+                );
+            }),
             "acme",
             "shop",
             malformed,
         );
         await expect(refusal).rejects.toBeInstanceOf(SecretFieldReferenceError);
         await expect(refusal).rejects.toThrow(
-            "a malformed vault reference (a vault reference names the key inside the secret after #)",
+            "Client 'shop': a malformed vault reference (a vault reference names the key inside the secret after #)",
         );
         await expect(refusal).rejects.not.toThrow("s3cret-literal");
         expect(shownReference(malformed)).not.toContain("s3cret-literal");
@@ -136,11 +157,19 @@ describe("clientSecretValue", () => {
     });
 
     it("names no reason for a reference while a policy is set, nor for text", () => {
-        expect(referenceWithoutPolicy(withPolicy(vi.fn()), reference)).toBe(
-            undefined,
-        );
         expect(
-            referenceWithoutPolicy(new SecretReferences(), "plain"),
+            referenceWithoutPolicy(
+                withPolicy(vi.fn()),
+                reference,
+                "/spec/secret",
+            ),
+        ).toBe(undefined);
+        expect(
+            referenceWithoutPolicy(
+                new SecretReferences(),
+                "plain",
+                "/spec/secret",
+            ),
         ).toBeUndefined();
     });
 });
