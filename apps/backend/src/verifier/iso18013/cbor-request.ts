@@ -26,7 +26,6 @@ import {
     SignatureAlgorithm,
 } from "@owf/mdoc";
 import type { KmsSigningAlg } from "../../crypto/key/kms/kms-adapter.js";
-import { coseReadyJwk } from "../../shared/utils/cose-key-jwk.util.js";
 import { mdocContext } from "../presentations/mdoc-context.js";
 
 // COSE Key type / curve constants (RFC 8152)
@@ -164,7 +163,7 @@ export async function buildReaderAuth(
 
     await readerAuth.sign(
         {
-            signingKey: CoseKey.fromJwk(coseReadyJwk(signingJwk)),
+            signingKey: CoseKey.fromJwk(signingJwk),
             algorithm: SignatureAlgorithm[alg],
             detachedPayload,
         },

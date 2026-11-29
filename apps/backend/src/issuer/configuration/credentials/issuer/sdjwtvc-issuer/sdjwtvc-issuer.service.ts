@@ -163,7 +163,7 @@ export class SdjwtvcIssuerService {
                       credentialConfiguration.id,
                   );
 
-        // Federation is opt-in only; default and legacy modes use x5c.
+        // Federation is opt-in only; without a trust format, x5c is used.
         const trustFormat =
             credentialConfiguration.sdJwtTrustFormat ?? SdJwtTrustFormat.X5C;
         const useFederation =

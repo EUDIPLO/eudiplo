@@ -40,10 +40,7 @@ import { CredentialProofType } from "../../configuration/credentials/entities/cr
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import { SubjectKeyService } from "../../status-list/subject-key.service.js";
-import {
-    addLegacyCredentialResponseEncryptionAlg,
-    dropUnsupportedCredentialResponseCompression,
-} from "./adapters/credential-request-compat.js";
+import { dropUnsupportedCredentialResponseCompression } from "./adapters/credential-request-compat.js";
 import { BuildIssuerMetadata } from "./application/build-issuer-metadata.js";
 import {
     CorrelateCredentialTokenSession,
@@ -494,12 +491,10 @@ export class Oid4vciService {
             }
         }
 
-        const preparedRequest = addLegacyCredentialResponseEncryptionAlg(
-            dropUnsupportedCredentialResponseCompression(
-                requestBody,
-                issuerMetadata.credentialIssuer.credential_response_encryption
-                    ?.zip_values_supported,
-            ),
+        const preparedRequest = dropUnsupportedCredentialResponseCompression(
+            requestBody,
+            issuerMetadata.credentialIssuer.credential_response_encryption
+                ?.zip_values_supported,
         );
 
         // The request was decrypted above so the checks and compatibility

@@ -401,7 +401,8 @@ export class InteractiveAuthorizationService {
             );
         }
 
-        // Fallback: Check if we should use OpenID4VP presentation (legacy behavior)
+        // Without IAE actions, pick one step from the wallet's supported
+        // interaction types: a presentation if it supports one.
         if (supportedTypes.includes(InteractionType.OPENID4VP_PRESENTATION)) {
             return await this.createOpenid4vpInteractionResponse(
                 authSession,
@@ -411,7 +412,7 @@ export class InteractiveAuthorizationService {
             );
         }
 
-        // Check if we should use redirect_to_web
+        // Otherwise a web step.
         if (supportedTypes.includes(InteractionType.REDIRECT_TO_WEB)) {
             return await this.createRedirectToWebResponse(
                 authSession,
