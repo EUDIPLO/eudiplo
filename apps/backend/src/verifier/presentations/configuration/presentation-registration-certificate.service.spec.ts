@@ -57,7 +57,6 @@ beforeAll(async () => {
 });
 
 function setup(
-    skipOveraskingCheck = false,
     find: (options: unknown) => Promise<{ crt: string[] }> = () =>
         Promise.resolve({ crt: [accessPem] }),
 ) {
@@ -68,10 +67,7 @@ function setup(
     };
     const certService = { find: vi.fn(find) };
     const service = new PresentationRegistrationCertificateService(
-        {
-            publicUrl: "https://eudiplo.example",
-            skipOveraskingCheck,
-        },
+        { publicUrl: "https://eudiplo.example" },
         certService as never,
         logger as never,
     );
@@ -144,16 +140,80 @@ describe("PresentationRegistrationCertificateService.forRequest", () => {
         ).toBe(jwt);
     });
 
-    it("attaches an overasking certificate with SKIP_OVERASKING_CHECK and warns", () => {
-        const { service, logger } = setup(true);
+    it("attaches an overasking certificate when the config sets allowOverasking, and warns", () => {
+        const { service, logger } = setup();
         const jwt = certificate("urn:other");
         expect(
-            service.forRequest(config(jwt), query("urn:pid"), accessPem, "r"),
+            service.forRequest(
+                { ...config(jwt), allowOverasking: true },
+                query("urn:pid"),
+                accessPem,
+                "r",
+            ),
         ).toBe(jwt);
         expect(logger.warn).toHaveBeenCalledWith(
             expect.anything(),
-            expect.stringMatching(/SKIP_OVERASKING_CHECK/),
+            expect.stringMatching(/allowOverasking/),
         );
+    });
+
+    it("still refuses an expired certificate when the config sets allowOverasking", () => {
+        const { service } = setup();
+        expect(() =>
+            service.forRequest(
+                {
+                    ...config(certificate("urn:other", now() - 3600)),
+                    allowOverasking: true,
+                },
+                query("urn:pid"),
+                accessPem,
+                "r",
+            ),
+        ).toThrow("Registration certificate is expired");
+    });
+
+    it("refuses an overasking certificate when allowOverasking is false or null", () => {
+        const { service } = setup();
+        for (const allowOverasking of [false, null]) {
+            expect(() =>
+                service.forRequest(
+                    {
+                        ...config(certificate("urn:other")),
+                        allowOverasking: allowOverasking as never,
+                    },
+                    query("urn:pid"),
+                    accessPem,
+                    "r",
+                ),
+            ).toThrow(
+                "Registration certificate does not authorize the requested DCQL credentials",
+            );
+        }
+    });
+});
+
+describe("PresentationRegistrationCertificateService.validateOverasking", () => {
+    it("refuses only a certificate that does not cover the query, with <TENANT_URL> resolved", () => {
+        const { service, logger, certService } = setup();
+        const vct = "https://eudiplo.example/issuers/t/vct/pid";
+        const check = (jwt?: string) => () =>
+            service.validateOverasking({
+                ...config(jwt),
+                dcql_query: query("<TENANT_URL>/vct/pid"),
+            });
+
+        expect(check(certificate("urn:other"))).toThrow(
+            "Registration certificate does not authorize the requested DCQL credentials",
+        );
+        expect(logger.error).toHaveBeenCalled();
+        // Other problems of the certificate do not refuse the change.
+        expect(check(certificate(vct, now() - 3600))).not.toThrow();
+        expect(
+            check(certificate(vct, undefined, { id: "VATDE-999" })),
+        ).not.toThrow();
+        expect(check("not-a-jwt")).not.toThrow();
+        expect(check()).not.toThrow();
+        expect(certService.find).not.toHaveBeenCalled();
     });
 });
 
@@ -220,7 +280,7 @@ describe("PresentationRegistrationCertificateService.validate", () => {
     });
 
     it("fails the save when the key chain lookup fails for another reason", async () => {
-        const { service } = setup(false, () =>
+        const { service } = setup(() =>
             Promise.reject(new Error("database down")),
         );
         await expect(
@@ -232,7 +292,7 @@ describe("PresentationRegistrationCertificateService.validate", () => {
     });
 
     it("leaves the access certificate match to the request without an access key chain", async () => {
-        const { service } = setup(false, () =>
+        const { service } = setup(() =>
             Promise.reject(new NotFoundException("none")),
         );
         await expect(

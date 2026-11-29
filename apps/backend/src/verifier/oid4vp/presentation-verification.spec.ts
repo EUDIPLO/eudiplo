@@ -88,7 +88,7 @@ function setup(
             new MdocCredentialVerifierFormat(mdoc as any, logger as any),
         ]),
         trustedAuthorities as any,
-        { publicUrl: "https://eudiplo.example", skipOveraskingCheck: false },
+        { publicUrl: "https://eudiplo.example" },
     );
     const oid4vp = Object.assign(
         Object.create(Oid4vpService.prototype) as Oid4vpService,

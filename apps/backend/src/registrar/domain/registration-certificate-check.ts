@@ -21,7 +21,7 @@ import { decodeJwt } from "jose";
  *    too. Certificates without any identifier are not checked.
  * 4. Overasking: every credential requested in `dcqlQuery.credentials` must be
  *    present in the certificate's authorized `credentials` claim. Skipped when
- *    `skipOveraskingCheck` (`SKIP_OVERASKING_CHECK`) is set.
+ *    `allowOverasking` (the presentation configuration's opt-in) is set.
  *
  * Pure functions; the caller decides how a problem is reported. `<TENANT_URL>`
  * placeholders must be resolved in the DCQL query before the check.
@@ -50,7 +50,8 @@ export type RegistrationCertificateCheck =
     | { payload?: undefined; problem: RegistrationCertificateProblem };
 
 export interface RegistrationCertificateCheckOptions {
-    skipOveraskingCheck: boolean;
+    /** The presentation configuration's `allowOverasking`: skip check 4. */
+    allowOverasking: boolean;
     /**
      * Leaf access certificate (PEM or base64 DER) the request is signed with.
      * When omitted, the registration certificate is not matched against it.
@@ -68,7 +69,7 @@ export function checkRegistrationCertificate(
     jwt: string,
     dcqlQuery: unknown,
     {
-        skipOveraskingCheck,
+        allowOverasking,
         accessCertificate,
         now = Math.floor(Date.now() / 1000),
     }: RegistrationCertificateCheckOptions,
@@ -101,13 +102,45 @@ export function checkRegistrationCertificate(
         }
     }
 
+    if (allowOverasking) {
+        return { payload };
+    }
+    const overasking = payloadOveraskingProblem(payload, dcqlQuery);
+    return overasking ? { problem: overasking } : { payload };
+}
+
+/**
+ * The overasking check alone (check 4): why the certificate does not
+ * authorize every credential `dcqlQuery.credentials` requests, or undefined
+ * when it does, the query requests none or `jwt` cannot be decoded (no other
+ * check runs here, so such a certificate is not refused by this function).
+ * Used where only overasking may refuse a change, such as turning
+ * `allowOverasking` off.
+ */
+export function overaskingProblem(
+    jwt: string,
+    dcqlQuery: unknown,
+): RegistrationCertificateProblem | undefined {
+    let payload: Record<string, any>;
+    try {
+        payload = decodeJwt(jwt) as Record<string, any>;
+    } catch {
+        return undefined;
+    }
+    return payloadOveraskingProblem(payload, dcqlQuery);
+}
+
+function payloadOveraskingProblem(
+    payload: Record<string, any>,
+    dcqlQuery: unknown,
+): RegistrationCertificateProblem | undefined {
     const credentials = (dcqlQuery as { credentials?: unknown } | null)
         ?.credentials;
     const requestedCredentials: unknown[] = Array.isArray(credentials)
         ? credentials
         : [];
-    if (requestedCredentials.length === 0 || skipOveraskingCheck) {
-        return { payload };
+    if (requestedCredentials.length === 0) {
+        return undefined;
     }
 
     const authorizedCredentials: unknown[] | null = Array.isArray(
@@ -116,10 +149,10 @@ export function checkRegistrationCertificate(
         ? payload.credentials
         : null;
     if (!authorizedCredentials || authorizedCredentials.length === 0) {
-        return problem(
-            "NO_AUTHORIZED_CREDENTIALS",
-            "Registration certificate has no authorized credentials",
-        );
+        return {
+            code: "NO_AUTHORIZED_CREDENTIALS",
+            message: "Registration certificate has no authorized credentials",
+        };
     }
 
     // Claim order carries no meaning for authorization, so certificates
@@ -136,19 +169,16 @@ export function checkRegistrationCertificate(
             ),
     );
     if (unauthorized.length > 0) {
+        const ids = unauthorized.map((c) => (c as { id?: unknown } | null)?.id);
+        const named = ids.filter((id): id is string => typeof id === "string");
+        const list = named.length > 0 ? ": " + named.join(", ") : "";
         return {
-            problem: {
-                code: "OVERASKING",
-                message:
-                    "Registration certificate does not authorize the requested DCQL credentials",
-                unauthorizedCredentialIds: unauthorized.map(
-                    (c) => (c as { id?: unknown } | null)?.id,
-                ),
-            },
+            code: "OVERASKING",
+            message: `Registration certificate does not authorize the requested DCQL credentials${list}. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.`,
+            unauthorizedCredentialIds: ids,
         };
     }
-
-    return { payload };
+    return undefined;
 }
 
 /**

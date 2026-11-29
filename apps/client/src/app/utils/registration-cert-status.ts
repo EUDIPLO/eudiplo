@@ -22,6 +22,12 @@ export const REGISTRATION_CERT_STATUS_LABELS: Record<RegistrationCertStatus, str
   notYetValid: 'Not yet valid',
 };
 
+/**
+ * Name of the `allowOverasking` setting, used for the toggle, badges, rows and warnings so the
+ * setting reads the same on every screen.
+ */
+export const ALLOW_OVERASKING_LABEL = 'Allow overasking (certificate does not cover the query)';
+
 const EXPIRING_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 
 /**

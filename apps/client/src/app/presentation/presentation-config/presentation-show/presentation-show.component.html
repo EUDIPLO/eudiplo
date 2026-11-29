@@ -26,7 +26,36 @@
           @if (acceptsAnyIssuer) {
             <span class="badge status-warning">{{ issuerTrustLabels.untrusted }}</span>
           }
+          @if (config.allowOverasking && registrationCertJwt) {
+            <span class="badge status-warning" [attr.title]="allowOveraskingLabel"
+              >Overasking allowed</span
+            >
+          }
         </div>
+        @if (config.allowOverasking) {
+          <p class="untrusted-warning" role="note">
+            <mat-icon aria-hidden="true">warning</mat-icon>
+            <span>
+              <strong>{{ allowOveraskingLabel }} is on: overasking is not prevented.</strong>
+              @if (registrationCertJwt) {
+                The registration certificate is attached even when it does not authorize every
+                credential and claim the query requests, so wallets may see a request for more than
+                the relying party is registered for.
+              } @else {
+                This config has no registration certificate, so the setting has no effect until it
+                gets one; then the certificate is attached even when it does not authorize every
+                credential and claim the query requests.
+              }
+              Use it with caution, for development and interoperability tests only.
+              <a
+                href="https://docs.eudiplo.dev/trust/registration-certificates#overasking-check"
+                target="_blank"
+                rel="noopener"
+                >Overasking check (opens in a new tab)</a
+              >
+            </span>
+          </p>
+        }
         @if (acceptsAnyIssuer) {
           <p class="untrusted-warning" role="note">
             <mat-icon aria-hidden="true">warning</mat-icon>
@@ -175,6 +204,10 @@
                         : 'Refused'
                     }}
                   </dd>
+                </div>
+                <div>
+                  <dt>{{ allowOveraskingLabel }}</dt>
+                  <dd>{{ allowOveraskingValue }}</dd>
                 </div>
                 @if (config.redirectUri) {
                   <div>

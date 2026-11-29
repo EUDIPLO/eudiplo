@@ -1,7 +1,7 @@
 import { generateKeyPairSync, webcrypto } from "node:crypto";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import * as x509 from "@peculiar/x509";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
@@ -11,12 +11,8 @@ describe("ConfigDocumentValidationService", () => {
         namedCurve: "P-256",
     }).privateKey.export({ format: "jwk" });
     const migrations = new ConfigMigrationService(new ConfigResourceRegistry());
-    const skipOveraskingCheck = { value: false };
     const service = new ConfigDocumentValidationService(migrations, {
-        get: (key: string) =>
-            ({
-                SKIP_OVERASKING_CHECK: skipOveraskingCheck.value,
-            })[key],
+        get: () => undefined,
         getOrThrow: (key: string) => {
             if (key !== "PUBLIC_URL") throw new Error(key);
             return "https://eudiplo.example";
@@ -439,10 +435,6 @@ describe("ConfigDocumentValidationService", () => {
             const tenantVct =
                 "https://eudiplo.example/issuers/acme/credentials/pid";
 
-            afterEach(() => {
-                skipOveraskingCheck.value = false;
-            });
-
             it("accepts a certificate covering the query with <TENANT_URL> resolved for the tenant", () => {
                 expect(
                     service.validateRegistrationCertificate(
@@ -466,7 +458,7 @@ describe("ConfigDocumentValidationService", () => {
                         code: "REGISTRATION_CERTIFICATE_REFUSED",
                         path: "/spec/registration_cert",
                         message:
-                            "Registration certificate does not authorize the requested DCQL credentials",
+                            "Registration certificate does not authorize the requested DCQL credentials: pid. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.",
                         resource: { kind: "PresentationConfig", id: "pid" },
                     },
                 ]);
@@ -534,13 +526,32 @@ describe("ConfigDocumentValidationService", () => {
                 ]);
             });
 
-            it("reports an expired certificate even with SKIP_OVERASKING_CHECK", () => {
-                skipOveraskingCheck.value = true;
+            it("accepts an overasking certificate when the spec sets allowOverasking", () => {
+                const document = withCertificate({
+                    jwt: certificate("urn:other"),
+                });
                 expect(
                     service.validateRegistrationCertificate(
-                        withCertificate({
-                            jwt: certificate("urn:other", 1_000),
-                        }),
+                        {
+                            ...document,
+                            spec: { ...document.spec, allowOverasking: true },
+                        },
+                        "acme",
+                        undefined,
+                    ),
+                ).toEqual([]);
+            });
+
+            it("reports an expired certificate even with allowOverasking", () => {
+                const document = withCertificate({
+                    jwt: certificate("urn:other", 1_000),
+                });
+                expect(
+                    service.validateRegistrationCertificate(
+                        {
+                            ...document,
+                            spec: { ...document.spec, allowOverasking: true },
+                        },
                         "acme",
                         undefined,
                     ),

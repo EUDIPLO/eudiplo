@@ -1,7 +1,10 @@
 import { webcrypto } from "node:crypto";
 import * as x509 from "@peculiar/x509";
 import { beforeAll, describe, expect, it } from "vitest";
-import { checkRegistrationCertificate } from "./registration-certificate-check.js";
+import {
+    checkRegistrationCertificate,
+    overaskingProblem,
+} from "./registration-certificate-check.js";
 
 function unsignedJwt(payload: Record<string, unknown>): string {
     const encode = (value: unknown) =>
@@ -28,8 +31,8 @@ const certificate = (claims: string[][], extra: object = {}) =>
         credentials: [{ ...pid, claim: claims.map((path) => ({ path })) }],
         ...extra,
     });
-const check = (jwt: string, skipOveraskingCheck = false) =>
-    checkRegistrationCertificate(jwt, dcqlQuery, { skipOveraskingCheck, now });
+const check = (jwt: string, allowOverasking = false) =>
+    checkRegistrationCertificate(jwt, dcqlQuery, { allowOverasking, now });
 
 describe("checkRegistrationCertificate", () => {
     it("returns the payload of a certificate covering the request in any claim order", () => {
@@ -76,9 +79,47 @@ describe("checkRegistrationCertificate", () => {
         expect(check(certificate([["given_name"]])).problem).toEqual({
             code: "OVERASKING",
             message:
-                "Registration certificate does not authorize the requested DCQL credentials",
+                "Registration certificate does not authorize the requested DCQL credentials: pid. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.",
             unauthorizedCredentialIds: ["pid"],
         });
+    });
+
+    it("names only string credential query IDs in the overasking message", () => {
+        const query = {
+            credentials: [
+                { ...dcqlQuery.credentials[0], id: { nested: "pid" } },
+                { ...dcqlQuery.credentials[0], id: "mdl" },
+            ],
+        };
+        const message = (credentials: unknown[]) =>
+            checkRegistrationCertificate(
+                certificate([["given_name"]]),
+                { credentials },
+                { allowOverasking: false, now },
+            ).problem?.message;
+        expect(message(query.credentials)).toContain(
+            "does not authorize the requested DCQL credentials: mdl.",
+        );
+        expect(message(query.credentials)).not.toContain("[object Object]");
+        // Without a string ID, the sentence ends without a list.
+        expect(message([query.credentials[0]])).toMatch(
+            /^Registration certificate does not authorize the requested DCQL credentials\. Request/,
+        );
+    });
+
+    it("runs the overasking check alone, without the time check, and ignores a non-JWT", () => {
+        expect(
+            overaskingProblem(certificate([["given_name"]]), dcqlQuery)?.code,
+        ).toBe("OVERASKING");
+        expect(
+            overaskingProblem(
+                certificate([["given_name"], ["family_name"]], {
+                    exp: now - 3600,
+                }),
+                dcqlQuery,
+            ),
+        ).toBeUndefined();
+        expect(overaskingProblem("not-a-jwt", dcqlQuery)).toBeUndefined();
     });
 
     it("skips the overasking check when asked to, but not the time check", () => {
@@ -93,7 +134,7 @@ describe("checkRegistrationCertificate", () => {
     it("accepts any certificate for a query without credentials", () => {
         expect(
             checkRegistrationCertificate(unsignedJwt({}), undefined, {
-                skipOveraskingCheck: false,
+                allowOverasking: false,
                 now,
             }).problem,
         ).toBeUndefined();
@@ -140,7 +181,7 @@ describe("checkRegistrationCertificate access certificate match", () => {
         checkRegistrationCertificate(
             certificate([["given_name"], ["family_name"]], extra),
             dcqlQuery,
-            { skipOveraskingCheck: false, accessCertificate, now },
+            { allowOverasking: false, accessCertificate, now },
         );
 
     it("accepts a certificate whose sub (v1.2.1) is the organizationIdentifier", () => {

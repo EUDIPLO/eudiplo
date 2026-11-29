@@ -2461,4 +2461,42 @@ describe("PresentationConfig v5 to v6", () => {
             }),
         ).toBe(6);
     });
+
+    it("accepts allowOverasking only from v6 on", () => {
+        const spec = {
+            id: "age",
+            allowOverasking: true,
+            dcql_query: { credentials: [trusted] },
+        };
+        const errors = (version: number) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("PresentationConfig", version),
+                    spec,
+                }),
+            );
+        expect(errors(5)).not.toEqual([]);
+        expect(errors(6)).toEqual([]);
+    });
+
+    it("upgrades a v5 document with a registration certificate without setting allowOverasking", () => {
+        const document = v5({
+            dcql_query: { credentials: [trusted] },
+            registration_cert: { jwt: "e30.e30." },
+        });
+        const result = migrateDocument(document, validateConfigDocument);
+
+        expect(result.issues).toEqual([]);
+        expect(result.document.spec).toEqual(document.spec);
+        expect(result.document.spec).not.toHaveProperty("allowOverasking");
+    });
+
+    it("reads a bare file with allowOverasking as v6", () => {
+        expect(
+            bareFileVersion("PresentationConfig", {
+                id: "age",
+                allowOverasking: false,
+            }),
+        ).toBe(6);
+    });
 });

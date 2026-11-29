@@ -72,17 +72,17 @@ See [Secret references](../operate/secret-references.md).
 
 ## Skip Flags
 
-Every switch that turns off a check of the normal flow is named `SKIP_<CHECK>`
-and defaults to `false`. On startup, EUDIPLO warns that protection mechanisms
-are disabled and lists the active skip flags with the protection each one turns
-off. Use them only for development and interoperability tests.
+EUDIPLO 11.0 has no skip flags. The two `SKIP_*` environment variables of 10.x
+turned a check off for every tenant and configuration of the instance; each is
+replaced by an opt-in on the presentation configuration that needs it, for
+development and interoperability tests only. The backend refuses to start while
+one of them is set to `true` and names the field to set instead; `false` or an
+unset variable is accepted.
 
-`SKIP_TRUST_AUTHORITY` was removed in 11.0: a presentation configuration accepts
-credential queries without trusted authorities only with its own
-`allowUntrustedIssuers` ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)).
-The backend refuses to start while `SKIP_TRUST_AUTHORITY=true` is set.
-
-<ConfigTable group="skip" />
+| Removed variable        | Set instead, per presentation configuration                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `SKIP_TRUST_AUTHORITY`  | `allowUntrustedIssuers`: accept credential queries without trusted authorities ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)). |
+| `SKIP_OVERASKING_CHECK` | `allowOverasking`: attach a registration certificate that does not authorize every requested credential ([Overasking check](../trust/registration-certificates.md#overasking-check)). |
 
 ## Status
 
