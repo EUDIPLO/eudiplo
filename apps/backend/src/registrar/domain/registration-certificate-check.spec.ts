@@ -84,6 +84,24 @@ describe("checkRegistrationCertificate", () => {
         });
     });
 
+    it("names only string credential query IDs in the overasking message", () => {
+        const query = {
+            credentials: [
+                { ...dcqlQuery.credentials[0], id: { nested: "pid" } },
+                { ...dcqlQuery.credentials[0], id: "mdl" },
+            ],
+        };
+        const problem = checkRegistrationCertificate(
+            certificate([["given_name"]]),
+            query,
+            { allowOverasking: false, now },
+        ).problem;
+        expect(problem?.message).toContain(
+            "does not authorize the requested DCQL credentials: , mdl.",
+        );
+        expect(problem?.message).not.toContain("[object Object]");
+    });
+
     it("runs the overasking check alone, without the time check, and ignores a non-JWT", () => {
         expect(
             overaskingProblem(certificate([["given_name"]]), dcqlQuery)?.code,

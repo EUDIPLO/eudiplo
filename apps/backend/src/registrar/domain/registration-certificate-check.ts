@@ -172,7 +172,7 @@ function payloadOveraskingProblem(
         const ids = unauthorized.map((c) => (c as { id?: unknown } | null)?.id);
         return {
             code: "OVERASKING",
-            message: `Registration certificate does not authorize the requested DCQL credentials: ${ids.map((id) => String(id ?? "")).join(", ")}. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.`,
+            message: `Registration certificate does not authorize the requested DCQL credentials: ${ids.map((id) => (typeof id === "string" ? id : "")).join(", ")}. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.`,
             unauthorizedCredentialIds: ids,
         };
     }
