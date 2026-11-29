@@ -99,8 +99,9 @@ again after major upgrades. Each item links to the guide that explains it.
       self-signed certificates ([EUDI Hub](../trust/eudi-hub.md),
       [Registration certificates](../trust/registration-certificates.md)), and
       you know when they expire: EUDIPLO does not renew them.
-- [ ] No `SKIP_*` flag is set; the startup log lists active ones
-      ([Skip flags](../reference/environment-variables.md#skip-flags)).
+- [ ] No presentation configuration sets `allowOverasking`; its page in the
+      Web Client shows **Allow overasking (certificate does not cover the query)**
+      as on ([Overasking check](../trust/registration-certificates.md#overasking-check)).
 - [ ] No presentation configuration sets `allowUntrustedIssuers`; the Web
       Client marks such a configuration with **Untrusted issuers accepted**
       ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)).

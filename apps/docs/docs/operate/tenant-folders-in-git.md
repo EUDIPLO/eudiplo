@@ -88,7 +88,7 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    from `/api/version` and warns when the backend is 10.1.0 or older: such a
    backend stores `$${` as it is, so values containing `${` or `$${` are
    stored differently. Upgrade the CLI and the backend together
-   ([upgrade notes](../upgrade/10.x-fixes.md#exports-placeholder-text-is-written-in-an-escaped-form)).
+   ([upgrade notes](../upgrade/10.x-to-11.0.md#operators-and-integrators-exports-write-placeholder-text-in-an-escaped-form)).
 
 The tenant comes from the access token, not from the folder name.
 

@@ -14,6 +14,7 @@ import {
   formatRegistrationCertExpiresIn,
   getRegistrationCertStatus,
   getRegistrationCertTimes,
+  ALLOW_OVERASKING_LABEL,
   REGISTRATION_CERT_STATUS_LABELS,
   registrationCertStatusSentence,
   type RegistrationCertStatus,
@@ -104,6 +105,14 @@ export class PresentationListComponent extends BaseAsyncListComponent<Presentati
       ) ?? 'No registration certificate configured'
     );
   }
+
+  /** Whether the config attaches its registration certificate without the overasking check. */
+  allowsOverasking(config: PresentationConfig): boolean {
+    return !!config.allowOverasking && !!config.registration_cert?.jwt;
+  }
+
+  /** Why the overasking badge is shown. */
+  readonly overaskingTooltip = `${ALLOW_OVERASKING_LABEL} is on: the registration certificate is attached even when it does not authorize every credential the query requests.`;
 
   /** Short label of each issuer trust status, for its badge. */
   readonly issuerTrustLabels = ISSUER_TRUST_LABELS;

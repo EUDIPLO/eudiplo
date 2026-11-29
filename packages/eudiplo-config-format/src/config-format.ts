@@ -164,9 +164,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowedOrigins` or an `etsi_tl` value with `format`, which
  * PresentationConfig v4 added, or with `registration_cert.purpose` or
  * `registration_cert.privacy_policy`, which PresentationConfig v5 added, or
- * with `allowUntrustedIssuers`, which PresentationConfig v6 added, and a
- * credential configuration with `format` on a claim field, which
- * CredentialConfig v5 added.
+ * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
+ * v6 added, and a credential configuration with `format` on a claim field,
+ * which CredentialConfig v5 added.
  */
 export function bareFileVersion(
     kind: ConfigResourceKind,
@@ -180,7 +180,8 @@ export function bareFileVersion(
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
     if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     if (kind === "PresentationConfig") {
-        if ("allowUntrustedIssuers" in spec) return 6;
+        if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
+            return 6;
         const certificate = spec.registration_cert;
         if (
             object(certificate) &&
@@ -703,9 +704,13 @@ function registrationCertificateNotGenerated(): ConfigMigrationIssue {
 }
 
 /**
- * PresentationConfig v6 adds the optional `allowUntrustedIssuers`, which
- * replaces the `SKIP_TRUST_AUTHORITY` environment variable of earlier
- * releases. A v5 spec is a valid v6 spec. One with a credential query
+ * PresentationConfig v6 adds the optional `allowUntrustedIssuers` and
+ * `allowOverasking`, which replace the `SKIP_TRUST_AUTHORITY` and
+ * `SKIP_OVERASKING_CHECK` environment variables of earlier releases. A v5
+ * spec is a valid v6 spec. The step does not set `allowOverasking`: whether
+ * a registration certificate overasks is checked by the backend (bundle
+ * plan and import), which reports `REGISTRATION_CERTIFICATE_REFUSED`. One
+ * with a credential query
  * without `trusted_authorities` was only accepted with that variable; v6
  * refuses it unless the spec opts in. The step does not opt in on its own,
  * since only the operator can decide to accept any issuer; it asks for that

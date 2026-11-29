@@ -46,7 +46,27 @@ The workflow then:
 - promotes the CI images of the released commit (`:sha-<commit>`, by digest) for `eudiplo` and `eudiplo-client` to `:X.Y.Z`, `:X.Y`, `:X` and `:latest` (`scripts/release-docker.sh`, `Dockerfile.release`, `linux/amd64` and `linux/arm64`),
 - builds and deploys the documentation and the website to production (see [Documentation](./documentation.md#deployment-and-versions)).
 
-Images are never rebuilt from source for a release: the tested CI image is promoted.
+Images are never rebuilt from source for a release: the tested CI image is promoted. The one exception is a security rebuild of the latest release, below.
+
+## Security rebuilds of the latest release
+
+A released image does not change on its own, so Debian and Alpine fixes published after a release would only reach users with the next release. *Container image scan* (`.github/workflows/image-scan.yml`) scans `:latest` and `:main` every day and reports what it finds in [Code Scanning](https://github.com/EUDIPLO/eudiplo/security/code-scanning).
+
+Every Monday, **Rebuild Release Images** (`.github/workflows/image-rebuild.yml`) checks the latest release:
+
+1. It checks that the release tag still points to the commit both release images were built from (their `org.opencontainers.image.revision` label), and fails otherwise.
+2. It scans the OS packages of both images with Trivy. A scan that fails fails the run.
+3. For each image with a HIGH or CRITICAL vulnerability that has a fixed package, it builds the image again from the release commit for `linux/amd64` and `linux/arm64`, without the build cache, so `apt-get upgrade` and `apk upgrade` install the fixed packages. The code, the version and the revision stay those of the release.
+4. It starts each platform's image with `scripts/smoke-test-image.sh`, the script CI uses for new images, and waits for its `HEALTHCHECK` to pass.
+5. It scans both rebuilt platform images. A vulnerability the release image did not have fails the run. If a platform image has no fewer findings than the release, for example because Debian or Alpine has not shipped the fix yet, the run leaves a notice and moves no tag.
+6. Otherwise it moves `:X.Y.Z`, `:X.Y`, `:X` and `:latest` to the rebuilt image, unless a newer release was published in the meantime.
+
+Run the workflow by hand on `main` to rebuild at once. `force` rebuilds even when Trivy finds nothing and tags a rebuild that has no fewer findings; a new vulnerability still stops it. `dry_run` builds, tests and scans, lists the rebuilt digests in the run summary and moves no tag. The workflow shares its concurrency group with **Versioned Release**, so the two never move the tags at the same time.
+
+The rebuild does not cover:
+
+- older releases: only the latest release is supported ([`SECURITY.md`](https://github.com/EUDIPLO/eudiplo/blob/main/SECURITY.md)),
+- Node.js, nginx and npm dependencies: the base images stay at the digests pinned in the release's `Dockerfile`, and the lockfile stays as it was. The workflow does not count findings in Node.js or npm packages; they need a release. nginx is an Alpine package, so its findings are counted, but a rebuild only fixes them once the fixed package is in the image's repositories.
 
 ## Before a major release
 

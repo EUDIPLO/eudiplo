@@ -7,7 +7,10 @@ import {
 import { PinoLogger } from "nestjs-pino";
 import { CertService } from "../../../crypto/key/cert/cert.service.js";
 import { KeyUsageType } from "../../../crypto/key/types/key-usage-type.js";
-import { checkRegistrationCertificate } from "../../../registrar/domain/registration-certificate-check.js";
+import {
+    checkRegistrationCertificate,
+    overaskingProblem,
+} from "../../../registrar/domain/registration-certificate-check.js";
 import { resolveDcqlTenantUrl } from "../domain/dcql-tenant-url.js";
 import type { PresentationConfig } from "../entities/presentation-config.entity.js";
 import {
@@ -21,9 +24,9 @@ import {
  * Hub, and is attached to the request object as is. It is checked when the
  * configuration is saved and again for every request: decodable, within its
  * validity period, issued to the relying party (or intermediary) of the
- * access certificate (see `checkRegistrationCertificate`) and, unless
- * `SKIP_OVERASKING_CHECK` is set,
- * authorizing every credential the DCQL query requests.
+ * access certificate (see `checkRegistrationCertificate`) and, unless the
+ * configuration sets `allowOverasking`, authorizing every credential the
+ * DCQL query requests.
  */
 @Injectable()
 export class PresentationRegistrationCertificateService {
@@ -50,7 +53,7 @@ export class PresentationRegistrationCertificateService {
     forRequest(
         presentationConfig: Pick<
             PresentationConfig,
-            "id" | "tenantId" | "registration_cert"
+            "id" | "tenantId" | "registration_cert" | "allowOverasking"
         >,
         resolvedDcqlQuery: unknown,
         accessCertificate: string | undefined,
@@ -61,11 +64,11 @@ export class PresentationRegistrationCertificateService {
             return undefined;
         }
         this.check(
+            presentationConfig,
             jwt,
             resolvedDcqlQuery,
             accessCertificate,
-            presentationConfig.tenantId,
-            { requestId, configId: presentationConfig.id },
+            { requestId },
         );
         return jwt;
     }
@@ -84,13 +87,18 @@ export class PresentationRegistrationCertificateService {
         presentationConfig: Pick<
             PresentationConfig,
             "id" | "tenantId" | "registration_cert"
-        > & { dcql_query: unknown; accessKeyChainId?: string | null },
+        > & {
+            dcql_query: unknown;
+            accessKeyChainId?: string | null;
+            allowOverasking?: boolean | null;
+        },
     ): Promise<void> {
         const jwt = presentationConfig.registration_cert?.jwt;
         if (!jwt) {
             return;
         }
         this.check(
+            presentationConfig,
             jwt,
             resolveDcqlTenantUrl(
                 presentationConfig.dcql_query,
@@ -101,9 +109,48 @@ export class PresentationRegistrationCertificateService {
                 presentationConfig.tenantId,
                 presentationConfig.accessKeyChainId,
             ),
-            presentationConfig.tenantId,
-            { configId: presentationConfig.id },
         );
+    }
+
+    /**
+     * Only the overasking check of the stored certificate, for a change that
+     * turns `allowOverasking` off: it refuses the change while the
+     * certificate does not cover the DCQL query, but not for other reasons
+     * (an expired certificate, say), which do not get worse by making the
+     * configuration stricter. A certificate that cannot be decoded is not
+     * refused here either.
+     *
+     * @throws BadRequestException when the certificate overasks.
+     */
+    validateOverasking(
+        presentationConfig: Pick<
+            PresentationConfig,
+            "id" | "tenantId" | "registration_cert"
+        > & { dcql_query: unknown },
+    ): void {
+        const jwt = presentationConfig.registration_cert?.jwt;
+        if (!jwt) {
+            return;
+        }
+        const problem = overaskingProblem(
+            jwt,
+            resolveDcqlTenantUrl(
+                presentationConfig.dcql_query,
+                this.settings.publicUrl,
+                presentationConfig.tenantId,
+            ),
+        );
+        if (problem) {
+            this.logger.error(
+                {
+                    tenantId: presentationConfig.tenantId,
+                    configId: presentationConfig.id,
+                    unauthorizedIds: problem.unauthorizedCredentialIds,
+                },
+                `${problem.message} (overasking prevented)`,
+            );
+            throw new BadRequestException(problem.message);
+        }
     }
 
     /**
@@ -132,14 +179,22 @@ export class PresentationRegistrationCertificateService {
     }
 
     private check(
+        presentationConfig: Pick<PresentationConfig, "id" | "tenantId"> & {
+            allowOverasking?: boolean | null;
+        },
         jwt: string,
         dcqlQuery: unknown,
         accessCertificate: string | undefined,
-        tenantId: string,
-        context: { requestId?: string; configId?: string },
+        { requestId }: { requestId?: string } = {},
     ): void {
+        const { tenantId } = presentationConfig;
+        const context = {
+            ...(requestId ? { requestId } : {}),
+            configId: presentationConfig.id,
+        };
+        const allowOverasking = presentationConfig.allowOverasking === true;
         const result = checkRegistrationCertificate(jwt, dcqlQuery, {
-            skipOveraskingCheck: this.settings.skipOveraskingCheck,
+            allowOverasking,
             accessCertificate,
         });
         if (result.problem) {
@@ -166,13 +221,13 @@ export class PresentationRegistrationCertificateService {
         const credentials = (dcqlQuery as { credentials?: unknown } | null)
             ?.credentials;
         if (
-            this.settings.skipOveraskingCheck &&
+            allowOverasking &&
             Array.isArray(credentials) &&
             credentials.length > 0
         ) {
             this.logger.warn(
                 { tenantId, ...context },
-                "SKIP_OVERASKING_CHECK is enabled: not checking that the registration certificate authorizes the requested DCQL credentials",
+                "allowOverasking is set: not checking that the registration certificate authorizes the requested DCQL credentials",
             );
         }
     }

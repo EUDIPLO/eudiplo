@@ -95,6 +95,46 @@ describe('PresentationRequestComponent', () => {
     expect(element.textContent).not.toContain('Every presentation against this config is refused');
   });
 
+  it('warns that overasking is not prevented for a config with a certificate and allowOverasking', async () => {
+    const credential = {
+      id: 'pid',
+      format: 'dc+sd-jwt',
+      meta: { vct_values: ['urn:x'] },
+      trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'tl' }] }],
+    };
+    service.loadConfigurations.mockResolvedValue([
+      {
+        id: 'overasking',
+        allowOverasking: true,
+        registration_cert: { jwt: 'e30.e30.' },
+        dcql_query: { credentials: [credential] },
+      },
+      { id: 'no-certificate', allowOverasking: true, dcql_query: { credentials: [credential] } },
+      {
+        id: 'checked',
+        registration_cert: { jwt: 'e30.e30.' },
+        dcql_query: { credentials: [credential] },
+      },
+    ]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+
+    component.form.patchValue({ requestId: 'overasking' });
+    fixture.detectChanges();
+    expect(component.allowsOverasking).toBe(true);
+    expect(element.textContent).toContain('overasking is not prevented');
+
+    // Without a certificate the opt-in has no effect
+    component.form.patchValue({ requestId: 'no-certificate' });
+    fixture.detectChanges();
+    expect(element.textContent).not.toContain('overasking is not prevented');
+
+    component.form.patchValue({ requestId: 'checked' });
+    fixture.detectChanges();
+    expect(element.textContent).not.toContain('overasking is not prevented');
+  });
+
   describe('Generate Request', () => {
     let open: ReturnType<typeof vi.spyOn>;
 

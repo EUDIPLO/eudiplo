@@ -6319,6 +6319,11 @@ export const PresentationConfigSchema = {
             description: 'Accept DCQL credential queries without trusted_authorities. Credentials of such queries are verified without checking their issuer: any issuer with a valid signature is accepted. For development and interoperability tests only. Defaults to false.',
             default: false
         },
+        allowOverasking: {
+            type: 'boolean',
+            description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.',
+            default: false
+        },
         id: {
             type: 'string',
             description: 'Unique identifier for the VP request.'
@@ -7468,6 +7473,10 @@ export const PresentationConfigCreateDtoSchema = {
         allowUntrustedIssuers: {
             type: 'boolean',
             description: 'Accept DCQL credential queries without trusted_authorities. Credentials of such queries are verified without checking their issuer: any issuer with a valid signature is accepted. For development and interoperability tests only. Defaults to false.'
+        },
+        allowOverasking: {
+            type: 'boolean',
+            description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.'
         }
     },
     required: [
@@ -8211,6 +8220,10 @@ export const PresentationConfigUpdateDtoSchema = {
         allowUntrustedIssuers: {
             type: 'boolean',
             description: 'Accept DCQL credential queries without trusted_authorities. Credentials of such queries are verified without checking their issuer: any issuer with a valid signature is accepted. For development and interoperability tests only. Defaults to false.'
+        },
+        allowOverasking: {
+            type: 'boolean',
+            description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.'
         }
     },
     additionalProperties: false

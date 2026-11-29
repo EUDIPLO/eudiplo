@@ -11,6 +11,7 @@ import { PresentationManagementService } from '../presentation-management.servic
 import { JwtService } from '../../../services/jwt.service';
 import { ConfigOwnershipService } from '../../../config-portability/config-ownership.service';
 import { effectiveRoles } from '../../../services/role-grants';
+import { ALLOW_OVERASKING_LABEL } from '../../../utils/registration-cert-status';
 
 describe('PresentationShowComponent', () => {
   let component: PresentationShowComponent;
@@ -108,6 +109,57 @@ describe('PresentationShowComponent issuer trust', () => {
     });
     expect(element.querySelector('.untrusted-warning')).toBeNull();
     expect(element.textContent).toContain('Refused');
+    expect(element.querySelector('.badge.status-warning')).toBeNull();
+    // Without a certificate "prevented" would be a false assurance.
+    expect(element.textContent).toContain('Off (no registration certificate)');
+  });
+
+  it('warns that overasking is not prevented, with the docs link, while allowOverasking is set', async () => {
+    const element = await render({
+      id: 'overasking',
+      allowOverasking: true,
+      registration_cert: { jwt: 'e30.e30.' },
+      dcql_query: {
+        credentials: [
+          {
+            ...untrusted,
+            trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'l' }] }],
+          },
+        ],
+      },
+    });
+    const badge = element.querySelector('.badge.status-warning');
+    expect(badge?.textContent?.trim()).toBe('Overasking allowed');
+    expect(badge?.getAttribute('title')).toBe(ALLOW_OVERASKING_LABEL);
+    const warning = element.querySelector('.untrusted-warning');
+    expect(warning?.textContent).toContain(
+      `${ALLOW_OVERASKING_LABEL} is on: overasking is not prevented.`
+    );
+    expect(warning?.textContent).toContain('The registration certificate is attached');
+    expect(warning?.querySelector('a')?.getAttribute('href')).toBe(
+      'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+    );
+    expect(element.textContent).toContain('On: overasking is not prevented');
+  });
+
+  it('says that allowOverasking has no effect without a registration certificate', async () => {
+    const element = await render({
+      id: 'overasking-no-certificate',
+      allowOverasking: true,
+      dcql_query: {
+        credentials: [
+          {
+            ...untrusted,
+            trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'l' }] }],
+          },
+        ],
+      },
+    });
+    expect(element.querySelector('.badge.status-warning')).toBeNull();
+    expect(element.querySelector('.untrusted-warning')?.textContent).toContain(
+      'This config has no registration certificate, so the setting has no effect'
+    );
+    expect(element.textContent).toContain('On, no effect: no registration certificate');
   });
 });
 

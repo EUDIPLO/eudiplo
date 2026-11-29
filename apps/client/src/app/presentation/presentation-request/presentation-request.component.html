@@ -90,6 +90,17 @@
                 </div>
               }
 
+              @if (allowsOverasking) {
+                <div class="readiness-hint" role="note">
+                  <mat-icon aria-hidden="true">warning</mat-icon>
+                  <span>
+                    {{ allowOveraskingLabel }} is on: this config attaches its registration
+                    certificate even when it does not authorize every credential and claim the query
+                    requests, so overasking is not prevented.
+                  </span>
+                </div>
+              }
+
               @if (selectedConfig) {
                 <dl class="details">
                   @if (selectedConfig.description) {
