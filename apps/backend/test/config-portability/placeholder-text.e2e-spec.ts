@@ -501,7 +501,7 @@ describe("placeholder text in configuration stored through the API", () => {
         expect(JSON.stringify(trustList)).not.toContain(SECRET);
     });
 
-    it("keeps the placeholder an export writes for a client secret, and escapes the client's text", async () => {
+    it("keeps the reference an export writes for a client secret, and escapes the client's text", async () => {
         await request(http())
             .post("/client")
             .set("Authorization", authorization)
@@ -519,7 +519,9 @@ describe("placeholder text in configuration stored through the API", () => {
             (item: any) => item.spec?.clientId === "texty",
         );
         expect(client.spec.description).toBe("$${OTHER_TENANT_API_KEY}");
-        expect(client.spec.secret).toMatch(/^\$\{CLIENT_[A-Z0-9_]+\}$/);
+        expect(client.spec.secret).toBe(
+            "${env:PLACEHOLDER_TEXT__CLIENT_TEXTY_SECRET}",
+        );
 
         // The export of the one resource writes the same document.
         const single = await request(http())
