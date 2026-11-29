@@ -4,12 +4,11 @@ import { join } from "node:path";
 import {
     acceptsBareConfigFile,
     bareConfigFileIssue,
-    bareFileVersion,
+    bareDocument,
     type ConfigResourceKind,
     isConfigDocument,
     migrateDocument,
     RETIRED_TENANT_FOLDER_FILES,
-    schemaUrl,
     serializeDocument,
 } from "@eudiplo/config-format/config-format.js";
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
@@ -289,14 +288,7 @@ async function validateResourceFile(
         typeof resolved === "object" &&
         !Array.isArray(resolved)
     ) {
-        resolved = {
-            $schema: schemaUrl(
-                kind,
-                bareFileVersion(kind, resolved as Record<string, unknown>),
-            ),
-            metadata: { generation: 1 },
-            spec: resolved,
-        };
+        resolved = bareDocument(kind, resolved as Record<string, unknown>);
     }
 
     if (isConfigDocument(resolved)) {

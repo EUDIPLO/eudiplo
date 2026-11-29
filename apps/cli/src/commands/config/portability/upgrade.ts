@@ -26,7 +26,7 @@ import {
 } from "@eudiplo/config-format/config-bundle.js";
 import {
     acceptsBareConfigFile,
-    bareFileVersion,
+    bareDocument,
     CONFIG_SINGLETON_IDS,
     type ConfigResourceKind,
     isConfigDocument,
@@ -35,7 +35,6 @@ import {
     RETIRED_TENANT_FOLDER_FILES,
     resourceId,
     retiredConfigIssue,
-    schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import { atomicWriteFile } from "@eudiplo/config-format/config-io.js";
 import {
@@ -191,11 +190,7 @@ export function wrapBare(
         singleton[kind] ?? spec.id ?? spec.clientId ?? basename(path, ".json"),
     );
     if (!singleton[kind]) spec[kind === "Client" ? "clientId" : "id"] = id;
-    return {
-        $schema: schemaUrl(kind, bareFileVersion(kind, input)),
-        metadata: { generation: 1 },
-        spec,
-    };
+    return bareDocument(kind, spec);
 }
 async function folderFiles(path: string): Promise<string[]> {
     const files: string[] = [];

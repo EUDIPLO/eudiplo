@@ -405,7 +405,7 @@ export class ConfigFolderBundleService {
         if (blocking.length > 0) {
             const owner = {
                 kind: result.document.kind,
-                id: this.ownerId(result.document, payload, fileName),
+                id: this.ownerId(result.document, fileName),
             };
             throw new BlockingIssuesError(
                 blocking.map((issue) => ({ ...issue, resource: owner })),
@@ -418,18 +418,11 @@ export class ConfigFolderBundleService {
      * The ID of the plan item a bundle would report for a file's document;
      * a document without one is named after its file.
      */
-    private ownerId(
-        document: ConfigDocument,
-        payload: Record<string, unknown>,
-        fileName: string,
-    ): string {
+    private ownerId(document: ConfigDocument, fileName: string): string {
         return (
             documentId(document) ??
-            String(
-                (payload.metadata as Record<string, unknown> | undefined)?.id ??
-                    this.resourceRegistry.get(document.kind).singletonId ??
-                    fileName.replace(/\.json$/i, ""),
-            )
+            this.resourceRegistry.get(document.kind).singletonId ??
+            fileName.replace(/\.json$/i, "")
         );
     }
 

@@ -57,8 +57,10 @@ export class ConfigOwnershipBootstrapService implements OnApplicationBootstrap {
             let document: ConfigDocument;
             try {
                 const payload = JSON.parse(raw.toString("utf8"));
-                // A bare kms.json, as the backend writes it, is recorded
-                // without being checked: only its generation counts here.
+                // A bare kms.json, as the backend writes it, is wrapped and
+                // its envelope normalized, but its spec is not checked
+                // against the schema: only its generation counts here, and
+                // the tenant's key operations report an invalid spec.
                 document = this.migrationService.isDocument(payload)
                     ? this.migrationService.upgrade(payload).document
                     : this.migrationService.normalize(

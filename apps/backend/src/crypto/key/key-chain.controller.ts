@@ -292,17 +292,17 @@ export class KeyChainController {
 
     /**
      * Export a key chain in config-import-compatible format.
-     * The response includes private key material and can be saved as a JSON file
-     * for provisioning via the config import mechanism. Because of that it
+     * The response includes private key material; `eudiplo config upgrade`
+     * turns a saved export into a configuration document. Because of that it
      * requires the same roles as the configuration export instead of the
      * key chain management roles.
      */
     @Get(":id/export")
     @Secured([Role.KeysExport])
     @ApiOperation({
-        summary: "Export a key chain in config-import format",
+        summary: "Export a key chain as an import request body",
         description:
-            "Returns the key chain in the same format used by config import JSON files. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
+            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,

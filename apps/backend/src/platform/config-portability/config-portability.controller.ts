@@ -56,7 +56,7 @@ import { ConfigResourceOwnershipDto } from "./dto/config-resource-ownership.dto.
 
 /** The 400 of the reattach endpoints for a tenant folder that does not import. */
 const FOLDER_INVALID_DESCRIPTION =
-    "Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `code` `CONFIG_FOLDER_INVALID`, `file` relative to the tenant folder and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason and without `path` or `resource`. Fix the file and plan again.";
+    "Unknown resource kind, or a file of the requested kind in the tenant folder cannot be imported, for example a trust list file of 9.x without `contactUri` and `website`: `code` `CONFIG_FOLDER_INVALID`, `file` relative to the tenant folder and `issues` with the JSON pointer `path`, the issue `code` and the `resource` of every blocking issue, as the plan of a bundle reports them; a file without the document envelope (`$schema`, `metadata`, `spec`), other than `kms.json`, gets one `BARE_CONFIG_FILE` issue, and another file that cannot be read as a document one `CONFIG_FILE_INVALID` issue, each with the reason as `message`, an empty `path` and no `resource`. Fix the file and plan again.";
 
 @ApiTags("Configuration portability")
 @Secured([Role.TenantAdmin])

@@ -259,13 +259,14 @@ describe("ConfigImportService", () => {
                 registry,
             );
         };
-        const writeClients = () => {
+        const writeClients = (withDocument = true) => {
             const folder = join(tmpRoot, "tenant-a", "clients");
             mkdirSync(folder, { recursive: true });
             writeFileSync(
                 join(folder, "bare.json"),
                 JSON.stringify({ clientId: "bare", roles: ["issuance:offer"] }),
             );
+            if (!withDocument) return;
             writeFileSync(
                 join(folder, "document.json"),
                 JSON.stringify({
@@ -308,7 +309,8 @@ describe("ConfigImportService", () => {
         });
 
         it("aborts on a bare client file with CONFIG_VARIABLE_STRICT=abort", async () => {
-            writeClients();
+            // Only the bare file: the order of the files is the file system's.
+            writeClients(false);
             vi.spyOn(Logger.prototype, "error").mockImplementation(
                 () => undefined,
             );

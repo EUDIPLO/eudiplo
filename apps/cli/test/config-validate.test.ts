@@ -469,6 +469,40 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stdout).toContain("PASS root");
     });
 
+    it.each([
+        [
+            "provider algorithms, read as KmsConfig v2",
+            { providers: [{ id: "db", type: "db", algorithms: ["ES384"] }] },
+            0,
+        ],
+        [
+            "a field no version allows",
+            { providers: [{ id: "db", type: "db", unknownSetting: true }] },
+            1,
+        ],
+    ])("checks a bare kms.json with %s", async (_, kms, expected) => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeFile(join(tenantDir, "kms.json"), JSON.stringify(kms));
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(expected);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        if (!expected) expect(tenant.errors).toEqual([]);
+        else {
+            expect(tenant.errors.length).toBeGreaterThan(0);
+            for (const error of tenant.errors) {
+                expect(error.file).toBe("kms.json");
+                expect(error.message).not.toContain("document envelope");
+            }
+        }
+    });
+
     it("reads $${ in a kms.json as a $ and a placeholder, which has no escaped form", async () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");

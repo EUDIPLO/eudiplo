@@ -1939,6 +1939,82 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
+    it("answers a reattach plan with 400 BARE_CONFIG_FILE for a bare presentation file", async () => {
+        const appConfig = app.get(ConfigService);
+        const http = app.getHttpServer();
+        const tenantId = "reattach-bare-file";
+        const bootstrap = await request(http)
+            .post("/api/oauth2/token")
+            .send({
+                grant_type: "client_credentials",
+                client_id: appConfig.getOrThrow<string>("AUTH_CLIENT_ID"),
+                client_secret:
+                    appConfig.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            })
+            .expect(201);
+        const tenant = await request(http)
+            .post("/tenant")
+            .set("Authorization", `Bearer ${bootstrap.body.access_token}`)
+            .send({
+                id: tenantId,
+                name: "Reattach with a bare file",
+                roles: ["tenant:admin"],
+            })
+            .expect(201);
+        const token = await request(http)
+            .post("/api/oauth2/token")
+            .send({
+                grant_type: "client_credentials",
+                client_id: tenant.body.client.clientId,
+                client_secret: tenant.body.client.clientSecret,
+            })
+            .expect(201);
+        const tenantFolder = join(runtimeFolder, "config", tenantId);
+        mkdirSync(join(tenantFolder, "presentation"), { recursive: true });
+        writeFileSync(
+            join(tenantFolder, "presentation", "x.json"),
+            JSON.stringify({
+                id: "x",
+                allowUntrustedIssuers: true,
+                dcql_query: {
+                    credentials: [
+                        {
+                            id: "pid",
+                            format: "dc+sd-jwt",
+                            meta: { vct_values: ["urn:eudi:pid:1"] },
+                        },
+                    ],
+                },
+            }),
+        );
+
+        try {
+            const plan = await request(http)
+                .post(
+                    "/config-bundles/resources/PresentationConfig/x/reattach/plan",
+                )
+                .set("Authorization", `Bearer ${token.body.access_token}`)
+                .expect(400);
+            const message =
+                "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
+            expect(plan.body).toEqual({
+                code: "CONFIG_FOLDER_INVALID",
+                message: `presentation/x.json: ${message}`,
+                file: "presentation/x.json",
+                issues: [
+                    {
+                        severity: "error",
+                        code: "BARE_CONFIG_FILE",
+                        path: "",
+                        message,
+                    },
+                ],
+            });
+        } finally {
+            rmSync(tenantFolder, { recursive: true, force: true });
+        }
+    });
+
     it("keeps the keys of an unchanged key chain file across startup imports and resets them on reattach", async () => {
         const folder = app.get(ConfigFolderBundleService);
         const keyChainService = app.get(KeyChainService);

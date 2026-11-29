@@ -1172,6 +1172,23 @@ export function acceptsBareConfigFile(kind: ConfigResourceKind): boolean {
 }
 
 /**
+ * The document of a bare file: its spec under the version
+ * {@link bareFileVersion} gives it, with generation 1, as the import of 10.x
+ * wrapped it. The caller prepares the spec, such as a key chain's `key` as
+ * `keySource` or the resource ID.
+ */
+export function bareDocument(
+    kind: ConfigResourceKind,
+    spec: Record<string, unknown>,
+): ConfigFile {
+    return {
+        $schema: schemaUrl(kind, bareFileVersion(kind, spec)),
+        metadata: { generation: 1 },
+        spec,
+    };
+}
+
+/**
  * The error for a configuration folder file that holds only the `spec` of a
  * resource, without `$schema`. Up to 10.x the importer wrapped such a file
  * and guessed its version ({@link bareFileVersion}); from 11.0 it refuses

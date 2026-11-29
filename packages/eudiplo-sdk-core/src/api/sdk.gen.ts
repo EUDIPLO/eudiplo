@@ -421,9 +421,9 @@ export const keyChainControllerUpdate = <ThrowOnError extends boolean = true>(op
 });
 
 /**
- * Export a key chain in config-import format
+ * Export a key chain as an import request body
  *
- * Returns the key chain in the same format used by config import JSON files. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.
+ * Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.
  */
 export const keyChainControllerExport = <ThrowOnError extends boolean = true>(options: Options<KeyChainControllerExportData, ThrowOnError>): RequestResult<KeyChainControllerExportResponses, KeyChainControllerExportErrors, ThrowOnError> => (options.client ?? client).get<KeyChainControllerExportResponses, KeyChainControllerExportErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -741,7 +741,7 @@ export const trustListControllerUpdateTrustList = <ThrowOnError extends boolean 
 });
 
 /**
- * Exports the trust list in the format of configuration files: a `${` in a stored value is written as `$${`, which a create request stores as sent
+ * Exports the trust list as the body of a create request: the bare `spec` content of a `TrustList` configuration file, which `eudiplo config upgrade` wraps into a document; for a file in a config folder, use `GET /api/config-bundles/resources/TrustList/{id}/document`. A `${` in a stored value is written as `$${`, which a create request stores as sent
  */
 export const trustListControllerExportTrustList = <ThrowOnError extends boolean = true>(options: Options<TrustListControllerExportTrustListData, ThrowOnError>): RequestResult<TrustListControllerExportTrustListResponses, TrustListControllerExportTrustListErrors, ThrowOnError> => (options.client ?? client).get<TrustListControllerExportTrustListResponses, TrustListControllerExportTrustListErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

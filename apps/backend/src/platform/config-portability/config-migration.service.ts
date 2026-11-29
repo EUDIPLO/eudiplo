@@ -1,13 +1,12 @@
 import {
     acceptsBareConfigFile,
     bareConfigFileIssue,
-    bareFileVersion,
+    bareDocument,
     isConfigDocument,
     migrateDocument,
     normalizeDocument,
     resourceId,
     retiredConfigIssue,
-    schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import {
     validateConfigDocument,
@@ -59,7 +58,7 @@ export class ConfigMigrationService {
      * The document a configuration folder file holds. A file without
      * `$schema` is refused with {@link BareConfigFileError}, except a bare
      * `kms.json`, which the backend writes itself (acceptsBareConfigFile)
-     * and which is read as the version {@link bareFileVersion} gives it.
+     * and which is read as the version `bareFileVersion` gives it (bareDocument).
      *
      * @param file the file as the error names it, such as `info.json`.
      */
@@ -73,13 +72,7 @@ export class ConfigMigrationService {
             throw new Error("The file holds no JSON object");
         if (!acceptsBareConfigFile(kind))
             throw new BareConfigFileError(file, bareConfigFileIssue(kind));
-        const spec = payload as Spec;
-        return {
-            $schema: schemaUrl(kind, bareFileVersion(kind, spec)),
-            kind,
-            metadata: { generation: 1 },
-            spec,
-        } as ConfigFile;
+        return bareDocument(kind, payload as Spec);
     }
 
     upgrade(input: ConfigFile): ConfigMigrationResult {

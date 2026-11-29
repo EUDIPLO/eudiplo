@@ -122,7 +122,7 @@ export class TrustListController {
     }
 
     /**
-     * Exports the trust list in the format of configuration files: a `${` in a stored value is written as `$${`, which a create request stores as sent
+     * Exports the trust list as the body of a create request: the bare `spec` content of a `TrustList` configuration file, which `eudiplo config upgrade` wraps into a document; for a file in a config folder, use `GET /api/config-bundles/resources/TrustList/{id}/document`. A `${` in a stored value is written as `$${`, which a create request stores as sent
      * @param token
      * @param id
      * @returns
