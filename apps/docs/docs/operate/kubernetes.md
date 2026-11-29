@@ -58,8 +58,11 @@ images:
 ```
 
 Release images are tagged `X.Y.Z`, `X.Y`, `X` and `latest`; `main` and
-`sha-<commit>` are builds of the main branch. For reproducible deployments use
-`X.Y.Z` or an image digest (`digest: sha256:…` instead of `newTag`). The web
+`sha-<commit>` are builds of the main branch. Pin `X.Y.Z` to stay on one
+release; while it is the latest release, its operating system packages get
+security rebuilds under the same tag, which a node only picks up when it pulls
+the image again (see [Upgrade](../upgrade/index.md)). For one exact image, use
+its digest (`digest: sha256:…` instead of `newTag`). The web
 client shows a warning banner when it and the backend come from different
 builds.
 
