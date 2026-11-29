@@ -81,7 +81,7 @@ echo 'SECRET_POLICY_FILE=/app/config/secret-policy.json' >> .eudiplo.env
 eudiplo up --instance cookbook
 ```
 
-EUDIPLO reads the policy once at startup and does not start when it is invalid.
+EUDIPLO reads the policy once at startup and does not start when it is invalid. `eudiplo up` recreates the backend only when `.eudiplo.env` or the Compose file changed; after a change to the policy file alone, run `eudiplo restart --instance cookbook --service eudiplo`.
 
 **Checkpoint:** `curl $EUDIPLO/health` returns JSON with `"status":"ok"`.
 
@@ -146,11 +146,12 @@ With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The backend does not start after step 2 | The policy file is invalid or not readable at `/app/config/secret-policy.json` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, fix the file and run `eudiplo up --instance cookbook`. |
+| The backend does not start after step 2 | The policy file is invalid or not readable at `/app/config/secret-policy.json` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, fix the file and run `eudiplo restart --instance cookbook --service eudiplo`. |
 | Step 3 prints `<redacted>` instead of the reference | `SECRET_POLICY_FILE` is not set, so EUDIPLO stores the text as a literal API key | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`. The stored value is read as a reference from then on. |
-| Step 3 returns `400` naming `auth.config.value` | The policy grants the variable to another tenant ID or under another name | Correct `config/secret-policy.json` and restart. |
+| Step 3 returns `400` naming `auth.config.value` | The policy grants the variable to another tenant ID or under another name | Correct `config/secret-policy.json` and run `eudiplo restart --instance cookbook --service eudiplo`. |
+| An edit to the policy file has no effect | `eudiplo up` left the backend running, so it still has the old policy | Run `eudiplo restart --instance cookbook --service eudiplo`. |
 | Creating the endpoint fails for its `url` | The outbound URL policy refuses it, or the host does not resolve in the container | Check the two `OUTBOUND_URL_*` lines and the host name. |
-| The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `MEMBERSHIP_WEBHOOK_KEY` is empty or missing in the container | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`. |
+| The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `MEMBERSHIP_WEBHOOK_KEY` is empty or missing in the container, or the policy no longer grants it to the tenant | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`; check the policy file and run `eudiplo restart --instance cookbook --service eudiplo`. |
 | The receiver prints nothing, and the backend log shows another error for the `webhookUrl` | The receiver is not running or not reachable from the container | Start the receiver and check the host name. |
 
 General problems are covered in [Troubleshooting](../troubleshooting.md).
