@@ -9,10 +9,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 
 /**
- * With `templates.tenant` in the operator's secret policy, the `${VAR}`
- * placeholders of tenant folder files may name only the listed variables,
- * instead of every variable but EUDIPLO's settings and the cloud
- * credentials of the instance.
+ * The `${VAR}` placeholders of tenant folder files may name only
+ * `PUBLIC_URL` and the variables `templates.tenant` of the operator's secret
+ * policy lists.
  */
 describe("Secret policy: allow-list for placeholders of tenant folders", () => {
     let app: INestApplication;
@@ -125,7 +124,7 @@ describe("Secret policy: allow-list for placeholders of tenant folders", () => {
                 .applyTenantFolder(refusedTenant, "upsert"),
         ).rejects.toMatchObject({
             message: expect.stringContaining(
-                "${E2E_UNLISTED_URL} is not listed in templates.tenant",
+                "${E2E_UNLISTED_URL} is not available to tenants",
             ),
         });
     });

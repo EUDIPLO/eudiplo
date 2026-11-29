@@ -62,6 +62,10 @@ export function createTenantCommand(
                 .choices(["text", "json"])
                 .default("text"),
         )
+        .option(
+            "--secret-policy <file>",
+            "the instance's secret policy file (SECRET_POLICY_FILE): check placeholders against its templates.tenant instead of warning for each variable",
+        )
         .action(async (tenantId, options) => {
             const { config } = await loadCliState(context);
             setExitCode(

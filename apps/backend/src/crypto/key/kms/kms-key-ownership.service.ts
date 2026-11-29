@@ -84,7 +84,8 @@ export class KmsKeyOwnershipService {
      * the tenant no provider; only the operator can store such a file, and
      * the tenant must stay able to replace or remove it. A valid file whose
      * providers do not load, for example after a variable was taken off
-     * KMS_TENANT_VARIABLES, still says which providers are the tenant's own.
+     * templates.tenant of the secret policy, still says which providers
+     * are the tenant's own.
      */
     storedFile(tenantId: string): TenantKmsFile {
         try {

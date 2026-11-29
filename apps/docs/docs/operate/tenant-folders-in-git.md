@@ -30,13 +30,14 @@ also without an extension.
 - **Stable output.** Keys are sorted and indented by two spaces, so exporting
   the same configuration again writes the same files and `git diff` shows only
   real changes.
-- **Secrets.** Placeholders and `keySource: { "type": "required" }` are written
-  as the export has them. Instead of a `manifest.json`, the command lists each
+- **Secrets.** Secret references and `keySource: { "type": "required" }` are
+  written as the export has them
+  ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Instead of a `manifest.json`, the command lists each
   value to supply with its file:
 
   ```text
   2 value(s) to supply before this folder can be imported:
-    clients/portal.json /spec/secret: ${CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
+    clients/portal.json /spec/secret: ${env:ACME__CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
     key-chains/signing.json /spec/keySource: private key (PRIVATE_KEY_REQUIRED)
   ```
 
@@ -50,18 +51,24 @@ also without an extension.
 `config plan` and `config import` take the folder in place of a bundle:
 
 ```bash
-eudiplo config plan ./config/acme --instance staging --mode upsert --diff --output plan.json --allow-env PORTAL_SECRET
-eudiplo config import ./config/acme --instance staging --mode upsert --plan plan.json --allow-env PORTAL_SECRET
+eudiplo config plan ./config/acme --instance staging --mode upsert --diff --output plan.json
+eudiplo config import ./config/acme --instance staging --mode upsert --plan plan.json
 ```
 
 1. The CLI validates the folder offline, like
    [`eudiplo config tenant validate`](configuration-as-code.md#validate-in-ci).
    A folder with errors exits with `1` and is not sent, and so is a folder
    with a symbolic link that points outside it or does not resolve. The
-   rules on which variables a file of `CONFIG_FOLDER` can use do not apply
-   here, because the CLI fills in the placeholders (step 2).
-2. It fills in `${VAR}` placeholders from the variables named in
-   `--allow-env` (see below). A placeholder without a value is named in a
+   rules on which variables a file of `CONFIG_FOLDER` can use
+   (`templates.tenant` of the secret policy) do not apply here, because the
+   CLI fills in the placeholders (step 2).
+2. It fills in the `${VAR}` placeholders you wrote from the variables named
+   in `--allow-env` (see below), for example
+   `--allow-env SHOP_URL` for `"url": "${SHOP_URL}/hooks"`. It leaves the
+   secret references of an export, such as `${env:ACME__CLIENT_PORTAL_SECRET}`,
+   to the backend, which reads them from its own environment under the
+   secret policy: set the variable there and grant `ACME__*` to the tenant
+   ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). A placeholder without a value is named in a
    warning and sent as it is; the plan blocks that resource with
    `SECRET_REQUIRED` until the variable is set and named. One inside a
    longer value is stored as text, and the plan warns with
@@ -85,11 +92,18 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
 
 The tenant comes from the access token, not from the folder name.
 
-Planning a freshly exported folder against the same instance shows every
-resource as `unchanged`, except those with a requirement: a client whose secret
-is a placeholder is `blocked` with `SECRET_REQUIRED`, and a key chain with
-`"type": "required"` with `PRIVATE_KEY_REQUIRED`, as when the bundle export
-itself is planned.
+Planning a freshly exported folder against the same instance, whose backend
+has `SECRET_POLICY_FILE` with the `<TENANT>__*` grant and the exported
+variables set, shows every resource as `unchanged`: a client compares the
+value of its reference with the stored hash, and stays `unchanged` only while
+the variable holds the secret the client already has; with another value it
+shows an `update` that replaces the client's secret. A resource that stored a literal
+API key or credential shows one `update`, which replaces the literal with the
+reference. A key chain with `"type": "required"` is blocked with
+`PRIVATE_KEY_REQUIRED`, as when the bundle export itself is planned. Without a
+secret policy, each reference is blocked with
+`SECRET_REFERENCE_WITHOUT_POLICY`: replace it with the value
+([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 
 ## Placeholders and the CLI's environment
 

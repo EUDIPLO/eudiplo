@@ -21,6 +21,10 @@ import {
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
 import {
+    exportedSecretPrefix,
+    exportedSecretVariable,
+} from "@eudiplo/config-format/tenant-placeholders.js";
+import {
     BadRequestException,
     ConflictException,
     Inject,
@@ -91,6 +95,15 @@ import {
     isFederationTrustAnchorReferenceKind,
 } from "../../trust/federation-trust-anchor/domain/federation-trust-anchor-reference.js";
 import { PresentationRegistrationCertificateService } from "../../verifier/presentations/configuration/presentation-registration-certificate.service.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../secrets/application/secret-references.js";
+import {
+    clientSecretValue,
+    referenceWithoutPolicy,
+    SecretFieldReferenceError,
+} from "./client-secret-reference.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigKmsReferenceService } from "./config-kms-reference.service.js";
@@ -182,6 +195,39 @@ function pathMatches(pattern: string, path: string): boolean {
     );
 }
 
+/**
+ * A copy of `value` in which `change` replaces each value at a path that one
+ * of `patterns` (`a.*.b`) matches, given with that path. Values elsewhere
+ * are copied as they are.
+ */
+function mapSensitiveLeaves(
+    patterns: readonly string[],
+    value: unknown,
+    change: (item: unknown, path: string[]) => unknown,
+    path: string[] = [],
+): unknown {
+    if (Array.isArray(value))
+        return value.map((item, index) =>
+            mapSensitiveLeaves(patterns, item, change, [
+                ...path,
+                String(index),
+            ]),
+        );
+    if (!value || typeof value !== "object") return value;
+    const output: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+        const itemPath = [...path, key];
+        const dotted = itemPath.join(".");
+        output[key] = patterns.some((pattern) => pathMatches(pattern, dotted))
+            ? change(item, itemPath)
+            : mapSensitiveLeaves(patterns, item, change, itemPath);
+    }
+    return output;
+}
+
+/** What reading the reference of a client secret gave, read once per plan. */
+type ClientSecretRead = { value: string } | { refusal: string };
+
 /** The action a plan item gets from its state, in order of precedence. */
 function planAction(state: {
     blocked: boolean;
@@ -230,17 +276,25 @@ function exportedValues(kind: ConfigResourceKind, spec: unknown): unknown {
     return escapeConfigPlaceholders(spec);
 }
 
-function placeholder(
+/**
+ * The secret reference an export of `tenantId` writes for the secret at
+ * `path` of a resource, and the environment variable it names. The name lies
+ * in the tenant's own namespace `<TENANT>__*`, which a per-tenant `env` grant
+ * of the secret policy covers without covering another tenant's
+ * (exportedSecretVariable).
+ */
+function exportedSecret(
+    tenantId: string,
     kind: ConfigResourceKind,
     id: string,
     path: string,
-): string {
-    // Splitting avoids a trailing `_+$` match, which backtracks on long IDs.
-    return `${kind}_${id}_${path}`
-        .split(/[^A-Za-z0-9]+/)
-        .filter(Boolean)
-        .join("_")
-        .toUpperCase();
+): { variable: string; reference: string; grant: string } {
+    const variable = exportedSecretVariable(tenantId, kind, id, path);
+    return {
+        variable,
+        reference: `\${env:${variable}}`,
+        grant: `${exportedSecretPrefix(tenantId)}*`,
+    };
 }
 
 @Injectable()
@@ -264,6 +318,8 @@ export class ConfigBundleService {
         @Inject(AUTH_SETTINGS)
         private readonly authSettings: AuthSettings,
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
+        @Inject(SECRET_REFERENCES)
+        private readonly secrets: SecretReferences,
     ) {}
 
     /**
@@ -823,6 +879,15 @@ export class ConfigBundleService {
                 });
             }
             const skipped = skipExisting || skipDiverged || skipReserved;
+            // Only a document the plan writes may need a secret it can read.
+            if (!skipped)
+                itemIssues.push(
+                    ...this.referencesWithoutPolicy(result.document),
+                );
+            const clientSecret =
+                skipped || !this.secrets.enabled
+                    ? undefined
+                    : await this.readClientSecret(tenantId, result.document);
             // A document the plan skips is not written, so what it would
             // store does not matter. A folder's kms.json is the operator's
             // file and is not written either.
@@ -844,7 +909,7 @@ export class ConfigBundleService {
                     resource: { kind: "KmsConfig", id: reference.id },
                 });
             }
-            const blocked = itemIssues.some(
+            let blocked = itemIssues.some(
                 (issue) =>
                     issue.severity === "error" ||
                     issue.severity === "required-input",
@@ -868,7 +933,27 @@ export class ConfigBundleService {
                         ownershipSource,
                     )
                         ? { unchanged: true, changes: [] }
-                        : await this.compareDocument(tenantId, result.document);
+                        : await this.compareDocument(
+                              tenantId,
+                              result.document,
+                              clientSecret,
+                          );
+            }
+            // A client whose reference cannot be read fails on apply, unless
+            // the plan leaves it as it is.
+            if (
+                clientSecret &&
+                "refusal" in clientSecret &&
+                !comparison?.unchanged
+            ) {
+                itemIssues.push({
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/secret",
+                    message: clientSecret.refusal,
+                    resource: reference,
+                });
+                blocked = true;
             }
             const metadataChanged =
                 metadata.ownership !== "file-managed" ||
@@ -2436,15 +2521,20 @@ export class ConfigBundleService {
             allowedIssuanceConfigs: client.allowedIssuanceConfigs,
         });
         if (client.secret || this.authSettings.mode === "keycloak") {
-            const env = placeholder("Client", client.clientId, "secret");
-            spec.secret = `\${${env}}`;
+            const secret = exportedSecret(
+                client.tenantId,
+                "Client",
+                client.clientId,
+                "secret",
+            );
+            spec.secret = secret.reference;
             requirements.push({
                 code: "CLIENT_SECRET_REQUIRED",
                 resource: { kind: "Client", id: client.clientId },
                 path: "/spec/secret",
-                placeholder: env,
-                message:
-                    "Client secrets are one-way hashed. Supply a replacement or set secret to !generate during import.",
+                placeholder: secret.variable,
+                reference: secret.reference,
+                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), replace the reference with a secret, or set secret to !generate during import.`,
             });
         }
         return spec;
@@ -2541,7 +2631,7 @@ export class ConfigBundleService {
         const metadata = await this.ownershipService.get(tenantId, kind, id);
         const values = exportedValues(kind, canonicalize(rawSpec));
         const spec = redact
-            ? this.redact(kind, id, values, requirements)
+            ? this.redact(tenantId, kind, id, values, requirements)
             : values;
         if (!CONFIG_SINGLETON_IDS[kind]) {
             // Escaped like every other value: an ID is text a tenant chose.
@@ -2565,55 +2655,45 @@ export class ConfigBundleService {
     }
 
     private redact(
+        tenantId: string,
         kind: ConfigResourceKind,
         id: string,
         value: unknown,
         requirements: ConfigBundleRequirement[],
-        path = "",
     ): unknown {
-        if (Array.isArray(value)) {
-            return value.map((item, index) =>
-                this.redact(
+        // Every value but a KMS configuration's and a client's is escaped
+        // already (exportedValues): `$${vault:…}` is the stored reference.
+        const escaped = kind !== "KmsConfig" && kind !== "Client";
+        return mapSensitiveLeaves(
+            this.registry.get(kind).sensitivePaths,
+            value,
+            (item, path) => {
+                const stored =
+                    escaped &&
+                    typeof item === "string" &&
+                    item.startsWith("$${")
+                        ? item.slice(1)
+                        : item;
+                // A reference is no secret: the export keeps it as written.
+                if (typeof stored === "string" && this.secrets.isShown(stored))
+                    return stored;
+                const secret = exportedSecret(
+                    tenantId,
                     kind,
                     id,
-                    item,
-                    requirements,
-                    path ? `${path}.${index}` : `${index}`,
-                ),
-            );
-        }
-        if (!value || typeof value !== "object") return value;
-        const patterns = this.registry.get(kind).sensitivePaths;
-        const output: Record<string, unknown> = {};
-        for (const [key, item] of Object.entries(
-            value as Record<string, unknown>,
-        )) {
-            const itemPath = path ? `${path}.${key}` : key;
-            if (patterns.some((pattern) => pathMatches(pattern, itemPath))) {
-                const env = placeholder(kind, id, itemPath);
-                output[key] = `\${${env}}`;
+                    path.join("."),
+                );
                 requirements.push({
                     code: "SECRET_REQUIRED",
                     resource: { kind, id },
-                    path: `/spec/${itemPath.replaceAll(".", "/")}`,
-                    placeholder: env,
-                    // The API accepts no placeholders in a KMS configuration.
-                    message:
-                        kind === "KmsConfig"
-                            ? `Replace \${${env}} with the value before importing.`
-                            : `Supply ${env} in the target environment.`,
+                    path: `/spec/${path.join("/")}`,
+                    placeholder: secret.variable,
+                    reference: secret.reference,
+                    message: `Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), or replace the reference with the value.`,
                 });
-            } else {
-                output[key] = this.redact(
-                    kind,
-                    id,
-                    item,
-                    requirements,
-                    itemPath,
-                );
-            }
-        }
-        return output;
+                return secret.reference;
+            },
+        );
     }
 
     private toPublicJwk(value: unknown): Record<string, unknown> | undefined {
@@ -2706,6 +2786,76 @@ export class ConfigBundleService {
     }
 
     /**
+     * References in the secret fields of a document that no secret policy
+     * reads (`SECRET_REFERENCE_WITHOUT_POLICY`): stored, their text would
+     * become the secret. Only for documents the plan writes. The messages
+     * name the source and the path, never the text, which may be a literal
+     * secret.
+     */
+    private referencesWithoutPolicy(
+        document: ConfigDocument,
+    ): ConfigMigrationIssue[] {
+        const resource = { kind: document.kind, id: resourceId(document) };
+        const issues: ConfigMigrationIssue[] = [];
+        mapSensitiveLeaves(
+            this.registry.get(document.kind).sensitivePaths,
+            document.spec,
+            (item, path) => {
+                const pointer = `/spec/${path.join("/")}`;
+                const reason =
+                    typeof item === "string"
+                        ? referenceWithoutPolicy(this.secrets, item, pointer)
+                        : undefined;
+                if (reason)
+                    issues.push({
+                        severity: "required-input",
+                        code: "SECRET_REFERENCE_WITHOUT_POLICY",
+                        path: pointer,
+                        message: reason,
+                        resource,
+                    });
+                return item;
+            },
+        );
+        return issues;
+    }
+
+    /**
+     * The value of a client document's secret reference, read once for the
+     * issue and the comparison of a plan; undefined for a document that is
+     * no client or whose secret is no reference.
+     *
+     * @throws what the resolver throws besides the secret errors, such as a
+     * failing source: the plan answers 500 then, as for every other fault
+     */
+    private async readClientSecret(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<ClientSecretRead | undefined> {
+        const secret = (document.spec as { secret?: unknown }).secret;
+        if (
+            document.kind !== "Client" ||
+            typeof secret !== "string" ||
+            !this.secrets.isReference(secret)
+        )
+            return undefined;
+        try {
+            return {
+                value: await clientSecretValue(
+                    this.secrets,
+                    tenantId,
+                    resourceId(document),
+                    secret,
+                ),
+            };
+        } catch (error) {
+            if (error instanceof SecretFieldReferenceError)
+                return { refusal: error.message };
+            throw error;
+        }
+    }
+
+    /**
      * The inputs a document needs before it can be applied: SECRET_REQUIRED
      * for each value that is an unresolved placeholder, at its JSON pointer.
      *
@@ -2782,9 +2932,14 @@ export class ConfigBundleService {
     }
 
     /** Compare the fields this import would write with current persisted configuration. */
+    /**
+     * @param clientSecret the value a client document's secret reference
+     * gave in this plan (readClientSecret); read here when not given.
+     */
     async compareDocument(
         tenantId: string,
         document: ConfigDocument,
+        clientSecret?: ClientSecretRead,
     ): Promise<{ unchanged: boolean; changes: ConfigChange[] }> {
         const stored = await this.currentSpec(tenantId, document);
         if (!stored) return { unchanged: false, changes: [] };
@@ -2810,11 +2965,24 @@ export class ConfigBundleService {
             desired.secret !== "!generate" &&
             typeof current.secret === "string"
         ) {
-            try {
-                if (await compareSecret(desired.secret, current.secret))
-                    current.secret = desired.secret;
-            } catch {
-                /* Treat an unknown secret encoding as a change. */
+            // A reference is compared by its value, which the apply would
+            // hash; only the reference stays in the plan. One that cannot be
+            // read is a change, which the plan blocks.
+            const read =
+                clientSecret ??
+                (await this.readClientSecret(tenantId, document));
+            const secret = read
+                ? "value" in read
+                    ? read.value
+                    : undefined
+                : desired.secret;
+            if (secret !== undefined) {
+                try {
+                    if (await compareSecret(secret, current.secret))
+                        current.secret = desired.secret;
+                } catch {
+                    /* Treat an unknown secret encoding as a change. */
+                }
             }
         }
         const before = this.documentValidationService.normalizeForComparison({

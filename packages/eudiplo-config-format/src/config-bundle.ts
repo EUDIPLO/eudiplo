@@ -26,7 +26,13 @@ export interface ConfigBundleRequirement {
     resource: { kind: ConfigResourceKind; id: string };
     path: string;
     message: string;
+    /** The environment variable to set for the value. */
     placeholder?: string;
+    /**
+     * The secret reference the document holds for the value, such as
+     * `${env:ACME__CLIENT_SHOP_SECRET}`; absent for a `${VAR}` placeholder.
+     */
+    reference?: string;
 }
 
 export interface ConfigBundleAsset {

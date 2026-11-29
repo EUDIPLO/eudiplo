@@ -14,6 +14,13 @@ import {
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
+import {
+    BUILT_IN_TENANT_VARIABLES,
+    CLOUD_CREDENTIAL_VARIABLES,
+    TEMPLATE_PATTERN,
+    templateAllowed,
+    tenantVariableRefusal,
+} from "@eudiplo/config-format/tenant-placeholders.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
@@ -74,6 +81,13 @@ export interface TenantValidationOptions {
      * because the CLI fills a folder sent to the API from `--allow-env`.
      */
     folderVariablePolicy?: boolean;
+    /**
+     * `templates.tenant` of the instance's secret policy, read with
+     * {@link readTenantTemplates}, for {@link folderVariablePolicy}. Without
+     * it the CLI cannot tell which variables the instance allows and warns
+     * for each one it does not know.
+     */
+    tenantTemplates?: readonly string[];
 }
 
 export async function validateTenantDirectory(
@@ -95,6 +109,7 @@ export async function validateTenantDirectory(
         warnings: [],
         allowUnresolvedPlaceholders: options.allowUnresolvedPlaceholders,
         folderVariablePolicy: options.folderVariablePolicy,
+        tenantTemplates: options.tenantTemplates,
         resourceCounts: {},
         files: 0,
     };
@@ -135,6 +150,7 @@ interface TenantValidationState {
     warnings: ValidationIssue[];
     allowUnresolvedPlaceholders?: boolean;
     folderVariablePolicy?: boolean;
+    tenantTemplates?: readonly string[];
     resourceCounts: Record<string, number>;
     files: number;
 }
@@ -376,7 +392,7 @@ function resolvePlaceholders(
     const refused = new Set<string>();
     if (state.folderVariablePolicy)
         for (const variable of [...named].sort(compareCodePoints)) {
-            const check = checkFolderVariable(variable, kms);
+            const check = checkFolderVariable(variable, state.tenantTemplates);
             if (check?.refused) {
                 refused.add(variable);
                 state.errors.push({ file, message: check.message, variable });
@@ -398,57 +414,80 @@ function resolvePlaceholders(
     return result.value;
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
 /**
- * Credentials the AWS SDK and the Azure identity library read from the
- * environment for the identity of the instance. The backend refuses them in
- * every file of a tenant folder other than `kms.json`
- * (`CLOUD_CREDENTIAL_VARIABLES` in
- * apps/backend/src/platform/config/config-variable-scope.ts; keep the two
- * lists equal).
+ * `templates.tenant` of a secret policy file (SECRET_POLICY_FILE). The
+ * `templates` key is checked as the backend's schema checks it (an object
+ * with only `tenant`, a list of names and prefixes); the rest of the file,
+ * such as the sources and grants, is not checked here. A file without
+ * `templates` allows only the built-in variables.
+ *
+ * @throws when the file is no JSON object or `templates` is not as above.
  */
-export const CLOUD_CREDENTIAL_VARIABLES: ReadonlyMap<string, string> = new Map([
-    ["AWS_ACCESS_KEY_ID", "AWS"],
-    ["AWS_SECRET_ACCESS_KEY", "AWS"],
-    ["AWS_SESSION_TOKEN", "AWS"],
-    ["AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS"],
-    ["AZURE_CLIENT_SECRET", "Azure"],
-    ["AZURE_CLIENT_CERTIFICATE_PASSWORD", "Azure"],
-    ["AZURE_PASSWORD", "Azure"],
-]);
+export function readTenantTemplates(text: string): string[] {
+    let json: unknown;
+    try {
+        json = JSON.parse(text);
+    } catch {
+        throw new Error("the secret policy file is no valid JSON");
+    }
+    if (!isObject(json))
+        throw new Error("the secret policy file is no JSON object");
+    const { templates } = json;
+    if (templates === undefined) return [];
+    if (!isObject(templates))
+        throw new Error("templates of the secret policy file is no object");
+    const unknown = Object.keys(templates).filter((key) => key !== "tenant");
+    if (unknown.length > 0)
+        throw new Error(
+            `templates of the secret policy file has unknown keys: ${unknown.join(", ")}`,
+        );
+    const { tenant } = templates;
+    if (tenant === undefined)
+        throw new Error("templates of the secret policy file needs tenant");
+    if (
+        !Array.isArray(tenant) ||
+        !tenant.every(
+            (entry) =>
+                typeof entry === "string" && TEMPLATE_PATTERN.test(entry),
+        )
+    )
+        throw new Error(
+            "templates.tenant of the secret policy file is no list of variable names and prefixes ending in *",
+        );
+    return tenant;
+}
 
 /**
  * What the backend's variable policy says about `${variable}` in a file of a
- * tenant folder, as far as the CLI can tell without the instance:
+ * tenant folder, its `kms.json` included, as far as the CLI can tell:
  *
- * - The cloud credentials above are refused in every file but `kms.json`,
- *   with the backend's reason.
- * - A tenant `kms.json` resolves only the variables the instance lists in
- *   `KMS_TENANT_VARIABLES`, which the CLI cannot read: a warning names the
- *   rule for each variable, except `PUBLIC_URL`, which every file can use.
+ * - `PUBLIC_URL` is always allowed.
+ * - With the instance's `templates.tenant` (`--secret-policy`), every other
+ *   variable it does not list is refused, with the backend's reason.
+ * - Without it, the cloud credentials of the instance are refused, as the
+ *   backend does unless the operator lists one by its exact name, and every
+ *   other variable gets a warning that the instance must list it.
  *
  * The backend also refuses the variables that configure EUDIPLO itself
- * (its environment schema); the CLI does not have that list and does not
- * report them. Nor can it read the instance's secret policy: when that sets
- * `templates.tenant`, the backend refuses every variable it does not list,
- * also one the CLI reports nothing for, and resolves a cloud credential it
- * lists by name.
+ * (its environment schema), listed or not; the CLI does not have that list
+ * and reports them like any other variable.
  */
 function checkFolderVariable(
     variable: string,
-    kms: boolean,
+    tenantTemplates: readonly string[] | undefined,
 ): { refused: boolean; message: string } | undefined {
-    // `placeholder: "any"` in apps/backend/src/issuer/issuer-validation.schema.ts.
-    if (variable === "PUBLIC_URL") return undefined;
-    if (kms)
-        return {
-            refused: false,
-            message: `\${${variable}} is resolved only if the instance lists ${variable} in KMS_TENANT_VARIABLES, which cannot name a setting of EUDIPLO itself`,
-        };
-    const provider = CLOUD_CREDENTIAL_VARIABLES.get(variable);
-    if (provider)
-        return {
-            refused: true,
-            message: `\${${variable}} holds the ${provider} credentials of the instance, which a file of a tenant folder cannot use`,
-        };
-    return undefined;
+    if (BUILT_IN_TENANT_VARIABLES.includes(variable)) return undefined;
+    if (tenantTemplates)
+        return templateAllowed(variable, tenantTemplates)
+            ? undefined
+            : { refused: true, message: tenantVariableRefusal(variable) };
+    if (CLOUD_CREDENTIAL_VARIABLES.has(variable))
+        return { refused: true, message: tenantVariableRefusal(variable) };
+    return {
+        refused: false,
+        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
+    };
 }

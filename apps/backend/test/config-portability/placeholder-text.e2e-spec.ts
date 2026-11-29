@@ -13,7 +13,8 @@ import { documentsBundle } from "../shared/config-bundle.js";
 import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 /**
- * A tenant folder file resolves `${VAR}` from the backend's environment.
+ * A tenant folder file resolves `${VAR}` from the backend's environment,
+ * for the variables the secret policy's `templates.tenant` lists.
  * Text a tenant stores through the API is data, so the export writes its
  * `${` in the escaped form `$${`: placed in the tenant's folder, the export
  * gives the text back and hands the tenant no variable of the instance.
@@ -38,6 +39,7 @@ describe("placeholder text in configuration stored through the API", () => {
         [UNSET]: process.env[UNSET],
         FOLDER: process.env.FOLDER,
         OTHER_TENANT_API_KEY: process.env.OTHER_TENANT_API_KEY,
+        SECRET_POLICY_FILE: process.env.SECRET_POLICY_FILE,
     };
     const http = () => app.getHttpServer();
     const webhook = (overrides: Record<string, unknown> = {}) => ({
@@ -89,6 +91,16 @@ describe("placeholder text in configuration stored through the API", () => {
         process.env.FOLDER = runtimeFolder;
         // A variable of the operator's own, meant for another tenant's files.
         process.env.OTHER_TENANT_API_KEY = SECRET;
+        // Folder files may name it, and the unset variable, only because the
+        // secret policy lists them.
+        const policyFile = join(runtimeFolder, "secret-policy.json");
+        writeFileSync(
+            policyFile,
+            JSON.stringify({
+                templates: { tenant: ["OTHER_TENANT_API_KEY", UNSET] },
+            }),
+        );
+        process.env.SECRET_POLICY_FILE = policyFile;
         // A folder file may leave a placeholder unresolved, which the plan
         // then reports. The mode is read when the module is compiled.
         process.env.CONFIG_VARIABLE_STRICT = "ignore";
@@ -500,7 +512,7 @@ describe("placeholder text in configuration stored through the API", () => {
         expect(JSON.stringify(trustList)).not.toContain(SECRET);
     });
 
-    it("keeps the placeholder an export writes for a client secret, and escapes the client's text", async () => {
+    it("keeps the reference an export writes for a client secret, and escapes the client's text", async () => {
         await request(http())
             .post("/client")
             .set("Authorization", authorization)
@@ -518,7 +530,9 @@ describe("placeholder text in configuration stored through the API", () => {
             (item: any) => item.spec?.clientId === "texty",
         );
         expect(client.spec.description).toBe("$${OTHER_TENANT_API_KEY}");
-        expect(client.spec.secret).toMatch(/^\$\{CLIENT_[A-Z0-9_]+\}$/);
+        expect(client.spec.secret).toBe(
+            "${env:PLACEHOLDER_TEXT__CLIENT_TEXTY_SECRET}",
+        );
 
         // The export of the one resource writes the same document.
         const single = await request(http())
@@ -753,7 +767,7 @@ describe("placeholder text in configuration stored through the API", () => {
         ).toBe(changed);
     });
 
-    it("still resolves a placeholder the operator writes to the tenant's folder", async () => {
+    it("still resolves a placeholder of a listed variable the operator writes to the tenant's folder", async () => {
         await request(http())
             .post("/issuer/webhook-endpoints")
             .set("Authorization", authorization)

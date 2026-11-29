@@ -12,3 +12,4 @@ export * from "./trust-list-profile.js";
 export * from "./tenant-folder.js";
 export * from "./client-roles.js";
 export * from "./role-model.js";
+export * from "./tenant-placeholders.js";

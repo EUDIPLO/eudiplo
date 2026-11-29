@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -7,7 +7,6 @@ import {
     schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import { describe, expect, it } from "vitest";
-import { CLOUD_CREDENTIAL_VARIABLES } from "../src/commands/config/validate/validator.js";
 import { runCli } from "../src/runtime.js";
 import type { CommandContext } from "../src/types.js";
 
@@ -541,13 +540,15 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(tenant.errors).toEqual([
             {
                 file: "clients/root.json",
-                message:
-                    "${AWS_SECRET_ACCESS_KEY} holds the AWS credentials of the instance, which a file of a tenant folder cannot use",
+                message: expect.stringMatching(
+                    /^\$\{AWS_SECRET_ACCESS_KEY\} holds the AWS credentials of the instance, so a file of a tenant folder cannot use it as a placeholder\. For a secret, write a secret reference such as \$\{env:AWS_SECRET_ACCESS_KEY\}.*list AWS_SECRET_ACCESS_KEY by its exact name in templates\.tenant/,
+                ),
             },
             {
                 file: "clients/root.json",
-                message:
-                    "${AZURE_CLIENT_SECRET} holds the Azure credentials of the instance, which a file of a tenant folder cannot use",
+                message: expect.stringContaining(
+                    "${AZURE_CLIENT_SECRET} holds the Azure credentials of the instance",
+                ),
             },
         ]);
         expect(output.stdout).not.toContain("instance-credential");
@@ -570,26 +571,6 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stdout).not.toContain("Unresolved placeholder");
     });
 
-    it("refuses the cloud credentials the backend refuses, and no others", async () => {
-        // The backend's list, read from its source: the CLI keeps a copy.
-        const source = await readFile(
-            resolve(
-                import.meta.dirname,
-                "../../backend/src/platform/config/config-variable-scope.ts",
-            ),
-            "utf8",
-        );
-        const block =
-            /CLOUD_CREDENTIAL_VARIABLES[^=]*=\s*new Map\(\[([\s\S]*?)\]\);/.exec(
-                source,
-            )?.[1];
-        const backend = [
-            ...(block ?? "").matchAll(/\["([A-Z0-9_]+)",\s*"([A-Za-z]+)"\]/g),
-        ].map(([, name, provider]) => [name, provider]);
-        expect(backend.length).toBeGreaterThan(0);
-        expect([...CLOUD_CREDENTIAL_VARIABLES]).toEqual(backend);
-    });
-
     it("checks the variables of every tenant under a configuration root", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
@@ -609,27 +590,158 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(tenant.errors[0].message).toContain("holds the AWS credentials");
     });
 
-    it("warns that a tenant kms.json resolves only the variables the instance lists", async () => {
+    it("reads a relative --secret-policy path from the working directory", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_VAULT_TOKEN = "vault-token-value";
+        context.env.SHOP_URL = "https://shop.example";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL}",
+            roles: ["issuance:manage"],
+        });
+        const args = [
+            "config",
+            "validate",
+            "tenant",
+            "root",
+            "--secret-policy",
+            "p.json",
+        ];
+
+        await writeFile(
+            join(cwd, "p.json"),
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+        expect(await runCli(args, context)).toBe(0);
+
+        await writeFile(
+            join(cwd, "p.json"),
+            JSON.stringify({ templates: { tenant: [] } }),
+        );
+        output.stdout = "";
+        expect(await runCli(args, context)).toBe(1);
+        expect(output.stdout).toContain(
+            "${SHOP_URL} is not available to tenants",
+        );
+    });
+
+    it("stops on a secret policy file that does not exist", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        const policy = join(cwd, "missing-policy.json");
 
         const code = await runCli(
-            ["config", "validate", "tenant", tenantDir],
+            [
+                "config",
+                "validate",
+                "tenant",
+                tenantDir,
+                "--secret-policy",
+                policy,
+            ],
             context,
         );
 
-        // A warning: the CLI cannot read the instance's KMS_TENANT_VARIABLES.
-        expect(code).toBe(0);
-        expect(output.stdout).toContain(
-            "warning kms.json: ${SHOP_VAULT_TOKEN} is resolved only if the instance lists SHOP_VAULT_TOKEN in KMS_TENANT_VARIABLES",
+        expect(code).not.toBe(0);
+        expect(output.stderr).toContain(
+            `--secret-policy ${policy} cannot be read: ENOENT`,
         );
-        expect(output.stdout).not.toContain("vault-token-value");
     });
 
-    it("only warns for the cloud credentials in a tenant kms.json, which the instance can list", async () => {
+    it("checks every tenant under a root against --secret-policy, also through config tenant validate", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
+        await writeResource(join(cwd, "root"), "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL}",
+            roles: ["issuance:manage"],
+        });
+        // Outside the root, which holds only tenant folders.
+        const policyDir = await mkdtemp(join(tmpdir(), "eudiplo-cli-policy-"));
+        const policy = join(policyDir, "p.json");
+        const runs = [
+            ["config", "validate", "tenants", cwd, "--secret-policy", policy],
+            [
+                "config",
+                "tenant",
+                "validate",
+                "--config-directory",
+                cwd,
+                "--secret-policy",
+                policy,
+            ],
+            [
+                "config",
+                "tenant",
+                "validate",
+                "root",
+                "--config-directory",
+                cwd,
+                "--secret-policy",
+                policy,
+            ],
+        ];
+
+        await writeFile(policy, JSON.stringify({ templates: { tenant: [] } }));
+        for (const args of runs) {
+            output.stdout = "";
+            expect(await runCli(args, context), args.join(" ")).toBe(1);
+            expect(output.stdout).toContain(
+                "${SHOP_URL} is not available to tenants",
+            );
+        }
+
+        await writeFile(
+            policy,
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+        for (const args of runs) {
+            output.stdout = "";
+            expect(await runCli(args, context), args.join(" ")).toBe(0);
+            expect(output.stdout).not.toContain("SHOP_URL");
+        }
+    });
+
+    it.each([
+        ["a tenant kms.json", "kms.json"],
+        ["any other file of a tenant folder", "clients/root.json"],
+    ])(
+        "warns that %s resolves a variable only if the instance's secret policy lists it",
+        async (_case, file) => {
+            const { context, output, cwd } = await createContext();
+            context.env.SHOP_VAULT_TOKEN = "vault-token-value";
+            const tenantDir = join(cwd, "root");
+            await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+            if (file === "kms.json")
+                await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
+            else
+                await writeResource(tenantDir, "clients", "root.json", {
+                    clientId: "root",
+                    secret: "${SHOP_VAULT_TOKEN}",
+                    roles: ["issuance:manage"],
+                });
+
+            const code = await runCli(
+                ["config", "validate", "tenant", tenantDir],
+                context,
+            );
+
+            // A warning: without --secret-policy the CLI cannot tell.
+            expect(code).toBe(0);
+            expect(output.stdout).toContain(
+                `warning ${file}: \${SHOP_VAULT_TOKEN} is resolved only if templates.tenant of the instance's secret policy lists SHOP_VAULT_TOKEN (check with --secret-policy)`,
+            );
+            expect(output.stdout).toContain("${env:SHOP_VAULT_TOKEN}");
+            expect(output.stdout).not.toContain("vault-token-value");
+        },
+    );
+
+    it("refuses the cloud credentials in a tenant kms.json too", async () => {
         const { context, output, cwd } = await createContext();
         context.env.AWS_SECRET_ACCESS_KEY = "instance-credential";
         const tenantDir = join(cwd, "root");
@@ -641,27 +753,179 @@ describe("eudiplo config validate tenant(s)", () => {
             context,
         );
 
-        expect(code).toBe(0);
+        expect(code).toBe(1);
         expect(output.stdout).toContain(
-            "warning kms.json: ${AWS_SECRET_ACCESS_KEY} is resolved only if",
+            "${AWS_SECRET_ACCESS_KEY} holds the AWS credentials of the instance",
         );
-        expect(output.stdout).not.toContain("holds the AWS credentials");
+        expect(output.stdout).not.toContain("instance-credential");
     });
 
-    it("does not warn for PUBLIC_URL in a tenant kms.json, which every file can use", async () => {
+    it("neither warns nor refuses PUBLIC_URL, which every file can use", async () => {
         const { context, output, cwd } = await createContext();
         context.env.PUBLIC_URL = "https://issuer.example";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         await writeKms(tenantDir, "${PUBLIC_URL}");
+        const policy = join(cwd, "secret-policy.json");
+        await writeFile(policy, "{}");
+
+        for (const extra of [[], ["--secret-policy", policy]]) {
+            output.stdout = "";
+            const code = await runCli(
+                ["config", "validate", "tenant", tenantDir, ...extra],
+                context,
+            );
+            expect(code).toBe(0);
+            expect(output.stdout).not.toContain("PUBLIC_URL");
+        }
+    });
+
+    it("checks the placeholders against templates.tenant of --secret-policy", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        context.env.SHOP_VAULT_TOKEN = "vault-token-value";
+        context.env.AWS_SECRET_ACCESS_KEY = "instance-credential";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "${AWS_SECRET_ACCESS_KEY}",
+            description: "${SHOP_URL} ${PARTNER_URL:x}",
+            roles: ["issuance:manage"],
+        });
+        const policy = join(cwd, "secret-policy.json");
+        // A prefix never covers a cloud credential; its exact name does.
+        await writeFile(
+            policy,
+            JSON.stringify({ templates: { tenant: ["SHOP_*", "AWS_*"] } }),
+        );
 
         const code = await runCli(
-            ["config", "validate", "tenant", tenantDir],
+            [
+                "config",
+                "validate",
+                "tenant",
+                tenantDir,
+                "--secret-policy",
+                policy,
+                "--format",
+                "json",
+            ],
             context,
         );
 
-        expect(code).toBe(0);
-        expect(output.stdout).not.toContain("KMS_TENANT_VARIABLES");
+        expect(code).toBe(1);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        expect(tenant.warnings).toEqual([]);
+        expect(
+            tenant.errors.map(
+                (error: { file: string; message: string }) =>
+                    `${error.file}: ${error.message.split(",")[0]}`,
+            ),
+        ).toEqual([
+            "clients/root.json: ${AWS_SECRET_ACCESS_KEY} holds the AWS credentials of the instance",
+            "clients/root.json: ${PARTNER_URL} is not available to tenants",
+        ]);
+        expect(output.stdout).not.toMatch(/instance-credential|vault-token/);
+
+        // Listed by its exact name, the cloud credential resolves.
+        await writeFile(
+            policy,
+            JSON.stringify({
+                templates: {
+                    tenant: ["SHOP_*", "PARTNER_URL", "AWS_SECRET_ACCESS_KEY"],
+                },
+            }),
+        );
+        output.stdout = "";
+        expect(
+            await runCli(
+                [
+                    "config",
+                    "validate",
+                    "tenant",
+                    tenantDir,
+                    "--secret-policy",
+                    policy,
+                ],
+                context,
+            ),
+        ).toBe(0);
+        expect(output.stdout).not.toContain("warning");
+    });
+
+    it("refuses a policy without templates.tenant every variable but PUBLIC_URL", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_VAULT_TOKEN = "vault-token-value";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
+        const policy = join(cwd, "secret-policy.json");
+        await writeFile(policy, JSON.stringify({ instance: { env: ["X"] } }));
+
+        const code = await runCli(
+            [
+                "config",
+                "validate",
+                "tenant",
+                tenantDir,
+                "--secret-policy",
+                policy,
+            ],
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(output.stdout).toContain(
+            "${SHOP_VAULT_TOKEN} is not available to tenants",
+        );
+    });
+
+    it.each([
+        ["no JSON", "{", "is no valid JSON"],
+        ["a list instead of an object", "[]", "is no JSON object"],
+        [
+            "templates as a list",
+            JSON.stringify({ templates: [] }),
+            "templates of the secret policy file is no object",
+        ],
+        [
+            "templates without tenant",
+            JSON.stringify({ templates: {} }),
+            "templates of the secret policy file needs tenant",
+        ],
+        [
+            "an unknown key under templates",
+            JSON.stringify({ templates: { tenant: [], global: [] } }),
+            "templates of the secret policy file has unknown keys: global",
+        ],
+        [
+            "an entry that is no variable name",
+            JSON.stringify({ templates: { tenant: ["shop-url"] } }),
+            "templates.tenant of the secret policy file is no list",
+        ],
+    ])("stops on a secret policy file with %s", async (_case, text, reason) => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        const policy = join(cwd, "secret-policy.json");
+        await writeFile(policy, text);
+
+        const code = await runCli(
+            [
+                "config",
+                "validate",
+                "tenant",
+                tenantDir,
+                "--secret-policy",
+                policy,
+            ],
+            context,
+        );
+
+        expect(code).not.toBe(0);
+        expect(output.stderr).toContain(reason);
     });
 
     it("validates every tenant under a configuration root and collects errors", async () => {

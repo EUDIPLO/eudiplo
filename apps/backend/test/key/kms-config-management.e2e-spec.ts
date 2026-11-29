@@ -40,6 +40,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     /** Token with only the issuance and presentation management roles. */
     let managerToken: string;
     let tmpConfigDir: string;
+    let policyFile: string;
 
     const GLOBAL_SECRET = "global-vault-secret";
     const TENANT_SECRET = "tenant-vault-secret";
@@ -61,7 +62,8 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         tmpConfigDir = createTempConfigDir();
         // A global provider whose credential comes from the environment.
         process.env.E2E_GLOBAL_VAULT_TOKEN = GLOBAL_SECRET;
-        // An operator variable: only the listed one resolves in tenant files.
+        // An operator variable: only the one templates.tenant of the secret
+        // policy lists resolves in tenant files.
         process.env.E2E_UNLISTED_SECRET = UNLISTED_SECRET;
         process.env.E2E_TENANT_KMS_TOKEN = LISTED_SECRET;
         writeFileSync(
@@ -80,6 +82,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             }),
         );
 
+        // Beside the configuration folder, which holds only tenant folders.
+        policyFile = `${tmpConfigDir}-secret-policy.json`;
+        writeFileSync(
+            policyFile,
+            JSON.stringify({ templates: { tenant: ["E2E_TENANT_KMS_TOKEN"] } }),
+        );
         const moduleFixture: TestingModule = await Test.createTestingModule({
             imports: [
                 ConfigModule.forRoot({
@@ -87,7 +95,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                     load: [
                         () => ({
                             CONFIG_FOLDER: tmpConfigDir,
-                            KMS_TENANT_VARIABLES: "E2E_TENANT_KMS_TOKEN",
+                            SECRET_POLICY_FILE: policyFile,
                             KMS_TENANT_FILES: LISTED_LIBRARY,
                         }),
                     ],
@@ -147,6 +155,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     afterAll(async () => {
         await app?.close();
         rmSync(tmpConfigDir, { recursive: true, force: true });
+        rmSync(policyFile, { force: true });
         delete process.env.E2E_GLOBAL_VAULT_TOKEN;
         delete process.env.E2E_UNLISTED_SECRET;
         delete process.env.E2E_TENANT_KMS_TOKEN;
@@ -689,7 +698,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             app.get(KmsProviderRegistry).invalidateTenant(TENANT_ID);
         });
 
-        test("sends a variable listed in KMS_TENANT_VARIABLES", async () => {
+        test("sends a variable templates.tenant of the secret policy lists", async () => {
             storeTenantFile("${E2E_TENANT_KMS_TOKEN}");
 
             await health().expect(200);

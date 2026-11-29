@@ -311,9 +311,12 @@ async function exportFolder(
                 files.get(
                     `${requirement.resource.kind}/${requirement.resource.id}`,
                 ) ?? `${requirement.resource.kind}/${requirement.resource.id}`;
-            const value = requirement.placeholder
-                ? `\${${requirement.placeholder}}`
-                : "private key";
+            // 11.0 exports name a secret reference, earlier ones a placeholder.
+            const value =
+                requirement.reference ??
+                (requirement.placeholder
+                    ? `\${${requirement.placeholder}}`
+                    : "private key");
             context.stdout.write(
                 `  ${file} ${requirement.path}: ${value} (${requirement.code})\n`,
             );

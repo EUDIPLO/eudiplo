@@ -37,6 +37,11 @@ import { TrustListService } from "../../issuer/trust-list/trustlist.service.js";
 import { FilesService } from "../../storage/files.service.js";
 import { FederationTrustAnchorService } from "../../trust/federation-trust-anchor/federation-trust-anchor.service.js";
 import { PresentationConfigService } from "../../verifier/presentations/configuration/presentation-config.service.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../secrets/application/secret-references.js";
+import { clientSecretValue } from "./client-secret-reference.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigImportJournalService } from "./config-import-journal.service.js";
@@ -117,6 +122,8 @@ export class ConfigBundleApplyService {
         private readonly clientAccess: ClientAccessService,
         @Inject(AUTH_SETTINGS)
         private readonly authSettings: AuthSettings,
+        @Inject(SECRET_REFERENCES)
+        private readonly secrets: SecretReferences,
     ) {}
 
     /**
@@ -624,7 +631,12 @@ export class ConfigBundleApplyService {
                         ? undefined
                         : randomBytes(32).toString("base64url")
                     : typeof spec.secret === "string"
-                      ? spec.secret
+                      ? await clientSecretValue(
+                            this.secrets,
+                            tenantId,
+                            resourceId(document),
+                            spec.secret,
+                        )
                       : undefined;
                 delete spec.secret;
                 const client = {

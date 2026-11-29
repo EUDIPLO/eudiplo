@@ -21,6 +21,7 @@ import { FederationTrustAnchorEntity } from "../../trust/federation-trust-anchor
 import { FederationTrustAnchorModule } from "../../trust/federation-trust-anchor/federation-trust-anchor.module.js";
 import { PresentationConfig } from "../../verifier/presentations/entities/presentation-config.entity.js";
 import { PresentationsModule } from "../../verifier/presentations/presentations.module.js";
+import { SecretsModule } from "../secrets/secrets.module.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleApplyService } from "./config-bundle-apply.service.js";
 import { ConfigBundleArchiveService } from "./config-bundle-archive.service.js";
@@ -50,6 +51,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
         TrustListModule,
         FederationTrustAnchorModule,
         PresentationsModule,
+        SecretsModule,
         TypeOrmModule.forFeature([
             ConfigResourceMetadataEntity,
             ConfigImportRunEntity,

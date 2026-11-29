@@ -5,14 +5,6 @@ export const CRYPTO_VALIDATION_SCHEMA = Joi.object({
         .default(5)
         .description("Clock tolerance in seconds for JWT verification")
         .meta({ group: "crypto", order: 20 }),
-    KMS_TENANT_VARIABLES: Joi.string()
-        .pattern(/^\s*([A-Z0-9_]+\s*(,\s*[A-Z0-9_]+\s*)*)?$/)
-        .optional()
-        .allow("")
-        .description(
-            "Comma-separated names of environment variables that tenant `kms.json` files may use as `${VAR}` placeholders. Every tenant may use every listed variable. Empty: a tenant `kms.json` resolves no variable of its own. Settings of EUDIPLO itself cannot be listed, apart from `PUBLIC_URL`, which needs no entry",
-        )
-        .meta({ group: "crypto", order: 30 }),
     KMS_TENANT_FILES: Joi.string()
         .optional()
         .allow("")
