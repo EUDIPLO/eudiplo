@@ -136,6 +136,57 @@ describe("Secret references in a tenant kms.json", () => {
         );
     });
 
+    it("keeps the reference to KMS credentials: a webhook endpoint may not name it", async () => {
+        // A client that may only manage presentations must not get the
+        // KMS credential, which only keys:export may set, by sending it to
+        // a server of its own as a webhook's API key.
+        await putConfig("${env:E2E_KMS_TOKEN}").expect(200);
+        const config = app.get(ConfigService);
+        const presentationsOnly = `Bearer ${await getToken(
+            app,
+            config.getOrThrow<string>("AUTH_CLIENT_ID"),
+            config.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            tenantId,
+            [Role.Presentations],
+        )}`;
+
+        try {
+            const response = await request(app.getHttpServer())
+                .post("/issuer/webhook-endpoints")
+                .set("Authorization", presentationsOnly)
+                .send({
+                    id: "exfiltrate",
+                    name: "exfiltrate",
+                    url: "https://receiver.example/hook",
+                    auth: {
+                        type: "apiKey",
+                        config: {
+                            headerName: "x-api-key",
+                            value: "${env:E2E_KMS_TOKEN}",
+                        },
+                    },
+                })
+                .expect(400);
+
+            expect(JSON.stringify(response.body)).toContain(
+                "auth.config.value",
+            );
+            expect(JSON.stringify(response.body)).toContain("KmsConfig");
+            expect(JSON.stringify(response.body)).not.toContain(
+                variables.E2E_KMS_TOKEN,
+            );
+        } finally {
+            // A token with other roles for the tenant ends the earlier ones.
+            authorization = `Bearer ${await getToken(
+                app,
+                config.getOrThrow<string>("AUTH_CLIENT_ID"),
+                config.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+                tenantId,
+                [Role.TenantAdmin, Role.Keys],
+            )}`;
+        }
+    });
+
     it("refuses at use a reference outside the namespace that a file names", async () => {
         // The operator's file is not checked like an API write, so the
         // policy is checked again when the credential is used.

@@ -94,6 +94,56 @@ describe("SecretPolicy", () => {
             );
     });
 
+    it("keeps a reference a kind reserves to that kind's fields", () => {
+        const kms = "${vault:kv/eudiplo/tenants/acme/kms#token}";
+        const reservations = {
+            reservedFor: (ref: ReturnType<typeof reference>) =>
+                ref.source === "vault" &&
+                ref.path === "eudiplo/tenants/acme/kms"
+                    ? "KmsConfig"
+                    : undefined,
+        };
+
+        expect(
+            policy.refusal(
+                reference(kms),
+                tenant("acme", "WebhookEndpoint:auth.config.value"),
+                reservations,
+            ),
+        ).toBe(
+            "tenant 'acme' keeps it to the fields of KmsConfig, not WebhookEndpoint:auth.config.value",
+        );
+        expect(
+            policy.refusal(
+                reference(kms),
+                tenant("acme", "KmsConfig:providers.*.sad"),
+                reservations,
+            ),
+        ).toBeUndefined();
+        expect(
+            policy.refusal(
+                reference("${vault:kv/eudiplo/tenants/acme/shop#token}"),
+                tenant("acme"),
+                reservations,
+            ),
+        ).toBeUndefined();
+    });
+
+    it("leaves bound grants to their own fields, not to reservations", () => {
+        const reservations = { reservedFor: () => "KmsConfig" };
+        expect(
+            policy.refusal(
+                reference(SHARED_HUB),
+                tenant(
+                    "acme",
+                    "WebhookEndpoint:auth.config.value",
+                    "https://hub.example",
+                ),
+                reservations,
+            ),
+        ).toBeUndefined();
+    });
+
     it("keeps tenants out of each other's namespaces", () => {
         const refused: Array<[string, string]> = [
             ["${env:ACME2_TOKEN}", "acme"],
