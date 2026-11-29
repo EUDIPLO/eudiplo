@@ -503,11 +503,10 @@ test.describe('create page', () => {
     // Only an attestation providers list replaces its identifiers.
     await expect(page.getByRole('region', { name: 'Identifiers' })).toHaveCount(0);
     await fillTrustListScheme(page);
-    // Annex E asks for the scheme information URI, which no default supplies.
-    await page
-      .getByRole('region', { name: 'Scheme Information' })
-      .getByRole('textbox', { name: 'Scheme Information URI' })
-      .fill('https://operator.example/scheme');
+    // A legal notice instead of the policy URI, which the form then neither checks nor sends.
+    const scheme = page.getByRole('region', { name: 'Scheme Information' });
+    await scheme.getByRole('radio', { name: 'Legal notice text' }).check();
+    await scheme.getByRole('textbox', { name: 'Legal Notice' }).fill('Example legal notice');
     await page.getByRole('button', { name: 'Add Internal Entity' }).click();
     const entity = page.getByRole('region', { name: /Internal Entity #1/ });
     await entity.getByRole('combobox', { name: /^Issuer Key Chain/ }).click();
@@ -533,10 +532,17 @@ test.describe('create page', () => {
     await entity
       .getByRole('textbox', { name: 'Reference Number (URI)' })
       .fill('urn:example:wallet-solution:1');
-    await entity.getByRole('textbox', { name: 'Information URI' }).fill('https://example.com/terms');
+    await entity
+      .getByRole('textbox', { name: 'Information URI' })
+      .fill('https://example.com/terms');
     await entity.getByRole('textbox', { name: 'Country' }).fill('DE');
     await entity.getByRole('textbox', { name: 'Telephone' }).fill('+49-30-1234567');
     await entity.getByRole('textbox', { name: 'Street Address' }).fill('Example Street 1');
+    // The floating label of the empty select covers it, so open it from the keyboard.
+    await entity.getByRole('combobox', { name: /^Member State/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'DE', exact: true }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
     await save.click();
     await expect(page).toHaveURL(/\/trust-list\/wallets$/);
     await expect(page.getByText('Wallet providers (ETSI TS 119 602 Annex E)')).toBeVisible();
@@ -547,10 +553,13 @@ test.describe('create page', () => {
     expect(stored.ok, await stored.clone().text()).toBe(true);
     const list = (await stored.json()) as {
       profile: string;
+      scheme: Record<string, unknown>;
       entityConfig: { walletSolution?: object }[];
       data: { LoTE: { ListAndSchemeInformation: { LoTEType: string; SchemeName: object[] } } };
     };
     expect(list.profile).toBe('wallet-providers');
+    expect(list.scheme).toMatchObject({ legalNotice: 'Example legal notice' });
+    expect(list.scheme).not.toHaveProperty('policyUri');
     expect(list.entityConfig[0].walletSolution).toEqual({
       name: 'Example Wallet',
       uniqueIdentifier: 'urn:example:wallet-solution:1',

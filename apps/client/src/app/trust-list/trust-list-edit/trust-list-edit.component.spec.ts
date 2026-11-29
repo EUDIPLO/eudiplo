@@ -44,6 +44,7 @@ const testScheme = {
     contactUri: 'operator@example.com',
     website: 'https://operator.example/',
   },
+  informationUri: 'https://operator.example/scheme',
   policyUri: 'https://operator.example/policy',
 };
 
@@ -155,6 +156,7 @@ describe('TrustListEditComponent save', () => {
     expect(body['scheme']).toEqual({
       name: 'Test scheme',
       operatorAddress: testScheme.operatorAddress,
+      informationUri: 'https://operator.example/scheme',
       legalNotice: 'Notice',
     });
     expect(body['identifiers']).toEqual({
@@ -191,6 +193,7 @@ describe('TrustListEditComponent save', () => {
       infoPhone: '+49-30-1234567',
       infoUri: 'https://example.com/terms',
       infoStreetAddress: 'Example Street 1',
+      infoMemberState: 'DE',
     });
     await component.onSubmit();
 
@@ -228,6 +231,7 @@ describe('TrustListEditComponent save', () => {
       infoPhone: '+49-30-1234567',
       infoUri: 'https://example.com/terms',
       infoStreetAddress: 'Example Street 1',
+      infoMemberState: 'DE',
       infoTradeName: 'VATDE-123456789',
       walletSolutionName: '',
     });
@@ -245,14 +249,24 @@ describe('TrustListEditComponent save', () => {
     expect(body['entities'][0]).not.toHaveProperty('walletSolution');
   });
 
-  it('asks PID lists for the scheme information URI and the street address', () => {
+  it('asks every list for the scheme information URI and PID lists for the street address and Member State', () => {
     const component = createPage();
-    component.form.patchValue({ profile: 'pid-providers' });
-
+    component.form.patchValue({ scheme: { informationUri: '' } });
     expect(component.form.get('scheme.informationUri')?.hasError('required')).toBe(true);
-    expect(component.entitiesArray.at(0).get('infoStreetAddress')?.hasError('required')).toBe(true);
+
+    component.form.patchValue({ profile: 'pid-providers' });
+    const entity = component.entitiesArray.at(0);
+    expect(entity.get('infoStreetAddress')?.hasError('required')).toBe(true);
+    expect(entity.get('infoMemberState')?.hasError('required')).toBe(true);
+    entity.patchValue({ infoMemberState: 'EL' });
+    expect(entity.get('infoMemberState')?.hasError('memberState')).toBe(true);
+    entity.patchValue({ infoCountry: 'XX', infoUri: 'not a uri' });
+    expect(entity.get('infoCountry')?.hasError('country')).toBe(true);
+    expect(entity.get('infoUri')?.hasError('uri')).toBe(true);
+
     component.form.patchValue({ profile: 'eaa-providers' });
-    expect(component.form.get('scheme.informationUri')?.valid).toBe(true);
+    expect(entity.get('infoMemberState')?.disabled).toBe(true);
+    expect(entity.get('infoStreetAddress')?.valid).toBe(true);
   });
 
   it('refuses a scheme country the API does not accept and names the exceptions', () => {
@@ -321,6 +335,7 @@ describe('TrustListEditComponent loading the trust list', () => {
         contactUri: 'operator@example.com',
         website: 'https://operator.example/',
       },
+      informationUri: 'https://operator.example/scheme',
       policyUri: 'https://operator.example/policy',
     },
     entityConfig: [
@@ -602,6 +617,105 @@ describe('TrustListEditComponent loading the trust list', () => {
     );
   });
 
+  it('says that the issuance configuration blocks moving its wallet providers list, and shows the backend refusal', async () => {
+    const stored = {
+      ...trustList,
+      profile: 'wallet-providers',
+      entityConfig: [trustList.entityConfig[1]],
+    };
+    const refusal = 'Trust list "membership-issuers" publishes the wallet providers that ...';
+    let puts = 0;
+    client.setConfig({
+      fetch: async (input: RequestInfo | URL) => {
+        const request = input instanceof Request ? input : new Request(input);
+        const path = new URL(request.url).pathname;
+        if (path.endsWith('/api/key-chain')) return json({ status: 200, body: keyChains });
+        if (path.endsWith('/api/issuer/config')) {
+          return json({
+            status: 200,
+            body: { walletProviderTrustLists: [{ trustListId: stored.id }] },
+          });
+        }
+        if (request.method === 'PUT') {
+          puts++;
+          return json({
+            status: 409,
+            body: { statusCode: 409, code: 'TRUST_LIST_PROFILE_IN_USE', message: refusal },
+          });
+        }
+        return json({ status: 200, body: stored });
+      },
+    });
+    const { harness, component, page, snackBar } = await render();
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+
+    component.form.patchValue({ profile: 'eaa-providers' });
+    await vi.waitFor(() => expect(component.walletAttestationReference).toBe(true));
+    harness.detectChanges();
+    expect(page.querySelector('.profile-warning')?.textContent).toContain(
+      'saving it without Wallet providers is refused'
+    );
+    await component.onSubmit();
+    expect(puts).toBe(0);
+    expect(snackBar.mock.lastCall?.[0]).toContain('Remove the list there first');
+
+    // Without knowing the reference, the save goes out and the backend's refusal is shown.
+    component.walletAttestationReference = undefined;
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await component.onSubmit();
+    expect(puts).toBe(1);
+    expect(snackBar.mock.lastCall?.[0]).toContain(refusal);
+  });
+
+  it('suggests Wallet providers when a mixed 10.x list holds only its former wallet providers', async () => {
+    answers.trustList = {
+      status: 200,
+      body: {
+        ...trustList,
+        entityConfig: [
+          trustList.entityConfig[0],
+          { ...trustList.entityConfig[1], providerType: 'wallet-provider' },
+        ],
+        upgradeIssues: [
+          { path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split the list.' },
+        ],
+      },
+    };
+    const { harness, component, page } = await render();
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+    harness.detectChanges();
+    expect(page.querySelector('.profile-warning')).toBeNull();
+
+    component.removeEntity(0);
+    harness.detectChanges();
+
+    expect(page.querySelector('.profile-warning')?.textContent).toContain(
+      'Every remaining entity was a wallet provider in 10.x: choose Wallet providers'
+    );
+  });
+
+  it.each([
+    [[], 3000],
+    [['The subject of the signing certificate names country DE.'], 15000],
+  ])('shows the warnings %j of a save for %d ms', async (warnings, duration) => {
+    const { component, snackBar } = await render();
+    await vi.waitFor(() => {
+      expect(component.loading).toBe(false);
+      expect(component.loadingKeyChains).toBe(false);
+    });
+    answers.trustList = { status: 200, body: { ...trustList, warnings } };
+
+    await component.onSubmit();
+
+    expect(snackBar).toHaveBeenLastCalledWith(
+      warnings.length
+        ? `Trust list updated successfully. ${warnings[0]}`
+        : 'Trust list updated successfully',
+      'Close',
+      { duration }
+    );
+  });
+
   it('labels the wallet providers of a mixed 10.x list and asks once before saving it as one profile', async () => {
     answers.trustList = {
       status: 200,
@@ -627,13 +741,21 @@ describe('TrustListEditComponent loading the trust list', () => {
     const tags = [...page.querySelectorAll('.legacy-tag')].map((tag) => tag.textContent?.trim());
     expect(tags).toEqual(['Wallet provider (10.x)']);
 
+    // A real confirmation before the save; declining sends nothing.
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await component.onSubmit();
     expect(saveRequests).toBe(0);
-    expect(snackBar.mock.lastCall?.[0]).toContain(
+    expect(confirm.mock.lastCall?.[0]).toContain(
       'This list mixed wallet providers and attestation providers in 10.x.'
     );
+    confirm.mockReturnValue(true);
     await component.onSubmit();
     expect(saveRequests).toBe(1);
+    expect(snackBar).not.toHaveBeenCalledWith(
+      expect.stringContaining('Save again'),
+      expect.anything(),
+      expect.anything()
+    );
   });
 
   it('lists what a wallet providers list stored by 10.x lacks and marks those fields', async () => {
@@ -661,7 +783,10 @@ describe('TrustListEditComponent loading the trust list', () => {
     const issues = [...page.querySelectorAll('.upgrade-issues li')].map((item) =>
       item.textContent?.trim()
     );
-    expect(issues).toEqual(['Add the scheme.', 'Add walletSolution.']);
+    expect(issues).toEqual(['Add the scheme.', 'Add Wallet Solution.']);
+    expect(
+      [...page.querySelectorAll('.upgrade-group')].map((group) => group.textContent?.trim())
+    ).toEqual(['Scheme Information', 'External Entity #1']);
     const entity = component.entitiesArray.at(0);
     expect(component.rejectedEntities.has(entity)).toBe(true);
     expect(entity.get('walletSolutionName')?.touched).toBe(true);
@@ -1579,6 +1704,7 @@ describe('TrustListEditComponent loading the trust list', () => {
         'Enter the country of the scheme operator, for example DE.',
         'Enter an e-mail address; ETSI TS 119 602 requires one.',
         'Enter a website; ETSI TS 119 602 requires one.',
+        'Enter where users find information about the scheme and the list.',
         'Enter the URI of the policy of the scheme.',
       ]);
       expect(snackBar).toHaveBeenLastCalledWith(

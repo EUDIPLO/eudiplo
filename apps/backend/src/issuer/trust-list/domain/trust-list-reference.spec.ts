@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
     isTrustListReferenceKind,
     managedTrustListAt,
+    managedTrustListUrl,
+    managedTrustListVersionsUrl,
     referencesVisibleTo,
     TrustListInUseError,
     type TrustListReference,
@@ -228,5 +230,26 @@ describe("managedTrustListAt", () => {
         ["that cannot be parsed", "<TENANT_URL>/trust-list/list-1"],
     ])("names no managed list for a URL %s", (_case, url) => {
         expect(managedTrustListAt(url, bases)).toBeUndefined();
+    });
+});
+
+describe("managedTrustListUrl", () => {
+    it("builds the public URL that managedTrustListAt reads back", () => {
+        const url = managedTrustListUrl(" https://x.example// ", {
+            tenantId: "a b",
+            id: "c/d",
+        });
+
+        expect(url).toBe("https://x.example/issuers/a%20b/trust-list/c%2Fd");
+        expect(managedTrustListAt(url, ["https://x.example"])).toEqual({
+            tenantId: "a b",
+            id: "c/d",
+        });
+        expect(
+            managedTrustListVersionsUrl("https://x.example", {
+                tenantId: "a",
+                id: "b",
+            }),
+        ).toBe("https://x.example/issuers/a/trust-list/b/versions");
     });
 });

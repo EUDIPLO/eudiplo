@@ -19,9 +19,9 @@ import type {
     ConfigResourceKind,
 } from "../../src/platform/config-portability/config-resource.types.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import { getTenantAdminToken, readConfig } from "../utils.js";
 import { createKeyChain } from "../utils-ec.js";
-import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 const fixtures = resolve(__dirname, "../fixtures/haip");
 const trustListKeyChain = "570852d7-7e7f-40af-a0e3-a6ebffd75ed0";

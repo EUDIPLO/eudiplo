@@ -1,4 +1,12 @@
 import {
+    TRUST_LIST_IDENTIFIERS_DESCRIPTION,
+    TRUST_LIST_PROFILE_DESCRIPTION,
+    TRUST_LIST_PROFILES,
+    TRUST_LIST_SCHEME_DESCRIPTION,
+    type TrustListProfile,
+} from "@eudiplo/config-format/trust-list-profile.js";
+import { ApiProperty } from "@nestjs/swagger";
+import {
     Column,
     CreateDateColumn,
     Entity,
@@ -8,14 +16,6 @@ import {
 } from "typeorm";
 import { TenantEntity } from "../../../auth/tenant/entities/tenant.entity.js";
 import { KeyChainEntity } from "../../../crypto/key/entities/key-chain.entity.js";
-import {
-    TRUST_LIST_IDENTIFIERS_DESCRIPTION,
-    TRUST_LIST_PROFILE_DESCRIPTION,
-    TRUST_LIST_PROFILES,
-    TRUST_LIST_SCHEME_DESCRIPTION,
-    type TrustListProfile,
-} from "@eudiplo/config-format/trust-list-profile.js";
-import { ApiProperty } from "@nestjs/swagger";
 import type { TrustListEntity } from "../dto/trust-list-create.dto.js";
 import {
     TrustListIdentifiers,

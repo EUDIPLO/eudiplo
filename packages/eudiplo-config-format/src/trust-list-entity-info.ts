@@ -33,7 +33,7 @@ export const TRUST_LIST_COUNTRY_MESSAGE =
     'Use an ISO 3166-1 alpha-2 code in capital letters, for example DE, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5).';
 
 export const TRUST_LIST_COUNTRY_DESCRIPTION =
-    'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists, which also publish it as the Member State responsible for the provider in TEInformationURI (Tables D.2 and E.2).';
+    'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.';
 
 /**
  * A well-formed IETF RFC 5646 language tag in lower case, as ETSI TS 119 602

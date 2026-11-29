@@ -342,6 +342,7 @@ describe("ConfigFolderBundleService", () => {
                                 contactUri: "info@example.com",
                                 website: "https://example.com/",
                             },
+                            informationUri: "https://example.com/scheme",
                             policyUri: "https://example.com/policy",
                         },
                         entities: [

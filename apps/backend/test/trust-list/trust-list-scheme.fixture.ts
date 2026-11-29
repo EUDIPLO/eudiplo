@@ -14,5 +14,6 @@ export const TEST_TRUST_LIST_SCHEME: TrustListCreateDto["scheme"] = {
         contactUri: "operator@example.com",
         website: "https://operator.example/",
     },
+    informationUri: "https://operator.example/scheme",
     policyUri: "https://operator.example/policy",
 };

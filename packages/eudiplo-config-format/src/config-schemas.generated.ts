@@ -13183,7 +13183,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
               "informationUri": {
                 "type": "string",
                 "format": "uri",
-                "description": "URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.1 and E.1 a); an \"eaa-providers\" list without one publishes its public URL."
+                "description": "URI of a page where relying parties find information about the scheme and the list: its scope, the approval process and criteria, and contacts (SchemeInformationURI, clause 6.3.7; Tables D.1 and E.1 a)."
               },
               "previousVersionsUri": {
                 "type": "string",
@@ -13204,7 +13204,8 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             },
             "required": [
               "name",
-              "operatorAddress"
+              "operatorAddress",
+              "informationUri"
             ],
             "additionalProperties": false
           },
@@ -13290,7 +13291,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "format": "uri"
                         },
                         "country": {
-                          "description": "Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with \"UK\" for the United Kingdom, \"EL\" for Greece and \"EU\" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on \"pid-providers\" and \"wallet-providers\" lists, which also publish it as the Member State responsible for the provider in TEInformationURI (Tables D.2 and E.2).",
+                          "description": "Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with \"UK\" for the United Kingdom, \"EL\" for Greece and \"EU\" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.",
                           "type": "string",
                           "enum": [
                             "AD",
@@ -13562,6 +13563,39 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 512
+                        },
+                        "memberState": {
+                          "description": "The EU Member State responsible for the provider, as ISO 3166-1 alpha-2 code (GR for Greece), published in TEInformationURI as http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<code> or .../WalletProvider/<code> (ETSI TS 119 602 Tables D.2 and E.2 c). Required on \"pid-providers\" and \"wallet-providers\" lists and refused on others.",
+                          "type": "string",
+                          "enum": [
+                            "AT",
+                            "BE",
+                            "BG",
+                            "CY",
+                            "CZ",
+                            "DE",
+                            "DK",
+                            "EE",
+                            "ES",
+                            "FI",
+                            "FR",
+                            "GR",
+                            "HR",
+                            "HU",
+                            "IE",
+                            "IT",
+                            "LT",
+                            "LU",
+                            "LV",
+                            "MT",
+                            "NL",
+                            "PL",
+                            "PT",
+                            "RO",
+                            "SE",
+                            "SI",
+                            "SK"
+                          ]
                         },
                         "contactUri": {
                           "type": "string",
@@ -13658,7 +13692,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "format": "uri"
                         },
                         "country": {
-                          "description": "Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with \"UK\" for the United Kingdom, \"EL\" for Greece and \"EU\" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on \"pid-providers\" and \"wallet-providers\" lists, which also publish it as the Member State responsible for the provider in TEInformationURI (Tables D.2 and E.2).",
+                          "description": "Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with \"UK\" for the United Kingdom, \"EL\" for Greece and \"EU\" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on \"pid-providers\" and \"wallet-providers\" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.",
                           "type": "string",
                           "enum": [
                             "AD",
@@ -13930,6 +13964,39 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 512
+                        },
+                        "memberState": {
+                          "description": "The EU Member State responsible for the provider, as ISO 3166-1 alpha-2 code (GR for Greece), published in TEInformationURI as http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<code> or .../WalletProvider/<code> (ETSI TS 119 602 Tables D.2 and E.2 c). Required on \"pid-providers\" and \"wallet-providers\" lists and refused on others.",
+                          "type": "string",
+                          "enum": [
+                            "AT",
+                            "BE",
+                            "BG",
+                            "CY",
+                            "CZ",
+                            "DE",
+                            "DK",
+                            "EE",
+                            "ES",
+                            "FI",
+                            "FR",
+                            "GR",
+                            "HR",
+                            "HU",
+                            "IE",
+                            "IT",
+                            "LT",
+                            "LU",
+                            "LV",
+                            "MT",
+                            "NL",
+                            "PL",
+                            "PT",
+                            "RO",
+                            "SE",
+                            "SI",
+                            "SK"
+                          ]
                         },
                         "contactUri": {
                           "type": "string",

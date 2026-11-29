@@ -14,6 +14,7 @@ export const TEST_TRUST_LIST_SCHEME = {
     contactUri: 'operator@example.com',
     website: 'https://operator.example/',
   },
+  informationUri: 'https://operator.example/scheme',
   policyUri: 'https://operator.example/policy',
 };
 
@@ -27,8 +28,9 @@ export async function fillTrustListScheme(page: Page): Promise<void> {
   await scheme.getByRole('textbox', { name: 'E-mail Address' }).fill(address.contactUri);
   await scheme.getByRole('textbox', { name: 'Website' }).fill(address.website);
   await scheme
-    .getByRole('textbox', { name: 'Policy URI' })
-    .fill(TEST_TRUST_LIST_SCHEME.policyUri);
+    .getByRole('textbox', { name: 'Scheme Information URI' })
+    .fill(TEST_TRUST_LIST_SCHEME.informationUri);
+  await scheme.getByRole('textbox', { name: 'Policy URI' }).fill(TEST_TRUST_LIST_SCHEME.policyUri);
 }
 
 /**
@@ -58,10 +60,7 @@ export async function createTrustList(
       id,
       description,
       profile,
-      scheme:
-        profile === 'wallet-providers'
-          ? { ...TEST_TRUST_LIST_SCHEME, informationUri: 'https://operator.example/scheme' }
-          : TEST_TRUST_LIST_SCHEME,
+      scheme: TEST_TRUST_LIST_SCHEME,
       entities: [
         {
           type: 'external',
@@ -72,6 +71,7 @@ export async function createTrustList(
             contactUri: 'info@example.com',
             website: 'https://example.com/',
             country: 'DE',
+            ...(profile === 'wallet-providers' ? { memberState: 'DE' } : {}),
             phone: '+49-30-1234567',
             streetAddress: 'Example Street 1',
             uri: 'https://example.com/terms',

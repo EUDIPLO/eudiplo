@@ -18,12 +18,12 @@ export const TRUST_LIST_PROFILE_OPTIONS: readonly {
   {
     value: 'pid-providers',
     label: 'PID providers (ETSI TS 119 602 Annex D)',
-    hint: 'Issuers of person identification data. Each entity needs a country, a telephone number and an information URI.',
+    hint: 'Issuers of person identification data. Each entity needs its EU Member State, a postal address with country and street, a telephone number and an information URI.',
   },
   {
     value: 'wallet-providers',
     label: 'Wallet providers (ETSI TS 119 602 Annex E)',
-    hint: 'Wallet and key attestation providers. Each entity also needs its wallet solution.',
+    hint: 'Wallet and key attestation providers. Each entity needs its EU Member State, a postal address with country and street, a telephone number, an information URI and its wallet solution.',
   },
 ];
 

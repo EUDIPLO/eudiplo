@@ -705,7 +705,7 @@ const trustListV2ToV3: ConfigMigration = {
             severity: "required-input",
             code: "TRUST_LIST_SCHEME_MISSING",
             path: "/spec/scheme",
-            message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list, and PID and wallet providers lists need scheme.informationUri. An eaa-providers list without informationUri publishes its public URL.`,
+            message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website), the scheme information URI (scheme.informationUri) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list.`,
         });
         if (profile) {
             for (const issue of trustListProfileIssues(migrated)) {

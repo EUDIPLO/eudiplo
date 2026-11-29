@@ -54,6 +54,7 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 interface EntityInfo {
   name: string;
   tradeName?: string;
+  memberState?: string;
   lang?: string;
   uri?: string;
   country?: string;

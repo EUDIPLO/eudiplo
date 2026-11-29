@@ -82,6 +82,7 @@ const testScheme: TrustListCreateDto["scheme"] = {
         contactUri: "operator@example.com",
         website: "https://operator.example/",
     },
+    informationUri: "https://operator.example/scheme",
     policyUri: "https://operator.example/policy",
 };
 
@@ -358,6 +359,7 @@ describe("TrustListService", () => {
                           uri: "https://example.com/terms",
                           streetAddress: "Example Street 1",
                           tradeName: "VATDE-123456789",
+                          memberState: "DE",
                       },
                       ...(profile === "wallet-providers"
                           ? {
@@ -682,7 +684,12 @@ describe("TrustListService", () => {
                         ],
                     },
                     SchemeName: [{ lang: "en", value: "EU:Test scheme" }],
-                    SchemeInformationURI: [{ lang: "en", uriValue: listUrl }],
+                    SchemeInformationURI: [
+                        {
+                            lang: "en",
+                            uriValue: "https://operator.example/scheme",
+                        },
+                    ],
                     SchemeTerritory: "EU",
                     PolicyOrLegalNotice: [
                         {
@@ -892,6 +899,22 @@ describe("TrustListService", () => {
                     { id: "tenant", name: "Tenant" },
                 );
                 expect(matching.warnings).toBeUndefined();
+
+                // An update reports them too, for the certificate it signs with.
+                const { service: updating, certService: updateCerts } =
+                    createService([storedList("stored", inDays(20))]);
+                updateCerts.getCertificateById.mockResolvedValue({
+                    ...trustListKey("trust-list-key"),
+                    crt: [await pem("CN=Signer, O=Tenant, C=DE")],
+                });
+                const updated = await updating.update("tenant", "stored", {
+                    entities: [profileEntity(undefined)],
+                });
+                expect(updated.warnings).toEqual([
+                    expect.stringContaining(
+                        "names country DE, not the scheme territory EU",
+                    ),
+                ]);
             });
 
             it("publishes the Annex E elements of a wallet provider", async () => {
@@ -1798,6 +1821,31 @@ describe("TrustListService", () => {
                 'Trust list "list" publishes the wallet providers that the issuance configuration (wallet provider trust lists) checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.',
             );
             expect(store.get("list")!.sequenceNumber).toBe(2);
+
+            // The per-kind folder import refuses it before deleting the list.
+            let options:
+                | {
+                      deleteExisting: (
+                          tenantId: string,
+                          data: object,
+                      ) => Promise<void>;
+                  }
+                | undefined;
+            (
+                service as unknown as { configImportService: object }
+            ).configImportService = {
+                importConfigsForTenant: vi.fn(async (_tenant, given) => {
+                    options = given;
+                }),
+            };
+            await service.importForTenant("tenant");
+            await expect(
+                options!.deleteExisting("tenant", {
+                    id: "list",
+                    profile: "eaa-providers",
+                }),
+            ).rejects.toThrow(TrustListProfileInUseError);
+            expect(store.has("list")).toBe(true);
         });
 
         it("exports a list without scheme without the key, which an import refuses at scheme", async () => {

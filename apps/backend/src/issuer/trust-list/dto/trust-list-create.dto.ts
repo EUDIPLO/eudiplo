@@ -12,6 +12,7 @@ import {
     TRUST_LIST_WEBSITE_PATTERN,
 } from "@eudiplo/config-format/trust-list-entity-info.js";
 import {
+    TRUST_LIST_MEMBER_STATE_DESCRIPTION,
     TRUST_LIST_SCHEME_DESCRIPTION,
     TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE,
     TRUST_LIST_TEXT_MAX_LENGTH,
@@ -89,6 +90,13 @@ export class TrustListEntityInfo {
         description: TRUST_LIST_TRADE_NAME_DESCRIPTION,
     })
     tradeName?: string;
+
+    @ApiProperty({
+        required: false,
+        pattern: "^[A-Z]{2}$",
+        description: TRUST_LIST_MEMBER_STATE_DESCRIPTION,
+    })
+    memberState?: string;
 
     @ApiProperty({
         pattern: TRUST_LIST_EMAIL_PATTERN,

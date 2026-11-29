@@ -1401,6 +1401,7 @@ describe("Migration tests", () => {
                 name: "Example",
                 contactUri: "info@example.com",
                 website: "https://example.com/",
+                memberState: "DE",
                 country: "DE",
                 phone: "+49-30-1",
                 streetAddress: "Example Street 1",

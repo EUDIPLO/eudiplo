@@ -165,7 +165,7 @@
             </div>
             <div class="metadata-item">
               <span class="label">Scheme Operator</span>
-              <span class="value">{{ scheme.operatorName || 'Tenant name' }}</span>
+              <span class="value">{{ scheme.operatorName || '(default: the tenant name)' }}</span>
             </div>
             <div class="metadata-item">
               <span class="label">Operator Address</span>
@@ -177,12 +177,14 @@
             </div>
             <div class="metadata-item">
               <span class="label">Scheme Information URI</span>
-              <span class="value">{{ scheme.informationUri || publicUrl || 'Public URL' }}</span>
+              <span class="value">{{ scheme.informationUri }}</span>
             </div>
             @if (previousVersionsUri; as previous) {
               <div class="metadata-item">
                 <span class="label">Previous Versions</span>
-                <span class="value">{{ previous }}</span>
+                <span class="value"
+                  >{{ previous }}{{ scheme.previousVersionsUri ? '' : ' (default)' }}</span
+                >
               </div>
             }
             <div class="metadata-item">
@@ -340,6 +342,12 @@
                         <div class="info-item">
                           <span class="label">Registration Identifier</span>
                           <span class="value">{{ entity.info.tradeName }}</span>
+                        </div>
+                      }
+                      @if (entity.info.memberState) {
+                        <div class="info-item">
+                          <span class="label">Member State</span>
+                          <span class="value">{{ entity.info.memberState }}</span>
                         </div>
                       }
                       @if (entity.walletSolution; as solution) {

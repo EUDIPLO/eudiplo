@@ -27,6 +27,23 @@ export const DEFAULT_TRUST_LIST_PROFILE: TrustListProfile = "eaa-providers";
 export const TRUST_LIST_PROFILE_DESCRIPTION =
     'Profile of the list, which decides the identifiers it publishes: "eaa-providers" (default) for providers of electronic attestations of attributes, with EUDIPLO-defined identifiers that `identifiers` can replace; "pid-providers" for PID providers (ETSI TS 119 602 Annex D); "wallet-providers" for wallet providers (Annex E). Every entity of the list is published under this profile.';
 
+/**
+ * The ISO 3166-1 alpha-2 codes of the EU Member States, which Tables D.2 and
+ * E.2 c) put into TEInformationURI: `GR` for Greece, unlike the `EL` of
+ * clause 6.1.5 for postal addresses.
+ */
+export const TRUST_LIST_MEMBER_STATES: readonly string[] = [
+    ..."AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK".split(
+        " ",
+    ),
+];
+
+export const TRUST_LIST_MEMBER_STATE_DESCRIPTION =
+    'The EU Member State responsible for the provider, as ISO 3166-1 alpha-2 code (GR for Greece), published in TEInformationURI as http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<code> or .../WalletProvider/<code> (ETSI TS 119 602 Tables D.2 and E.2 c). Required on "pid-providers" and "wallet-providers" lists and refused on others.';
+
+export const TRUST_LIST_MEMBER_STATE_MESSAGE =
+    "Use the ISO 3166-1 alpha-2 code of an EU Member State, for example DE, and GR for Greece (ETSI TS 119 602 Tables D.2 and E.2 c).";
+
 /** Upper bounds of the free-text fields of a trust list, against oversized lists. */
 export const TRUST_LIST_TEXT_MAX_LENGTH = 512;
 export const TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH = 8192;
@@ -160,7 +177,7 @@ export const TRUST_LIST_SCHEME_OPERATOR_NAME_DESCRIPTION =
     "Optional name of the scheme operator (SchemeOperatorName, clause 6.3.4). Defaults to the tenant name.";
 
 export const TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION =
-    'URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on "pid-providers" and "wallet-providers" lists (Tables D.1 and E.1 a); an "eaa-providers" list without one publishes its public URL.';
+    "URI of a page where relying parties find information about the scheme and the list: its scope, the approval process and criteria, and contacts (SchemeInformationURI, clause 6.3.7; Tables D.1 and E.1 a).";
 
 export const TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION =
     'Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A "pid-providers" or "wallet-providers" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions.';
@@ -210,7 +227,8 @@ export interface TrustListProfileIssue {
         | "TRUST_LIST_ENTITY_PHONE_MISSING"
         | "TRUST_LIST_ENTITY_URI_MISSING"
         | "TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING"
-        | "TRUST_LIST_SCHEME_INFORMATION_URI_MISSING"
+        | "TRUST_LIST_ENTITY_MEMBER_STATE_MISSING"
+        | "TRUST_LIST_MEMBER_STATE_NOT_ALLOWED"
         | "TRUST_LIST_WALLET_SOLUTION_MISSING"
         | "TRUST_LIST_WALLET_SOLUTION_NOT_ALLOWED"
         | "TRUST_LIST_IDENTIFIERS_NOT_ALLOWED";
@@ -228,7 +246,6 @@ function annex(profile: TrustListProfile): string {
 export function trustListProfileIssues(spec: {
     profile?: unknown;
     identifiers?: unknown;
-    scheme?: unknown;
     entities?: unknown;
 }): TrustListProfileIssue[] {
     const profile = isTrustListProfile(spec.profile)
@@ -240,21 +257,6 @@ export function trustListProfileIssues(spec: {
             path: ["identifiers"],
             code: "TRUST_LIST_IDENTIFIERS_NOT_ALLOWED",
             message: TRUST_LIST_IDENTIFIERS_PROFILE_MESSAGE,
-        });
-    }
-    // Clause 6.3.7 and Tables D.1 and E.1 a): information about the scheme,
-    // which the public URL of the list is not.
-    if (
-        isEtsiTrustListProfile(profile) &&
-        spec.scheme &&
-        typeof spec.scheme === "object" &&
-        (spec.scheme as { informationUri?: unknown }).informationUri ===
-            undefined
-    ) {
-        issues.push({
-            path: ["scheme", "informationUri"],
-            code: "TRUST_LIST_SCHEME_INFORMATION_URI_MISSING",
-            message: `Add scheme.informationUri: a ${profile} list names where users find information about the scheme and the list (ETSI TS 119 602 clause 6.3.7, Table ${profile === "pid-providers" ? "D.1" : "E.1"} a).`,
         });
     }
     if (!Array.isArray(spec.entities)) return issues;
@@ -281,13 +283,31 @@ export function trustListProfileIssues(spec: {
                     'Only an entity of a "wallet-providers" list has a wallet solution; remove walletSolution or change the profile.',
             });
         }
-        if (!isEtsiTrustListProfile(profile) || !info) return;
+        if (!info) return;
+        if (!isEtsiTrustListProfile(profile)) {
+            if (info.memberState !== undefined) {
+                issues.push({
+                    path: ["entities", index, "info", "memberState"],
+                    code: "TRUST_LIST_MEMBER_STATE_NOT_ALLOWED",
+                    message:
+                        'Only an entity of a "pid-providers" or "wallet-providers" list names a Member State; remove memberState or change the profile.',
+                });
+            }
+            return;
+        }
         const table = `ETSI TS 119 602 Table ${annex(profile)}`;
+        if (info.memberState === undefined) {
+            issues.push({
+                path: ["entities", index, "info", "memberState"],
+                code: "TRUST_LIST_ENTITY_MEMBER_STATE_MISSING",
+                message: `Add memberState: the list publishes the ISO 3166-1 alpha-2 code of the EU Member State responsible for the provider in TEInformationURI (${table} c).`,
+            });
+        }
         if (info.country === undefined) {
             issues.push({
                 path: ["entities", index, "info", "country"],
                 code: "TRUST_LIST_ENTITY_COUNTRY_MISSING",
-                message: `Add country: the list publishes the ISO 3166-1 alpha-2 code of the Member State responsible for the provider in TEInformationURI (${table} c).`,
+                message: `Add country: TEAddress needs the postal address of the provider, its country included (${table} a).`,
             });
         }
         if (info.phone === undefined) {

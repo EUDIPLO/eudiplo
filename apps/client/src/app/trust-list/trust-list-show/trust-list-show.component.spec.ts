@@ -177,6 +177,42 @@ describe('TrustListShowComponent public URL', () => {
     }
   });
 
+  it('shows the scheme information, with defaults marked, and the identifiers a list replaces', async () => {
+    Object.assign(trustList, {
+      profile: 'wallet-providers',
+      scheme: {
+        name: 'Example scheme',
+        operatorAddress: {
+          streetAddress: 'Example Street 1',
+          country: 'DE',
+          contactUri: 'trust@example.com',
+          website: 'https://example.com/',
+        },
+        informationUri: 'https://example.com/scheme',
+        legalNotice: 'Notice',
+      },
+      identifiers: { issuanceServiceType: 'https://rulebook.example/Issuance' },
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+      expect(text).toContain('EU:Example scheme');
+      expect(text).toContain('(default: the tenant name)');
+      expect(text).toContain('Example Street 1, DE');
+      expect(text).toContain(
+        'https://eudiplo.example.com/issuers/membership-demo/trust-list/membership-issuers/versions (default)'
+      );
+      expect(text).toContain('Notice');
+      expect(text).toContain('Issuance service type');
+      expect(text).toContain('https://rulebook.example/Issuance');
+    } finally {
+      for (const key of ['profile', 'scheme', 'identifiers']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+    }
+  });
+
   it('shows the wallet solution of each entity and labels the wallet providers of a mixed 10.x list', async () => {
     const info = {
       name: 'Provider',

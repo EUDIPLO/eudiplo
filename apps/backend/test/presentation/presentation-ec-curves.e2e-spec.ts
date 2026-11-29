@@ -15,6 +15,7 @@ import { KeyUsageType } from "../../src/crypto/key/types/key-usage-type.js";
 import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-create.dto.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import {
     callbacks,
     createPresentationRequest,
@@ -29,7 +30,6 @@ import {
     expectJwsSignedWithX5c,
     pemChainToX5c,
 } from "../utils-ec.js";
-import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 
 /** Fixture key chains reused by the ES384 / ES512 trust lists. */
 const TRUST_LIST_KEY_CHAIN_ID = "570852d7-7e7f-40af-a0e3-a6ebffd75ed0";

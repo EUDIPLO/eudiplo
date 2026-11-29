@@ -1797,7 +1797,7 @@ describe("Trust List e2e Tests", () => {
         test("should return 400 for non-existent trust list via public URL", async () => {
             await request(ctx.app.getHttpServer())
                 .get("/issuers/root/trust-list/non-existent-id")
-                .expect(400);
+                .expect(404);
         });
     });
 
@@ -2187,6 +2187,7 @@ describe("Trust List e2e Tests", () => {
                 contactUri: "info@example.com",
                 website: "https://example.com/",
                 country: "DE",
+                memberState: "DE",
                 phone: "+49-30-1234567",
                 streetAddress: "Example Street 1",
                 uri: "https://example.com/terms",
@@ -2200,9 +2201,12 @@ describe("Trust List e2e Tests", () => {
                   }
                 : {}),
         });
-        const scheme = {
-            ...TEST_TRUST_LIST_SCHEME,
-            informationUri: "https://operator.example/scheme",
+        const scheme = TEST_TRUST_LIST_SCHEME;
+        /** The entity without the Member State, which only PID and wallet lists take. */
+        const eaaEntity = () => {
+            const { info, ...entity } = annexEntity();
+            const { memberState: _, ...rest } = info;
+            return { ...entity, info: rest };
         };
         const payload = (jwt: string) =>
             JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
@@ -2213,7 +2217,7 @@ describe("Trust List e2e Tests", () => {
             const server = ctx.app.getHttpServer();
             const auth = `Bearer ${ctx.authToken}`;
             const id = "pid-annex-d";
-            await request(server)
+            const created = await request(server)
                 .post("/trust-list")
                 .set("Authorization", auth)
                 .send({
@@ -2223,10 +2227,17 @@ describe("Trust List e2e Tests", () => {
                     entities: [annexEntity()],
                 })
                 .expect(201);
+            // The seeded trust list key chain names no EU country (6.8.0).
+            expect(created.body.warnings).toEqual(
+                expect.arrayContaining([
+                    expect.stringContaining("not the scheme territory EU"),
+                ]),
+            );
 
             const first = await request(server)
                 .get(`/issuers/root/trust-list/${id}`)
                 .expect(200);
+            expect(first.headers["content-type"]).toMatch(/^application\/jwt/);
             const info = payload(first.text).LoTE.ListAndSchemeInformation;
             const location = info.PointersToOtherLoTE[0].LoTELocation;
             expect(location).toBe(
@@ -2266,6 +2277,24 @@ describe("Trust List e2e Tests", () => {
                 .get(path(`${versions}/7`))
                 .expect(404);
             await request(server)
+                .get(path(`${versions}/abc`))
+                .expect(400);
+            await request(server)
+                .get(path(`${versions}/99999999999999999999`))
+                .expect(404);
+            const version = await request(server)
+                .get(path(`${versions}/1`))
+                .expect(200);
+            expect(version.headers["content-type"]).toMatch(
+                /^application\/jwt/,
+            );
+            // Paging: nothing below the lowest sequence number.
+            await expect(
+                request(server)
+                    .get(`${path(versions)}?before=1`)
+                    .expect(200),
+            ).resolves.toMatchObject({ body: [] });
+            await request(server)
                 .get("/issuers/root/trust-list/unknown-list/versions")
                 .expect(404);
 
@@ -2277,7 +2306,22 @@ describe("Trust List e2e Tests", () => {
 
         test("refuses a profile change that takes the wallet providers of the issuance configuration", async () => {
             const server = ctx.app.getHttpServer();
-            const auth = `Bearer ${ctx.authToken}`;
+            // Its own tenant: config bundles need tenant:admin.
+            const tenant = "trust-list-profile-in-use";
+            const token = await getTenantAdminToken(
+                ctx.app,
+                ctx.clientId,
+                ctx.clientSecret,
+                tenant,
+                [Role.Issuances, Role.Keys],
+            );
+            const auth = `Bearer ${token}`;
+            await importEntityKeyChains(ctx.app, token, ctx.configFolder);
+            await importKeyChain(ctx.app, token, {
+                id: randomUUID(),
+                key: await newPrivateKey(),
+                usageType: KeyUsageType.TrustList,
+            });
             const id = "wallet-annex-e";
             await request(server)
                 .post("/trust-list")
@@ -2308,7 +2352,7 @@ describe("Trust List e2e Tests", () => {
                 .send({
                     profile: "eaa-providers",
                     scheme,
-                    entities: [annexEntity()],
+                    entities: [eaaEntity()],
                 })
                 .expect(409);
             expect(refused.body.code).toBe("TRUST_LIST_PROFILE_IN_USE");
@@ -2328,6 +2372,64 @@ describe("Trust List e2e Tests", () => {
                     entities: [annexEntity(true)],
                 })
                 .expect(200);
+
+            // A bundle plan blocks the same change, unless it also removes
+            // the reference.
+            const listDocument = {
+                kind: "TrustList" as const,
+                id,
+                path: `trust-lists/${id}.json`,
+                // Above the generations the API saves gave it.
+                generation: 100,
+                spec: {
+                    id,
+                    profile: "eaa-providers",
+                    scheme,
+                    entities: [eaaEntity()],
+                },
+            };
+            const plan = async (bundle: ConfigBundle) =>
+                (
+                    await request(server)
+                        .post("/config-bundles/plan?mode=upsert")
+                        .set("Authorization", auth)
+                        .send(bundle)
+                        .expect(201)
+                ).body as ConfigImportPlan;
+            const blocked = await plan(documentsBundle(tenant, [listDocument]));
+            expect(blocked.applicable).toBe(false);
+            expect(
+                blocked.items.find((item) => item.kind === "TrustList"),
+            ).toMatchObject({
+                action: "blocked",
+                issues: [
+                    expect.objectContaining({
+                        code: "TRUST_LIST_PROFILE_IN_USE",
+                        path: "/spec/profile",
+                    }),
+                ],
+            });
+            const withoutReference = await plan(
+                documentsBundle(tenant, [
+                    listDocument,
+                    {
+                        kind: "IssuanceConfig",
+                        id: "issuance",
+                        path: "issuance/issuance.json",
+                        generation: 100,
+                        spec: {
+                            authorizationServers: [
+                                { id: "issuer-built-in", type: "built-in" },
+                            ],
+                            walletProviderTrustLists: [],
+                        },
+                    },
+                ]),
+            );
+            expect(
+                withoutReference.items.find((item) => item.kind === "TrustList")
+                    ?.action,
+            ).toBe("update");
 
             await issuerConfig([]);
             await request(server)

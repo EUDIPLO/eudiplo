@@ -3665,7 +3665,7 @@ export type TrustListEntityInfo = {
      */
     uri?: string;
     /**
-     * Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists, which also publish it as the Member State responsible for the provider in TEInformationURI (Tables D.2 and E.2).
+     * Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.
      */
     country?: string;
     /**
@@ -3676,6 +3676,10 @@ export type TrustListEntityInfo = {
      * Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).
      */
     tradeName?: string;
+    /**
+     * The EU Member State responsible for the provider, as ISO 3166-1 alpha-2 code (GR for Greece), published in TEInformationURI as http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<code> or .../WalletProvider/<code> (ETSI TS 119 602 Tables D.2 and E.2 c). Required on "pid-providers" and "wallet-providers" lists and refused on others.
+     */
+    memberState?: string;
     /**
      * E-mail address of the entity, for example info@example.com or mailto:info@example.com, published as a mailto: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2). Use ASCII characters; write an internationalized domain in its xn-- form.
      */
@@ -3783,9 +3787,9 @@ export type TrustListScheme = {
      */
     operatorAddress: TrustListSchemeOperatorAddress;
     /**
-     * URI where relying parties find information about the scheme and the list (SchemeInformationURI, clause 6.3.7). Required on "pid-providers" and "wallet-providers" lists (Tables D.1 and E.1 a); an "eaa-providers" list without one publishes its public URL.
+     * URI of a page where relying parties find information about the scheme and the list: its scope, the approval process and criteria, and contacts (SchemeInformationURI, clause 6.3.7; Tables D.1 and E.1 a).
      */
-    informationUri?: string;
+    informationUri: string;
     /**
      * Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A "pid-providers" or "wallet-providers" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions.
      */
@@ -8292,7 +8296,7 @@ export type TrustListControllerCreateTrustListData = {
 
 export type TrustListControllerCreateTrustListErrors = {
     /**
-     * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.country, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field
+     * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field
      */
     400: unknown;
     /**
@@ -8367,7 +8371,7 @@ export type TrustListControllerUpdateTrustListData = {
 
 export type TrustListControllerUpdateTrustListErrors = {
     /**
-     * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.country, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field. An entity key chain of another usage type that the stored list already names in the same field is accepted
+     * The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field. An entity key chain of another usage type that the stored list already names in the same field is accepted
      */
     400: unknown;
     /**

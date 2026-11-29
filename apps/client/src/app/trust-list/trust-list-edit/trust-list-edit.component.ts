@@ -34,7 +34,6 @@ import { MatExpansionModule, MatExpansionPanel } from '@angular/material/expansi
 import { MatDividerModule } from '@angular/material/divider';
 import { ActivatedRoute, type Params, Router, RouterModule } from '@angular/router';
 import {
-  issuanceConfigControllerGetIssuanceConfigurations,
   keyChainControllerGetAll,
   trustListControllerCreateTrustList,
   trustListControllerGetTrustList,
@@ -49,8 +48,11 @@ import {
 } from '@eudiplo/config-format/trust-list-entity-info.js';
 import {
   TRUST_LIST_IDENTIFIER_KEYS,
+  TRUST_LIST_MEMBER_STATE_MESSAGE,
+  TRUST_LIST_MEMBER_STATES,
   type TrustListProfile,
 } from '@eudiplo/config-format/trust-list-profile.js';
+import { IssuanceConfigService } from '../../issuance/issuance-config/issuance-config.service';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
 import { EditorComponent } from '../../utils/editor/editor.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
@@ -99,6 +101,24 @@ const trustListCountry = (control: AbstractControl): ValidationErrors | null => 
     : { country: true };
 };
 
+/** An EU Member State code, as TEInformationURI names it (GR for Greece). */
+const memberState = (control: AbstractControl): ValidationErrors | null => {
+  const value: unknown = control.value;
+  return typeof value !== 'string' || !value || TRUST_LIST_MEMBER_STATES.includes(value)
+    ? null
+    : { memberState: true };
+};
+
+/** The form label of each entity field an upgrade issue names, by its API path. */
+const UPGRADE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  walletSolution: 'Wallet Solution',
+  'info.memberState': 'Member State',
+  'info.country': 'Country',
+  'info.phone': 'Telephone',
+  'info.streetAddress': 'Street Address',
+  'info.uri': 'Information URI',
+};
+
 /** Under a country field whose code the API does not accept. */
 const COUNTRY_MESSAGE = TRUST_LIST_COUNTRY_MESSAGE;
 
@@ -110,6 +130,7 @@ interface EntityInfoForm {
   infoLang: FormControl<string>;
   infoUri: FormControl<string>;
   infoTradeName: FormControl<string>;
+  infoMemberState: FormControl<string>;
   infoCountry: FormControl<string>;
   infoLocality: FormControl<string>;
   infoPostalCode: FormControl<string>;
@@ -304,7 +325,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         }),
         informationUri: new FormControl('', {
           nonNullable: true,
-          validators: [absoluteUri, (control) => this.etsiRequired(control)],
+          validators: [Validators.required, absoluteUri],
         }),
         previousVersionsUri: new FormControl('', {
           nonNullable: true,
@@ -390,7 +411,6 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     if (this.profile === 'eaa-providers') identifiers?.enable({ emitEvent: false });
     else identifiers?.disable({ emitEvent: false });
     for (const entity of this.entitiesArray.controls) this.syncEntityControls(entity);
-    this.form.get('scheme.informationUri')?.updateValueAndValidity({ emitEvent: false });
   }
 
   private syncEntityControls(entity: AbstractControl): void {
@@ -399,6 +419,9 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       if (this.profile === 'wallet-providers') control?.enable({ emitEvent: false });
       else control?.disable({ emitEvent: false });
     }
+    const state = entity.get('infoMemberState');
+    if (this.etsiProfile) state?.enable({ emitEvent: false });
+    else state?.disable({ emitEvent: false });
     for (const name of TrustListEditComponent.ETSI_FIELDS) {
       entity.get(name)?.updateValueAndValidity({ emitEvent: false });
     }
@@ -426,13 +449,20 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     ...TrustListEditComponent.ETSI_FIELDS,
     'walletSolutionName',
     'walletSolutionUniqueIdentifier',
+    'infoMemberState',
   ] as const;
 
   /** The controls of an entity's wallet solution and profile-dependent info fields. */
   private profileControls(
     entity: {
       walletSolution?: { name?: string; uniqueIdentifier?: string };
-      info?: { country?: string; uri?: string; streetAddress?: string; tradeName?: string };
+      info?: {
+        country?: string;
+        uri?: string;
+        streetAddress?: string;
+        tradeName?: string;
+        memberState?: string;
+      };
     } = {}
   ) {
     // Disabled outside wallet providers lists (syncEntityControls).
@@ -448,12 +478,17 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       ),
       infoUri: new FormControl(entity.info?.uri || '', {
         nonNullable: true,
-        validators: (control: AbstractControl) => this.etsiRequired(control),
+        validators: [absoluteUri, (control: AbstractControl) => this.etsiRequired(control)],
       }),
       infoCountry: new FormControl(entity.info?.country || '', {
         nonNullable: true,
-        validators: (control: AbstractControl) => this.etsiRequired(control),
+        validators: [trustListCountry, (control: AbstractControl) => this.etsiRequired(control)],
       }),
+      // Disabled outside PID and wallet providers lists (syncEntityControls).
+      infoMemberState: new FormControl(
+        { value: entity.info?.memberState || '', disabled: !this.etsiProfile },
+        { nonNullable: true, validators: [Validators.required, memberState] }
+      ),
       infoStreetAddress: new FormControl(entity.info?.streetAddress || '', {
         nonNullable: true,
         validators: (control: AbstractControl) => this.etsiRequired(control),
@@ -475,6 +510,29 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     return this.trustList?.upgradeIssues ?? [];
   }
 
+  /**
+   * The upgrade issues grouped as the form shows them: the scheme section, each entity by its
+   * header label, the list as a whole; entity fields by their form label.
+   */
+  get upgradeGroups(): { label: string; items: string[] }[] {
+    const groups = new Map<string, string[]>();
+    const add = (label: string, item: string) =>
+      groups.set(label, [...(groups.get(label) ?? []), item]);
+    for (const issue of this.upgradeIssues) {
+      const entity = /^entities\.(\d+)\.(.+)$/.exec(issue.path);
+      const index = entity ? Number(entity[1]) : -1;
+      if (entity && index < this.entitiesArray.length) {
+        const field = UPGRADE_FIELD_LABELS[entity[2]];
+        add(this.entityLabel(index), field ? `Add ${field}.` : issue.message);
+      } else if (issue.path === 'scheme' || issue.path.startsWith('scheme.')) {
+        add('Scheme Information', issue.message);
+      } else {
+        add('Trust list', issue.message);
+      }
+    }
+    return [...groups].map(([label, items]) => ({ label, items }));
+  }
+
   /** Whether the stored list mixed wallet and attestation providers in 10.x. */
   get storedMixed(): boolean {
     return this.upgradeIssues.some((issue) => issue.code === 'TRUST_LIST_PROFILE_MIXED');
@@ -483,8 +541,8 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   /** The entities of a mixed 10.x list that were wallet providers, by their form group. */
   readonly legacyWalletProviders = new WeakSet<AbstractControl>();
 
-  /** Set once Save warned that a mixed 10.x list is published under one profile. */
-  private mixedSaveConfirmed = false;
+  @ViewChild('saveButton', { read: ElementRef })
+  private readonly saveButton?: ElementRef<HTMLElement>;
 
   /**
    * Whether the issuance configuration checks wallet attestations against this list, which the
@@ -508,35 +566,71 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
    * wallet attestations against the list. '' while the profile is the stored one.
    */
   get profileChangeWarning(): string {
-    const stored = this.trustList?.profile;
-    if (!this.isEditMode || !stored || stored === this.profile) return '';
+    if (!this.isEditMode || !this.trustList) return '';
+    const stored = this.trustList.profile ?? 'eaa-providers';
     const label = (value: string) =>
       this.profileOptions.find((option) => option.value === value)?.label ?? value;
-    const parts = [
-      `Published as ${label(stored)} so far: saving changes its list type and service types, so tell the wallets and verifiers that use it.`,
-    ];
-    if (stored === 'wallet-providers')
-      parts.push('The wallet solutions of the entities are removed.');
-    if (this.profile !== 'wallet-providers' && this.walletAttestationReference) {
+    const parts: string[] = [];
+    if (stored !== this.profile) {
       parts.push(
-        'The issuance configuration checks wallet and key attestations against this list, so saving is refused until it no longer references the list.'
+        `Published as ${label(stored)} so far: saving changes its list type and service types, so tell the wallets and verifiers that use it.`
+      );
+      if (stored === 'wallet-providers') {
+        parts.push('The wallet solutions of the entities are removed.');
+      }
+    }
+    if (this.onlyLegacyWalletProviders && this.profile !== 'wallet-providers') {
+      parts.push(
+        'Every remaining entity was a wallet provider in 10.x: choose Wallet providers to keep publishing them as such.'
+      );
+    }
+    if (this.saveRefused) {
+      parts.push(
+        'The issuance configuration checks wallet and key attestations against this list, so saving it without Wallet providers is refused until the issuance configuration no longer references the list.'
       );
     }
     return parts.join(' ');
   }
 
-  /** Looks up once whether the issuance configuration uses this list for wallet attestations. */
+  /**
+   * Whether the backend refuses the save: the list publishes wallet providers, also as a mixed
+   * 10.x list, the issuance configuration checks attestations against it, and the selected profile
+   * is another one.
+   */
+  get saveRefused(): boolean {
+    return (
+      this.storedWalletProviders &&
+      this.profile !== 'wallet-providers' &&
+      this.walletAttestationReference === true
+    );
+  }
+
+  /** Whether a mixed 10.x list now holds only entities that were wallet providers. */
+  get onlyLegacyWalletProviders(): boolean {
+    const entities = this.entitiesArray.controls;
+    return (
+      this.storedMixed &&
+      entities.length > 0 &&
+      entities.every((entity) => this.legacyWalletProviders.has(entity))
+    );
+  }
+
+  /**
+   * Looks up once whether the issuance configuration uses this list for wallet attestations; only
+   * with issuance:read, which reading it needs. Without it the backend still refuses such a save.
+   */
   private async loadWalletReferences(): Promise<void> {
     if (
       !this.isEditMode ||
       this.walletAttestationReference !== undefined ||
       this.profile === 'wallet-providers' ||
-      !this.storedWalletProviders
+      !this.storedWalletProviders ||
+      !this.injector.get(JwtService).hasRole('issuance:read')
     ) {
       return;
     }
     try {
-      const config = (await issuanceConfigControllerGetIssuanceConfigurations()).data as
+      const config = (await this.injector.get(IssuanceConfigService).getConfig()) as
         | {
             walletProviderTrustLists?: { trustListId?: string }[];
             authorizationServers?: { walletProviderTrustLists?: { trustListId?: string }[] }[];
@@ -552,8 +646,8 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         (ref) => ref.trustListId?.trim() === this.trustListId
       );
     } catch {
-      // Without issuance:read, or when it fails, the backend still refuses such a save.
-      this.walletAttestationReference = false;
+      // When it fails, the backend still refuses such a save.
+      this.walletAttestationReference = undefined;
     }
   }
 
@@ -931,6 +1025,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       }
       this.syncPolicyControls();
       this.syncProfileControls();
+      void this.loadWalletReferences();
       this.showStoredAddressGaps();
       this.showUpgradeGaps();
       this.revalidateSigningKeyChain();
@@ -1167,7 +1262,19 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
       this.showWhatBlocksSaving();
       return;
     }
-    if (this.mixedSaveNeedsConfirmation()) return;
+    if (this.saveRefused) {
+      openErrorSnackBar(
+        this.snackBar,
+        'The issuance configuration checks wallet and key attestations against this list. Remove the list there first, or keep Wallet providers.'
+      );
+      return;
+    }
+    const question = this.saveConfirmation();
+    if (question && !confirm(question)) {
+      // The dialog can end with focus nowhere.
+      focusAfterRenderIfLost(this.injector, () => this.saveButton?.nativeElement);
+      return;
+    }
 
     // Disabled controls, those of another profile or policy kind, are not in `value`.
     const formValue = this.form.value;
@@ -1183,6 +1290,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         postalCode: entity.infoPostalCode || undefined,
         streetAddress: entity.infoStreetAddress || undefined,
         tradeName: entity.infoTradeName || undefined,
+        memberState: entity.infoMemberState || undefined,
         contactUri: entity.infoContactUri,
         website: entity.infoWebsite,
         phone: entity.infoPhone || undefined,
@@ -1245,7 +1353,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
           website: address.website,
           phone: address.phone || undefined,
         },
-        informationUri: scheme.informationUri || undefined,
+        informationUri: scheme.informationUri,
         previousVersionsUri: scheme.previousVersionsUri || undefined,
         ...(scheme.policyKind === 'legalNotice'
           ? { legalNotice: scheme.legalNotice }
@@ -1266,7 +1374,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         ? 'Trust list updated successfully'
         : 'Trust list created successfully';
       // Clause 6.8.0 findings do not block the save; the user reads them before moving on.
-      const warnings = (saved.data as { warnings?: string[] } | undefined)?.warnings ?? [];
+      const warnings = saved.data?.warnings ?? [];
       this.snackBar.open(warnings.length ? `${done}. ${warnings.join(' ')}` : done, 'Close', {
         duration: warnings.length ? 15000 : 3000,
       });
@@ -1290,22 +1398,29 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
   }
 
   /**
-   * A list that mixed wallet and attestation providers in 10.x is published under one profile when
-   * saved. The first Save that would keep both kinds says so and sends nothing; the next one saves.
+   * What the user confirms before a save that changes what the list publishes: another profile
+   * than the stored one, or a mixed 10.x list that still holds both kinds under one profile. ''
+   * when nothing needs confirming.
    */
-  private mixedSaveNeedsConfirmation(): boolean {
-    if (!this.storedMixed || this.mixedSaveConfirmed) return false;
+  private saveConfirmation(): string {
+    if (!this.isEditMode || !this.trustList) return '';
+    const label = (value: string) =>
+      this.profileOptions.find((option) => option.value === value)?.label ?? value;
+    const questions: string[] = [];
+    const stored = this.trustList.profile ?? 'eaa-providers';
+    if (stored !== this.profile) {
+      questions.push(
+        `The list is published as ${label(stored)}. Saving publishes it as ${label(this.profile)}, with other list and service types${stored === 'wallet-providers' ? ' and without wallet solutions' : ''}.`
+      );
+    }
     const entities = this.entitiesArray.controls;
     const wallets = entities.filter((entity) => this.legacyWalletProviders.has(entity)).length;
-    if (wallets === 0 || wallets === entities.length) return false;
-    this.mixedSaveConfirmed = true;
-    const label =
-      this.profileOptions.find((option) => option.value === this.profile)?.label ?? this.profile;
-    openErrorSnackBar(
-      this.snackBar,
-      `This list mixed wallet providers and attestation providers in 10.x. Saving publishes all its entities as ${label}. Remove the entities that belong in another list, or choose Save again to publish them under one profile.`
-    );
-    return true;
+    if (this.storedMixed && wallets > 0 && wallets < entities.length) {
+      questions.push(
+        `This list mixed wallet providers and attestation providers in 10.x. Saving publishes all its entities as ${label(this.profile)}; remove the ones that belong in another list first.`
+      );
+    }
+    return questions.length ? `${questions.join(' ')} Save the trust list?` : '';
   }
 
   /** Message under a field of the scheme operator's electronic address. */
@@ -1343,6 +1458,34 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
           : ''
     );
   }
+
+  /** Message under an entity's country. */
+  entityCountryError(index: number): string {
+    const path = `entities.${index}.infoCountry`;
+    const errors = this.form.get(path)?.errors ?? {};
+    if (errors['country']) return this.fieldError(path, COUNTRY_MESSAGE);
+    return this.profileFieldError(
+      index,
+      'infoCountry',
+      'Enter the country of the postal address, for example DE.'
+    );
+  }
+
+  /** Message under an entity's Member State. */
+  memberStateError(index: number): string {
+    const path = `entities.${index}.infoMemberState`;
+    const errors = this.form.get(path)?.errors ?? {};
+    return this.fieldError(
+      path,
+      errors['required']
+        ? 'Choose the EU Member State responsible for the provider.'
+        : errors['memberState']
+          ? TRUST_LIST_MEMBER_STATE_MESSAGE
+          : ''
+    );
+  }
+
+  readonly memberStates = TRUST_LIST_MEMBER_STATES;
 
   /** Message under an entity field the profile of the list needs. */
   profileFieldError(index: number, control: string, message: string): string {

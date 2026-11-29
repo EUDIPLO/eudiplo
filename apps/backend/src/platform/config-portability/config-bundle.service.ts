@@ -67,9 +67,11 @@ import {
     entityKeyChainUsageRefusal,
     storedEntityKeyChains,
 } from "../../issuer/trust-list/domain/trust-list-entity-key-chains.js";
+import { takesWalletProviders } from "../../issuer/trust-list/domain/trust-list-profile.js";
 import {
     describeTrustListReferences,
     isTrustListReferenceKind,
+    trustListProfileInUseMessage,
     trustListReferenceId,
 } from "../../issuer/trust-list/domain/trust-list-reference.js";
 import {
@@ -1009,6 +1011,11 @@ export class ConfigBundleService {
                 items,
                 ownershipSource,
             )),
+            ...(await this.blockTrustListProfileChangesInUse(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
         );
         const trustAnchors = await this.trustAnchorEntityIdsAfter(
             tenantId,
@@ -1144,6 +1151,81 @@ export class ConfigBundleService {
                     code: "TRUST_LIST_IN_USE",
                     path: "/metadata/id",
                     message: `Trust list ${JSON.stringify(item.id)} is left out of this import, so replace mode deletes it, but it is still referenced by ${describeTrustListReferences(references)}. Keep the trust list in the bundle or folder, or remove these references.`,
+                    resource: { kind: "TrustList", id: item.id },
+                }),
+            );
+        }
+        return issues;
+    }
+
+    /**
+     * Blocks an update that moves a list publishing wallet providers to
+     * another profile while the issuance configuration, as the import leaves
+     * it, still checks wallet and key attestations against the list: the
+     * apply would refuse it after writing the documents before it. A bundle
+     * that also removes the reference stays applicable.
+     */
+    private async blockTrustListProfileChangesInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const updated = items.filter(
+            (item) => item.kind === "TrustList" && item.action === "update",
+        );
+        if (updated.length === 0) return [];
+        const issues: ConfigMigrationIssue[] = [];
+        let change: ConfigurationChange | undefined;
+        for (const item of updated) {
+            const document = documents.find(
+                (candidate) =>
+                    candidate.kind === "TrustList" &&
+                    resourceId(candidate) === item.id,
+            );
+            const profile = (
+                document?.spec as { profile?: unknown } | undefined
+            )?.profile;
+            const stored = await this.trustLists.findOne({
+                where: { tenantId, id: item.id },
+                select: {
+                    tenantId: true,
+                    id: true,
+                    profile: true,
+                    entityConfig: true,
+                },
+            });
+            if (
+                !stored ||
+                !takesWalletProviders(
+                    stored,
+                    typeof profile === "string"
+                        ? (profile as Parameters<
+                              typeof takesWalletProviders
+                          >[1])
+                        : undefined,
+                )
+            ) {
+                continue;
+            }
+            change ??= this.plannedChange(
+                documents,
+                items,
+                isTrustListReferenceKind,
+                trustListReferenceId,
+            );
+            const references = (
+                await this.trustListReferences.findAfter(
+                    { tenantId, id: item.id },
+                    change,
+                )
+            ).filter((reference) => reference.kind === "IssuanceConfig");
+            if (references.length === 0) continue;
+            issues.push(
+                this.block(item, {
+                    severity: "error",
+                    code: "TRUST_LIST_PROFILE_IN_USE",
+                    path: "/spec/profile",
+                    message: trustListProfileInUseMessage(item.id, references),
                     resource: { kind: "TrustList", id: item.id },
                 }),
             );

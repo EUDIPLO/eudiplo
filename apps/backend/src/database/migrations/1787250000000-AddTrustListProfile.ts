@@ -44,9 +44,14 @@ function walletProviderIssues(entities: readonly unknown[]): UpgradeIssue[] {
         if (!info || typeof info !== "object") return;
         for (const [field, code, message] of [
             [
+                "memberState",
+                "TRUST_LIST_ENTITY_MEMBER_STATE_MISSING",
+                "Add memberState: the list publishes the ISO 3166-1 alpha-2 code of the EU Member State responsible for the provider in TEInformationURI (ETSI TS 119 602 Table E.2 c).",
+            ],
+            [
                 "country",
                 "TRUST_LIST_ENTITY_COUNTRY_MISSING",
-                "Add country: the list publishes the ISO 3166-1 alpha-2 code of the Member State responsible for the provider in TEInformationURI (ETSI TS 119 602 Table E.2 c).",
+                "Add country: TEAddress needs the postal address of the provider, its country included (ETSI TS 119 602 Table E.2 a).",
             ],
             [
                 "phone",
@@ -171,7 +176,7 @@ export class AddTrustListProfile1787250000000 implements MigrationInterface {
                     path: "scheme",
                     code: "TRUST_LIST_SCHEME_MISSING",
                     message:
-                        "Add the scheme information: the scheme name, the address of the scheme operator and a policy URI or legal notice (ETSI TS 119 602 clause 6.3.0). Until then the list stays published as before.",
+                        "Add the scheme information: the scheme name, the address of the scheme operator, the scheme information URI and a policy URI or legal notice (ETSI TS 119 602 clause 6.3.0). Until then the list stays published as before.",
                 },
             ];
             let stored = entities;

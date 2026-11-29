@@ -18,6 +18,7 @@
         "contactUri": "info@example.com",
         "website": "https://example.com/"
       },
+      "informationUri": "https://example.com/scheme",
       "legalNotice": "Test list of the EUDIPLO test tenant; not operated under any scheme."
     },
     "entities": [

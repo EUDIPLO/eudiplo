@@ -32,6 +32,7 @@
           "contactUri": "info@example.com",
           "website": "https://example.com/",
           "country": "DE",
+          "memberState": "DE",
           "uri": "https://example.com/terms",
           "phone": "+49-30-1234567",
           "streetAddress": "Example Street 1"
@@ -51,6 +52,7 @@
           "contactUri": "info@example.com",
           "website": "https://example.com/",
           "country": "DE",
+          "memberState": "DE",
           "uri": "https://example.com/terms",
           "phone": "+49-30-1234567",
           "streetAddress": "Example Street 1"

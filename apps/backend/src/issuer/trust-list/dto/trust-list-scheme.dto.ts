@@ -7,7 +7,6 @@ import {
 import {
     TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
     TRUST_LIST_PROFILE_IDENTIFIERS,
-    TRUST_LIST_TEXT_MAX_LENGTH,
     TRUST_LIST_SCHEME_COUNTRY_DESCRIPTION,
     TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
     TRUST_LIST_SCHEME_LEGAL_NOTICE_DESCRIPTION,
@@ -17,6 +16,7 @@ import {
     TRUST_LIST_SCHEME_POLICY_URI_DESCRIPTION,
     TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION,
     TRUST_LIST_STREET_ADDRESS_DESCRIPTION,
+    TRUST_LIST_TEXT_MAX_LENGTH,
 } from "@eudiplo/config-format/trust-list-profile.js";
 import { ApiProperty } from "@nestjs/swagger";
 
@@ -97,11 +97,10 @@ export class TrustListScheme {
     operatorAddress!: TrustListSchemeOperatorAddress;
 
     @ApiProperty({
-        required: false,
         format: "uri",
         description: TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
     })
-    informationUri?: string;
+    informationUri!: string;
 
     @ApiProperty({
         required: false,

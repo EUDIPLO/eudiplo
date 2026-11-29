@@ -32,6 +32,7 @@ const annexInfo = {
     phone: "+49-30-1234567",
     uri: "https://example.com/terms",
     streetAddress: "Example Street 1",
+    memberState: "DE",
 };
 const walletSolution = {
     name: "Example Wallet",
@@ -47,7 +48,7 @@ const paths = (body: unknown) => {
 };
 
 describe("TrustListCreateSchema", () => {
-    it("asks PID and wallet providers lists for the scheme information URI", () => {
+    it("needs the scheme information URI on every list", () => {
         const { informationUri: _, ...withoutUri } = scheme;
         expect(
             paths({
@@ -56,7 +57,29 @@ describe("TrustListCreateSchema", () => {
                 entities: [entity({}, annexInfo)],
             }),
         ).toEqual(["scheme.informationUri"]);
-        expect(paths({ scheme: withoutUri, entities: [entity()] })).toEqual([]);
+        expect(paths({ scheme: withoutUri, entities: [entity()] })).toEqual([
+            "scheme.informationUri",
+        ]);
+    });
+
+    it("takes the Member State of PID and wallet providers only, as EU Member State code", () => {
+        expect(
+            paths({
+                profile: "pid-providers",
+                scheme,
+                entities: [entity({}, { ...annexInfo, memberState: "EL" })],
+            }),
+        ).toEqual(["entities.0.info.memberState"]);
+        expect(
+            paths({
+                profile: "pid-providers",
+                scheme,
+                entities: [entity({}, { ...annexInfo, memberState: "GR" })],
+            }),
+        ).toEqual([]);
+        expect(
+            paths({ scheme, entities: [entity({}, { memberState: "DE" })] }),
+        ).toEqual(["entities.0.info.memberState"]);
     });
 
     it("bounds the free-text fields", () => {
@@ -133,6 +156,7 @@ describe("TrustListCreateSchema", () => {
             }),
         ).toEqual([
             "entities.0.walletSolution",
+            "entities.0.info.memberState",
             "entities.0.info.country",
             "entities.0.info.phone",
             "entities.0.info.streetAddress",

@@ -29,10 +29,7 @@ export async function configureWalletProviderTrust(
         id,
         description: "OIDF test wallet and key attestation providers",
         profile: "wallet-providers",
-        scheme: {
-            ...TEST_TRUST_LIST_SCHEME,
-            informationUri: "https://operator.example/scheme",
-        },
+        scheme: TEST_TRUST_LIST_SCHEME,
         entities: attesterRoots.map(({ name, certificate }, index) => {
             const pem = new X509Certificate(certificate).toString("pem");
             return {
@@ -46,6 +43,7 @@ export async function configureWalletProviderTrust(
                     website: "https://example.com/",
                     lang: "en",
                     country: "DE",
+                    memberState: "DE",
                     phone: "+49-30-1234567",
                     streetAddress: "Example Street 1",
                     uri: "https://example.com/terms",

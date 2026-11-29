@@ -39,7 +39,7 @@ For the status list key, keep **Key Chain with Root CA**: its signing key rotate
 Open **Cryptographic Assets → Trust Lists**, choose **+** (**Create new Trust List**) and enter:
 
 1. **ID** `membership-issuers`, **Description** `Issuers accepted for membership checks`, **Signing Key Chain** `Membership trust list signing`.
-2. Keep **Profile** **Attestation (EAA) providers**. Under **Scheme Information**, enter a **Scheme Name**, for example `Membership issuers`, the **Street Address**, **Country** (for example `DE`), **E-mail Address** and **Website** of the list's operator, and a **Policy URI**, for example `https://membership.example/trust-policy`; every published list carries this scheme information (ETSI TS 119 602). Then choose **Add Internal Entity**, select **Issuer Key Chain** `Membership credential signing` and **Revocation Key Chain** `Membership status list signing`, and enter **Entity Name** `Membership Demo`, **E-mail Address** `info@membership.example` and **Website** `https://membership.example/`. A published trust list names both for every entity (ETSI TS 119 602).
+2. Keep **Profile** **Attestation (EAA) providers**. Under **Scheme Information**, enter a **Scheme Name**, for example `Membership issuers`, the **Street Address**, **Country** (for example `DE`), **E-mail Address** and **Website** of the list's operator, a **Scheme Information URI**, for example `https://membership.example/trust-scheme`, and a **Policy URI**, for example `https://membership.example/trust-policy`; every published list carries this scheme information (ETSI TS 119 602). Then choose **Add Internal Entity**, select **Issuer Key Chain** `Membership credential signing` and **Revocation Key Chain** `Membership status list signing`, and enter **Entity Name** `Membership Demo`, **E-mail Address** `info@membership.example` and **Website** `https://membership.example/`. A published trust list names both for every entity (ETSI TS 119 602).
 3. Choose **Create Trust List**.
 
 For an internal entity, EUDIPLO lists the root CA certificate of the issuer key chain. The root stays the same when the signing key rotates. To list an issuer of another organization, choose **Add External Entity** and paste its certificates instead.
@@ -63,6 +63,7 @@ For an internal entity, EUDIPLO lists the root CA certificate of the issuer key 
             "contactUri": "trust@membership.example",
             "website": "https://membership.example/"
         },
+        "informationUri": "https://membership.example/trust-scheme",
         "policyUri": "https://membership.example/trust-policy"
     },
     "entities": [

@@ -80,6 +80,7 @@ Create the list in the Web Client under **Cryptographic Assets → Trust Lists**
             "contactUri": "trust@club.example",
             "website": "https://club.example/trust"
         },
+        "informationUri": "https://club.example/trust/scheme",
         "policyUri": "https://club.example/trust/policy"
     },
     "entities": [
@@ -128,9 +129,9 @@ Create the list in the Web Client under **Cryptographic Assets → Trust Lists**
 | `invalid_certificate`      | `entities.<index>.issuerCertPem` or `revocationCertPem`                     | no X.509 certificate in PEM or Base64 DER                                                                         |
 | `invalid_entity_info`      | `entities.<index>.info`                                                     | values the LoTE format does not take that the body schema let through                                             |
 
-`409` remains for a save that the stored state blocks: a `POST` without `keyChainId` when the tenant has no `trustList` key chain or the one EUDIPLO picks has no valid certificate, an update without `keyChainId` whose kept key chain lost usage type `trustList`, an update that another update or a renewal overtook, and a `POST` whose `id` names a list the tenant already has (change that list with `PUT`); name a `trustList` key chain in `keyChainId` for the first two. `PUT /api/trust-list/{id}`, `GET /api/trust-list/{id}`, `GET /api/trust-list/{id}/export`, `GET /api/trust-list/{id}/versions` and `GET /api/trust-list/{id}/versions/{versionId}` answer `404` for a list or version the tenant does not have.
+`409` remains for a save that the stored state blocks: a `POST` without `keyChainId` when the tenant has no `trustList` key chain or the one EUDIPLO picks has no valid certificate, an update without `keyChainId` whose kept key chain lost usage type `trustList`, an update that another update or a renewal overtook, a `POST` whose `id` names a list the tenant already has (change that list with `PUT`), and, with the code `TRUST_LIST_PROFILE_IN_USE`, an update that would take the wallet providers from a list the issuance configuration checks attestations against ([Changing the profile](trust-list-profiles.md#changing-the-profile)); name a `trustList` key chain in `keyChainId` for the first two. `PUT /api/trust-list/{id}`, `GET /api/trust-list/{id}`, `GET /api/trust-list/{id}/export`, `GET /api/trust-list/{id}/versions` and `GET /api/trust-list/{id}/versions/{versionId}` answer `404` for a list or version the tenant does not have.
 
-EUDIPLO publishes the signed JWT at `GET /issuers/{tenantId}/trust-list/{id}` without authentication, so others can use your list.
+EUDIPLO publishes the signed JWT at `GET /issuers/{tenantId}/trust-list/{id}` without authentication, with `Content-Type: application/jwt`, so others can use your list; an unknown list answers `404`. Its previous versions are served next to it ([Previous versions](trust-list-profiles.md#previous-versions)).
 
 | Task                       | Endpoint                                                                                         |
 | -------------------------- | ------------------------------------------------------------------------------------------------ |

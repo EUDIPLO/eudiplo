@@ -92,8 +92,7 @@ the other values to change; rewrite the file as v3. 9.x cannot read v2 files.
 `wallet-providers`) and adds the required `scheme`, the optional `identifiers`
 of an `eaa-providers` list, `walletSolution` on the entities of a wallet
 providers list and `info.tradeName`; PID and wallet providers lists also need
-`scheme.informationUri` and each entity's `country`, `phone`, `streetAddress`
-and `uri` ([Trust List Profiles](../trust/trust-list-profiles.md)). No v2
+each entity's `memberState`, `country`, `phone`, `streetAddress` and `uri` ([Trust List Profiles](../trust/trust-list-profiles.md)). No v2
 value supplies the scheme, so the v2 step only reports: it stops with
 `TRUST_LIST_SCHEME_MISSING` at `/spec/scheme`, `TRUST_LIST_PROFILE_MIXED` at
 `/spec/entities` for a list that mixed wallet and attestation providers, and

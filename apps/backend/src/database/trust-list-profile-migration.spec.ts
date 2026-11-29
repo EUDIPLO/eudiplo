@@ -71,6 +71,7 @@ describe("AddTrustListProfile1787250000000", () => {
         await insert("eaa", [entity(), entity("attestation-provider")]);
         await insert("wallet", [
             entity("wallet-provider", {
+                memberState: "DE",
                 country: "DE",
                 phone: "+49-30-1",
                 uri: "https://example.com/terms",
@@ -113,6 +114,7 @@ describe("AddTrustListProfile1787250000000", () => {
         expect((await stored("wallet")).upgradeIssues).toEqual([
             "scheme TRUST_LIST_SCHEME_MISSING",
             "entities.0.walletSolution TRUST_LIST_WALLET_SOLUTION_MISSING",
+            "entities.0.info.memberState TRUST_LIST_ENTITY_MEMBER_STATE_MISSING",
             "entities.0.info.country TRUST_LIST_ENTITY_COUNTRY_MISSING",
             "entities.0.info.phone TRUST_LIST_ENTITY_PHONE_MISSING",
             "entities.0.info.streetAddress TRUST_LIST_ENTITY_STREET_ADDRESS_MISSING",
@@ -125,6 +127,7 @@ describe("AddTrustListProfile1787250000000", () => {
         // messages included, against later changes of the TrustList rules.
         await insert("wallet", [
             entity("wallet-provider", {
+                memberState: "DE",
                 country: "DE",
                 phone: "+49-30-1",
                 uri: "https://example.com/terms",
@@ -145,7 +148,7 @@ describe("AddTrustListProfile1787250000000", () => {
             path: "scheme",
             code: "TRUST_LIST_SCHEME_MISSING",
             message:
-                "Add the scheme information: the scheme name, the address of the scheme operator and a policy URI or legal notice (ETSI TS 119 602 clause 6.3.0). Until then the list stays published as before.",
+                "Add the scheme information: the scheme name, the address of the scheme operator, the scheme information URI and a policy URI or legal notice (ETSI TS 119 602 clause 6.3.0). Until then the list stays published as before.",
         };
         await expect(issues("wallet")).resolves.toEqual([
             scheme,

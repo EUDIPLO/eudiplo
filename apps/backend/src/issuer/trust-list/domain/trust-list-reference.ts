@@ -1,3 +1,5 @@
+import { ConflictError } from "../../../shared/domain/conflict-error.js";
+
 /** A managed trust list that configurations of its tenant may reference. */
 export interface ManagedTrustList {
     tenantId: string;
@@ -246,7 +248,7 @@ export function trustListInUseMessage(
 }
 
 /** Thrown when a trust list cannot be deleted because configurations reference it. */
-export class TrustListInUseError extends Error {
+export class TrustListInUseError extends ConflictError {
     constructor(
         readonly trustListId: string,
         readonly references: TrustListReference[],
@@ -260,7 +262,7 @@ export class TrustListInUseError extends Error {
  * Thrown when an update would take its wallet providers from a list that the
  * issuance configuration checks wallet and key attestations against.
  */
-export class TrustListProfileInUseError extends Error {
+export class TrustListProfileInUseError extends ConflictError {
     constructor(
         readonly trustListId: string,
         readonly references: TrustListReference[],

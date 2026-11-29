@@ -83,6 +83,25 @@ describe('TrustListListComponent', () => {
     ).toBe('true');
   });
 
+  it('marks a list stored by 10.x that needs an update', async () => {
+    const element = await render({
+      getAll: async () => [
+        trustList,
+        {
+          ...trustList,
+          id: 'legacy',
+          upgradeIssues: [{ path: 'scheme', code: 'TRUST_LIST_SCHEME_MISSING', message: 'x' }],
+        } as TrustList,
+      ],
+    });
+
+    const rows = [...element.querySelectorAll('tr[mat-row]')];
+    expect(rows.map((row) => row.querySelector('.needs-update')?.textContent?.trim())).toEqual([
+      undefined,
+      'Needs update',
+    ]);
+  });
+
   describeListStates({
     component: TrustListListComponent,
     service: TrustListService,

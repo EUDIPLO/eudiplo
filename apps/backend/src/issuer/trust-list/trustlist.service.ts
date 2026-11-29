@@ -7,12 +7,10 @@ import {
     DEFAULT_TRUST_LIST_PROFILE,
     isEtsiTrustListProfile,
     TRUST_LIST_ENTITY_INFORMATION_URI_PREFIX,
-    TRUST_LIST_PROFILE_IDENTIFIERS,
     type TrustListProfile,
     type TrustListProfileIdentifiers,
 } from "@eudiplo/config-format/trust-list-profile.js";
 import {
-    BadRequestException,
     ConflictException,
     Inject,
     Injectable,
@@ -20,7 +18,6 @@ import {
     NotFoundException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import * as x509 from "@peculiar/x509";
 import {
     createLote,
     type ListAndSchemeInformation,
@@ -33,7 +30,7 @@ import {
     signLote,
     trustedEntity,
 } from "@owf/eudi-lote";
-import { Repository } from "typeorm";
+import { LessThan, Repository } from "typeorm";
 import { v4 } from "uuid";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import {
@@ -68,11 +65,20 @@ import {
     type TrustListInputIssue,
 } from "./domain/trust-list-input.js";
 import {
+    takesWalletProviders,
+    trustListIdentifiers,
+} from "./domain/trust-list-profile.js";
+import {
     managedTrustListUrl,
     managedTrustListVersionsUrl,
     TrustListInUseError,
     TrustListProfileInUseError,
 } from "./domain/trust-list-reference.js";
+import {
+    selfPointerIdentity,
+    withCurrentSelfReferences,
+} from "./domain/trust-list-self-pointer.js";
+import { signerSubjectWarnings } from "./domain/trust-list-signer-subject.js";
 import {
     trustListKeyChainUsageRefusal,
     trustListSigningKeyChain,
@@ -87,10 +93,7 @@ import {
     TrustListEntityInfo,
     TrustListWalletSolution,
 } from "./dto/trust-list-create.dto.js";
-import type {
-    TrustListIdentifiers,
-    TrustListScheme,
-} from "./dto/trust-list-scheme.dto.js";
+import type { TrustListScheme } from "./dto/trust-list-scheme.dto.js";
 import { TrustList } from "./entities/trust-list.entity.js";
 import { TrustListVersion } from "./entities/trust-list-version.entity.js";
 import { TrustListCreateSchema } from "./schemas/trust-list.schema.js";
@@ -134,31 +137,6 @@ interface TrustListEntityProfile {
     identifiers: TrustListProfileIdentifiers;
 }
 
-/**
- * The identifiers a list publishes: those of its profile, with the
- * `identifiers` of an `eaa-providers` list in place of the defaults.
- */
-function trustListIdentifiers(
-    profile: TrustListProfile,
-    overrides: TrustListIdentifiers | undefined | null,
-): TrustListProfileIdentifiers {
-    const defaults = TRUST_LIST_PROFILE_IDENTIFIERS[profile];
-    if (profile !== "eaa-providers" || !overrides) return { ...defaults };
-    return {
-        loteType: overrides.loteType ?? defaults.loteType,
-        statusDeterminationApproach:
-            overrides.statusDeterminationApproach ??
-            defaults.statusDeterminationApproach,
-        schemeTypeCommunityRules:
-            overrides.schemeTypeCommunityRules ??
-            defaults.schemeTypeCommunityRules,
-        issuanceServiceType:
-            overrides.issuanceServiceType ?? defaults.issuanceServiceType,
-        revocationServiceType:
-            overrides.revocationServiceType ?? defaults.revocationServiceType,
-    };
-}
-
 /** What {@link TrustListService.createList} publishes besides the entities. */
 interface TrustListContent {
     profile: TrustListProfile;
@@ -173,59 +151,17 @@ interface TrustListContent {
     signerCertificate: string;
 }
 
+/**
+ * Versions per page of the public listing; the next page starts below the
+ * lowest sequence number of the page (`before`).
+ */
+export const PUBLIC_VERSIONS_PAGE_SIZE = 100;
+
 /** A previous version of a managed list, as the public endpoint lists it. */
 export interface PublicTrustListVersion {
     sequenceNumber: number;
     /** Where the public endpoint serves the signed version. */
     url: string;
-}
-
-/**
- * Whether a stored list publishes wallet providers: a wallet providers list,
- * or a list of 10.x that still mixes them with attestation providers.
- */
-function publishesWalletProviders(list: TrustList): boolean {
-    return (
-        list.profile === "wallet-providers" ||
-        (list.entityConfig ?? []).some(
-            (entity) =>
-                (entity as { providerType?: unknown }).providerType ===
-                "wallet-provider",
-        )
-    );
-}
-
-/**
- * What the subject of the signing certificate says against clause 6.8.0:
- * its country should be the scheme territory and its organization the
- * scheme operator. A warning, not a refusal: EUDIPLO signs with the tenant's
- * key chain, whose certificate it does not issue for the scheme.
- */
-function signerSubjectWarnings(
-    certificatePem: string | undefined,
-    operatorName: string,
-): string[] {
-    if (!certificatePem) return [];
-    let subject: x509.Name;
-    try {
-        subject = new x509.X509Certificate(certificatePem).subjectName;
-    } catch {
-        return [];
-    }
-    const country = subject.getField("C");
-    const organization = subject.getField("O");
-    const warnings: string[] = [];
-    if (!country.includes(SCHEME_TERRITORY)) {
-        warnings.push(
-            `The subject of the signing certificate names country ${country.length ? country.join(", ") : "none"}, not the scheme territory ${SCHEME_TERRITORY} (ETSI TS 119 602 clause 6.8.0).`,
-        );
-    }
-    if (!organization.includes(operatorName)) {
-        warnings.push(
-            `The subject of the signing certificate names organization ${organization.length ? organization.map((name) => JSON.stringify(name)).join(", ") : "none"}, not the scheme operator ${JSON.stringify(operatorName)} (ETSI TS 119 602 clause 6.8.0).`,
-        );
-    }
-    return warnings;
 }
 
 /**
@@ -428,13 +364,7 @@ export class TrustListService {
         existing: TrustList,
         values: TrustListCreateDto,
     ): Promise<void> {
-        const profile = values.profile ?? DEFAULT_TRUST_LIST_PROFILE;
-        if (
-            profile === "wallet-providers" ||
-            !publishesWalletProviders(existing)
-        ) {
-            return;
-        }
+        if (!takesWalletProviders(existing, values.profile)) return;
         const references = (
             await this.references.find({
                 tenantId: existing.tenantId,
@@ -454,8 +384,23 @@ export class TrustListService {
     async getPublicVersions(
         tenantId: string,
         id: string,
+        before?: number,
     ): Promise<PublicTrustListVersion[]> {
-        const versions = await this.getVersionHistory(tenantId, id);
+        if (!(await this.trustListRepo.existsBy({ tenantId, id }))) {
+            throw new NotFoundException("Trust list not found");
+        }
+        const versions = await this.trustListVersionRepo.find({
+            where: {
+                tenantId,
+                trustListId: id,
+                ...(before === undefined
+                    ? {}
+                    : { sequenceNumber: LessThan(before) }),
+            },
+            select: { sequenceNumber: true },
+            order: { sequenceNumber: "DESC" },
+            take: PUBLIC_VERSIONS_PAGE_SIZE,
+        });
         const base = managedTrustListVersionsUrl(this.settings.publicUrl, {
             tenantId,
             id,
@@ -614,6 +559,13 @@ export class TrustListService {
                         .catch(() => false);
                 },
                 deleteExisting: async (tenantId, data) => {
+                    // Refused here, before the stored list is gone: the file
+                    // is logged as failed and the stored list stays.
+                    const stored = await this.trustListRepo.findOneBy({
+                        tenantId,
+                        id: data.id,
+                    });
+                    if (stored) await this.checkProfileChange(stored, data);
                     await this.trustListRepo.delete({
                         id: data.id,
                         tenantId,
@@ -698,6 +650,7 @@ export class TrustListService {
         trustList.jwt = await this.generateJwt(trustList);
         const warnings = signerSubjectWarnings(
             cert.crt[0],
+            SCHEME_TERRITORY,
             config.scheme.operatorName ?? tenant.name,
         );
         if (!previous) {
@@ -786,10 +739,9 @@ export class TrustListService {
     ): Promise<boolean> {
         const sequenceNumber = (trustList.sequenceNumber || 1) + 1;
         const current = lote.ListAndSchemeInformation.PointersToOtherLoTE
-            ? withSelfPointer(
-                  lote,
-                  this.publicUrl(trustList.tenantId, trustList.id),
-                  this.formatPem(
+            ? withCurrentSelfReferences(lote, {
+                  url: this.publicUrl(trustList.tenantId, trustList.id),
+                  signerCertificate: this.formatPem(
                       (
                           await this.certService.getCertificateById(
                               trustList.tenantId,
@@ -797,7 +749,16 @@ export class TrustListService {
                           )
                       ).crt[0],
                   ),
-              )
+                  // The default second SchemeInformationURI follows PUBLIC_URL.
+                  ...(trustList.scheme && !trustList.scheme.previousVersionsUri
+                      ? {
+                            versionsUrl: managedTrustListVersionsUrl(
+                                this.settings.publicUrl,
+                                trustList,
+                            ),
+                        }
+                      : {}),
+              })
             : lote;
         const data: LoteDocument = {
             LoTE: {
@@ -1028,13 +989,13 @@ export class TrustListService {
      * @param id
      * @returns
      */
-    getJwt(tenantId: string, id: string): Promise<string> {
-        return this.findOne(tenantId, id).then(
-            (trustList) => trustList.jwt,
-            (err) => {
-                throw new BadRequestException(err.message);
-            },
-        );
+    async getJwt(tenantId: string, id: string): Promise<string> {
+        const trustList = await this.trustListRepo.findOne({
+            where: { tenantId, id },
+            select: { tenantId: true, id: true, jwt: true },
+        });
+        if (!trustList) throw new NotFoundException("Trust list not found");
+        return trustList.jwt;
     }
 
     /**
@@ -1192,11 +1153,11 @@ export class TrustListService {
             if (info.uri) {
                 entityBuilder.infoUri(info.uri, lang);
             }
-            if (informationUriPrefix && info.country) {
+            if (informationUriPrefix && info.memberState) {
                 // Tables D.2 and E.2 c): the Member State responsible for
                 // the provider.
                 entityBuilder.infoUri(
-                    `${informationUriPrefix}${info.country}`,
+                    `${informationUriPrefix}${info.memberState}`,
                     lang,
                 );
             }
@@ -1204,8 +1165,8 @@ export class TrustListService {
             entityBuilder.postalAddress(
                 {
                     Country: info.country || "EU",
-                    Locality: info.locality || "",
-                    PostalCode: info.postalCode || "",
+                    ...(info.locality ? { Locality: info.locality } : {}),
+                    ...(info.postalCode ? { PostalCode: info.postalCode } : {}),
                     StreetAddress: info.streetAddress || "",
                 },
                 lang,
@@ -1306,10 +1267,9 @@ export class TrustListService {
                 },
             ],
             SchemeInformationURI: [
-                {
-                    lang: DEFAULT_LANG,
-                    uriValue: scheme.informationUri ?? content.url,
-                },
+                // Required (clause 6.3.7): the list itself is no scheme
+                // information.
+                { lang: DEFAULT_LANG, uriValue: scheme.informationUri },
                 ...(previousVersionsUri
                     ? [{ lang: DEFAULT_LANG, uriValue: previousVersionsUri }]
                     : []),
@@ -1436,50 +1396,4 @@ function withExtensions<
 >(builder: Builder, extensions: readonly unknown[]): Builder {
     for (const extension of extensions) builder.addExtension(extension);
     return builder;
-}
-
-/** The digital identity of a list's signing certificate (clause 6.3.13 b). */
-function selfPointerIdentity(certificateBase64: string) {
-    return {
-        X509Certificates: [
-            {
-                encoding: "urn:ietf:params:tls-cert-type:x509",
-                specRef: "RFC5280",
-                val: certificateBase64,
-            },
-        ],
-    };
-}
-
-/**
- * The list with the pointer to itself (Tables D.1 and E.1) naming the
- * certificate that signs it now, which a key rotation of the signing key
- * chain may have changed since the list was built. A list without such a
- * pointer is returned as it is.
- */
-function withSelfPointer(
-    lote: LoTE,
-    url: string,
-    signerCertificate: string,
-): LoTE {
-    const pointers = lote.ListAndSchemeInformation.PointersToOtherLoTE;
-    if (!pointers?.some((pointer) => pointer.LoTELocation === url)) {
-        return lote;
-    }
-    return {
-        ...lote,
-        ListAndSchemeInformation: {
-            ...lote.ListAndSchemeInformation,
-            PointersToOtherLoTE: pointers.map((pointer) =>
-                pointer.LoTELocation === url
-                    ? {
-                          ...pointer,
-                          ServiceDigitalIdentities: [
-                              selfPointerIdentity(signerCertificate),
-                          ],
-                      }
-                    : pointer,
-            ),
-        },
-    };
 }

@@ -22,6 +22,10 @@ import {
 import {
     TRUST_LIST_IDENTIFIER_KEYS,
     TRUST_LIST_IDENTIFIERS_DESCRIPTION,
+    TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
+    TRUST_LIST_MEMBER_STATE_DESCRIPTION,
+    TRUST_LIST_MEMBER_STATE_MESSAGE,
+    TRUST_LIST_MEMBER_STATES,
     TRUST_LIST_PROFILE_DESCRIPTION,
     TRUST_LIST_PROFILE_IDENTIFIERS,
     TRUST_LIST_PROFILES,
@@ -36,13 +40,12 @@ import {
     TRUST_LIST_SCHEME_POLICY_URI_DESCRIPTION,
     TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION,
     TRUST_LIST_STREET_ADDRESS_DESCRIPTION,
-    TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
-    TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
-    TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
-    TRUST_LIST_LEGAL_NOTICE_MAX_LENGTH,
     TRUST_LIST_STREET_ADDRESS_REQUIRED_NOTE,
     TRUST_LIST_TEXT_MAX_LENGTH,
     TRUST_LIST_TRADE_NAME_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_IDENTIFIER_DESCRIPTION,
+    TRUST_LIST_WALLET_SOLUTION_NAME_DESCRIPTION,
     trustListProfileIssues,
 } from "@eudiplo/config-format/trust-list-profile.js";
 import { z } from "zod";
@@ -144,7 +147,7 @@ const TrustListSchemeSchema = z
         operatorAddress: TrustListSchemeOperatorAddressSchema,
         informationUri: trustListUri(
             TRUST_LIST_SCHEME_INFORMATION_URI_DESCRIPTION,
-        ).optional(),
+        ),
         previousVersionsUri: trustListUri(
             TRUST_LIST_SCHEME_PREVIOUS_VERSIONS_URI_DESCRIPTION,
         ).optional(),
@@ -248,6 +251,12 @@ const TrustListEntityInfoSchema = z
             .max(TRUST_LIST_TEXT_MAX_LENGTH)
             .optional()
             .describe(TRUST_LIST_TRADE_NAME_DESCRIPTION),
+        memberState: z
+            .enum(TRUST_LIST_MEMBER_STATES as [string, ...string[]], {
+                error: TRUST_LIST_MEMBER_STATE_MESSAGE,
+            })
+            .optional()
+            .describe(TRUST_LIST_MEMBER_STATE_DESCRIPTION),
         contactUri: z
             .string({ error: TRUST_LIST_EMAIL_MESSAGE })
             .regex(

@@ -55,11 +55,14 @@
                 It was stored by an earlier release and is still published with its previous
                 content. Saving it with the fields below publishes it to ETSI TS 119 602:
               </p>
-              <ul class="upgrade-issues">
-                @for (issue of upgradeIssues; track issue.path + issue.message) {
-                  <li>{{ issue.message }}</li>
-                }
-              </ul>
+              @for (group of upgradeGroups; track group.label) {
+                <p class="upgrade-group">{{ group.label }}</p>
+                <ul class="upgrade-issues">
+                  @for (item of group.items; track item) {
+                    <li>{{ item }}</li>
+                  }
+                </ul>
+              }
             </div>
           </div>
         </mat-card-content>
@@ -240,18 +243,11 @@
             <h4>Scheme Documents</h4>
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>Scheme Information URI</mat-label>
-              <input
-                matInput
-                type="url"
-                [required]="etsiProfile"
-                formControlName="informationUri"
-              />
+              <input matInput type="url" formControlName="informationUri" />
               <mat-icon matSuffix>link</mat-icon>
-              <mat-hint>{{
-                etsiProfile
-                  ? 'Where users find information about the scheme and the list'
-                  : 'Leave empty to publish the public URL of the list'
-              }}</mat-hint>
+              <mat-hint
+                >A page about the scheme: its scope, approval criteria and contacts</mat-hint
+              >
               <mat-error>{{
                 uriError(
                   'scheme.informationUri',
@@ -600,13 +596,7 @@
                           placeholder="e.g., DE"
                         />
                         <mat-icon matSuffix>flag</mat-icon>
-                        <mat-error>{{
-                          profileFieldError(
-                            i,
-                            'infoCountry',
-                            'Enter the Member State responsible for the provider, for example DE.'
-                          )
-                        }}</mat-error>
+                        <mat-error>{{ entityCountryError(i) }}</mat-error>
                       </mat-form-field>
                       <mat-form-field appearance="outline">
                         <mat-label>Locality</mat-label>
@@ -646,7 +636,8 @@
                       </mat-form-field>
                     </div>
 
-                    @if (etsiProfile) {
+                    <div class="field-row">
+                      <!-- Published for every profile; PID and wallet lists want it where one exists. -->
                       <mat-form-field appearance="outline" subscriptSizing="dynamic">
                         <mat-label>Registration Identifier</mat-label>
                         <input
@@ -658,7 +649,20 @@
                         <mat-hint>Published as TETradeName, where the provider has one</mat-hint>
                         <mat-error>{{ fieldError('entities.' + i + '.infoTradeName') }}</mat-error>
                       </mat-form-field>
-                    }
+                      @if (etsiProfile) {
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                          <mat-label>Member State</mat-label>
+                          <mat-select formControlName="infoMemberState">
+                            @for (code of memberStates; track code) {
+                              <mat-option [value]="code">{{ code }}</mat-option>
+                            }
+                          </mat-select>
+                          <mat-icon matSuffix>euro</mat-icon>
+                          <mat-hint>The EU Member State responsible for the provider</mat-hint>
+                          <mat-error>{{ memberStateError(i) }}</mat-error>
+                        </mat-form-field>
+                      }
+                    </div>
 
                     <div class="field-row">
                       <mat-form-field appearance="outline">
@@ -774,6 +778,7 @@
         >
         <!-- Usable with an incomplete form: a click shows what is missing (onSubmit). -->
         <button
+          #saveButton
           matButton="filled"
           type="submit"
           [disabled]="saving"

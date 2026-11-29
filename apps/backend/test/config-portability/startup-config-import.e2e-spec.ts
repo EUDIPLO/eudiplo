@@ -1527,6 +1527,72 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
+    it("refuses a folder file that moves a wallet providers list of the issuance configuration to another profile, and keeps the stored list", async () => {
+        const folder = app.get(ConfigFolderBundleService);
+        const lists = app.get(DataSource).getRepository("TrustList");
+        // The haip issuance configuration checks wallet attestations against it.
+        const file = join(
+            runtimeFolder,
+            "config",
+            "haip",
+            "trust-lists",
+            "wallet-providers.json",
+        );
+        const original = readFileSync(file, "utf8");
+        const document = JSON.parse(original);
+        document.metadata.generation = 100;
+        document.spec.profile = "eaa-providers";
+        document.spec.entities = document.spec.entities.map(
+            ({
+                walletSolution: _solution,
+                info: { memberState: _state, ...info },
+                ...entity
+            }: Record<string, any>) => ({ ...entity, info }),
+        );
+        writeFileSync(file, JSON.stringify(document));
+        try {
+            const error = await folder
+                .applyTenantFolder("haip", "upsert")
+                .catch((caught: unknown) => caught);
+
+            expect((error as Error).message).toBe(
+                "Configuration bundle has blocking issues",
+            );
+            const plan = await app
+                .get(ConfigBundleService)
+                .plan(
+                    "haip",
+                    folder.buildBundle(
+                        "haip",
+                        join(runtimeFolder, "config", "haip"),
+                    ),
+                    "upsert",
+                );
+            expect(
+                plan.items.find(
+                    (item) =>
+                        item.kind === "TrustList" &&
+                        item.id === "oidf-wallet-providers",
+                ),
+            ).toMatchObject({
+                action: "blocked",
+                issues: [
+                    expect.objectContaining({
+                        code: "TRUST_LIST_PROFILE_IN_USE",
+                    }),
+                ],
+            });
+            await expect(
+                lists.findOneByOrFail({
+                    tenantId: "haip",
+                    id: "oidf-wallet-providers",
+                }),
+            ).resolves.toMatchObject({ profile: "wallet-providers" });
+        } finally {
+            writeFileSync(file, original);
+        }
+    });
+
     it("keeps the secret of an unchanged !generate client file across startup imports", async () => {
         const folder = app.get(ConfigFolderBundleService);
         const dataSource = app.get(DataSource);

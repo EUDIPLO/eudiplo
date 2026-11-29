@@ -1988,6 +1988,11 @@ describe("TrustList v2 to v3", () => {
             },
             {
                 severity: "required-input",
+                code: "TRUST_LIST_ENTITY_MEMBER_STATE_MISSING",
+                path: "/spec/entities/0/info/memberState",
+            },
+            {
+                severity: "required-input",
                 code: "TRUST_LIST_ENTITY_COUNTRY_MISSING",
                 path: "/spec/entities/0/info/country",
             },
@@ -2048,6 +2053,7 @@ describe("TrustList v2 to v3", () => {
                             uri: "https://example.com/terms",
                             streetAddress: "Example Street 1",
                             tradeName: "VATDE-123456789",
+                            memberState: "DE",
                         },
                         walletSolution: {
                             name: "Example Wallet",
