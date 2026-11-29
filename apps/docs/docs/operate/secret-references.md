@@ -16,6 +16,8 @@ Secret references are off until you set
 Without it, a value such as `${vault:…}` is an ordinary API key and is sent as
 written, as in earlier versions.
 
+To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key as a secret reference](../cookbooks/secret-references.md).
+
 ## Where references are read
 
 | Resource           | Field               | Read                                   |
@@ -85,6 +87,23 @@ A tenant's own grants are namespaces: everything inside is the tenant's, and
 it may send those values to any URL the
 [outbound URL policy](../reference/webhooks.md#delivery) allows. Put
 only the tenant's own secrets there.
+
+Inside a tenant, every client that may write a secret field can name any
+reference of the namespace there, whatever role guards the field that names
+it now. A client with `presentation:manage` can set a webhook endpoint's API
+key to the reference of an upstream client secret and send its value to its
+own server. One exception is built in: a secret that the tenant's `kms.json`
+names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
+credentials, which only `keys:export` may set. Writing a webhook endpoint,
+attribute provider or other field that names it from the tenant's own
+namespace is refused with `400`. A webhook endpoint or attribute provider
+stored before the `kms.json` named it fails when it is sent and sends
+nothing. While the tenant's `kms.json` cannot be read or is no valid KMS
+configuration, no field
+outside the KMS configuration may name a reference of the tenant's own
+namespace, because EUDIPLO cannot tell which secrets the file names. For any
+other secret that only some clients of a tenant may use, use a `bound` grant
+instead of the namespace.
 
 - `tenants.<id>` grants one tenant. `tenants.*` grants every tenant, and each
   of its `vault` grants must contain `{tenant}`, which stands for the tenant ID

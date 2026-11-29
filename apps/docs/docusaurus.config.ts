@@ -262,6 +262,12 @@ const config: Config = {
           label: 'Docs',
         },
         {
+          href: 'https://eudiplo.dev/blog/',
+          label: 'Blog',
+          position: 'left',
+          target: '_self',
+        },
+        {
           href: 'https://github.com/EUDIPLO/eudiplo',
           label: 'GitHub',
           position: 'right',
@@ -307,6 +313,14 @@ const config: Config = {
         {
           title: 'More',
           items: [
+            {
+              label: 'Blog',
+              href: 'https://eudiplo.dev/blog/',
+            },
+            {
+              label: 'Blog feed (RSS)',
+              href: 'https://eudiplo.dev/blog/rss.xml',
+            },
             {
               label: 'GitHub',
               href: 'https://github.com/EUDIPLO/eudiplo',

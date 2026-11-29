@@ -501,8 +501,14 @@ describe("StatusListService SQLite concurrency", () => {
         await service.updateStatus(update("pid"), "tenant-1", ["pid"]);
         expect(await elements()).toEqual([1, 0, 0, 0]);
 
-        // An empty list is no limit.
-        await service.updateStatus(update(), "tenant-1", []);
+        // An empty list allows no configuration.
+        await expect(
+            service.updateStatus(update("pid"), "tenant-1", []),
+        ).rejects.toThrow("No status mapping found");
+        expect(await elements()).toEqual([1, 0, 0, 0]);
+
+        // Null is no limit.
+        await service.updateStatus(update(), "tenant-1", null);
         expect(await elements()).toEqual([1, 1, 0, 0]);
     });
 

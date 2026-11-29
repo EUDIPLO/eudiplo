@@ -578,7 +578,7 @@ export const ClientEntitySchema = {
             description: 'Roles assigned to the client'
         },
         allowedPresentationConfigs: {
-            description: 'List of presentation config IDs this client can use. If empty/null, all configs are allowed.',
+            description: 'List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.',
             type: [
                 'array',
                 'null'
@@ -588,7 +588,7 @@ export const ClientEntitySchema = {
             }
         },
         allowedIssuanceConfigs: {
-            description: 'List of issuance config IDs this client can use. If empty/null, all configs are allowed.',
+            description: 'List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.',
             type: [
                 'array',
                 'null'
@@ -1228,7 +1228,7 @@ export const UpdateClientDtoSchema = {
             }
         },
         allowedPresentationConfigs: {
-            description: 'Optional replacement allow-list of presentation config ids.',
+            description: 'Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.',
             anyOf: [
                 {
                     type: 'array',
@@ -1243,7 +1243,7 @@ export const UpdateClientDtoSchema = {
             ]
         },
         allowedIssuanceConfigs: {
-            description: 'Optional replacement allow-list of issuance config ids.',
+            description: 'Optional replacement allow-list of issuance config ids. Null: all of them; an empty list: none. Absent keeps the current list.',
             anyOf: [
                 {
                     type: 'array',
@@ -1307,7 +1307,7 @@ export const CreateClientDtoSchema = {
             description: 'Roles assigned to the client. At least one role is required.'
         },
         allowedPresentationConfigs: {
-            description: 'Optional allow-list of presentation config ids this client can use.',
+            description: 'Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.',
             anyOf: [
                 {
                     type: 'array',
@@ -1322,7 +1322,7 @@ export const CreateClientDtoSchema = {
             ]
         },
         allowedIssuanceConfigs: {
-            description: 'Optional allow-list of issuance config ids this client can use.',
+            description: 'Optional allow-list of issuance config ids this client can use. Absent or null: all of them; an empty list: none.',
             anyOf: [
                 {
                     type: 'array',

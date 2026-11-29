@@ -116,9 +116,17 @@ across all tenants: an ID that is already taken answers `409`.
 
 `allowedIssuanceConfigs` limits the credential configuration IDs the client may
 put in offers, `allowedPresentationConfigs` the presentation configurations it
-may request. Other IDs are rejected with `403`; an empty or missing list allows
-all. The lists also limit the sessions the client gets from the session
-endpoints (`/api/session`): it lists, counts, reads, follows, cancels and
+may request. Other IDs are rejected with `403`. A missing or `null` list allows
+all of them, including those created later; an empty list (`[]`) allows none,
+so every offer or request of that kind answers `403`. In the web client, the
+client form offers **All** or **Only selected** per kind and warns when the
+selection is empty. Before 11.0 an empty list allowed all
+([upgrade](../upgrade/10.x-to-11.0.md#integrators-and-operators-empty-client-allow-lists-allow-no-configuration)).
+To lift a limit with `PATCH /api/client/:id`, send `null`; a field left out of
+the request keeps its list.
+
+The lists also limit the sessions the client gets from the session endpoints
+(`/api/session`): it lists, counts, reads, follows, cancels and
 deletes only presentation sessions of an allowed presentation configuration and
 issuance sessions whose offered credential configurations are all allowed, and
 reads the credential status only of those. Other sessions are left out of the
@@ -135,7 +143,11 @@ and changes nothing. Updating a credential configuration outside
 `allowedIssuanceConfigs` with `revokeOnDisclosurePolicyChange=true` answers
 `403` and changes nothing
 ([details](../issuance/credential-configuration.md#revoke-credentials-when-the-policy-changes)).
-The lists do not limit reading the configurations themselves.
+Completing or failing a deferred credential
+(`POST /api/issuer/deferred/:transactionId/complete` and `/fail`) of a
+configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
+transaction pending. The lists do not limit reading the configurations
+themselves.
 
 The lists limit what the client does with its own token, not what it can hand
 out. A client that also holds `clients:manage` manages the clients of its

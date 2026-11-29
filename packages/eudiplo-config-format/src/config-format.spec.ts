@@ -964,11 +964,129 @@ describe("portable schema identity and migrations", () => {
             });
             expect(v3.version).toBe(3);
             expect(v2Step.version).toBe(2);
-            expect(v2Step.specs.map((spec) => spec.roles)).toEqual([
+            const withoutAllowLists = v2Step.specs.filter(
+                (spec) =>
+                    !("allowedIssuanceConfigs" in spec) &&
+                    !("allowedPresentationConfigs" in spec),
+            );
+            expect(withoutAllowLists.map((spec) => spec.roles)).toEqual([
                 ["clients:manage", "presentation:manage", "audit:read", "keys:manage"],
                 ["clients:manage", "presentation:manage", "audit:read"],
                 ["clients:manage", "presentation:manage"],
             ]);
+        });
+
+        const withAllowLists = (
+            allowedPresentationConfigs: string[] | null,
+            allowedIssuanceConfigs: string[] | null,
+        ) => ({
+            $schema: schemaUrl("Client", 2),
+            metadata: { generation: 1 },
+            spec: {
+                clientId: "shop",
+                secret: "!generate",
+                roles: ["issuance:offer", "presentation:request"],
+                allowedPresentationConfigs,
+                allowedIssuanceConfigs,
+            },
+        });
+
+        it("removes empty allow-lists, which allowed every configuration", () => {
+            const result = migrateDocument(
+                withAllowLists([], []),
+                validateConfigDocument,
+            );
+            expect(result.migrations).toEqual(["client-v3-role-model"]);
+            expect(result.document.spec).toEqual({
+                clientId: "shop",
+                secret: "!generate",
+                roles: ["issuance:offer", "presentation:request"],
+            });
+            expect(result.issues).toEqual([
+                expect.objectContaining({
+                    severity: "warning",
+                    code: "CLIENT_EMPTY_ALLOW_LIST_REMOVED",
+                    path: "/spec/allowedPresentationConfigs",
+                }),
+                expect.objectContaining({
+                    severity: "warning",
+                    code: "CLIENT_EMPTY_ALLOW_LIST_REMOVED",
+                    path: "/spec/allowedIssuanceConfigs",
+                }),
+            ]);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("adds roles and removes an empty allow-list in one step", () => {
+            const result = migrateDocument(
+                {
+                    $schema: schemaUrl("Client", 2),
+                    metadata: { generation: 1 },
+                    spec: {
+                        clientId: "admin",
+                        roles: ["clients:manage"],
+                        allowedIssuanceConfigs: [],
+                    },
+                },
+                validateConfigDocument,
+            );
+            expect(result.document.spec).toEqual({
+                clientId: "admin",
+                roles: ["clients:manage", "audit:read"],
+            });
+            expect(result.issues.map((issue) => issue.code)).toEqual([
+                "CLIENT_EMPTY_ALLOW_LIST_REMOVED",
+                "CLIENT_ROLES_ADDED",
+            ]);
+        });
+
+        it("keeps listed and null allow-lists", () => {
+            const result = migrateDocument(
+                withAllowLists(["age"], null),
+                validateConfigDocument,
+            );
+            expect(result.document.spec.allowedPresentationConfigs).toEqual([
+                "age",
+            ]);
+            expect(result.document.spec.allowedIssuanceConfigs).toBeNull();
+            expect(result.issues).toEqual([]);
+        });
+
+        it("keeps an empty allow-list of a v3 file, which allows none", () => {
+            const v3 = {
+                ...withAllowLists(["age"], []),
+                $schema: schemaUrl("Client", 3),
+            };
+            const result = migrateDocument(v3, validateConfigDocument);
+            expect(result.migrations).toEqual([]);
+            expect(result.document.spec.allowedIssuanceConfigs).toEqual([]);
+        });
+
+        it("names the v2 specs with empty allow-lists among the earlier specs", () => {
+            for (const v2 of [
+                withAllowLists([], []),
+                withAllowLists(["age"], []),
+                {
+                    ...withAllowLists([], null),
+                    spec: {
+                        allowedPresentationConfigs: [],
+                        clientId: "admin",
+                        roles: ["clients:manage"],
+                    },
+                },
+            ]) {
+                const { document } = migrateDocument(
+                    v2,
+                    validateConfigDocument,
+                );
+                const [, v2Step] = earlierSpecs("Client", document.spec);
+                expect(v2Step.specs.map((spec) => JSON.stringify(spec))).toContain(
+                    JSON.stringify(v2.spec),
+                );
+            }
         });
     });
 

@@ -12,7 +12,10 @@ import {
     vi,
 } from "vitest";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
-import { CrlValidationService } from "./crl-validation.service.js";
+import {
+    type CrlCacheLimits,
+    CrlValidationService,
+} from "./crl-validation.service.js";
 
 const crypto = webcrypto as Crypto;
 const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
@@ -86,13 +89,24 @@ describe("CrlValidationService", () => {
     /** CRL by `issuer`, signed with `signingKey`, that revokes `serials`. */
     async function crl(
         signingKey: CryptoKey,
-        { issuer = caName, serials = ["0a"] } = {},
+        {
+            issuer = caName,
+            serials = ["0a"],
+            thisUpdate = new Date(),
+            nextUpdate = new Date(Date.now() + 3_600_000),
+        }: {
+            issuer?: string;
+            serials?: string[];
+            thisUpdate?: Date;
+            nextUpdate?: Date;
+        } = {},
     ): Promise<ArrayBuffer> {
         return (
             await x509.X509CrlGenerator.create(
                 {
                     issuer,
-                    nextUpdate: new Date(Date.now() + 3_600_000),
+                    thisUpdate,
+                    nextUpdate,
                     entries: serials.map((serialNumber) => ({
                         serialNumber,
                         revocationDate: new Date(),
@@ -139,6 +153,7 @@ describe("CrlValidationService", () => {
         config: Record<string, boolean> = {
             OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true,
         },
+        limits?: Partial<CrlCacheLimits>,
     ) =>
         new CrlValidationService(
             new OutboundUrlPolicyService({
@@ -147,7 +162,260 @@ describe("CrlValidationService", () => {
                         config[key] ?? fallback,
                 ),
             } as never),
+            limits,
         );
+
+    const allowPrivate = { OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true };
+
+    /** Serves the CA's CRL at `/<name>.crl` for each name. */
+    async function serveCrls(...names: string[]): Promise<void> {
+        for (const name of names)
+            crls[`/${name}.crl`] = await crl(caKeys.privateKey);
+    }
+
+    /** Checks a new leaf (so no cached result applies) against `/<name>.crl`. */
+    async function check(crlService: CrlValidationService, name: string) {
+        return crlService.checkCertificateRevocation(
+            await leafWithCrl(`http://localhost:${port}/${name}.crl`),
+            [caPem],
+        );
+    }
+
+    describe("freshness", () => {
+        it("does not count a CRL whose nextUpdate has passed as good", async () => {
+            crls["/old.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+                thisUpdate: new Date(Date.now() - 7_200_000),
+                nextUpdate: new Date(Date.now() - 3_600_000),
+            });
+            const crlService = service(allowPrivate);
+
+            const result = await check(crlService, "old");
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+            expect(result.error).toContain(
+                "Failed to validate against any CRL",
+            );
+            expect(crlService.getCacheStats().size).toBe(0);
+        });
+
+        it("counts a revocation also from a CRL whose nextUpdate has passed", async () => {
+            crls["/old.crl"] = await crl(caKeys.privateKey, {
+                thisUpdate: new Date(Date.now() - 7_200_000),
+                nextUpdate: new Date(Date.now() - 3_600_000),
+            });
+
+            const result = await check(service(allowPrivate), "old");
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+        });
+
+        it("does not count a CRL issued before one already seen at the URL as good", async () => {
+            const crlService = service(allowPrivate, { maxCrls: 1 });
+            await serveCrls("a");
+            await check(crlService, "a");
+            // Pushed out of the cache by another URL.
+            await serveCrls("b");
+            await check(crlService, "b");
+            crls["/a.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+                thisUpdate: new Date(Date.now() - 600_000),
+            });
+
+            const replayed = await check(crlService, "a");
+
+            expect(replayed.isValid).toBe(false);
+            expect(replayed.revokedAt).toBeUndefined();
+            expect(replayed.error).toContain(
+                "Failed to validate against any CRL",
+            );
+        });
+    });
+
+    describe("remembered CRL issue times", () => {
+        it("keeps at most maxSeenCrls URLs, so replay protection ends at that bound", async () => {
+            const crlService = service(allowPrivate, {
+                maxCrls: 1,
+                maxSeenCrls: 1,
+            });
+            await serveCrls("a");
+            await check(crlService, "a");
+            await serveCrls("b");
+            await check(crlService, "b");
+            crls["/a.crl"] = await crl(caKeys.privateKey, {
+                serials: [],
+                thisUpdate: new Date(Date.now() - 600_000),
+            });
+
+            // "a" was pushed out by "b": its older CRL counts again.
+            const older = await check(crlService, "a");
+
+            expect(older.isValid).toBe(true);
+        });
+    });
+
+    describe("cache bounds", () => {
+        it("keeps at most maxCrls CRLs, dropping the least recently used", async () => {
+            await serveCrls("a", "b", "c");
+            const crlService = service(allowPrivate, { maxCrls: 2 });
+
+            await check(crlService, "a");
+            await check(crlService, "b");
+            await check(crlService, "a");
+            await check(crlService, "c");
+
+            expect(crlService.getCacheStats().urls).toEqual([
+                `http://localhost:${port}/a.crl`,
+                `http://localhost:${port}/c.crl`,
+            ]);
+            requests = [];
+            await check(crlService, "b");
+            expect(requests).toEqual(["/b.crl"]);
+        });
+
+        it("keeps the encoded CRLs within maxCrlBytes", async () => {
+            await serveCrls("a", "b");
+            const size = crls["/a.crl"].byteLength;
+            const crlService = service(allowPrivate, {
+                maxCrlBytes: size + crls["/b.crl"].byteLength - 1,
+            });
+
+            await check(crlService, "a");
+            await check(crlService, "b");
+
+            const stats = crlService.getCacheStats();
+            expect(stats.urls).toEqual([`http://localhost:${port}/b.crl`]);
+            expect(stats.bytes).toBe(crls["/b.crl"].byteLength);
+        });
+
+        it("does not keep a CRL larger than maxCrlBytes", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate, { maxCrlBytes: 10 });
+
+            const result = await check(crlService, "a");
+
+            expect(result.revokedAt).toBeInstanceOf(Date);
+            expect(crlService.getCacheStats()).toMatchObject({
+                size: 0,
+                bytes: 0,
+            });
+        });
+
+        it("fetches a CRL again after maxCrlAgeMs although its nextUpdate is later", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate, { maxCrlAgeMs: 0 });
+
+            await check(crlService, "a");
+            await check(crlService, "a");
+
+            expect(requests).toEqual(["/a.crl", "/a.crl"]);
+            expect(crlService.getCacheStats().size).toBe(1);
+        });
+
+        it("shares one download between concurrent checks of the same URL", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate);
+            const leaves = await Promise.all([
+                leafWithCrl(`http://localhost:${port}/a.crl`),
+                leafWithCrl(`http://localhost:${port}/a.crl`),
+                leafWithCrl(`http://localhost:${port}/a.crl`),
+            ]);
+
+            const results = await Promise.all(
+                leaves.map((leaf) =>
+                    crlService.checkCertificateRevocation(leaf, [caPem]),
+                ),
+            );
+
+            expect(results.every((result) => result.revokedAt)).toBe(true);
+            expect(requests).toEqual(["/a.crl"]);
+        });
+
+        it("drops an expired CRL that cannot be fetched again", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate, { maxCrlAgeMs: 0 });
+            await check(crlService, "a");
+            delete crls["/a.crl"];
+
+            const result = await check(crlService, "a");
+
+            expect(result.revokedAt).toBeUndefined();
+            expect(crlService.getCacheStats()).toMatchObject({
+                size: 0,
+                bytes: 0,
+            });
+        });
+
+        it("fetches again after a shared download failed", async () => {
+            const crlService = service(allowPrivate);
+            // Built first, so both checks reach the download together.
+            const leaves = await Promise.all([
+                leafWithCrl(`http://localhost:${port}/late.crl`),
+                leafWithCrl(`http://localhost:${port}/late.crl`),
+            ]);
+            const failed = await Promise.all(
+                leaves.map((leaf) =>
+                    crlService.checkCertificateRevocation(leaf, [caPem]),
+                ),
+            );
+            await serveCrls("late");
+
+            const result = await check(crlService, "late");
+
+            expect(failed.every((r) => r.revokedAt === undefined)).toBe(true);
+            expect(result.revokedAt).toBeInstanceOf(Date);
+            expect(requests).toEqual(["/late.crl", "/late.crl"]);
+        });
+
+        it("deletes an expired validation result and checks again", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate);
+            const leaf = await leafWithCrl(`http://localhost:${port}/a.crl`);
+            const start = Date.now();
+            const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+            try {
+                await crlService.checkCertificateRevocation(leaf, [caPem]);
+                clock.mockReturnValue(start + 31_000);
+
+                const again = await crlService.checkCertificateRevocation(
+                    leaf,
+                    [caPem],
+                );
+
+                expect(again.fromCache).toBe(true); // the CRL, not the result
+                expect(again.revokedAt).toBeInstanceOf(Date);
+                expect(crlService.getCacheStats().results).toBe(1);
+            } finally {
+                clock.mockRestore();
+            }
+        });
+
+        it("keeps at most maxResults validation results", async () => {
+            await serveCrls("a");
+            const crlService = service(allowPrivate, { maxResults: 2 });
+
+            const leaves = await Promise.all(
+                ["first", "second", "third"].map(() =>
+                    leafWithCrl(`http://localhost:${port}/a.crl`),
+                ),
+            );
+            const [first, second, third] = leaves;
+            await crlService.checkCertificateRevocation(first, [caPem]);
+            await crlService.checkCertificateRevocation(second, [caPem]);
+            // A hit makes the first result the most recently used.
+            await crlService.checkCertificateRevocation(first, [caPem]);
+            await crlService.checkCertificateRevocation(third, [caPem]);
+
+            expect(crlService.getCacheStats().results).toBe(2);
+            const firstAgain = await crlService.checkCertificateRevocation(
+                first,
+                [caPem],
+            );
+            expect(firstAgain.fromCache).toBe(true);
+            expect(firstAgain.isValid).toBe(false);
+        });
+    });
 
     it("fetches an HTTP distribution point without OUTBOUND_URL_ALLOW_HTTP", async () => {
         const cert = await leafWithCrl(`http://localhost:${port}/ca.crl`);

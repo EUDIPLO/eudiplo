@@ -24,6 +24,7 @@ import { type Role, type RoleOption, roleChoices } from '../../../services/role-
 import { getApiErrorMessage, type LabelledFailure } from '../../../utils/error-message';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { MatIconModule } from '@angular/material/icon';
+import { MatRadioModule } from '@angular/material/radio';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { PresentationManagementService } from '../../../presentation/presentation-config/presentation-management.service';
 import { CredentialConfigService } from '../../../issuance/credential-config/credential-config.service';
@@ -50,9 +51,17 @@ export type ConfigSource = 'presentationConfigs' | 'issuanceConfigs';
 /** Where a config select stands: it can be changed only once its source has loaded. */
 export type ConfigSourceStatus = SourceLoadState | 'forbidden';
 
+/**
+ * Whether a client may use every config of a source ('all', stored as null) or
+ * only the listed ones ('list'); an empty list allows none.
+ */
+export type ConfigAccessMode = 'all' | 'list';
+
 interface ConfigSourceInfo {
   /** Form control holding the client's allowed IDs of this source */
   control: 'allowedPresentationConfigs' | 'allowedIssuanceConfigs';
+  /** Form control holding the {@link ConfigAccessMode} of this source */
+  modeControl: 'presentationConfigsMode' | 'issuanceConfigsMode';
   title: string;
   label: string;
   /** Roles that may list the source, as the backend checks them; one of them is enough. */
@@ -62,17 +71,24 @@ interface ConfigSourceInfo {
 const configSources: Record<ConfigSource, ConfigSourceInfo> = {
   presentationConfigs: {
     control: 'allowedPresentationConfigs',
+    modeControl: 'presentationConfigsMode',
     title: 'Allowed Verification Configs',
     label: 'verification configs',
     roles: ['presentation:read'],
   },
   issuanceConfigs: {
     control: 'allowedIssuanceConfigs',
+    modeControl: 'issuanceConfigsMode',
     title: 'Allowed Credential Configs',
     label: 'credential configs',
     roles: ['issuance:read'],
   },
 };
+
+/** The mode of a stored allow-list: null (or absent) allows every config. */
+function modeOf(allowList: string[] | null | undefined): ConfigAccessMode {
+  return allowList == null ? 'all' : 'list';
+}
 
 @Component({
   selector: 'app-client-create',
@@ -85,6 +101,7 @@ const configSources: Record<ConfigSource, ConfigSourceInfo> = {
     MatButtonModule,
     MatIconModule,
     MatSelectModule,
+    MatRadioModule,
     RouterModule,
     MatTooltipModule,
     MatDialogModule,
@@ -159,6 +176,8 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
   private readonly selectElements?: QueryList<ElementRef<HTMLElement>>;
   @ViewChildren('retryButton', { read: ElementRef })
   private readonly retryButtons?: QueryList<ElementRef<HTMLElement>>;
+  @ViewChildren('accessGroup', { read: ElementRef })
+  private readonly accessGroups?: QueryList<ElementRef<HTMLElement>>;
 
   private readonly injector = inject(Injector);
   private readonly clientService = inject(ApiClientService);
@@ -178,7 +197,9 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
       clientId: ['', [Validators.required, Validators.minLength(1), this.clientIdValidator]],
       description: [''],
       roles: [[], [Validators.required]],
+      presentationConfigsMode: ['all' as ConfigAccessMode],
       allowedPresentationConfigs: [[]],
+      issuanceConfigsMode: ['all' as ConfigAccessMode],
       allowedIssuanceConfigs: [[]],
     });
 
@@ -216,9 +237,12 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
         this.router.navigate(['../..'], { relativeTo: this.route });
         return;
       }
+      // null allows every config, a list (an empty one included) only the listed ones.
       this.clientForm.patchValue({
         ...clientData,
+        presentationConfigsMode: modeOf(clientData.allowedPresentationConfigs),
         allowedPresentationConfigs: clientData.allowedPresentationConfigs ?? [],
+        issuanceConfigsMode: modeOf(clientData.allowedIssuanceConfigs),
         allowedIssuanceConfigs: clientData.allowedIssuanceConfigs ?? [],
       });
       this.clientForm.get('clientId')?.disable();
@@ -247,27 +271,59 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
     return this.listable[source] ? this.configLoadState[source] : 'forbidden';
   }
 
-  /** Hint under the select of `source`: how to use it, or why it is locked. */
+  /** Whether the client may use every config of `source` or only the selected ones. */
+  configMode(source: ConfigSource): ConfigAccessMode {
+    return this.clientForm.get(configSources[source].modeControl)?.value as ConfigAccessMode;
+  }
+
+  /** IDs selected for `source`. */
+  private selectedConfigs(source: ConfigSource): string[] {
+    return (this.clientForm.get(configSources[source].control)?.value as string[] | null) ?? [];
+  }
+
+  /** Whether the client is limited to an empty list of `source`, so it may use none of them. */
+  allowsNoConfig(source: ConfigSource): boolean {
+    return this.configMode(source) === 'list' && this.selectedConfigs(source).length === 0;
+  }
+
+  /**
+   * Warning shown while `source` is limited to an empty list: what that means
+   * for the client, and, while the select can be changed, what to do. The
+   * hint stays neutral then, so the page says it once.
+   */
+  noConfigWarning(source: ConfigSource): string {
+    const { label } = configSources[source];
+    const consequence = `None selected: the client may use no ${label}, and its requests that use them answer 403.`;
+    return this.selectLocked(source)
+      ? consequence
+      : `${consequence} Select some, or choose all ${label}.`;
+  }
+
+  /** Hint for the access of `source`: what the choice means, or why it is locked. */
   configHint(source: ConfigSource): string {
-    const { control, label, roles } = configSources[source];
-    const selected = (this.clientForm.get(control)?.value as string[] | null) ?? [];
-    const kept =
-      selected.length > 0
-        ? `The client stays limited to ${selected.join(', ')}.`
-        : `The client may use all ${label}.`;
+    const { label, roles } = configSources[source];
+    const selected = this.selectedConfigs(source);
+    const mode = this.configMode(source);
+    // What stays while locked; an empty list is left to the warning.
+    let kept = '';
+    if (mode === 'all') kept = ` The client may use all ${label}.`;
+    else if (selected.length > 0) kept = ` The client stays limited to ${selected.join(', ')}.`;
     // The role lock notice above the form says why the whole form is locked.
-    if (this.unmanageableRoles.length > 0) return kept;
+    if (this.unmanageableRoles.length > 0) return kept.trim();
     switch (this.configStatus(source)) {
       case 'forbidden':
-        return `Locked: listing ${label} needs ${roles.join(' or ')}. ${kept}`;
+        return `Locked: listing ${label} needs ${roles.join(' or ')}.${kept}`;
       case 'loading':
         return `Loading ${label}…`;
       case 'failed':
-        return `Locked: could not load ${label}. ${kept}`;
+        return `Locked: could not load ${label}.${kept}`;
       case 'loaded':
+        if (mode === 'all')
+          return `The client may use all ${label}, including those created later.`;
+        if (selected.length > 0) return `The client may use only the selected ${label}.`;
         return this.configOptions[source].length > 0
-          ? `Leave empty to allow all ${label}`
-          : `No ${label} exist yet. The client may use all of them, including those created later.`;
+          ? `Select the ${label} the client may use.`
+          : `No ${label} exist yet. Choose all ${label} to allow those created later.`;
     }
   }
 
@@ -279,11 +335,17 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
   /** Loads one config list again, then moves focus to its select or, failing again, to Retry. */
   async retryConfigs(source: ConfigSource): Promise<void> {
     reportSourceFailures(this.snackBar, [await this.configLoaders[source]()]);
-    focusAfterRenderIfLost(this.injector, () =>
-      this.configStatus(source) === 'loaded'
-        ? this.findBySource(this.selectElements, source)
-        : this.findBySource(this.retryButtons, source)
-    );
+    focusAfterRenderIfLost(this.injector, () => {
+      if (this.configStatus(source) !== 'loaded') {
+        return this.findBySource(this.retryButtons, source);
+      }
+      if (this.configMode(source) === 'list') return this.findBySource(this.selectElements, source);
+      return (
+        this.findBySource(this.accessGroups, source)?.querySelector<HTMLElement>(
+          'input[type=radio]:checked'
+        ) ?? undefined
+      );
+    });
   }
 
   private findBySource(
@@ -355,19 +417,43 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
   /**
    * Locks a config select while its list is not loaded, so the IDs the client
    * has stored are sent back as they are instead of being replaced by a
-   * choice among options the page does not know. `getRawValue()` still sends
-   * a locked select's value.
+   * choice among options the page does not know. The mode stays open while
+   * the list loads or failed to load, since "All" needs no list; it is locked
+   * only when the caller may not list the configs or not manage the client.
+   * `getRawValue()` still sends a locked control's value.
    */
   private syncConfigLocks(): void {
     for (const source of this.configSourceIds) {
-      const control = this.clientForm.get(configSources[source].control);
-      const locked = this.unmanageableRoles.length > 0 || this.configStatus(source) !== 'loaded';
-      if (locked && control?.enabled) {
-        control.disable({ emitEvent: false });
-      } else if (!locked && control?.disabled) {
-        control.enable({ emitEvent: false });
-      }
+      const { modeControl, control } = configSources[source];
+      this.setLocked(modeControl, this.modeLocked(source));
+      this.setLocked(control, this.selectLocked(source));
     }
+  }
+
+  private setLocked(name: string, locked: boolean): void {
+    const control = this.clientForm.get(name);
+    if (locked && control?.enabled) {
+      control.disable({ emitEvent: false });
+    } else if (!locked && control?.disabled) {
+      control.enable({ emitEvent: false });
+    }
+  }
+
+  /** Whether the choice between all and selected configs of `source` is locked. */
+  private modeLocked(source: ConfigSource): boolean {
+    return this.unmanageableRoles.length > 0 || this.configStatus(source) === 'forbidden';
+  }
+
+  /** Whether the ID select of `source` is locked. */
+  private selectLocked(source: ConfigSource): boolean {
+    return this.unmanageableRoles.length > 0 || this.configStatus(source) !== 'loaded';
+  }
+
+  /** The allow-list to send for `source`: null for every config, else the selected IDs, none included. */
+  private allowList(source: ConfigSource, rawValue: object): string[] | null {
+    const { control, modeControl } = configSources[source];
+    const values = rawValue as Record<string, unknown>;
+    return values[modeControl] === 'list' ? this.normalizeStringList(values[control]) : null;
   }
 
   private buildCreateClientPayload(): CreateClientDto {
@@ -386,8 +472,8 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
       clientId,
       description: description || undefined,
       roles: rawValue.roles ?? [],
-      allowedPresentationConfigs: this.normalizeStringList(rawValue.allowedPresentationConfigs),
-      allowedIssuanceConfigs: this.normalizeStringList(rawValue.allowedIssuanceConfigs),
+      allowedPresentationConfigs: this.allowList('presentationConfigs', rawValue),
+      allowedIssuanceConfigs: this.allowList('issuanceConfigs', rawValue),
     };
   }
 
@@ -404,8 +490,8 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
     return {
       description: description || undefined,
       roles: rawValue.roles ?? [],
-      allowedPresentationConfigs: this.normalizeStringList(rawValue.allowedPresentationConfigs),
-      allowedIssuanceConfigs: this.normalizeStringList(rawValue.allowedIssuanceConfigs),
+      allowedPresentationConfigs: this.allowList('presentationConfigs', rawValue),
+      allowedIssuanceConfigs: this.allowList('issuanceConfigs', rawValue),
     };
   }
 
@@ -421,7 +507,7 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
     return validPattern.test(value) ? null : { invalidClientId: true };
   }
 
-  private normalizeStringList(value: unknown): string[] | undefined {
+  private normalizeStringList(value: unknown): string[] {
     if (Array.isArray(value)) {
       return value.filter(
         (item): item is string => typeof item === 'string' && item.trim().length > 0

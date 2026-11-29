@@ -141,7 +141,7 @@ The repository ships a VS Code dev container (`.devcontainer/`) with Node.js, pn
 └── scripts/            # schema generation, release and CI helpers
 ```
 
-The landing page at eudiplo.dev lives in its own repository, [EUDIPLO/website](https://github.com/EUDIPLO/website). It publishes `schemas/v*/` and `apps/cli/install.sh` from this repository.
+The landing page at eudiplo.dev lives in its own repository, [EUDIPLO/website](https://github.com/EUDIPLO/website). It publishes `schemas/v*/` and `apps/cli/install.sh` from this repository, and holds the blog: posts are Markdown files in `src/content/blog/`, as its README describes under "Write a blog post".
 
 Add a dependency to the package that uses it (`pnpm --filter @eudiplo/backend add <name>`). The root `package.json` only holds tooling shared by several packages.
 

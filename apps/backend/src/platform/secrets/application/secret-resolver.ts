@@ -10,6 +10,7 @@ import {
 } from "../domain/secret-errors.js";
 import type { SecretUse } from "../domain/secret-use.js";
 import type { SecretValue } from "../domain/secret-value.js";
+import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource } from "../ports/secret-source.js";
 import type { SecretPolicy } from "./secret-policy.js";
 
@@ -90,12 +91,31 @@ export class SecretResolver {
     /** Until when each reference whose read failed is not read again. */
     private readonly coolingUntil = new Map<string, number>();
     private readonly now: () => number;
+    private readonly reservations: SecretReservations[] = [];
+    /** Asks every reservation, the first that names a kind decides. */
+    private readonly reserved: SecretReservations = {
+        reservedFor: (reference, use) => {
+            for (const reservation of this.reservations) {
+                const kind = reservation.reservedFor(reference, use);
+                if (kind !== undefined) return kind;
+            }
+            return undefined;
+        },
+    };
 
     constructor(
         private readonly policy: SecretPolicy,
         private readonly options: SecretResolverOptions,
     ) {
         this.now = options.now ?? Date.now;
+    }
+
+    /**
+     * Has every later check and read also ask `reservations` which kind
+     * keeps a reference of an own namespace to itself.
+     */
+    reserve(reservations: SecretReservations): void {
+        this.reservations.push(reservations);
     }
 
     /**
@@ -111,7 +131,11 @@ export class SecretResolver {
                 "the value is no secret reference",
             );
         if (!parsed.ok) throw new SecretReferenceInvalidError(parsed.message);
-        const reason = this.policy.refusal(parsed.reference, use);
+        const reason = this.policy.refusal(
+            parsed.reference,
+            use,
+            this.reserved,
+        );
         if (reason) throw new SecretReferenceRefusedError(text, reason);
         return parsed.reference;
     }

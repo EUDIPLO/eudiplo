@@ -280,11 +280,11 @@ export type ClientEntity = {
      */
     roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
-     * List of presentation config IDs this client can use. If empty/null, all configs are allowed.
+     * List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.
      */
     allowedPresentationConfigs?: Array<string> | null;
     /**
-     * List of issuance config IDs this client can use. If empty/null, all configs are allowed.
+     * List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.
      */
     allowedIssuanceConfigs?: Array<string> | null;
 };
@@ -569,11 +569,11 @@ export type UpdateClientDto = {
      */
     roles?: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
-     * Optional replacement allow-list of presentation config ids.
+     * Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.
      */
     allowedPresentationConfigs?: Array<string> | null;
     /**
-     * Optional replacement allow-list of issuance config ids.
+     * Optional replacement allow-list of issuance config ids. Null: all of them; an empty list: none. Absent keeps the current list.
      */
     allowedIssuanceConfigs?: Array<string> | null;
 };
@@ -596,11 +596,11 @@ export type CreateClientDto = {
      */
     roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
-     * Optional allow-list of presentation config ids this client can use.
+     * Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.
      */
     allowedPresentationConfigs?: Array<string> | null;
     /**
-     * Optional allow-list of issuance config ids this client can use.
+     * Optional allow-list of issuance config ids this client can use. Absent or null: all of them; an empty list: none.
      */
     allowedIssuanceConfigs?: Array<string> | null;
 };
@@ -9171,7 +9171,7 @@ export type DeferredControllerCompleteDeferredData = {
 
 export type DeferredControllerCompleteDeferredErrors = {
     /**
-     * Transaction not found
+     * No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
      */
     404: unknown;
     /**
@@ -9203,7 +9203,7 @@ export type DeferredControllerFailDeferredData = {
 
 export type DeferredControllerFailDeferredErrors = {
     /**
-     * Transaction not found
+     * No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
      */
     404: unknown;
 };

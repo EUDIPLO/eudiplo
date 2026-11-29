@@ -87,14 +87,22 @@ export class ClientShowComponent implements OnInit {
     return uniqueRoles(this.client?.roles).length;
   }
 
-  /** The configurations the client may use; an empty list allows all of them. */
-  get restrictions(): { title: string; ids: string[] }[] {
+  /**
+   * The configurations the client may use: `ids` null allows all of them, a
+   * list only the listed ones, so an empty list allows none.
+   */
+  get restrictions(): { title: string; label: string; ids: string[] | null }[] {
     return [
       {
         title: 'Verification configs',
-        ids: this.client?.allowedPresentationConfigs ?? [],
+        label: 'verification configs',
+        ids: this.client?.allowedPresentationConfigs ?? null,
       },
-      { title: 'Credential configs', ids: this.client?.allowedIssuanceConfigs ?? [] },
+      {
+        title: 'Credential configs',
+        label: 'credential configs',
+        ids: this.client?.allowedIssuanceConfigs ?? null,
+      },
     ];
   }
 
