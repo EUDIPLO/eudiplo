@@ -226,6 +226,19 @@ function mapSensitiveLeaves(
 /** What reading the reference of a client secret gave, read once per plan. */
 type ClientSecretRead = { value: string } | { refusal: string };
 
+/**
+ * The secret a plan compares with the stored hash: the value of a reference
+ * that was read, nothing for one that was refused, and the document's own
+ * secret when it names no reference.
+ */
+function comparedClientSecret(
+    read: ClientSecretRead | undefined,
+    documentSecret: string,
+): string | undefined {
+    if (!read) return documentSecret;
+    return "value" in read ? read.value : undefined;
+}
+
 /** The action a plan item gets from its state, in order of precedence. */
 function planAction(state: {
     blocked: boolean;
@@ -2888,11 +2901,7 @@ export class ConfigBundleService {
             const read =
                 clientSecret ??
                 (await this.readClientSecret(tenantId, document));
-            const secret = read
-                ? "value" in read
-                    ? read.value
-                    : undefined
-                : desired.secret;
+            const secret = comparedClientSecret(read, desired.secret);
             if (secret !== undefined) {
                 try {
                     if (await compareSecret(secret, current.secret))
