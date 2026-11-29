@@ -420,6 +420,55 @@ describe("config upgrade", () => {
         ).toBe(0);
     });
 
+    it("accepts allowOverasking in a v6 presentation configuration and does not add it to an upgraded v5 file", async () => {
+        const { cwd, context } = await setup();
+        const credential = {
+            id: "pid",
+            format: "dc+sd-jwt",
+            meta: { vct_values: ["urn:eudi:pid:de:1"] },
+            trusted_authorities: [
+                { type: "etsi_tl", values: [{ trustListId: "pid-issuers" }] },
+            ],
+        };
+        const current = join(cwd, "current.json");
+        await writeFile(
+            current,
+            JSON.stringify({
+                $schema: schemaUrl("PresentationConfig", 6),
+                spec: {
+                    id: "current",
+                    allowOverasking: true,
+                    dcql_query: { credentials: [credential] },
+                    registration_cert: { jwt: "e30.e30." },
+                },
+            }),
+        );
+        expect(
+            await runCli(["config", "upgrade", current, "--check"], context),
+        ).toBe(0);
+
+        const source = join(cwd, "age.json");
+        const spec = {
+            id: "age",
+            dcql_query: { credentials: [credential] },
+            registration_cert: { jwt: "e30.e30." },
+        };
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("PresentationConfig", 5),
+                spec,
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        const result = JSON.parse(
+            await readFile(`${source}.upgraded.json`, "utf8"),
+        );
+        expect(result.$schema).toBe(schemaUrl("PresentationConfig", 6));
+        expect(result.spec).toEqual(spec);
+        expect(result.spec).not.toHaveProperty("allowOverasking");
+    });
+
     it("upgrades a v4 issuance configuration to v5 and blocks an invalid federation entity id", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "issuance.json");

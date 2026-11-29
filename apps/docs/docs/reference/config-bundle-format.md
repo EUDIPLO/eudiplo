@@ -110,13 +110,18 @@ the registrar and no `jwt` is set. A bare presentation file with
 v5 files.
 
 **PresentationConfig v6** came with EUDIPLO 11.0. It adds the optional
-`allowUntrustedIssuers`, which replaces the removed `SKIP_TRUST_AUTHORITY`
-environment variable ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)).
+`allowUntrustedIssuers` and `allowOverasking`, which replace the removed
+`SKIP_TRUST_AUTHORITY` and `SKIP_OVERASKING_CHECK` environment variables
+([DCQL](../presentation/dcql.md#accept-only-trusted-issuers),
+[Overasking check](../trust/registration-certificates.md#overasking-check)).
 A v5 file is a valid v6 file, except that a credential query without
 `trusted_authorities` stops the v5 to v6 step with
 `TRUSTED_AUTHORITY_REQUIRED`: add a trusted authority to the query, or change
-`$schema` to v6 and set `allowUntrustedIssuers` to `true`. A bare presentation
-file with `allowUntrustedIssuers` is read as v6. 10.x cannot read v6 files.
+`$schema` to v6 and set `allowUntrustedIssuers` to `true`. The step does not
+set `allowOverasking`: a registration certificate that does not cover the
+query is refused on import (`REGISTRATION_CERTIFICATE_REFUSED`) until the file
+sets it. A bare presentation file with `allowUntrustedIssuers` or
+`allowOverasking` is read as v6. 10.x cannot read v6 files.
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional
 `walletAttestationStatusCheckMode` (`strict`, `best_effort` or `disabled`) to the

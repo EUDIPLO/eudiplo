@@ -36,6 +36,7 @@ import { AllowDeferredTransactionWithoutHolderKey1786700000000 } from "../src/da
 import { AddWalletInstanceRevocation1786800000000 } from "../src/database/migrations/1786800000000-AddWalletInstanceRevocation.js";
 import { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "../src/database/migrations/1787000000000-AddAllowUntrustedIssuersToPresentationConfig.js";
 import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migrations/1787100000000-AddRetiredKeysToKeyChain.js";
+import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1207,6 +1208,44 @@ describe("Migration tests", () => {
         {
             table: "presentation_config",
             column: "allowUntrustedIssuers",
+            entities: async () => {
+                const [
+                    { PresentationConfig },
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/verifier/presentations/entities/presentation-config.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    PresentationConfig,
+                    WebhookEndpointEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "presentation_config" ("id", "tenantId", "dcql_query") VALUES ('pid', 't', '{"credentials":[]}')`,
+            ],
+            row: `"id" = 'pid'`,
+            defaultValue: { sqlite: 0, postgres: false },
+        },
+    );
+
+    describeNullableColumn(
+        "AddAllowOveraskingToPresentationConfig1787200000000",
+        new AddAllowOveraskingToPresentationConfig1787200000000(),
+        {
+            table: "presentation_config",
+            column: "allowOverasking",
             entities: async () => {
                 const [
                     { PresentationConfig },

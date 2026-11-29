@@ -100,6 +100,53 @@ describe("Imported registration certificate without a registrar (e2e)", () => {
             .expect((r) => expect(r.status).not.toBe(200));
     });
 
+    test("stores and attaches a certificate that does not cover the request only with allowOverasking", async () => {
+        const id = `imported-allow-overasking-${randomUUID()}`;
+        const jwt = certificate([["given_name"]]);
+        const stored = await api()
+            .post("/verifier/config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                id,
+                allowOverasking: true,
+                dcql_query: { credentials: [credentialQuery] },
+                registration_cert: { jwt },
+            });
+        expect(stored.status, JSON.stringify(stored.body)).toBe(201);
+        expect(stored.body.allowOverasking).toBe(true);
+
+        const offer = await createPresentationRequest(app, authToken, {
+            response_type: ResponseType.URI,
+            requestId: id,
+        });
+        expect(offer.status).toBe(201);
+        const requestUri = new URLSearchParams(offer.body.uri).get(
+            "request_uri",
+        )!;
+        const requestObject = await api()
+            .get(new URL(requestUri).pathname)
+            .trustLocalhost()
+            .expect(200);
+        expect(decodeJwt(requestObject.text).verifier_info).toEqual([
+            { format: "registration_cert", data: jwt },
+        ]);
+
+        // Turning the opt-in off while the certificate still overasks is refused.
+        const off = await api()
+            .patch(`/verifier/config/${id}`)
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ allowOverasking: false })
+            .expect(400);
+        expect(JSON.stringify(off.body)).toContain(
+            "Registration certificate does not authorize the requested DCQL credentials",
+        );
+        const after = await api()
+            .get(`/verifier/config/${id}`)
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(after.body.allowOverasking).toBe(true);
+    });
+
     test("refuses to store an expired certificate", async () => {
         const expired = unsignedJwt({
             exp: Math.floor(Date.now() / 1000) - 3600,

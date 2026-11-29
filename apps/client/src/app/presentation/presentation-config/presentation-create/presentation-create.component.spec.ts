@@ -8,6 +8,7 @@ import { TenantCredentialCatalogService } from '../issuer-metadata-browser/tenan
 import { EMPTY, of, Subject } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '@eudiplo/sdk-core';
+import { ALLOW_OVERASKING_LABEL } from '../../../utils/registration-cert-status';
 import { PresentationCreateComponent } from './presentation-create.component';
 import { PresentationManagementService } from '../presentation-management.service';
 import { EditorComponent } from '../../../utils/editor/editor.component';
@@ -791,6 +792,176 @@ describe('Verification config editor', () => {
     component.createOrUpdatePresentation();
     expect(service.createConfiguration).toHaveBeenCalledWith(
       expect.objectContaining({ allowUntrustedIssuers: true })
+    );
+  });
+
+  it('sends allowOverasking false by default and leaves it out of exports', () => {
+    fill();
+    expect(component.allowsOverasking).toBe(false);
+    expect(component['getCompleteConfiguration'](true).allowOverasking).toBeUndefined();
+    component.createOrUpdatePresentation();
+    expect(service.createConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ allowOverasking: false })
+    );
+  });
+
+  it('warns with a link to the overasking check while overasking is allowed', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fill();
+    component.guided = false;
+    component.activeStep = 2;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('#allow-overasking-hint')?.textContent).toContain(
+      'Off by default'
+    );
+
+    component.form.patchValue({ allowOverasking: true });
+    fixture.detectChanges();
+    const warning = () => element.querySelector('#allow-overasking-hint.untrusted-warning');
+    expect(warning()?.textContent).toContain(
+      `${ALLOW_OVERASKING_LABEL} is on: overasking is not prevented.`
+    );
+    // Without a JWT the setting has no effect yet
+    expect(warning()?.textContent).toContain('no registration certificate yet');
+    expect(warning()?.querySelector('a')?.getAttribute('href')).toBe(
+      'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+    );
+
+    component.form.patchValue({ registrationCertJwt: 'e30.e30.' });
+    component.queryControl.markAsDirty();
+    fixture.detectChanges();
+    expect(warning()?.textContent).toContain('The registration certificate is attached');
+    expect(element.textContent).toContain('it need not cover the DCQL query');
+    expect(element.textContent).not.toContain(
+      'authorize every credential the DCQL query requests;'
+    );
+    expect(element.querySelector('.reg-cert-dcql-changed')?.textContent).toContain(
+      'is still attached'
+    );
+    component.form.patchValue({ registrationCertJwt: '' });
+    fixture.detectChanges();
+
+    expect(component['getCompleteConfiguration'](true).allowOverasking).toBe(true);
+    component.createOrUpdatePresentation();
+    expect(service.createConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({ allowOverasking: true })
+    );
+  });
+
+  it('counts allowOverasking as a setting beyond the name', () => {
+    component.form.patchValue({ id: 'test' });
+    expect(component['hasSettingsBeyondName']()).toBe(false);
+    component.form.patchValue({ allowOverasking: true });
+    expect(component['hasSettingsBeyondName']()).toBe(true);
+  });
+
+  it('lists allowOverasking in the review step only while it is on', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fill();
+    component.guided = false;
+    component.activeStep = 3;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const row = () =>
+      Array.from(element.querySelectorAll('dt')).find(
+        (dt) => dt.textContent?.trim() === ALLOW_OVERASKING_LABEL
+      );
+    expect(row()).toBeUndefined();
+
+    component.form.patchValue({ allowOverasking: true });
+    fixture.detectChanges();
+    expect(row()?.nextElementSibling?.textContent).toContain(
+      'On, no effect: no registration certificate'
+    );
+    component.form.patchValue({ registrationCertJwt: 'e30.e30.' });
+    fixture.detectChanges();
+    expect(row()?.nextElementSibling?.textContent).toContain('On: overasking is not prevented');
+  });
+
+  it('shows why turning allowOverasking off is refused and keeps the input', async () => {
+    route.snapshot.params = { id: 'existing' };
+    route.snapshot.url = [{ path: 'existing' }, { path: 'edit' }];
+    service.getPresentationById.mockResolvedValue({
+      id: 'existing',
+      description: 'Existing request',
+      allowOverasking: true,
+      registration_cert: { jwt: 'e30.e30.' },
+      dcql_query: {
+        credentials: [
+          {
+            id: 'pid',
+            format: 'dc+sd-jwt',
+            meta: { vct_values: ['urn:x'] },
+            trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'tl' }] }],
+          },
+        ],
+      },
+    });
+    const reason =
+      'Registration certificate does not authorize the requested DCQL credentials: pid. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.';
+    vi.mocked(client.patch).mockRejectedValue({ statusCode: 400, message: reason });
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    component.form.get('allowOverasking')!.setValue(false);
+    component.form.markAsDirty();
+    // With the certificate kept, the hint names both ways out.
+    component.guided = false;
+    component.activeStep = 2;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const hint = (fixture.nativeElement as HTMLElement).querySelector('#allow-overasking-hint');
+    expect(hint?.textContent).toContain('blocks saving');
+    expect(hint?.textContent).toContain('Request a new certificate for the query');
+    expect(hint?.textContent).toContain('turn this on');
+
+    component.createOrUpdatePresentation();
+    await vi.waitFor(() => expect(component.saving).toBe(false));
+    expect(client.patch).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ allowOverasking: false }) })
+    );
+    expect(TestBed.inject(MatSnackBar).open).toHaveBeenCalledWith(
+      expect.stringContaining('does not authorize the requested DCQL credentials: pid'),
+      expect.anything(),
+      expect.anything()
+    );
+    expect(component.form.get('allowOverasking')!.value).toBe(false);
+    expect(component.form.get('registrationCertJwt')!.value).toBe('e30.e30.');
+    expect(component.form.dirty).toBe(true);
+  });
+
+  it('loads a stored allowOverasking into the toggle and keeps it on save', async () => {
+    route.snapshot.params = { id: 'existing' };
+    route.snapshot.url = [{ path: 'existing' }, { path: 'edit' }];
+    service.getPresentationById.mockResolvedValue({
+      id: 'existing',
+      description: 'Existing request',
+      allowOverasking: true,
+      dcql_query: {
+        credentials: [
+          {
+            id: 'pid',
+            format: 'dc+sd-jwt',
+            meta: { vct_values: ['urn:x'] },
+            trusted_authorities: [{ type: 'etsi_tl', values: [{ trustListId: 'tl' }] }],
+          },
+        ],
+      },
+    });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(component.allowsOverasking).toBe(true);
+    expect(component.form.dirty).toBe(false);
+
+    component.createOrUpdatePresentation();
+    await vi.waitFor(() => expect(component.saving).toBe(false));
+    expect(client.patch).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ allowOverasking: true }) })
     );
   });
 
