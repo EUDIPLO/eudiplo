@@ -442,9 +442,7 @@ describe('ClientCreateComponent config restrictions', () => {
     );
     // In a live region, so screen readers announce it.
     expect(
-      access(fixture, PRESENTATION)
-        .querySelector('.allows-none-warning')
-        ?.closest('[role="status"]')
+      access(fixture, PRESENTATION).querySelector('.allows-none-warning')?.closest('output')
     ).not.toBeNull();
     expect(warning(fixture, CREDENTIAL)).toBe('');
 
@@ -943,6 +941,8 @@ describe('ClientCreateComponent create', () => {
     await component.onSubmit();
   }
 
+  afterEach(() => vi.restoreAllMocks());
+
   it('sends null for all configs and the selected list, an empty one included, otherwise', async () => {
     await submitNewClient(
       { clientId: 'shop', roles: ['issuance:offer'] },
@@ -956,8 +956,6 @@ describe('ClientCreateComponent create', () => {
       })
     );
   });
-
-  afterEach(() => vi.restoreAllMocks());
 
   it('shows the generated secret once after creating a client', async () => {
     await submitNewClient({ clientId: 'shop', clientSecret: 's3cret', roles: ['issuance:offer'] });

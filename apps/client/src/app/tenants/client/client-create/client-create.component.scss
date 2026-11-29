@@ -43,7 +43,9 @@
 // An empty list allows no config: the warning says so next to the select.
 @include page.status-line('.allows-none-warning');
 
+// An <output>, a polite live region, so screen readers announce the warning when it appears.
 .allows-none-status {
+  display: block;
   width: 100%;
 
   // Takes back the stack's gap while it is empty; it stays rendered as a live region.

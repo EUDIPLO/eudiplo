@@ -189,14 +189,14 @@
                   </p>
                 }
                 <!-- Always rendered, so screen readers announce the warning when it appears -->
-                <div class="allows-none-status" role="status">
+                <output class="allows-none-status">
                   @if (allowsNoConfig(source)) {
-                    <p class="allows-none-warning warning">
+                    <span class="allows-none-warning warning">
                       <mat-icon aria-hidden="true">warning</mat-icon>
                       <span>{{ noConfigWarning(source) }}</span>
-                    </p>
+                    </span>
                   }
-                </div>
+                </output>
                 @if (configStatus(source) === 'failed') {
                   <button
                     #retryButton
