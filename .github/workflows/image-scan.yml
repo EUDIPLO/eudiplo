@@ -4,12 +4,13 @@ name: Container image scan
 # Advisory Database, so it never reports vulnerabilities in them. This workflow
 # scans the published images with Trivy and uploads the results to Code
 # Scanning, next to CodeQL. It runs daily so CVEs disclosed after a build show
-# up without a new image, and after every main or release build.
+# up without a new image, and after every main, release or release rebuild
+# (image-rebuild.yml).
 on:
   schedule:
     - cron: '17 4 * * *'
   workflow_run:
-    workflows: ['CI / Docker', 'Versioned Release']
+    workflows: ['CI / Docker', 'Versioned Release', 'Rebuild Release Images']
     types: [completed]
     branches: ['main']
   workflow_dispatch:
@@ -30,7 +31,7 @@ jobs:
       github.event_name != 'workflow_run' || (
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event)
+        contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event.workflow_run.event)
       )
     runs-on: ubuntu-latest
     permissions:
