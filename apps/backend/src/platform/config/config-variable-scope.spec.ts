@@ -1,3 +1,4 @@
+import { BUILT_IN_TENANT_VARIABLES } from "@eudiplo/config-format/tenant-placeholders.js";
 import Joi from "joi";
 import { describe, expect, it } from "vitest";
 import {
@@ -64,6 +65,10 @@ describe("configuration variable scope", () => {
 
     it("lets every file use the built-in variables, PUBLIC_URL", () => {
         expect(builtInTenantVariables()).toEqual(["PUBLIC_URL"]);
+        // The list the CLI and removed-settings.ts use, from the package.
+        expect([...BUILT_IN_TENANT_VARIABLES].sort()).toEqual(
+            builtInTenantVariables(),
+        );
         for (const scope of ["global", ...TENANT_SCOPES] as const) {
             expect(refusedConfigVariable("PUBLIC_URL", scope)).toBeUndefined();
         }

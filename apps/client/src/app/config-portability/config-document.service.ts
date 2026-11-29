@@ -36,6 +36,12 @@ const CONFIG_DOCUMENT_ROLES: Record<ConfigResourceKind, Role[]> = {
   StatusList: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
 };
 
+/** The env grant that covers an exported secret: `<TENANT>__*` (exportedSecretPrefix). */
+function exportedSecretGrant(variable: string): string {
+  const end = variable.indexOf('__');
+  return end === -1 ? variable : `${variable.slice(0, end + 2)}*`;
+}
+
 /** True for the backend role guard's `403`, whose reason names no roles. */
 function isRoleRefusal(error: unknown): boolean {
   return hasHttpStatus(error, 403) && apiErrorDetail(error) === 'Forbidden resource';
@@ -76,9 +82,10 @@ export class ConfigDocumentService {
     this.running.update((running) => new Set(running).add(key));
     try {
       const placeholders = await this.download(kind, id);
-      // Secrets are `${…}` placeholders: variables for a config folder, values for an upload.
+      // Secrets are `${env:…}` references in the tenant's namespace.
       if (placeholders.length) {
-        const message = `Configuration downloaded. Its secrets are placeholders (${placeholders.join(', ')}): for a config folder, set them in the backend's environment and list them in templates.tenant of the secret policy, or replace them with secret references or the values; replace them with the values before importing the file under Config Portability.`;
+        const grants = [...new Set(placeholders.map(exportedSecretGrant))].join(', ');
+        const message = `Configuration downloaded. Its secrets are secret references to environment variables (${placeholders.join(', ')}). For a config folder, set them in the backend's environment and grant ${grants} to this tenant in the secret policy (tenants.<id>.env); templates.tenant is not needed. To import the file under Config Portability without a secret policy, replace them with the values.`;
         // Open until closed, whatever its length: this is the only place that names the variables.
         this.snackBar.open(message, 'Close', { duration: 0 });
       } else {
@@ -113,10 +120,13 @@ export class ConfigDocumentService {
       path: { kind, id },
     });
     downloadJsonFile(result.data, `${id}.json`);
-    // `$${` is the escaped form of stored text that contains `${`, no placeholder.
+    // `$${` is the escaped form of stored text that contains `${`, no reference.
     return [
       ...new Set(
-        Array.from(JSON.stringify(result.data).matchAll(/(?<!\$)\$\{(\w+)\}/g), ([, name]) => name)
+        Array.from(
+          JSON.stringify(result.data).matchAll(/(?<!\$)\$\{env:([A-Z0-9_]+)\}/g),
+          ([, name]) => name
+        )
       ),
     ];
   }

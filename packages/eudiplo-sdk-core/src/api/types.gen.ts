@@ -760,11 +760,11 @@ export type KmsConfigDto = {
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
         /**
-         * URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders.
+         * URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         vaultUrl: string | string;
         /**
-         * Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.
+         * Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         vaultToken: string | string;
     } | {
@@ -789,15 +789,15 @@ export type KmsConfigDto = {
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
         /**
-         * AWS region for KMS. Supports ${ENV_VAR} placeholders.
+         * AWS region for KMS. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         region: string | string;
         /**
-         * AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.
+         * AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         accessKeyId?: string | string;
         /**
-         * AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.
+         * AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         secretAccessKey?: string | string;
     } | {
@@ -822,15 +822,15 @@ export type KmsConfigDto = {
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
         /**
-         * Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders.
+         * Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         library: string | string;
         /**
-         * Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.
+         * Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         slot: number | string;
         /**
-         * User PIN used for C_Login. Supports ${ENV_VAR} placeholders.
+         * User PIN used for C_Login. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         pin: string | string;
         /**
@@ -859,7 +859,7 @@ export type KmsConfigDto = {
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
         /**
-         * Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders.
+         * Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         baseUrl: string | string;
         /**
@@ -876,7 +876,7 @@ export type KmsConfigDto = {
              */
             type: 'bearer';
             /**
-             * Bearer token value. Supports ${ENV_VAR} placeholders.
+             * Bearer token value. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             token: string | string;
         } | {
@@ -885,15 +885,15 @@ export type KmsConfigDto = {
              */
             type: 'oauth2-client-credentials';
             /**
-             * Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders.
+             * Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             tokenUrl: string | string;
             /**
-             * OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders.
+             * OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             clientId: string | string;
             /**
-             * OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.
+             * OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             clientSecret: string | string;
             /**
@@ -906,11 +906,11 @@ export type KmsConfigDto = {
              */
             type: 'mtls';
             /**
-             * Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders.
+             * Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             certFile: string | string;
             /**
-             * Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders.
+             * Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
              */
             keyFile: string | string;
             /**
@@ -952,19 +952,19 @@ export type KmsConfigDto = {
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
         /**
-         * Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders.
+         * Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         baseUrl: string | string;
         /**
-         * OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders.
+         * OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         tokenUrl: string | string;
         /**
-         * OAuth2 client ID. Supports ${ENV_VAR} placeholders.
+         * OAuth2 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         clientId: string | string;
         /**
-         * OAuth2 client secret. Supports ${ENV_VAR} placeholders.
+         * OAuth2 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.
          */
         clientSecret: string | string;
         /**

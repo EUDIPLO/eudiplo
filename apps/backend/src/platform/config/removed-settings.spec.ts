@@ -8,7 +8,9 @@ describe("removed settings", () => {
         const error = removedSettingError({
             KMS_TENANT_VARIABLES: "TENANT_A_VAULT_TOKEN",
         });
-        expect(error).toContain("KMS_TENANT_VARIABLES was removed");
+        expect(error).toContain(
+            "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
+        );
         expect(error).toContain("templates.tenant");
         // The built-in variables come from the schema, not from the text.
         expect(error).toContain(
@@ -54,6 +56,8 @@ describe("removed settings", () => {
             { allowUnknown: true },
         );
         expect(error?.message).toContain("SKIP_TRUST_AUTHORITY was removed");
-        expect(error?.message).toContain("KMS_TENANT_VARIABLES was removed");
+        expect(error?.message).toContain(
+            "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
+        );
     });
 });

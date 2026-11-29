@@ -219,9 +219,7 @@ test('downloads stored text with ${ in its escaped form, which imports unchanged
   await expect(page.locator('div.issue')).toHaveCount(0);
 });
 
-test('names the secret placeholders of a download until the snackbar is closed', async ({
-  page,
-}) => {
+test('names the secret references of a download until the snackbar is closed', async ({ page }) => {
   await webhookTenant(page, 'secret-download-e2e', {
     id: 'secured',
     name: 'Secured Webhook',
@@ -232,11 +230,14 @@ test('names the secret placeholders of a download until the snackbar is closed',
   const { document } = await downloadWebhook(page, 'secured');
 
   const value = (document.spec['auth'] as { config: { value: string } }).config.value;
-  const variable = /^\$\{(\w+)\}$/.exec(value)?.[1];
-  expect(variable, `the secret is a placeholder, not ${value}`).toBeTruthy();
+  const variable = /^\$\{env:(SECRET_DOWNLOAD_E2E\w*__\w+)\}$/.exec(value)?.[1];
+  expect(
+    variable,
+    `the secret is a reference in the tenant's namespace, not ${value}`
+  ).toBeTruthy();
   expect(JSON.stringify(document)).not.toContain('webhook-secret');
   const snackBar = page.locator('mat-snack-bar-container');
-  await expect(snackBar).toContainText(`placeholders (${variable})`);
+  await expect(snackBar).toContainText(`environment variables (${variable})`);
   await expect(snackBar).toContainText('Config Portability');
 
   // Real time: page.clock, even installed before the first page, did not end a fixed duration.
@@ -244,7 +245,7 @@ test('names the secret placeholders of a download until the snackbar is closed',
   // `duration: 0`, which also rules out the longer fixed durations up to 15 s.
   await page.waitForTimeout(9000);
   expect(await snackBar.count()).toBe(1);
-  await expect(snackBar).toContainText(`placeholders (${variable})`);
+  await expect(snackBar).toContainText(`environment variables (${variable})`);
   await snackBar.getByRole('button', { name: 'Close' }).click();
   await expect(snackBar).toBeHidden();
 });

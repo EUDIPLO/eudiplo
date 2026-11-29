@@ -337,6 +337,23 @@ describe("config export --output <dir>/", () => {
             "  Client/elsewhere /spec/secret: ${CLIENT_ELSEWHERE_SECRET} (CLIENT_SECRET_REQUIRED)",
         );
     });
+
+    it("prints the secret reference an 11.0 export names for a requirement", async () => {
+        bundle.manifest.requirements.push({
+            code: "SECRET_REQUIRED",
+            resource: { kind: "WebhookEndpoint", id: "crm" },
+            path: "/spec/auth/config/value",
+            placeholder: "ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE",
+            reference: "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            message: "Set ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE.",
+        });
+
+        await exportTo("acme/");
+
+        expect(output.stdout).toContain(
+            "  WebhookEndpoint/crm /spec/auth/config/value: ${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE} (SECRET_REQUIRED)",
+        );
+    });
 });
 
 function exportedBundle(

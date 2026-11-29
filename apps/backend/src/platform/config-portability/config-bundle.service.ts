@@ -21,6 +21,10 @@ import {
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
 import {
+    exportedSecretPrefix,
+    exportedSecretVariable,
+} from "@eudiplo/config-format/tenant-placeholders.js";
+import {
     BadRequestException,
     ConflictException,
     Inject,
@@ -89,6 +93,11 @@ import {
     isFederationTrustAnchorReferenceKind,
 } from "../../trust/federation-trust-anchor/domain/federation-trust-anchor-reference.js";
 import { PresentationRegistrationCertificateService } from "../../verifier/presentations/configuration/presentation-registration-certificate.service.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../secrets/application/secret-references.js";
+import { clientSecretValue } from "./client-secret-reference.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigKmsReferenceService } from "./config-kms-reference.service.js";
@@ -228,17 +237,25 @@ function exportedValues(kind: ConfigResourceKind, spec: unknown): unknown {
     return escapeConfigPlaceholders(spec);
 }
 
-function placeholder(
+/**
+ * The secret reference an export of `tenantId` writes for the secret at
+ * `path` of a resource, and the environment variable it names. The name lies
+ * in the tenant's own namespace `<TENANT>__*`, which a per-tenant `env` grant
+ * of the secret policy covers without covering another tenant's
+ * (exportedSecretVariable).
+ */
+function exportedSecret(
+    tenantId: string,
     kind: ConfigResourceKind,
     id: string,
     path: string,
-): string {
-    // Splitting avoids a trailing `_+$` match, which backtracks on long IDs.
-    return `${kind}_${id}_${path}`
-        .split(/[^A-Za-z0-9]+/)
-        .filter(Boolean)
-        .join("_")
-        .toUpperCase();
+): { variable: string; reference: string; grant: string } {
+    const variable = exportedSecretVariable(tenantId, kind, id, path);
+    return {
+        variable,
+        reference: `\${env:${variable}}`,
+        grant: `${exportedSecretPrefix(tenantId)}*`,
+    };
 }
 
 @Injectable()
@@ -262,6 +279,8 @@ export class ConfigBundleService {
         @Inject(AUTH_SETTINGS)
         private readonly authSettings: AuthSettings,
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
+        @Inject(SECRET_REFERENCES)
+        private readonly secrets: SecretReferences,
     ) {}
 
     /**
@@ -2352,15 +2371,20 @@ export class ConfigBundleService {
             allowedIssuanceConfigs: client.allowedIssuanceConfigs,
         });
         if (client.secret || this.authSettings.mode === "keycloak") {
-            const env = placeholder("Client", client.clientId, "secret");
-            spec.secret = `\${${env}}`;
+            const secret = exportedSecret(
+                client.tenantId,
+                "Client",
+                client.clientId,
+                "secret",
+            );
+            spec.secret = secret.reference;
             requirements.push({
                 code: "CLIENT_SECRET_REQUIRED",
                 resource: { kind: "Client", id: client.clientId },
                 path: "/spec/secret",
-                placeholder: env,
-                message:
-                    "Client secrets are one-way hashed. Supply a replacement or set secret to !generate during import.",
+                placeholder: secret.variable,
+                reference: secret.reference,
+                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), replace the reference with a secret, or set secret to !generate during import.`,
             });
         }
         return spec;
@@ -2457,7 +2481,7 @@ export class ConfigBundleService {
         const metadata = await this.ownershipService.get(tenantId, kind, id);
         const values = exportedValues(kind, canonicalize(rawSpec));
         const spec = redact
-            ? this.redact(kind, id, values, requirements)
+            ? this.redact(tenantId, kind, id, values, requirements)
             : values;
         if (!CONFIG_SINGLETON_IDS[kind]) {
             // Escaped like every other value: an ID is text a tenant chose.
@@ -2481,6 +2505,7 @@ export class ConfigBundleService {
     }
 
     private redact(
+        tenantId: string,
         kind: ConfigResourceKind,
         id: string,
         value: unknown,
@@ -2490,6 +2515,7 @@ export class ConfigBundleService {
         if (Array.isArray(value)) {
             return value.map((item, index) =>
                 this.redact(
+                    tenantId,
                     kind,
                     id,
                     item,
@@ -2506,21 +2532,42 @@ export class ConfigBundleService {
         )) {
             const itemPath = path ? `${path}.${key}` : key;
             if (patterns.some((pattern) => pathMatches(pattern, itemPath))) {
-                const env = placeholder(kind, id, itemPath);
-                output[key] = `\${${env}}`;
+                // A reference is no secret: the export keeps it as written.
+                if (typeof item === "string" && this.secrets?.isShown(item)) {
+                    output[key] = item;
+                    continue;
+                }
+                // Key material is no string a reference could stand for.
+                if (kind === "KeyChain") {
+                    const env = exportedSecretVariable(
+                        tenantId,
+                        kind,
+                        id,
+                        itemPath,
+                    );
+                    output[key] = `\${${env}}`;
+                    requirements.push({
+                        code: "SECRET_REQUIRED",
+                        resource: { kind, id },
+                        path: `/spec/${itemPath.replaceAll(".", "/")}`,
+                        placeholder: env,
+                        message: `Replace \${${env}} with the value before importing.`,
+                    });
+                    continue;
+                }
+                const secret = exportedSecret(tenantId, kind, id, itemPath);
+                output[key] = secret.reference;
                 requirements.push({
                     code: "SECRET_REQUIRED",
                     resource: { kind, id },
                     path: `/spec/${itemPath.replaceAll(".", "/")}`,
-                    placeholder: env,
-                    // The API accepts no placeholders in a KMS configuration.
-                    message:
-                        kind === "KmsConfig"
-                            ? `Replace \${${env}} with the value before importing.`
-                            : `Supply ${env} in the target environment.`,
+                    placeholder: secret.variable,
+                    reference: secret.reference,
+                    message: `Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), or replace the reference with the value.`,
                 });
             } else {
                 output[key] = this.redact(
+                    tenantId,
                     kind,
                     id,
                     item,
@@ -2727,10 +2774,21 @@ export class ConfigBundleService {
             typeof current.secret === "string"
         ) {
             try {
-                if (await compareSecret(desired.secret, current.secret))
+                // A reference is compared by its value, which the apply
+                // would hash; only the reference stays in the plan.
+                const secret = this.secrets
+                    ? await clientSecretValue(
+                          this.secrets,
+                          tenantId,
+                          resourceId(document),
+                          desired.secret,
+                      )
+                    : desired.secret;
+                if (await compareSecret(secret, current.secret))
                     current.secret = desired.secret;
             } catch {
-                /* Treat an unknown secret encoding as a change. */
+                /* An unknown secret encoding or an unreadable reference is a
+                   change; the apply reports why it cannot read it. */
             }
         }
         const before = this.documentValidationService.normalizeForComparison({

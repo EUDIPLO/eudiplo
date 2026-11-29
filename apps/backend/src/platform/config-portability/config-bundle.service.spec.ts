@@ -19,6 +19,7 @@ describe("ConfigBundleService secret handling", () => {
     it("replaces every registered KMS credential with a requirement", () => {
         const requirements: ConfigBundleRequirement[] = [];
         const redact = Reflect.get(service, "redact") as (
+            tenantId: string,
             kind: ConfigResourceKind,
             id: string,
             value: unknown,
@@ -26,6 +27,7 @@ describe("ConfigBundleService secret handling", () => {
         ) => unknown;
         const output = redact.call(
             service,
+            "acme",
             "KmsConfig",
             "kms",
             {
@@ -65,6 +67,7 @@ describe("ConfigBundleService secret handling", () => {
     it("replaces upstream client secrets of chained authorization servers with a requirement", () => {
         const requirements: ConfigBundleRequirement[] = [];
         const redact = Reflect.get(service, "redact") as (
+            tenantId: string,
             kind: ConfigResourceKind,
             id: string,
             value: unknown,
@@ -73,6 +76,7 @@ describe("ConfigBundleService secret handling", () => {
 
         const output = redact.call(
             service,
+            "acme",
             "IssuanceConfig",
             "issuance",
             {
@@ -96,14 +100,64 @@ describe("ConfigBundleService secret handling", () => {
             issuer: "https://idp.example",
             clientId: "c",
             clientSecret:
-                "${ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
         });
         expect(requirements).toMatchObject([
             {
                 code: "SECRET_REQUIRED",
                 path: "/spec/authorizationServers/1/upstream/clientSecret",
+                placeholder:
+                    "ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET",
+                reference:
+                    "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                message: expect.stringContaining(
+                    "grant ACME__* to the tenant in the secret policy",
+                ),
             },
         ]);
+    });
+
+    it("writes a stored secret reference as it is, and a value that only looks like one as a reference of its own", () => {
+        const redact = Reflect.get(service, "redact") as (
+            tenantId: string,
+            kind: ConfigResourceKind,
+            id: string,
+            value: unknown,
+            requirements: ConfigBundleRequirement[],
+        ) => unknown;
+        const hook = (value: string) => ({
+            auth: { type: "apiKey", config: { headerName: "X", value } },
+        });
+        const stored = "${vault:kv/eudiplo/acme/crm#token}";
+
+        // With a policy, a well-formed reference is no secret.
+        Reflect.set(service, "secrets", { isShown: () => true });
+        const requirements: ConfigBundleRequirement[] = [];
+        expect(
+            redact.call(
+                service,
+                "acme",
+                "WebhookEndpoint",
+                "crm",
+                hook(stored),
+                requirements,
+            ),
+        ).toEqual(hook(stored));
+        expect(requirements).toEqual([]);
+
+        // Without one, the text is a literal secret and is not exported.
+        Reflect.set(service, "secrets", { isShown: () => false });
+        expect(
+            redact.call(
+                service,
+                "acme",
+                "WebhookEndpoint",
+                "crm",
+                hook(stored),
+                requirements,
+            ),
+        ).toEqual(hook("${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}"));
+        Reflect.set(service, "secrets", undefined);
     });
 
     it("removes private parameters from exported public JWKs", () => {
@@ -282,7 +336,12 @@ describe("ConfigBundleService client export", () => {
             ) => Record<string, unknown>
         ).call(
             service,
-            { clientId: "app", roles: ["clients:manage"], secret },
+            {
+                tenantId: "acme-shop",
+                clientId: "app",
+                roles: ["clients:manage"],
+                secret,
+            },
             requirements,
         );
         return { spec, requirements };
@@ -290,7 +349,7 @@ describe("ConfigBundleService client export", () => {
 
     it("asks for the secret of a Keycloak client, whose secret EUDIPLO does not hold", () => {
         const { spec, requirements } = clientSpec("keycloak");
-        expect(spec.secret).toBe("${CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({
                 code: "CLIENT_SECRET_REQUIRED",
@@ -302,7 +361,7 @@ describe("ConfigBundleService client export", () => {
 
     it("asks for the secret of a built-in client, which is stored as a hash", () => {
         const { spec, requirements } = clientSpec("builtin", "$2b$04$hash");
-        expect(spec.secret).toBe("${CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({ code: "CLIENT_SECRET_REQUIRED" }),
         ]);

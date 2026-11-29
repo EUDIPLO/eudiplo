@@ -49,7 +49,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 spec: {
                     clientId: `${id}-admin`,
                     secret: "placeholders-admin-secret",
-                    roles: ["issuance:manage"],
+                    roles: ["issuance:manage", "tenant:admin"],
                 },
             });
             write(join(tenant, "webhook-endpoints", "hook.json"), {
@@ -117,5 +117,38 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 "webhook-endpoints/hook.json: ${E2E_X} is not available to tenants",
             ),
         });
+    });
+
+    it("does not load a tenant kms.json that names a variable of the operator, and shows no value", async () => {
+        const file = join(runtimeFolder, "config", publicTenant, "kms.json");
+        // Written after the startup import, as the operator would.
+        writeFileSync(
+            file,
+            JSON.stringify({
+                providers: [
+                    {
+                        id: "vault",
+                        type: "vault",
+                        vaultUrl: "https://vault.example.com",
+                        vaultToken: "${E2E_X}",
+                    },
+                ],
+            }),
+        );
+        try {
+            const issued = await token(publicTenant).expect(201);
+            const response = await request(app.getHttpServer())
+                .get("/key-chain/providers/config")
+                .set("Authorization", `Bearer ${issued.body.access_token}`)
+                .expect(400);
+            expect(JSON.stringify(response.body)).toContain(
+                "${E2E_X} is not available to tenants",
+            );
+            expect(JSON.stringify(response.body)).not.toContain(
+                process.env.E2E_X,
+            );
+        } finally {
+            rmSync(file);
+        }
     });
 });

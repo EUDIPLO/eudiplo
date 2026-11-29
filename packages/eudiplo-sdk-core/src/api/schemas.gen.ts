@@ -1818,7 +1818,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders.',
+                                description: 'URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${VAULT_URL}'
                                 ]
@@ -1834,7 +1834,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.',
+                                description: 'Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${VAULT_TOKEN}'
                                 ]
@@ -1933,13 +1933,13 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'AWS region for KMS. Supports ${ENV_VAR} placeholders.',
+                                description: 'AWS region for KMS. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${AWS_REGION}'
                                 ]
                             },
                             accessKeyId: {
-                                description: 'AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.',
+                                description: 'AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${AWS_ACCESS_KEY_ID}'
                                 ],
@@ -1955,7 +1955,7 @@ export const KmsConfigDtoSchema = {
                                 ]
                             },
                             secretAccessKey: {
-                                description: 'AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.',
+                                description: 'AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${AWS_SECRET_ACCESS_KEY}'
                                 ],
@@ -2063,13 +2063,13 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders.',
+                                description: 'Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${PKCS11_LIBRARY}'
                                 ]
                             },
                             slot: {
-                                description: 'Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.',
+                                description: 'Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${PKCS11_SLOT}'
                                 ],
@@ -2089,7 +2089,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'User PIN used for C_Login. Supports ${ENV_VAR} placeholders.',
+                                description: 'User PIN used for C_Login. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${PKCS11_PIN}'
                                 ]
@@ -2196,7 +2196,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders.',
+                                description: 'Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${KMS_SERVICE_URL}'
                                 ]
@@ -2243,7 +2243,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'Bearer token value. Supports ${ENV_VAR} placeholders.',
+                                                description: 'Bearer token value. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '${KMS_API_KEY}'
                                                 ]
@@ -2277,7 +2277,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders.',
+                                                description: 'Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '${IAM_TOKEN_URL}'
                                                 ]
@@ -2293,7 +2293,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders.',
+                                                description: 'OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '${KMS_CLIENT_ID}'
                                                 ]
@@ -2309,7 +2309,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.',
+                                                description: 'OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '${KMS_CLIENT_SECRET}'
                                                 ]
@@ -2361,7 +2361,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders.',
+                                                description: 'Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '/etc/certs/eudiplo.crt'
                                                 ]
@@ -2377,7 +2377,7 @@ export const KmsConfigDtoSchema = {
                                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                                     }
                                                 ],
-                                                description: 'Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders.',
+                                                description: 'Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                                 examples: [
                                                     '/etc/certs/eudiplo.key'
                                                 ]
@@ -2540,7 +2540,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders.',
+                                description: 'Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${CSC_URL}'
                                 ]
@@ -2556,7 +2556,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders.',
+                                description: 'OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${CSC_TOKEN_URL}'
                                 ]
@@ -2572,7 +2572,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'OAuth2 client ID. Supports ${ENV_VAR} placeholders.',
+                                description: 'OAuth2 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${CSC_CLIENT_ID}'
                                 ]
@@ -2588,7 +2588,7 @@ export const KmsConfigDtoSchema = {
                                         pattern: '^\\$\\{([A-Z0-9_]+)\\}$'
                                     }
                                 ],
-                                description: 'OAuth2 client secret. Supports ${ENV_VAR} placeholders.',
+                                description: 'OAuth2 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.',
                                 examples: [
                                     '${CSC_CLIENT_SECRET}'
                                 ]

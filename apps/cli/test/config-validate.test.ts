@@ -1,13 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { describe, expect, it } from "vitest";
-import {
-    BUILT_IN_TENANT_VARIABLES,
-    CLOUD_CREDENTIAL_VARIABLES,
-} from "../src/commands/config/validate/validator.js";
 import { runCli } from "../src/runtime.js";
 import type { CommandContext } from "../src/types.js";
 
@@ -519,26 +514,6 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stdout).not.toContain("Unresolved placeholder");
     });
 
-    it("refuses the cloud credentials the backend refuses, and no others", async () => {
-        // The backend's list, read from its source: the CLI keeps a copy.
-        const source = await readFile(
-            resolve(
-                import.meta.dirname,
-                "../../backend/src/platform/config/config-variable-scope.ts",
-            ),
-            "utf8",
-        );
-        const block =
-            /CLOUD_CREDENTIAL_VARIABLES[^=]*=\s*new Map\(\[([\s\S]*?)\]\);/.exec(
-                source,
-            )?.[1];
-        const backend = [
-            ...(block ?? "").matchAll(/\["([A-Z0-9_]+)",\s*"([A-Za-z]+)"\]/g),
-        ].map(([, name, provider]) => [name, provider]);
-        expect(backend.length).toBeGreaterThan(0);
-        expect([...CLOUD_CREDENTIAL_VARIABLES]).toEqual(backend);
-    });
-
     it("checks the variables of every tenant under a configuration root", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
@@ -556,6 +531,43 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(code).toBe(1);
         const [tenant] = JSON.parse(output.stdout).tenants;
         expect(tenant.errors[0].message).toContain("holds the AWS credentials");
+    });
+
+    it("reads a relative --secret-policy path from the working directory", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL}",
+            roles: ["issuance:manage"],
+        });
+        const args = [
+            "config",
+            "validate",
+            "tenant",
+            "root",
+            "--secret-policy",
+            "p.json",
+        ];
+
+        await writeFile(
+            join(cwd, "p.json"),
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+        expect(await runCli(args, context)).toBe(0);
+
+        await writeFile(
+            join(cwd, "p.json"),
+            JSON.stringify({ templates: { tenant: [] } }),
+        );
+        output.stdout = "";
+        expect(await runCli(args, context)).toBe(1);
+        expect(output.stdout).toContain(
+            "${SHOP_URL} is not available to tenants",
+        );
     });
 
     it("stops on a secret policy file that does not exist", async () => {
@@ -636,97 +648,6 @@ describe("eudiplo config validate tenant(s)", () => {
             expect(await runCli(args, context), args.join(" ")).toBe(0);
             expect(output.stdout).not.toContain("SHOP_URL");
         }
-    });
-
-    it("keeps the backend's built-in variables, template pattern and matcher", async () => {
-        const backend = await readFile(
-            resolve(
-                import.meta.dirname,
-                "../../backend/src/platform/config/config-variable-scope.ts",
-            ),
-            "utf8",
-        );
-        const cli = await readFile(
-            resolve(
-                import.meta.dirname,
-                "../src/commands/config/validate/validator.ts",
-            ),
-            "utf8",
-        );
-        const matcher = (source: string) =>
-            /function templateAllowed\(name: string, patterns: readonly string\[\]\): boolean \{([\s\S]*?)\n\}/.exec(
-                source,
-            )?.[1];
-        expect(matcher(backend)).toBeDefined();
-        expect(matcher(cli)).toBe(matcher(backend));
-
-        const policy = await readFile(
-            resolve(
-                import.meta.dirname,
-                "../../backend/src/platform/config/config-template-policy.ts",
-            ),
-            "utf8",
-        );
-        const pattern = (source: string) =>
-            /TEMPLATE_PATTERN = (\/.*\/);/.exec(source)?.[1];
-        expect(pattern(policy)).toBeDefined();
-        expect(pattern(cli)).toBe(pattern(policy));
-
-        // The variables the backend's environment schemas declare with
-        // placeholder: "any", the built-in ones of tenant files.
-        const sources = execFileSync(
-            "git",
-            ["grep", "-l", 'placeholder: "any"', "--", "*.ts"],
-            {
-                cwd: resolve(import.meta.dirname, "../../backend/src"),
-                encoding: "utf8",
-            },
-        )
-            .split("\n")
-            .filter((file) => file && !file.endsWith(".spec.ts"));
-        const declared: string[] = [];
-        for (const file of sources) {
-            const text = await readFile(
-                resolve(import.meta.dirname, "../../backend/src", file),
-                "utf8",
-            );
-            // One block per key of the schema object.
-            for (const block of text.split(/\n(?=\s{4}[A-Z0-9_]+: Joi)/)) {
-                const name = /^\s{4}([A-Z0-9_]+): Joi/.exec(block)?.[1];
-                if (name && block.includes('placeholder: "any"'))
-                    declared.push(name);
-            }
-        }
-        expect(declared.length).toBeGreaterThan(0);
-        expect([...BUILT_IN_TENANT_VARIABLES].sort()).toEqual(declared.sort());
-    });
-
-    it("refuses with the backend's reason, in the backend's words", async () => {
-        // The CLI keeps a copy of the backend's refusal.
-        const body = (source: string) =>
-            /function tenantVariableRefusal\(name: string\): string \{([\s\S]*?)\n\}/.exec(
-                source,
-            )?.[1];
-        const backend = body(
-            await readFile(
-                resolve(
-                    import.meta.dirname,
-                    "../../backend/src/platform/config/config-variable-scope.ts",
-                ),
-                "utf8",
-            ),
-        );
-        const cli = body(
-            await readFile(
-                resolve(
-                    import.meta.dirname,
-                    "../src/commands/config/validate/validator.ts",
-                ),
-                "utf8",
-            ),
-        );
-        expect(backend).toBeDefined();
-        expect(cli).toBe(backend);
     });
 
     it.each([
@@ -907,6 +828,11 @@ describe("eudiplo config validate tenant(s)", () => {
     it.each([
         ["no JSON", "{", "is no valid JSON"],
         ["a list instead of an object", "[]", "is no JSON object"],
+        [
+            "templates as a list",
+            JSON.stringify({ templates: [] }),
+            "templates of the secret policy file is no object",
+        ],
         [
             "templates without tenant",
             JSON.stringify({ templates: {} }),

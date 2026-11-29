@@ -14,6 +14,13 @@ import {
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
+import {
+    BUILT_IN_TENANT_VARIABLES,
+    CLOUD_CREDENTIAL_VARIABLES,
+    TEMPLATE_PATTERN,
+    templateAllowed,
+    tenantVariableRefusal,
+} from "@eudiplo/config-format/tenant-placeholders.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
@@ -432,34 +439,6 @@ function resolvePlaceholders(
     return result.value;
 }
 
-/**
- * Credentials the AWS SDK and the Azure identity library read from the
- * environment for the identity of the instance. A file of a tenant folder
- * may name one only if `templates.tenant` lists it by its exact name
- * (`CLOUD_CREDENTIAL_VARIABLES` in
- * apps/backend/src/platform/config/config-variable-scope.ts; keep the two
- * lists equal).
- */
-export const CLOUD_CREDENTIAL_VARIABLES: ReadonlyMap<string, string> = new Map([
-    ["AWS_ACCESS_KEY_ID", "AWS"],
-    ["AWS_SECRET_ACCESS_KEY", "AWS"],
-    ["AWS_SESSION_TOKEN", "AWS"],
-    ["AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS"],
-    ["AZURE_CLIENT_SECRET", "Azure"],
-    ["AZURE_CLIENT_CERTIFICATE_PASSWORD", "Azure"],
-    ["AZURE_PASSWORD", "Azure"],
-]);
-
-/**
- * The variables every file of a tenant folder may use without an entry in
- * `templates.tenant` (`placeholder: "any"` in
- * apps/backend/src/issuer/issuer-validation.schema.ts).
- */
-export const BUILT_IN_TENANT_VARIABLES: readonly string[] = ["PUBLIC_URL"];
-
-/** An entry of `templates.tenant`: a name, or a prefix ending in `*`. */
-const TEMPLATE_PATTERN = /^[A-Z0-9_]+\*?$|^\*$/;
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -506,26 +485,6 @@ export function readTenantTemplates(text: string): string[] {
     return tenant;
 }
 
-/** As templateAllowed in the backend: a prefix never covers a cloud credential. */
-function templateAllowed(name: string, patterns: readonly string[]): boolean {
-    return patterns.some((pattern) =>
-        pattern.endsWith("*")
-            ? name.startsWith(pattern.slice(0, -1)) &&
-              !CLOUD_CREDENTIAL_VARIABLES.has(name)
-            : name === pattern,
-    );
-}
-
-/** The backend's refusal of `${name}` in a file of a tenant folder. */
-function tenantVariableRefusal(name: string): string {
-    const provider = CLOUD_CREDENTIAL_VARIABLES.get(name);
-    const what = provider
-        ? `holds the ${provider} credentials of the instance`
-        : "is not available to tenants";
-    const listed = provider ? `${name} by its exact name` : name;
-    return `\${${name}} ${what}, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as \${env:${name}} or \${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list ${listed} in templates.tenant of the secret policy`;
-}
-
 /**
  * What the backend's variable policy says about `${variable}` in a file of a
  * tenant folder, its `kms.json` included, as far as the CLI can tell:
@@ -557,3 +516,6 @@ function checkFolderVariable(
         message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
     };
 }
+
+// The rules come from the package the backend uses too.
+export { BUILT_IN_TENANT_VARIABLES, CLOUD_CREDENTIAL_VARIABLES };

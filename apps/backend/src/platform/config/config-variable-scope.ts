@@ -1,5 +1,13 @@
+import {
+    CLOUD_CREDENTIAL_VARIABLES,
+    templateAllowed,
+    tenantVariableRefusal,
+} from "@eudiplo/config-format/tenant-placeholders.js";
 import type Joi from "joi";
 import { VALIDATION_SCHEMA } from "./combined.schema.js";
+
+// Shared with the CLI, which checks tenant folders offline.
+export { CLOUD_CREDENTIAL_VARIABLES };
 
 /**
  * Where a configuration file with `${VAR}` placeholders lives:
@@ -28,38 +36,6 @@ const PLACEHOLDER_SCOPES: readonly PlaceholderScope[] = [
     "global",
     "any",
 ];
-
-/**
- * Credentials the AWS SDK and the Azure identity library read from the
- * environment for the identity of the instance, with the provider's name.
- * EUDIPLO declares none of them, so the schema does not refuse them. The
- * global `kms.json` can name them; a file of a tenant folder only when the
- * secret policy's `templates.tenant` lists one by its exact name, as a
- * prefix never covers them.
- */
-export const CLOUD_CREDENTIAL_VARIABLES: ReadonlyMap<string, string> = new Map([
-    ["AWS_ACCESS_KEY_ID", "AWS"],
-    ["AWS_SECRET_ACCESS_KEY", "AWS"],
-    ["AWS_SESSION_TOKEN", "AWS"],
-    ["AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS"],
-    ["AZURE_CLIENT_SECRET", "Azure"],
-    ["AZURE_CLIENT_CERTIFICATE_PASSWORD", "Azure"],
-    ["AZURE_PASSWORD", "Azure"],
-]);
-
-/**
- * Whether the secret policy's `templates.tenant` lets a file of a tenant
- * folder use `name`. A prefix never covers a cloud credential of the
- * instance, which only its exact name grants.
- */
-function templateAllowed(name: string, patterns: readonly string[]): boolean {
-    return patterns.some((pattern) =>
-        pattern.endsWith("*")
-            ? name.startsWith(pattern.slice(0, -1)) &&
-              !CLOUD_CREDENTIAL_VARIABLES.has(name)
-            : name === pattern,
-    );
-}
 
 /** The placeholder scope of every variable `schema` declares. */
 export function declaredPlaceholderScopes(
@@ -148,18 +124,4 @@ export function refusedConfigVariable(
     if (declaredScope !== undefined || scope === "global") return undefined;
     if (templateAllowed(name, tenantTemplates)) return undefined;
     return tenantVariableRefusal(name);
-}
-
-/**
- * The refusal of `${name}` in a file of a tenant folder, with the two ways
- * out: a typed secret reference for a secret, `templates.tenant` for a value
- * the operator approves.
- */
-function tenantVariableRefusal(name: string): string {
-    const provider = CLOUD_CREDENTIAL_VARIABLES.get(name);
-    const what = provider
-        ? `holds the ${provider} credentials of the instance`
-        : "is not available to tenants";
-    const listed = provider ? `${name} by its exact name` : name;
-    return `\${${name}} ${what}, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as \${env:${name}} or \${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list ${listed} in templates.tenant of the secret policy`;
 }
