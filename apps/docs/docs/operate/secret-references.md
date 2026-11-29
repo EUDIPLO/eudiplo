@@ -67,7 +67,7 @@ through the API.
     "tenants": {
         "*": { "vault": ["kv/eudiplo/{tenant}/"] },
         "acme": {
-            "env": ["ACME_*"],
+            "env": ["ACME__*"],
             "bound": [
                 {
                     "ref": "${vault:kv/operator/crm#token}",
@@ -92,7 +92,8 @@ only the tenant's own secrets there.
   and must be a whole path segment.
 - `vault` grants are a path prefix ending in `/`, a secret
   (`kv/eudiplo/acme/shop`) or one key (`kv/eudiplo/acme/shop#token`).
-- `env` grants are a variable name or a prefix ending in `*` (`ACME_*`).
+- `env` grants are a variable name or a prefix ending in `*` (`ACME__*`;
+  `ACME_*` would also cover `ACME_SHOP__…` of a tenant `acme-shop`).
   `tenants.*` cannot have `env` grants, and no grant covers EUDIPLO's own
   settings. For a tenant, a prefix never covers the cloud credentials of the
   instance (`AWS_SECRET_ACCESS_KEY` and the others in

@@ -1,6 +1,7 @@
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { describe, expect, it } from "vitest";
 import type { AuthSettings } from "../../auth/auth-settings.js";
+import { SecretReferences } from "../secrets/application/secret-references.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
 import type {
@@ -11,10 +12,20 @@ import type {
 import { documentSourceHash } from "./config-source-hash.js";
 
 describe("ConfigBundleService secret handling", () => {
-    const service = Object.create(
-        ConfigBundleService.prototype,
-    ) as ConfigBundleService;
-    Reflect.set(service, "registry", new ConfigResourceRegistry());
+    /** A service with a secret policy set or not, fresh for each test. */
+    const createService = (policy = false) => {
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        Reflect.set(service, "registry", new ConfigResourceRegistry());
+        Reflect.set(
+            service,
+            "secrets",
+            new SecretReferences(policy ? ({} as any) : undefined),
+        );
+        return service;
+    };
+    const service = createService();
 
     it("replaces every registered KMS credential with a requirement", () => {
         const requirements: ConfigBundleRequirement[] = [];
@@ -62,6 +73,22 @@ describe("ConfigBundleService secret handling", () => {
         expect(
             requirements.every(({ code }) => code === "SECRET_REQUIRED"),
         ).toBe(true);
+        const provider = (output as any).providers[0];
+        expect(provider.vaultToken).toBe(
+            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}",
+        );
+        expect(provider.authorizeAuthData[0].value).toBe(
+            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTHORIZEAUTHDATA_0_VALUE}",
+        );
+        expect(provider.auth.clientSecret).toBe(
+            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTH_CLIENTSECRET}",
+        );
+        for (const requirement of requirements) {
+            expect(requirement.reference).toBe(
+                `\${env:${requirement.placeholder}}`,
+            );
+            expect(requirement.placeholder).toMatch(/^ACME__KMSCONFIG_KMS_/);
+        }
     });
 
     it("replaces upstream client secrets of chained authorization servers with a requirement", () => {
@@ -117,48 +144,56 @@ describe("ConfigBundleService secret handling", () => {
         ]);
     });
 
-    it("writes a stored secret reference as it is, and a value that only looks like one as a reference of its own", () => {
-        const redact = Reflect.get(service, "redact") as (
-            tenantId: string,
-            kind: ConfigResourceKind,
-            id: string,
-            value: unknown,
-            requirements: ConfigBundleRequirement[],
-        ) => unknown;
-        const hook = (value: string) => ({
-            auth: { type: "apiKey", config: { headerName: "X", value } },
-        });
-        const stored = "${vault:kv/eudiplo/acme/crm#token}";
-
-        // With a policy, a well-formed reference is no secret.
-        Reflect.set(service, "secrets", { isShown: () => true });
-        const requirements: ConfigBundleRequirement[] = [];
-        expect(
-            redact.call(
-                service,
-                "acme",
-                "WebhookEndpoint",
-                "crm",
-                hook(stored),
-                requirements,
-            ),
-        ).toEqual(hook(stored));
-        expect(requirements).toEqual([]);
-
-        // Without one, the text is a literal secret and is not exported.
-        Reflect.set(service, "secrets", { isShown: () => false });
-        expect(
-            redact.call(
-                service,
-                "acme",
-                "WebhookEndpoint",
-                "crm",
-                hook(stored),
-                requirements,
-            ),
-        ).toEqual(hook("${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}"));
-        Reflect.set(service, "secrets", undefined);
-    });
+    it.each([
+        [
+            "with a secret policy",
+            true,
+            "${vault:kv/eudiplo/acme/crm#token}",
+            "${vault:kv/eudiplo/acme/crm#token}",
+        ],
+        [
+            "without a secret policy, where its text is the secret",
+            false,
+            "${vault:kv/eudiplo/acme/crm#token}",
+            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+        ],
+        [
+            "with a policy, for a malformed reference, which may be a literal",
+            true,
+            "${vault:kv/eudiplo/acme/crm}",
+            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+        ],
+    ])(
+        "exports a stored reference %s as expected",
+        (_case, policy, stored, exported) => {
+            const policyService = createService(policy);
+            const redact = Reflect.get(policyService, "redact") as (
+                tenantId: string,
+                kind: ConfigResourceKind,
+                id: string,
+                value: unknown,
+                requirements: ConfigBundleRequirement[],
+            ) => unknown;
+            const hook = (value: string) => ({
+                auth: { type: "apiKey", config: { headerName: "X", value } },
+            });
+            const requirements: ConfigBundleRequirement[] = [];
+            expect(
+                redact.call(
+                    policyService,
+                    "acme",
+                    "WebhookEndpoint",
+                    "crm",
+                    hook(stored),
+                    requirements,
+                ),
+            ).toEqual(hook(exported));
+            // A reference written as it is needs no input; one in its place does.
+            expect(
+                requirements.map((requirement) => requirement.reference),
+            ).toEqual(stored === exported ? [] : [exported]);
+        },
+    );
 
     it("removes private parameters from exported public JWKs", () => {
         const toPublicJwk = Reflect.get(service, "toPublicJwk") as (

@@ -50,7 +50,7 @@ export const HttpAuthBearerConfigSchema = z.strictObject({
     }),
     token: secretField(
         textField(
-            "Bearer token value. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "Bearer token value. Supports ${ENV_VAR} placeholders.",
             "${KMS_API_KEY}",
         ),
     ),
@@ -63,16 +63,16 @@ export const HttpAuthOauth2ConfigSchema = z.strictObject({
         examples: ["oauth2-client-credentials"],
     }),
     tokenUrl: urlField(
-        "Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders.",
         "${IAM_TOKEN_URL}",
     ),
     clientId: textField(
-        "OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders.",
         "${KMS_CLIENT_ID}",
     ),
     clientSecret: secretField(
         textField(
-            "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.",
             "${KMS_CLIENT_SECRET}",
         ),
     ),
@@ -89,11 +89,11 @@ export const HttpAuthMtlsConfigSchema = z.strictObject({
         examples: ["mtls"],
     }),
     certFile: textField(
-        "Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders.",
         "/etc/certs/eudiplo.crt",
     ),
     keyFile: textField(
-        "Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders.",
         "/etc/certs/eudiplo.key",
     ),
     caFile: optionalTextField(
@@ -148,12 +148,12 @@ export const VaultKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["vault"],
     }),
     vaultUrl: urlField(
-        "URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders.",
         "${VAULT_URL}",
     ),
     vaultToken: secretField(
         textField(
-            "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.",
             "${VAULT_TOKEN}",
         ),
     ),
@@ -165,16 +165,16 @@ export const AwsKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["aws-kms"],
     }),
     region: textField(
-        "AWS region for KMS. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "AWS region for KMS. Supports ${ENV_VAR} placeholders.",
         "${AWS_REGION}",
     ),
     accessKeyId: optionalTextField(
-        "AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
         "${AWS_ACCESS_KEY_ID}",
     ),
     secretAccessKey: secretField(
         optionalTextField(
-            "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
             "${AWS_SECRET_ACCESS_KEY}",
         ),
     ),
@@ -186,17 +186,17 @@ export const Pkcs11KmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["pkcs11"],
     }),
     library: textField(
-        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders.",
         "${PKCS11_LIBRARY}",
     ),
     slot: withMeta(z.union([z.number(), z.string()]), {
         description:
-            "Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.",
         examples: ["${PKCS11_SLOT}"],
     }),
     pin: secretField(
         textField(
-            "User PIN used for C_Login. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
             "${PKCS11_PIN}",
         ),
     ),
@@ -212,7 +212,7 @@ export const HttpKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["http"],
     }),
     baseUrl: urlField(
-        "Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders.",
         "${KMS_SERVICE_URL}",
     ),
     auth: withMeta(HttpKmsAuthConfigSchema.optional(), {
@@ -256,20 +256,20 @@ export const CscKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["csc"],
     }),
     baseUrl: urlField(
-        "Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders.",
         "${CSC_URL}",
     ),
     tokenUrl: urlField(
-        "OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders.",
         "${CSC_TOKEN_URL}",
     ),
     clientId: textField(
-        "OAuth2 client ID. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+        "OAuth2 client ID. Supports ${ENV_VAR} placeholders.",
         "${CSC_CLIENT_ID}",
     ),
     clientSecret: secretField(
         textField(
-            "OAuth2 client secret. Supports ${ENV_VAR} placeholders; a tenant kms.json resolves only PUBLIC_URL and the variables templates.tenant of the secret policy lists, so write a credential there as a secret reference such as ${env:NAME}.",
+            "OAuth2 client secret. Supports ${ENV_VAR} placeholders.",
             "${CSC_CLIENT_SECRET}",
         ),
     ),

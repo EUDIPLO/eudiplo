@@ -290,26 +290,37 @@ describe("single-resource configuration documents", () => {
             .spyOn(Logger.prototype, "error")
             .mockImplementation(() => undefined);
         try {
-            const refusal = app
-                .get(ConfigFolderBundleService)
-                .applyTenantFolder("haip", "upsert");
-            await expect(refusal).rejects.toMatchObject({
-                response: expect.objectContaining({
-                    code: "CONFIG_APPLY_FAILED",
-                    failedOperation: expect.objectContaining({
-                        kind: "Client",
-                        id: "haip-intruder",
-                    }),
-                }),
-            });
-            const reasons = logged.mock.calls.map((call) => String(call[0]));
-            expect(
-                reasons.some((reason) =>
-                    reason.includes(
+            const folder = app.get(ConfigFolderBundleService);
+            const haipRoot = join(configRoot, "haip");
+            // The plan already says why, and is not applicable.
+            const plan = await app
+                .get(ConfigBundleService)
+                .plan(
+                    "haip",
+                    folder.buildBundle("haip", haipRoot),
+                    "upsert",
+                    `folder:${haipRoot}`,
+                );
+            expect(plan.applicable).toBe(false);
+            const intruder = plan.items.find(
+                (item) => item.id === "haip-intruder",
+            );
+            expect(intruder?.issues).toEqual([
+                expect.objectContaining({
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/secret",
+                    message: expect.stringContaining(
                         `Client 'haip-intruder': \${env:${name}} is refused`,
                     ),
-                ),
-            ).toBe(true);
+                }),
+            ]);
+            expect(JSON.stringify(plan)).not.toContain(adminSecret);
+
+            await expect(
+                folder.applyTenantFolder("haip", "upsert"),
+            ).rejects.toThrow();
+            const reasons = logged.mock.calls.map((call) => String(call[0]));
             expect(reasons.join("\n")).not.toContain(adminSecret);
             await request(app.getHttpServer())
                 .post("/api/oauth2/token")

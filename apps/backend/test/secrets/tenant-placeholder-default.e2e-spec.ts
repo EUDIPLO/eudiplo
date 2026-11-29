@@ -7,6 +7,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
+import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * Without SECRET_POLICY_FILE, the `${VAR}` placeholders of tenant folder
@@ -150,5 +151,59 @@ describe("Tenant folder placeholders without a secret policy", () => {
         } finally {
             rmSync(file);
         }
+    });
+
+    it("blocks an export with a secret reference sent back to the API while no secret policy is set", async () => {
+        const issued = await token(publicTenant).expect(201);
+        const auth = `Bearer ${issued.body.access_token}`;
+        await request(app.getHttpServer())
+            .post("/issuer/webhook-endpoints")
+            .set("Authorization", auth)
+            .send({
+                id: "keyed",
+                name: "keyed",
+                url: "https://hooks.example.com/keyed",
+                auth: {
+                    type: "apiKey",
+                    config: { headerName: "X-Key", value: "literal-api-key" },
+                },
+            })
+            .expect(201);
+        const exported = await request(app.getHttpServer())
+            .get("/config-bundles/resources/WebhookEndpoint/keyed/document")
+            .set("Authorization", auth)
+            .expect(200);
+        const reference = exported.body.spec.auth.config.value;
+        expect(reference).toBe(
+            "${env:PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
+        );
+
+        const plan = await request(app.getHttpServer())
+            .post("/config-bundles/plan")
+            .set("Authorization", auth)
+            .send(
+                documentsBundle(publicTenant, [
+                    {
+                        kind: "WebhookEndpoint",
+                        id: "keyed",
+                        path: "webhook-endpoints/keyed.json",
+                        spec: exported.body.spec,
+                        generation: exported.body.metadata.generation,
+                    },
+                ]),
+            )
+            .expect(201);
+        // Stored as it is, the text of the reference would become the key.
+        expect(plan.body.applicable).toBe(false);
+        expect(plan.body.items[0].issues).toEqual([
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_WITHOUT_POLICY",
+                path: "/spec/auth/config/value",
+                message: expect.stringContaining(
+                    `${reference} is a secret reference, which is read only while SECRET_POLICY_FILE is set`,
+                ),
+            }),
+        ]);
+        expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
     });
 });

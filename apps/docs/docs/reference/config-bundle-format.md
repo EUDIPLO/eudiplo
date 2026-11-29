@@ -322,7 +322,7 @@ the files sit at the root of the archive, and the issuance settings are stored a
 | `sourceVersion`, `exportedAt`, `tenant` | Origin of the export                                             |
 | `resources[]`   | `kind`, `id`, `$schema`, `path`, `sha256`, `ownership`, `generation` per document        |
 | `assets[]`      | `path`, `contentType`, `sha256` per binary file                                          |
-| `requirements[]`| Values the target must supply: `code`, `resource`, `path`, `message`, `placeholder`      |
+| `requirements[]`| Values the target must supply: `code`, `resource`, `path`, `message`, and for a secret `placeholder` (the environment variable) and `reference` (the secret reference the document holds) |
 | `warnings[]`    | Warnings of the export: migration warnings, and `CLIENT_MANAGED_BY_IDENTITY_PROVIDER` for each client record left out ([see below](#clients-with-another-identity-provider)) |
 
 **Integrity and limits.** Backend and CLI verify that resource identities, paths
@@ -338,7 +338,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -360,14 +360,21 @@ secrets and no other tenant's:
 ```
 
 The [secret policy](../operate/secret-references.md#grants) refuses two
-tenants whose prefixes overlap, such as `acme-shop` and `acme_shop`; grant one
-of them a narrower prefix then. Each requirement of the manifest names the
-variable (`placeholder`) and the reference (`reference`). Such a reference
+tenants whose prefixes overlap. Tenant IDs that differ only in case or in `-`
+and `_`, such as `acme-shop` and `acme_shop`, get the same prefix, so they
+cannot both have the `<TENANT>__*` grant: rename one of the tenants, or grant
+each the exact variable names its exports use, which works only for names the
+two tenants do not share. Each requirement of a secret names the
+variable (`placeholder`) and the reference (`reference`); a private key is
+asked for with `keySource: { "type": "required" }` and has neither. Such a reference
 works in a tenant folder, in a bundle sent to the API and with
 `eudiplo config import`, which leaves it to the backend: `--allow-env` fills
-`${VAR}` placeholders only. Without a secret policy, replace each reference
-with the value; a client secret that is a reference is refused then, and in
-the other fields the reference would be kept as a literal. Another tenant
+`${VAR}` placeholders only. Without a secret policy no reference is read: a
+plan blocks each one in a secret field with `SECRET_REFERENCE_WITHOUT_POLICY`,
+so that its text never becomes the secret; replace it with the value. With a
+policy, a plan blocks a client secret whose reference the policy refuses or
+whose variable has no value (`SECRET_REFERENCE_REFUSED`); the other fields
+are checked when the resource is stored. Another tenant
 cannot use a reference of this tenant: the policy refuses it, and the import
 fails with the reference and the reason, never the value.
 
@@ -447,13 +454,13 @@ There are two ways out:
 
 - **A secret** in a field that takes [secret references](../operate/secret-references.md#where-references-are-read)
   (the API key of a webhook endpoint or attribute provider, the upstream client
-  secret of a chained authorization server, the credentials of a KMS provider):
-  write `${env:SHOP_TOKEN}` or `${vault:…}` instead of `${SHOP_TOKEN}`. The
-  secret policy grants it per tenant, and the value is read when it is used,
-  not stored.
-- **Any other value** the operator approves for every tenant, such as a URL,
-  or a client secret, which takes no reference: list the variable in
-  `templates.tenant`.
+  secret of a chained authorization server, the credentials of a KMS provider,
+  a client secret): write `${env:SHOP_TOKEN}` or `${vault:…}` instead of
+  `${SHOP_TOKEN}`. The secret policy grants it per tenant, and the value is
+  read when it is used (a client secret when its document is applied, and
+  only its hash is stored).
+- **Any other value** the operator approves for every tenant, such as a URL:
+  list the variable in `templates.tenant`.
 
 A tenant `kms.json` with `${VAR:default}` fails the import in the same way:
 `kms.json` has no default form. So does one with a placeholder in
@@ -472,8 +479,9 @@ it contains `${VAR}`: nothing resolves it.
   resource ID and in the file name of an uploaded image, and `info.json` is
   read the same way,
   so that the export, placed in a tenant folder, gives the text back and reads
-  no variable of the backend. The placeholders the export itself writes for
-  secrets ([secret and key policy](#secret-and-key-policy)) are not escaped.
+  no variable of the backend. The secret references the export itself writes
+  for secrets ([secret and key policy](#secret-and-key-policy)) are not
+  escaped.
   A `kms.json` has no escaped form.
 - **Bundles sent to the API.** The API reads a bundle as a file but resolves
   no placeholder from the backend's environment. A value that is a

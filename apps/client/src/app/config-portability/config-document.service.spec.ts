@@ -9,7 +9,7 @@ import { ConfigDocumentService } from './config-document.service';
 describe('ConfigDocumentService', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
 
-  function create(roles: string[]): ConfigDocumentService {
+  function create(roles: string[], tenantId: string | null = 'acme'): ConfigDocumentService {
     snackBar = { open: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
@@ -18,6 +18,7 @@ describe('ConfigDocumentService', () => {
           useValue: {
             hasRole: (role: string | string[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            getTenantId: () => tenantId,
           },
         },
         { provide: MatSnackBar, useValue: snackBar },
@@ -148,6 +149,18 @@ describe('ConfigDocumentService', () => {
         // The only place that names the variables: it stays until closed.
         { duration: 0 }
       );
+    });
+
+    it.each([
+      ['acme-shop', 'grant ACME_SHOP__* to this tenant'],
+      [null, 'grant the prefix of this tenant to this tenant'],
+    ])('names the grant of tenant %s as the backend builds it', async (tenantId, grant) => {
+      const service = create(['issuance:manage'], tenantId);
+      vi.spyOn(service, 'download').mockResolvedValue(['ACME_SHOP__HOOK_SECRET']);
+
+      await service.downloadWithFeedback('WebhookEndpoint', 'hook');
+
+      expect(snackBar.open.mock.lastCall?.[0]).toContain(grant);
     });
 
     it("shows the backend's reason when the download fails", async () => {
