@@ -35,7 +35,7 @@ export interface CrlCacheLimits {
     maxSeenCrls: number;
 }
 
-export const DEFAULT_CRL_CACHE_LIMITS: CrlCacheLimits = {
+const DEFAULT_CRL_CACHE_LIMITS: CrlCacheLimits = {
     maxCrls: 256,
     maxCrlBytes: 64 * 1024 * 1024,
     maxCrlAgeMs: 24 * 60 * 60 * 1000,
@@ -44,7 +44,7 @@ export const DEFAULT_CRL_CACHE_LIMITS: CrlCacheLimits = {
 };
 
 /** Overrides {@link DEFAULT_CRL_CACHE_LIMITS}, for tests. */
-export const CRL_CACHE_LIMITS = Symbol("CRL_CACHE_LIMITS");
+const CRL_CACHE_LIMITS = Symbol("CRL_CACHE_LIMITS");
 
 /** Puts `key` last, the most recently used, and drops the oldest past `max`. */
 function remember<T>(
