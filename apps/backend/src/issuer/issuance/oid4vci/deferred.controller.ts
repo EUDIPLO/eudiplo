@@ -164,12 +164,13 @@ export class DeferredController {
         @Body() body: FailDeferredDto,
         @Token() user: TokenPayload,
     ): Promise<DeferredOperationResponse> {
-        const transaction = await this.failDeferredCredential.execute(
-            user.entity!.id,
+        const transaction = await this.failDeferredCredential.execute({
+            tenantId: user.entity!.id,
             transactionId,
-            body.error,
-            user.client?.allowedIssuanceConfigs,
-        );
+            errorMessage: body.error,
+            allowedCredentialConfigurationIds:
+                user.client?.allowedIssuanceConfigs,
+        });
 
         if (!transaction) {
             throw new NotFoundException(

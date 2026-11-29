@@ -231,21 +231,21 @@ describe("deferred credential lifecycle", () => {
             markFailed,
         };
 
-        await new FailDeferredCredential(repository).execute(
-            "tenant-1",
-            "transaction-1",
-            "Identity verification failed",
-        );
+        await new FailDeferredCredential(repository).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            errorMessage: "Identity verification failed",
+        });
         expect(markFailed).toHaveBeenCalledWith(
             "tenant-1",
             "transaction-1",
             "Identity verification failed",
         );
 
-        await new FailDeferredCredential(repository).execute(
-            "tenant-1",
-            "transaction-1",
-        );
+        await new FailDeferredCredential(repository).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+        });
         expect(markFailed).toHaveBeenLastCalledWith(
             "tenant-1",
             "transaction-1",
@@ -277,12 +277,11 @@ describe("deferred credential lifecycle", () => {
                 }),
             ).resolves.toBeNull();
             await expect(
-                new FailDeferredCredential(repository).execute(
-                    "tenant-1",
-                    "transaction-1",
-                    undefined,
-                    allowed,
-                ),
+                new FailDeferredCredential(repository).execute({
+                    tenantId: "tenant-1",
+                    transactionId: "transaction-1",
+                    allowedCredentialConfigurationIds: allowed,
+                }),
             ).resolves.toBeNull();
             expect(issuer.issue).not.toHaveBeenCalled();
             expect(repository.markReady).not.toHaveBeenCalled();

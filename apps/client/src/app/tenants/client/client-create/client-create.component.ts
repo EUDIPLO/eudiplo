@@ -288,11 +288,15 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
 
   /**
    * Warning shown while `source` is limited to an empty list: what that means
-   * for the client. The hint stays neutral then, so the page says it once.
+   * for the client, and, while the select can be changed, what to do. The
+   * hint stays neutral then, so the page says it once.
    */
   noConfigWarning(source: ConfigSource): string {
     const { label } = configSources[source];
-    return `None selected: the client may use no ${label}, and its requests that use them answer 403. Select some, or choose all ${label}.`;
+    const consequence = `None selected: the client may use no ${label}, and its requests that use them answer 403.`;
+    return this.selectLocked(source)
+      ? consequence
+      : `${consequence} Select some, or choose all ${label}.`;
   }
 
   /** Hint for the access of `source`: what the choice means, or why it is locked. */
@@ -300,19 +304,19 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
     const { label, roles } = configSources[source];
     const selected = this.selectedConfigs(source);
     const mode = this.configMode(source);
-    let kept: string;
-    if (mode === 'all') kept = `The client may use all ${label}.`;
-    else if (selected.length > 0) kept = `The client stays limited to ${selected.join(', ')}.`;
-    else kept = 'Nothing is selected.';
+    // What stays while locked; an empty list is left to the warning.
+    let kept = '';
+    if (mode === 'all') kept = ` The client may use all ${label}.`;
+    else if (selected.length > 0) kept = ` The client stays limited to ${selected.join(', ')}.`;
     // The role lock notice above the form says why the whole form is locked.
-    if (this.unmanageableRoles.length > 0) return kept;
+    if (this.unmanageableRoles.length > 0) return kept.trim();
     switch (this.configStatus(source)) {
       case 'forbidden':
-        return `Locked: listing ${label} needs ${roles.join(' or ')}. ${kept}`;
+        return `Locked: listing ${label} needs ${roles.join(' or ')}.${kept}`;
       case 'loading':
         return `Loading ${label}…`;
       case 'failed':
-        return `Locked: could not load ${label}. ${kept}`;
+        return `Locked: could not load ${label}.${kept}`;
       case 'loaded':
         if (mode === 'all')
           return `The client may use all ${label}, including those created later.`;
@@ -413,21 +417,36 @@ export class ClientCreateComponent implements OnInit, PageWithUnsavedChanges {
   /**
    * Locks a config select while its list is not loaded, so the IDs the client
    * has stored are sent back as they are instead of being replaced by a
-   * choice among options the page does not know. `getRawValue()` still sends
-   * a locked select's value.
+   * choice among options the page does not know. The mode stays open while
+   * the list loads or failed to load, since "All" needs no list; it is locked
+   * only when the caller may not list the configs or not manage the client.
+   * `getRawValue()` still sends a locked control's value.
    */
   private syncConfigLocks(): void {
     for (const source of this.configSourceIds) {
-      const locked = this.unmanageableRoles.length > 0 || this.configStatus(source) !== 'loaded';
-      for (const name of [configSources[source].modeControl, configSources[source].control]) {
-        const control = this.clientForm.get(name);
-        if (locked && control?.enabled) {
-          control.disable({ emitEvent: false });
-        } else if (!locked && control?.disabled) {
-          control.enable({ emitEvent: false });
-        }
-      }
+      const { modeControl, control } = configSources[source];
+      this.setLocked(modeControl, this.modeLocked(source));
+      this.setLocked(control, this.selectLocked(source));
     }
+  }
+
+  private setLocked(name: string, locked: boolean): void {
+    const control = this.clientForm.get(name);
+    if (locked && control?.enabled) {
+      control.disable({ emitEvent: false });
+    } else if (!locked && control?.disabled) {
+      control.enable({ emitEvent: false });
+    }
+  }
+
+  /** Whether the choice between all and selected configs of `source` is locked. */
+  private modeLocked(source: ConfigSource): boolean {
+    return this.unmanageableRoles.length > 0 || this.configStatus(source) === 'forbidden';
+  }
+
+  /** Whether the ID select of `source` is locked. */
+  private selectLocked(source: ConfigSource): boolean {
+    return this.unmanageableRoles.length > 0 || this.configStatus(source) !== 'loaded';
   }
 
   /** The allow-list to send for `source`: null for every config, else the selected IDs, none included. */

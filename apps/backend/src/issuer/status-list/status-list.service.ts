@@ -30,7 +30,10 @@ import {
     Repository,
 } from "typeorm";
 import { v4 } from "uuid";
-import { configAllowListAllows } from "../../auth/client/domain/config-allow-list.js";
+import {
+    type ConfigAllowList,
+    configAllowListAllows,
+} from "../../auth/client/domain/config-allow-list.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
@@ -1642,7 +1645,7 @@ export class StatusListService implements OnApplicationBootstrap {
     async updateStatus(
         value: StatusUpdateDto,
         tenantId: string,
-        allowedCredentialConfigurationIds?: readonly string[] | null,
+        allowedCredentialConfigurationIds?: ConfigAllowList,
     ): Promise<void> {
         const entries = await this.statusMappingRepository.findBy({
             tenantId,

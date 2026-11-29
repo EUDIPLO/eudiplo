@@ -1,5 +1,5 @@
 import { DataSource } from "typeorm";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { NullEmptyClientAllowLists1787300000000 } from "./migrations/1787300000000-NullEmptyClientAllowLists.js";
 
 describe("NullEmptyClientAllowLists1787300000000", () => {
@@ -82,6 +82,31 @@ describe("NullEmptyClientAllowLists1787300000000", () => {
             presentation: ["age"],
             issuance: null,
         });
+    });
+
+    test("leaves a malformed stored value alone and migrates the other column", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        await dataSource.query(
+            `INSERT INTO "client_entity" ("clientId", "allowedPresentationConfigs", "allowedIssuanceConfigs") VALUES (?, ?, ?)`,
+            ["broken", "not json", "[]"],
+        );
+
+        await expect(run()).resolves.toBeUndefined();
+
+        const [row] = await dataSource.query(
+            `SELECT "allowedPresentationConfigs", "allowedIssuanceConfigs" FROM "client_entity" WHERE "clientId" = ?`,
+            ["broken"],
+        );
+        expect(row).toEqual({
+            allowedPresentationConfigs: "not json",
+            allowedIssuanceConfigs: null,
+        });
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining(
+                "allowedPresentationConfigs of client broken",
+            ),
+        );
+        warn.mockRestore();
     });
 
     test("does nothing without the allow-list columns", async () => {

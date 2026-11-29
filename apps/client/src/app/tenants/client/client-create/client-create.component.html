@@ -167,11 +167,7 @@
                   >
                 </mat-radio-group>
                 @if (configMode(source) === 'list') {
-                  <mat-form-field
-                    appearance="outline"
-                    subscriptSizing="dynamic"
-                    [class.allows-none]="allowsNoConfig(source)"
-                  >
+                  <mat-form-field appearance="outline" subscriptSizing="dynamic">
                     <mat-label>{{ configSources[source].title }}</mat-label>
                     <mat-select
                       [formControlName]="configSources[source].control"

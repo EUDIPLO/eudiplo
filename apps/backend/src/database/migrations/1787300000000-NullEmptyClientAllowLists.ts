@@ -2,6 +2,21 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
 
 const COLUMNS = ["allowedIssuanceConfigs", "allowedPresentationConfigs"];
 
+const MALFORMED = Symbol("malformed");
+
+/**
+ * A stored allow-list: SQLite returns the JSON text, PostgreSQL the parsed
+ * value. Text that is no valid JSON is {@link MALFORMED}.
+ */
+function parseStored(value: unknown): unknown {
+    if (typeof value !== "string") return value;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return MALFORMED;
+    }
+}
+
 /**
  * Before 11.0 an empty `allowedIssuanceConfigs` or
  * `allowedPresentationConfigs` allowed every configuration, as null does;
@@ -35,10 +50,14 @@ export class NullEmptyClientAllowLists1787300000000
         let migrated = 0;
         for (const row of rows) {
             const emptied = columns.filter((column) => {
-                const value =
-                    typeof row[column] === "string"
-                        ? JSON.parse(row[column])
-                        : row[column];
+                const value = parseStored(row[column]);
+                if (value === MALFORMED) {
+                    // Left as it is: the migration must not stop the start.
+                    console.warn(
+                        `[Migration] Left ${column} of client ${String(row.clientId)} unchanged: the stored value is no valid JSON.`,
+                    );
+                    return false;
+                }
                 return Array.isArray(value) && value.length === 0;
             });
             if (emptied.length === 0) continue;

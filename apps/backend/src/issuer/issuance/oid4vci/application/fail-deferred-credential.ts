@@ -7,6 +7,18 @@ import type {
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
 
+export interface FailDeferredCredentialInput {
+    tenantId: string;
+    transactionId: string;
+    errorMessage?: string;
+    /**
+     * The credential configurations the caller is limited to
+     * (`allowedIssuanceConfigs`): a transaction of another one is treated as
+     * missing. Null or absent is no limit; an empty list allows none.
+     */
+    allowedCredentialConfigurationIds?: ConfigAllowList;
+}
+
 export class FailDeferredCredential {
     constructor(
         private readonly transactions: Pick<
@@ -15,35 +27,26 @@ export class FailDeferredCredential {
         >,
     ) {}
 
-    /**
-     * @param allowedCredentialConfigurationIds The credential configurations
-     * the caller is limited to (`allowedIssuanceConfigs`): a transaction of
-     * another one is treated as missing. Null or absent is no limit; an empty
-     * list allows none.
-     */
     async execute(
-        tenantId: string,
-        transactionId: string,
-        errorMessage?: string,
-        allowedCredentialConfigurationIds?: ConfigAllowList,
+        input: FailDeferredCredentialInput,
     ): Promise<DeferredTransactionData | null> {
         const transaction = await this.transactions.find(
-            tenantId,
-            transactionId,
+            input.tenantId,
+            input.transactionId,
         );
         if (
             !transaction ||
             !configAllowListAllows(
-                allowedCredentialConfigurationIds,
+                input.allowedCredentialConfigurationIds,
                 transaction.credentialConfigurationId,
             )
         )
             return null;
 
         return this.transactions.markFailed(
-            tenantId,
-            transactionId,
-            errorMessage ?? "Transaction marked as failed",
+            input.tenantId,
+            input.transactionId,
+            input.errorMessage ?? "Transaction marked as failed",
         );
     }
 }

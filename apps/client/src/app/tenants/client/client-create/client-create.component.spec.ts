@@ -510,10 +510,73 @@ describe('ClientCreateComponent config restrictions', () => {
     expect(hint(fixture, PRESENTATION)).toBe('Loading verification configs…');
     expect(hint(fixture, CREDENTIAL)).toBe('Loading credential configs…');
     for (const label of [PRESENTATION, CREDENTIAL]) {
-      // A new client may use all configs until the user chooses otherwise.
+      // A new client may use all configs until the user chooses otherwise;
+      // "All" needs no list, so the choice stays open while the list loads.
       expect(modeRadio(fixture, label, 'All').checked).toBe(true);
-      expect(modeRadio(fixture, label, 'Only selected').disabled).toBe(true);
+      expect(modeRadio(fixture, label, 'Only selected').disabled).toBe(false);
     }
+  });
+
+  it('keeps an empty list of a list that failed to load, with the mode open and the select locked', async () => {
+    responses['/api/client/restricted-client'] = {
+      status: 200,
+      body: { ...stored, allowedIssuanceConfigs: [] },
+    };
+    responses['/api/issuer/credentials'] = {
+      status: 500,
+      body: { statusCode: 500, message: 'Database unavailable' },
+    };
+    const fixture = await render(ALL_ROLES);
+
+    expect(modeRadio(fixture, CREDENTIAL, 'Only selected').checked).toBe(true);
+    expect(modeRadio(fixture, CREDENTIAL, 'All').disabled).toBe(false);
+    expect(select(fixture, CREDENTIAL).getAttribute('aria-disabled')).toBe('true');
+    // Only the consequence: the select cannot be changed, and the hint does not repeat it.
+    expect(hint(fixture, CREDENTIAL)).toBe('Locked: could not load credential configs.');
+    expect(warning(fixture, CREDENTIAL)).toBe(
+      'warningNone selected: the client may use no credential configs, and its requests that use them answer 403.'
+    );
+    expect(await submit(fixture)).toMatchObject({ allowedIssuanceConfigs: [] });
+  });
+
+  it('locks both controls of an empty list the caller may not list', async () => {
+    responses['/api/client/restricted-client'] = {
+      status: 200,
+      body: { ...stored, allowedIssuanceConfigs: [] },
+    };
+    const fixture = await render(['clients:manage', 'presentation:request']);
+
+    expect(modeRadio(fixture, CREDENTIAL, 'Only selected').checked).toBe(true);
+    expect(modeRadio(fixture, CREDENTIAL, 'All').disabled).toBe(true);
+    expect(select(fixture, CREDENTIAL).getAttribute('aria-disabled')).toBe('true');
+    expect(hint(fixture, CREDENTIAL)).toBe(
+      'Locked: listing credential configs needs issuance:read.'
+    );
+    expect(warning(fixture, CREDENTIAL)).toBe(
+      'warningNone selected: the client may use no credential configs, and its requests that use them answer 403.'
+    );
+  });
+
+  it('locks both controls of an empty list of a client the caller may not manage', async () => {
+    responses['/api/client/restricted-client'] = {
+      status: 200,
+      body: { ...stored, roles: ['tenant:admin'], allowedIssuanceConfigs: [] },
+    };
+    const fixture = create(ALL_ROLES);
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.configLoadState.issuanceConfigs).toBe('loaded')
+    );
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.unmanageableRoles).toEqual(['tenant:admin'])
+    );
+    await settleRender(fixture);
+
+    expect(modeRadio(fixture, CREDENTIAL, 'All').disabled).toBe(true);
+    expect(select(fixture, CREDENTIAL).getAttribute('aria-disabled')).toBe('true');
+    expect(hint(fixture, CREDENTIAL)).toBe('');
+    expect(warning(fixture, CREDENTIAL)).toBe(
+      'warningNone selected: the client may use no credential configs, and its requests that use them answer 403.'
+    );
   });
 
   it('says when a list loaded without any configs', async () => {

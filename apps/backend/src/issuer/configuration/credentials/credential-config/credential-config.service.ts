@@ -11,7 +11,10 @@ import {
     getChangedFields,
     resolveAuditActor,
 } from "../../../../audit-log/audit-log-context.util.js";
-import { configAllowListAllows } from "../../../../auth/client/domain/config-allow-list.js";
+import {
+    type ConfigAllowList,
+    configAllowListAllows,
+} from "../../../../auth/client/domain/config-allow-list.js";
 import { TokenPayload } from "../../../../auth/token.decorator.js";
 import { CertService } from "../../../../crypto/key/cert/cert.service.js";
 import { KeyUsageType } from "../../../../crypto/key/types/key-usage-type.js";
@@ -62,7 +65,7 @@ export interface CredentialConfigUpdateOptions {
      * allows no configuration. A limited caller may not revoke the
      * credentials of another configuration.
      */
-    allowedCredentialConfigurationIds?: readonly string[] | null;
+    allowedCredentialConfigurationIds?: ConfigAllowList;
 }
 
 /**

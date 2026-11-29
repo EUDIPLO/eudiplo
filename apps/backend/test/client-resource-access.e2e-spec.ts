@@ -423,9 +423,6 @@ describe("Client Resource-Level Access Control (e2e)", () => {
             expect(issRes.status).toBe(201);
         });
 
-        let emptyArraysClientSecret: string;
-        /** A presentation session of another client, for the session limits. */
-        let knownSession: string;
         const tokenOf = async (clientId: string, clientSecret: string) =>
             (
                 await request(ctx.app.getHttpServer())
@@ -454,21 +451,46 @@ describe("Client Resource-Level Access Control (e2e)", () => {
                     })
                     .then((res) => res.status),
             ]);
-
-        test("an empty allowed configs array allows no config", async () => {
+        /**
+         * A client limited to no configuration of either kind, and a
+         * presentation session of another client it must not see.
+         */
+        const clientLimitedToNone = async (clientId: string) => {
             const client = await request(ctx.app.getHttpServer())
                 .post("/client")
                 .set("Authorization", `Bearer ${adminToken}`)
                 .send({
-                    clientId: "empty-arrays-client",
+                    clientId,
                     roles: [Role.PresentationRequest, Role.IssuanceOffer],
                     allowedPresentationConfigs: [],
                     allowedIssuanceConfigs: [],
                 })
                 .expect(201)
                 .then((res) => res.body);
-            emptyArraysClientSecret = client.clientSecret;
-            const token = await tokenOf(client.clientId, client.clientSecret);
+            const knownSession = (
+                await request(ctx.app.getHttpServer())
+                    .post("/verifier/offer")
+                    .set("Authorization", `Bearer ${unrestrictedClientToken}`)
+                    .send({ response_type: ResponseType.URI, requestId: "pid" })
+                    .expect(201)
+            ).body.session as string;
+            return {
+                token: await tokenOf(clientId, client.clientSecret),
+                secret: client.clientSecret as string,
+                knownSession,
+            };
+        };
+        const sessionsOf = (token: string) =>
+            request(ctx.app.getHttpServer())
+                .get("/session?pageSize=100")
+                .set("Authorization", `Bearer ${token}`)
+                .expect(200)
+                .then((res) => res.body);
+
+        test("an empty allowed configs array allows no config", async () => {
+            const { token, knownSession } = await clientLimitedToNone(
+                "empty-arrays-client",
+            );
 
             expect(await offers(token)).toEqual([403, 403]);
 
@@ -480,18 +502,7 @@ describe("Client Resource-Level Access Control (e2e)", () => {
             expect(stored.body.allowedIssuanceConfigs).toEqual([]);
 
             // Neither does it see the sessions of other clients.
-            knownSession = (
-                await request(ctx.app.getHttpServer())
-                    .post("/verifier/offer")
-                    .set("Authorization", `Bearer ${unrestrictedClientToken}`)
-                    .send({ response_type: ResponseType.URI, requestId: "pid" })
-                    .expect(201)
-            ).body.session;
-            const list = await request(ctx.app.getHttpServer())
-                .get("/session?pageSize=100")
-                .set("Authorization", `Bearer ${token}`)
-                .expect(200);
-            expect(list.body.total).toBe(0);
+            expect((await sessionsOf(token)).total).toBe(0);
             await request(ctx.app.getHttpServer())
                 .get(`/session/${knownSession}`)
                 .set("Authorization", `Bearer ${token}`)
@@ -499,29 +510,33 @@ describe("Client Resource-Level Access Control (e2e)", () => {
         });
 
         test("null allowed configs lift the limit", async () => {
+            const {
+                token: limited,
+                secret,
+                knownSession,
+            } = await clientLimitedToNone("lifted-client");
             await request(ctx.app.getHttpServer())
-                .patch("/client/empty-arrays-client")
+                .get(`/session/${knownSession}`)
+                .set("Authorization", `Bearer ${limited}`)
+                .expect(404);
+
+            await request(ctx.app.getHttpServer())
+                .patch("/client/lifted-client")
                 .set("Authorization", `Bearer ${adminToken}`)
                 .send({
                     allowedPresentationConfigs: null,
                     allowedIssuanceConfigs: null,
                 })
                 .expect(200);
-            const token = await tokenOf(
-                "empty-arrays-client",
-                emptyArraysClientSecret,
-            );
+            const token = await tokenOf("lifted-client", secret);
 
             expect(await offers(token)).toEqual([201, 201]);
             // The session it could not see before is in its list now.
-            const list = await request(ctx.app.getHttpServer())
-                .get("/session?pageSize=100")
-                .set("Authorization", `Bearer ${token}`)
-                .expect(200);
-            expect(list.body.total).toBeGreaterThan(0);
-            expect(
-                list.body.items.map((item: { id: string }) => item.id),
-            ).toContain(knownSession);
+            const list = await sessionsOf(token);
+            expect(list.total).toBeGreaterThan(0);
+            expect(list.items.map((item: { id: string }) => item.id)).toContain(
+                knownSession,
+            );
             await request(ctx.app.getHttpServer())
                 .get(`/session/${knownSession}`)
                 .set("Authorization", `Bearer ${token}`)
