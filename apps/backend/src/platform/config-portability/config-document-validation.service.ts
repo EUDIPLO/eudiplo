@@ -317,9 +317,7 @@ export class ConfigDocumentValidationService {
                 tenantId,
             ),
             {
-                skipOveraskingCheck:
-                    this.configService.get<boolean>("SKIP_OVERASKING_CHECK") ??
-                    false,
+                allowOverasking: spec.allowOverasking === true,
                 accessCertificate,
             },
         );

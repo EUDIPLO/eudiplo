@@ -225,4 +225,34 @@ describe('PresentationListComponent', () => {
     expect(page.querySelector('.badge[data-status="untrusted"]')).not.toBeNull();
     expect(page.querySelector('.badge[data-status="refused"]')).not.toBeNull();
   });
+
+  it('marks configs that allow overasking in the registration certificate column only when they have a certificate', async () => {
+    const query = { credentials: [{ id: 'pid', format: 'dc+sd-jwt' }] };
+    const { page } = await render({
+      loadConfigurations: async () =>
+        [
+          {
+            id: 'overasking',
+            allowOverasking: true,
+            registration_cert: { jwt: 'e30.e30.' },
+            dcql_query: query,
+          },
+          { id: 'no-certificate', allowOverasking: true, dcql_query: query },
+          { id: 'checked', registration_cert: { jwt: 'e30.e30.' }, dcql_query: query },
+        ] as unknown as PresentationConfig[],
+    });
+
+    const cell = (id: string) =>
+      [...page.querySelectorAll('tr.mat-mdc-row')]
+        .find((row) => row.querySelector('a.item-link')?.textContent?.trim() === id)
+        ?.querySelector('.mat-column-registrationCert');
+    expect(cell('overasking')?.querySelector('.badge[data-status="overasking"]')?.textContent).toBe(
+      'Overasking allowed'
+    );
+    expect(cell('overasking')?.textContent).toContain(
+      'Allow overasking (certificate does not cover the query) is on'
+    );
+    expect(cell('no-certificate')?.querySelector('.badge[data-status="overasking"]')).toBeNull();
+    expect(cell('checked')?.querySelector('.badge[data-status="overasking"]')).toBeNull();
+  });
 });

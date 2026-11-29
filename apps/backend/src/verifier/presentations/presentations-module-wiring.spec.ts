@@ -35,7 +35,6 @@ describe("PresentationsModule wiring", () => {
                     provide: PRESENTATION_SETTINGS,
                     useValue: {
                         publicUrl: "https://eudiplo.example",
-                        skipOveraskingCheck: false,
                     },
                 },
                 verifyPresentationResponseProvider,

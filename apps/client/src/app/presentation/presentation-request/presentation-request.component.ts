@@ -40,6 +40,7 @@ import { LoadErrorComponent } from '../../common/load-error.component';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { SHARED_READ_ROLES } from '../../services/resource-roles';
 import { issuerTrust } from '../presentation-config/dcql-query-editor/simple-dcql';
+import { ALLOW_OVERASKING_LABEL } from '../../utils/registration-cert-status';
 
 type ClientIdScheme = 'x509_hash' | 'x509_san_dns' | 'openid_federation';
 
@@ -192,6 +193,14 @@ export class PresentationRequestComponent implements OnInit {
   /** The opt-in only matters for a query without issuer trust. */
   get acceptsAnyIssuer(): boolean {
     return !!this.selectedConfig && issuerTrust(this.selectedConfig).status === 'untrusted';
+  }
+
+  readonly allowOveraskingLabel = ALLOW_OVERASKING_LABEL;
+
+  /** The opt-in only matters for a config with a registration certificate. */
+  get allowsOverasking(): boolean {
+    const config = this.selectedConfig;
+    return !!config?.allowOverasking && !!config.registration_cert?.jwt;
   }
 
   get selectedConfig(): PresentationConfig | undefined {

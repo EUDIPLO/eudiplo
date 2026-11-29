@@ -70,6 +70,7 @@ import {
   transactionDataArraySchema,
 } from '../../../utils/schemas';
 import {
+  ALLOW_OVERASKING_LABEL,
   formatRegistrationCertExpiresIn,
   getRegistrationCertStatus,
   getRegistrationCertTimes,
@@ -210,6 +211,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
   public webhookEndpoints: WebhookEndpointEntity[] = [];
 
   readonly languageOptionsWith = languageOptionsWith;
+  readonly allowOveraskingLabel = ALLOW_OVERASKING_LABEL;
 
   private readonly injector = inject(Injector);
   private readonly credentialCatalog = inject(TenantCredentialCatalogService);
@@ -258,6 +260,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
         },
       ]),
       allowUntrustedIssuers: new FormControl<boolean>(false, { nonNullable: true }),
+      allowOverasking: new FormControl<boolean>(false, { nonNullable: true }),
       lifeTime: new FormControl(300, [Validators.required, Validators.min(1)]),
       statusCheckMode: new FormControl<'strict' | 'best_effort' | 'disabled'>('strict'),
       registrationCertJwt: new FormControl(undefined),
@@ -343,6 +346,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
             formData.statusCheckMode = 'strict';
           }
           formData.allowUntrustedIssuers = formData.allowUntrustedIssuers === true;
+          formData.allowOverasking = formData.allowOverasking === true;
           if (formData.dcql_query && typeof formData.dcql_query === 'object') {
             formData.dcql_query = JSON.stringify(formData.dcql_query, null, 2);
           }
@@ -429,6 +433,16 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
   /** Whether the config accepts credential queries without issuer trust. */
   get allowsUntrustedIssuers(): boolean {
     return this.form.get('allowUntrustedIssuers')?.value === true;
+  }
+
+  /** Whether the config attaches a registration certificate that does not cover the query. */
+  get allowsOverasking(): boolean {
+    return this.form.get('allowOverasking')?.value === true;
+  }
+
+  /** Whether the form holds a registration certificate JWT, which `allowOverasking` acts on. */
+  get hasRegistrationCertJwt(): boolean {
+    return !!`${this.form.get('registrationCertJwt')?.value ?? ''}`.trim();
   }
 
   /** Credential queries without issuer trust, which save refuses unless untrusted issuers are allowed. */
@@ -941,6 +955,10 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
     if (forExport && !formValue.allowUntrustedIssuers) {
       formValue.allowUntrustedIssuers = undefined;
     }
+    formValue.allowOverasking = formValue.allowOverasking === true;
+    if (forExport && !formValue.allowOverasking) {
+      formValue.allowOverasking = undefined;
+    }
 
     const allowedOrigins = parseAllowedOrigins(formValue.allowedOrigins);
     // null clears the list on update; exports leave an empty list out
@@ -1016,7 +1034,8 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
       value.attached.length > 0 ||
       value.lifeTime !== 300 ||
       value.statusCheckMode !== 'strict' ||
-      value.allowUntrustedIssuers === true
+      value.allowUntrustedIssuers === true ||
+      value.allowOverasking === true
     );
   }
 
@@ -1094,6 +1113,7 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
         statusCheckMode: 'strict',
         webhookEndpointId: '',
         allowUntrustedIssuers: false,
+        allowOverasking: false,
       });
       this.loadRegistrationCertIntoForm(registrationCert);
       (formData.attached || []).forEach(() => this.addAttachment());

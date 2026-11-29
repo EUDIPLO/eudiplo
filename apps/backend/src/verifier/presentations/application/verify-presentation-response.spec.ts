@@ -53,7 +53,7 @@ function setup(
     const useCase = new VerifyPresentationResponse(
         new CredentialVerifierFormatRegistry([format]),
         trustLists,
-        { publicUrl: "https://eudiplo.example", skipOveraskingCheck: false },
+        { publicUrl: "https://eudiplo.example" },
     );
     const payload = {
         nonce: "request-nonce",

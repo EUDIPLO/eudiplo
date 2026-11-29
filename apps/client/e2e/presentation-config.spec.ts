@@ -24,6 +24,51 @@ test('presentation config create page is reachable when authenticated', async ({
   await expect(page.getByRole('heading', { name: 'Create Verification Config' })).toBeVisible();
 });
 
+test('Allow overasking warns on the form and is shown on the saved config', async ({ page }) => {
+  test.skip(
+    !hasAuthCredentials,
+    'Set E2E_TENANT_CLIENT_ID and E2E_TENANT_CLIENT_SECRET for tenant flow tests.'
+  );
+  // Build mode imports the demo tenant with the config "pid", which has no registration certificate.
+  test.skip(!resolvedE2EConfig.useBuild, 'Needs the demo tenant of build mode.');
+  const label = 'Allow overasking (certificate does not cover the query)';
+
+  await page.goto('/presentation-config/pid/copy');
+  const id = page.getByRole('textbox', { name: 'ID', exact: true });
+  await expect(id).toHaveValue(/^pid-copy(-\d+)?$/);
+  const configId = `overasking-${Date.now()}`;
+  await id.fill(configId);
+
+  await page.getByRole('tab', { name: '3. Settings' }).click();
+  const toggle = page.getByRole('switch', { name: label });
+  await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByText('Off by default: a certificate that does not authorize')
+  ).toBeVisible();
+
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  const warning = page
+    .getByRole('note')
+    .filter({ hasText: `${label} is on: overasking is not prevented.` });
+  await expect(warning).toContainText('no registration certificate yet');
+  await expect(warning.getByRole('link', { name: /Overasking check/ })).toHaveAttribute(
+    'href',
+    'https://docs.eudiplo.dev/trust/registration-certificates#overasking-check'
+  );
+
+  await page.getByRole('button', { name: 'Create Verification Config' }).click();
+  await expect(page).toHaveURL(new RegExp(`/presentation-config/${configId}$`));
+  await expect(
+    page.getByRole('note').filter({ hasText: `${label} is on: overasking is not prevented.` })
+  ).toContainText('This config has no registration certificate');
+  await expect(
+    page.locator('dt', { hasText: label }).locator('xpath=following-sibling::dd[1]')
+  ).toHaveText('On, no effect: no registration certificate');
+  // Without a certificate the opt-in has no effect, so no badge marks the config.
+  await expect(page.locator('.hero-meta .badge', { hasText: 'Overasking allowed' })).toHaveCount(0);
+});
+
 test('a file-managed presentation config is locked for a client without tenant:admin', async ({
   page,
 }) => {

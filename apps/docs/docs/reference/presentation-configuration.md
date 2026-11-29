@@ -31,6 +31,7 @@ The table is generated at build time from the Zod schema the backend validates w
 | `allowedOrigins`        | Unset or empty: any `expected_origin` is accepted. When set, `dc-api` and `iso-18013-7` requests must name one of these origins, or none if exactly one is listed. Not used for `uri` requests. See [Allowed origins](../presentation/configure-verification.md#allowed-origins-digital-credentials-api). |
 | `readerAuth`            | `false`. ISO 18013-7 only: sign the `DeviceRequest` with the access key chain. Requires the `db` KMS provider for that key.                                                                                                                |
 | `allowUntrustedIssuers` | `false`. `true` accepts credential queries without `trusted_authorities`; their credentials are verified without checking the issuer, so any issuer with a valid signature is accepted. For development and interoperability tests only. See [DCQL](../presentation/dcql.md#accept-only-trusted-issuers). |
+| `allowOverasking`       | `false`. `true` attaches a `registration_cert.jwt` that does not authorize every credential of the DCQL query instead of refusing it; the certificate's other checks still apply. No effect without a registration certificate. For development and interoperability tests only. See [Overasking check](../trust/registration-certificates.md#overasking-check). |
 
 ## Validation rules
 

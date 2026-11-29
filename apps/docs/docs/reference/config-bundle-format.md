@@ -44,7 +44,7 @@ tenant and presentation files with fields of a later version (below).
 documents it writes mean what the files meant to 10.x. A bare file with a
 field that only a later version has, which 10.x therefore refused, gets the
 first version with that field: a presentation file with
-`allowUntrustedIssuers` becomes v6, and a trust list file with `website` or
+`allowUntrustedIssuers` or `allowOverasking` becomes v6, and a trust list file with `website` or
 `phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` writes it,
 v2. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
@@ -128,13 +128,18 @@ the registrar and no `jwt` is set. `eudiplo config upgrade` wraps a bare present
 cannot read v5 files.
 
 **PresentationConfig v6** came with EUDIPLO 11.0. It adds the optional
-`allowUntrustedIssuers`, which replaces the removed `SKIP_TRUST_AUTHORITY`
-environment variable ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)).
+`allowUntrustedIssuers` and `allowOverasking`, which replace the removed
+`SKIP_TRUST_AUTHORITY` and `SKIP_OVERASKING_CHECK` environment variables
+([DCQL](../presentation/dcql.md#accept-only-trusted-issuers),
+[Overasking check](../trust/registration-certificates.md#overasking-check)).
 A v5 file is a valid v6 file, except that a credential query without
 `trusted_authorities` stops the v5 to v6 step with
 `TRUSTED_AUTHORITY_REQUIRED`: add a trusted authority to the query, or change
-`$schema` to v6 and set `allowUntrustedIssuers` to `true`. `eudiplo config upgrade` wraps a bare
-presentation file with `allowUntrustedIssuers` as v6 (10.x read it as v5 and
+`$schema` to v6 and set `allowUntrustedIssuers` to `true`. The step does not
+set `allowOverasking`: a registration certificate that does not cover the
+query is refused on import (`REGISTRATION_CERTIFICATE_REFUSED`) until the file
+sets it. `eudiplo config upgrade` wraps a bare presentation file with
+`allowUntrustedIssuers` or `allowOverasking` as v6 (10.x read it as v5 and
 refused it). 10.x cannot read v6 files.
 
 **IssuanceConfig v4** came with EUDIPLO 10.0. It adds the optional

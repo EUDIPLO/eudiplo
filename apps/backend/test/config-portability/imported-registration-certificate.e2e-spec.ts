@@ -274,7 +274,35 @@ describe("config bundle plan with an imported registration certificate (e2e)", (
     test("blocks a certificate that does not cover the request", async () => {
         await expectRefused(
             certificate([["given_name"]]),
-            "Registration certificate does not authorize the requested DCQL credentials",
+            "Registration certificate does not authorize the requested DCQL credentials: pid. Request a new certificate for the DCQL query, or set allowOverasking to true in the presentation configuration for development and interoperability tests only.",
+        );
+    });
+
+    test("plans and applies a certificate that does not cover the request with allowOverasking", async () => {
+        const document = presentationDocument(
+            "overasking-allowed",
+            certificate([["given_name"]]),
+        );
+        const optedIn = {
+            ...document,
+            spec: { ...document.spec, allowOverasking: true },
+        };
+        const bundle = bundleOf([optedIn as typeof document]);
+
+        const result = await plan(bundle);
+
+        expect(result.applicable, JSON.stringify(result.issues)).toBe(true);
+        expect(
+            result.items.flatMap((item) => item.issues.map((i) => i.code)),
+        ).not.toContain("REGISTRATION_CERTIFICATE_REFUSED");
+        await apply(bundle, result.planFingerprint!).expect(201);
+        const stored = await api()
+            .get("/verifier/config/overasking-allowed")
+            .set("Authorization", auth)
+            .expect(200);
+        expect(stored.body.allowOverasking).toBe(true);
+        expect(stored.body.registration_cert.jwt).toBe(
+            optedIn.spec.registration_cert?.jwt,
         );
     });
 

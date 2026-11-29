@@ -749,92 +749,17 @@ jobs:
             VERSION=${{ needs.build-info.outputs.version }}
             REVISION=${{ needs.build-info.outputs.revision }}
 
-      # The health check does not load pkcs11js, which is only required on
-      # first PKCS#11 use, so load every native module explicitly.
-      - name: Load native modules
+      # Native modules, then the image's own HEALTHCHECK. Rebuild Release
+      # Images (image-rebuild.yml) starts rebuilt images the same way.
+      - name: Smoke-test the image
         if: matrix.arch == 'amd64'
-        run: |
-          docker run --rm -w /app --entrypoint node ghcr.io/eudiplo/eudiplo:test \
-            -e "require('better-sqlite3'); require('bcrypt'); require('pkcs11js')"
-
-      - name: Run container (detached)
-        if: matrix.arch == 'amd64'
-        run: |
-          docker run -d \
-            --name eudiplo-test \
-            -p 8080:8080 \
-            -e MASTER_SECRET=ci-docker-test-secret-min-32-chars \
-            -e AUTH_CLIENT_ID=ci-docker-client \
-            -e AUTH_CLIENT_SECRET=ci-docker-secret \
-            -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-            ghcr.io/eudiplo/eudiplo:test
-
-      - name: Wait for healthy
-        if: matrix.arch == 'amd64'
-        run: |
-          set -e
-          # Check if container is running
-          if ! docker ps -q -f name=eudiplo-test | grep -q .; then
-            echo "Container failed to start or exited immediately ❌"
-            echo ""
-            echo "=== Container Status ==="
-            docker ps -a -f name=eudiplo-test
-            echo ""
-            echo "=== Container Logs ==="
-            docker logs eudiplo-test 2>&1 || echo "No logs available"
-            exit 1
-          fi
-
-          # wait up to ~90s (45 * 2s) for HEALTHCHECK to pass
-          for i in $(seq 1 45); do
-            # Check if container is still running
-            if ! docker ps -q -f name=eudiplo-test | grep -q .; then
-              echo "Container stopped unexpectedly ❌"
-              echo ""
-              echo "=== Container Status ==="
-              docker ps -a -f name=eudiplo-test
-              echo ""
-              echo "=== Container Logs ==="
-              docker logs eudiplo-test 2>&1 || true
-              exit 1
-            fi
-            
-            STATUS=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' eudiplo-test)
-            if [ "$STATUS" = "healthy" ]; then
-              echo "Container is healthy ✅"
-              exit 0
-            fi
-            if [ "$STATUS" = "unhealthy" ]; then
-              echo "Container reported unhealthy ❌"
-              echo ""
-              echo "=== Health Check Log ==="
-              docker inspect --format='{{range .State.Health.Log}}{{.Output}}{{end}}' eudiplo-test || true
-              echo ""
-              echo "=== Container Logs ==="
-              docker logs eudiplo-test || true
-              exit 1
-            fi
-            sleep 2
-          done
-          echo "Timed out waiting for healthy ❌"
-          docker ps
-          echo ""
-          echo "=== Health Check Log ==="
-          docker inspect --format='{{range .State.Health.Log}}{{.Output}}{{end}}' eudiplo-test || true
-          echo ""
-          echo "=== Container Logs ==="
-          docker logs eudiplo-test || true
-          exit 1
+        run: scripts/smoke-test-image.sh backend ghcr.io/eudiplo/eudiplo:test
 
       # Which user the backend runs as, and how the entrypoint reports data
       # folders that user cannot write.
       - name: Check the backend runs as non-root
         if: matrix.arch == 'amd64'
         run: apps/backend/test/docker/image-user.sh ghcr.io/eudiplo/eudiplo:test
-
-      - name: Stop test container
-        if: ${{ always() && matrix.arch == 'amd64' }}
-        run: docker rm -f eudiplo-test || true
 
       # --- Build and push by digest (main push only) ---
       - name: Build and push by digest
@@ -974,8 +899,9 @@ jobs:
           outputs: type=image,name=ghcr.io/eudiplo/eudiplo-client,push-by-digest=true,name-canonical=true,push=true
 
       # --- Build to validate (PRs/workflow_dispatch only) ---
+      # amd64 is built by the test build below.
       - name: Build to validate
-        if: ${{ !(github.ref == 'refs/heads/main' && github.event_name == 'push') }}
+        if: ${{ !(github.ref == 'refs/heads/main' && github.event_name == 'push') && matrix.arch != 'amd64' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -984,6 +910,25 @@ jobs:
           build-args: |
             VERSION=${{ needs.build-info.outputs.version }}
             REVISION=${{ needs.build-info.outputs.revision }}
+
+      # --- Health test (amd64 only) ---
+      - name: Build Client Docker image (for testing)
+        if: matrix.arch == 'amd64'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: client
+          load: true
+          tags: ghcr.io/eudiplo/eudiplo-client:test
+          build-args: |
+            VERSION=${{ needs.build-info.outputs.version }}
+            REVISION=${{ needs.build-info.outputs.revision }}
+
+      # The image's own HEALTHCHECK. Rebuild Release Images (image-rebuild.yml)
+      # starts rebuilt images the same way.
+      - name: Smoke-test the image
+        if: matrix.arch == 'amd64'
+        run: scripts/smoke-test-image.sh client ghcr.io/eudiplo/eudiplo-client:test
 
       - name: Export digest
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'

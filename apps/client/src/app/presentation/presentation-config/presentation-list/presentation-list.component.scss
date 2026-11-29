@@ -27,7 +27,8 @@ table {
 
   &[data-status='expiring'],
   &[data-status='missing'],
-  &[data-status='untrusted'] {
+  &[data-status='untrusted'],
+  &[data-status='overasking'] {
     --tone: var(--eudiplo-warning);
   }
 

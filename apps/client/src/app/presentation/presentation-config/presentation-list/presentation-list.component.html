@@ -112,6 +112,12 @@
                 >
                 <span class="visually-hidden">: {{ registrationCertTooltip(config) }}</span>
               }
+              @if (allowsOverasking(config)) {
+                <span class="badge" data-status="overasking" [matTooltip]="overaskingTooltip"
+                  >Overasking allowed</span
+                >
+                <span class="visually-hidden">: {{ overaskingTooltip }}</span>
+              }
             </td>
           </ng-container>
 
