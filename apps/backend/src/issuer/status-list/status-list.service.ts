@@ -30,6 +30,7 @@ import {
     Repository,
 } from "typeorm";
 import { v4 } from "uuid";
+import { configAllowListAllows } from "../../auth/client/domain/config-allow-list.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
@@ -1629,9 +1630,10 @@ export class StatusListService implements OnApplicationBootstrap {
      * @param value The status update DTO.
      * @param tenantId The tenant ID.
      * @param allowedCredentialConfigurationIds The credential configurations
-     * the caller is limited to (`allowedIssuanceConfigs`); none or an empty
-     * list is no limit. Decided by the status entries, which outlive their
-     * session, so a limited client still revokes after session cleanup.
+     * the caller is limited to (`allowedIssuanceConfigs`); none (null) is no
+     * limit, an empty list allows no configuration. Decided by the status
+     * entries, which outlive their session, so a limited client still
+     * revokes after session cleanup.
      * @throws BadRequestException when the status does not fit one of the
      * session's status lists; no entry is changed then.
      * @throws ConflictException when no entry matches, or one of them is of a
@@ -1652,14 +1654,13 @@ export class StatusListService implements OnApplicationBootstrap {
             }),
         });
         // Entries outside the caller's limit answer like missing ones.
-        const outsideLimit =
-            !!allowedCredentialConfigurationIds?.length &&
-            entries.some(
-                (entry) =>
-                    !allowedCredentialConfigurationIds.includes(
-                        entry.credentialConfigurationId,
-                    ),
-            );
+        const outsideLimit = entries.some(
+            (entry) =>
+                !configAllowListAllows(
+                    allowedCredentialConfigurationIds,
+                    entry.credentialConfigurationId,
+                ),
+        );
         if (entries.length === 0 || outsideLimit) {
             throw new ConflictException(
                 `No status mapping found for session ${value.sessionId} and credential configuration ${value.credentialConfigurationId}`,

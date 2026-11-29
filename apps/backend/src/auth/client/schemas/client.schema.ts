@@ -35,14 +35,14 @@ export const CreateClientSchema = z
             .nullable()
             .optional()
             .describe(
-                "Optional allow-list of presentation config ids this client can use.",
+                "Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.",
             ),
         allowedIssuanceConfigs: z
             .array(z.string().min(1))
             .nullable()
             .optional()
             .describe(
-                "Optional allow-list of issuance config ids this client can use.",
+                "Optional allow-list of issuance config ids this client can use. Absent or null: all of them; an empty list: none.",
             ),
     })
     .describe("Payload for creating a client configuration.")
@@ -63,14 +63,14 @@ export const UpdateClientSchema = z
             .nullable()
             .optional()
             .describe(
-                "Optional replacement allow-list of presentation config ids.",
+                "Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.",
             ),
         allowedIssuanceConfigs: z
             .array(z.string().min(1))
             .nullable()
             .optional()
             .describe(
-                "Optional replacement allow-list of issuance config ids.",
+                "Optional replacement allow-list of issuance config ids. Null: all of them; an empty list: none. Absent keeps the current list.",
             ),
     })
     .describe("Payload for partially updating a client configuration.")

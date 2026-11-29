@@ -252,7 +252,7 @@ describe("SessionStore", () => {
         const { store, repository } = createStore();
 
         await store.deleteForTenant("tenant-1", "session-1", undefined, {
-            presentation: [],
+            presentation: null,
         });
 
         expect(repository.findForTenant).not.toHaveBeenCalled();

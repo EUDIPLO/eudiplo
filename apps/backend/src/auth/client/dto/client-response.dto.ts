@@ -34,7 +34,7 @@ export class ClientResponseDto {
         type: [String],
         nullable: true,
         description:
-            "List of presentation config IDs this client can use. If empty/null, all configs are allowed.",
+            "List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.",
     })
     allowedPresentationConfigs?: string[] | null;
 
@@ -42,7 +42,7 @@ export class ClientResponseDto {
         type: [String],
         nullable: true,
         description:
-            "List of issuance config IDs this client can use. If empty/null, all configs are allowed.",
+            "List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.",
     })
     allowedIssuanceConfigs?: string[] | null;
 

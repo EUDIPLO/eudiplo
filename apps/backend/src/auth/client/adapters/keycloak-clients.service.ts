@@ -661,12 +661,16 @@ export class KeycloakClientsProvider
                     client.description ??
                     undefined,
                 roles: updateClientDto.roles ?? client.roles,
+                // null lifts the limit and [] allows none, so only an absent
+                // list keeps the stored one.
                 allowedPresentationConfigs:
-                    updateClientDto.allowedPresentationConfigs ??
-                    client.allowedPresentationConfigs,
+                    updateClientDto.allowedPresentationConfigs !== undefined
+                        ? updateClientDto.allowedPresentationConfigs
+                        : client.allowedPresentationConfigs,
                 allowedIssuanceConfigs:
-                    updateClientDto.allowedIssuanceConfigs ??
-                    client.allowedIssuanceConfigs,
+                    updateClientDto.allowedIssuanceConfigs !== undefined
+                        ? updateClientDto.allowedIssuanceConfigs
+                        : client.allowedIssuanceConfigs,
             });
         }
         this.ensureTenantOwnership(tenantId, kcClient, "updated");

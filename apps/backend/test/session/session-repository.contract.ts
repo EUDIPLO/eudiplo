@@ -675,8 +675,21 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             const sorted = (...expected: string[]) => expected.sort();
 
             expect(await listed(undefined)).toEqual(sorted(...all));
+            expect(
+                await listed({ presentation: null, issuance: null }),
+            ).toEqual(sorted(...all));
+            // An empty list leaves out every session of its type.
             expect(await listed({ presentation: [], issuance: null })).toEqual(
-                sorted(...all),
+                sorted(
+                    ...all.filter(
+                        (id) =>
+                            id !== ids.pidPresentation &&
+                            id !== ids.mdlPresentation,
+                    ),
+                ),
+            );
+            expect(await listed({ issuance: [] })).toEqual(
+                sorted(ids.pidPresentation, ids.mdlPresentation),
             );
             // Each limit leaves the sessions of the other type alone.
             expect(await listed({ presentation: ["pid"] })).toEqual(

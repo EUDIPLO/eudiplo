@@ -225,4 +225,43 @@ describe("documents applied as they are", () => {
             documentAppliedAsIs(edited, applied(before), "folder:/config/demo"),
         ).toBe(false);
     });
+
+    it("recognizes a generated-secret client whose empty allow-lists the Client v3 upgrade removed", () => {
+        const before: ConfigDocument = {
+            $schema: schemaUrl("Client", 2),
+            kind: "Client",
+            metadata: { generation: 1 },
+            spec: {
+                clientId: "admin",
+                secret: "!generate",
+                allowedPresentationConfigs: [],
+                roles: ["clients:manage"],
+                allowedIssuanceConfigs: [],
+            },
+        };
+        const after: ConfigDocument = {
+            ...before,
+            $schema: schemaUrl("Client", 3),
+            spec: {
+                clientId: "admin",
+                secret: "!generate",
+                roles: ["clients:manage", "audit:read"],
+            },
+        };
+        expect(
+            documentAppliedAsIs(after, applied(before), "folder:/config/demo"),
+        ).toBe(true);
+        // An empty list in the v3 file allows none: that is a change.
+        const limited: ConfigDocument = {
+            ...after,
+            spec: { ...after.spec, allowedIssuanceConfigs: [] },
+        };
+        expect(
+            documentAppliedAsIs(
+                limited,
+                applied(before),
+                "folder:/config/demo",
+            ),
+        ).toBe(false);
+    });
 });

@@ -34,7 +34,7 @@
       }
     },
     "allowedPresentationConfigs": {
-      "description": "Optional replacement allow-list of presentation config ids.",
+      "description": "Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.",
       "anyOf": [
         {
           "type": "array",
@@ -49,7 +49,7 @@
       ]
     },
     "allowedIssuanceConfigs": {
-      "description": "Optional replacement allow-list of issuance config ids.",
+      "description": "Optional replacement allow-list of issuance config ids. Null: all of them; an empty list: none. Absent keeps the current list.",
       "anyOf": [
         {
           "type": "array",

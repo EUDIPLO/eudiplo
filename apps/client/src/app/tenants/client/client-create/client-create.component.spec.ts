@@ -104,8 +104,44 @@ describe('ClientCreateComponent config restrictions', () => {
     return field(fixture, label).querySelector('mat-select') as HTMLElement;
   }
 
+  /** The access group of a config source: its mode radios, and its select in 'list' mode. */
+  function access(fixture: ComponentFixture<ClientCreateComponent>, label: string): HTMLElement {
+    const found = [...host(fixture).querySelectorAll('.config-source')].find(
+      (candidate) => candidate.querySelector('.config-source-title')?.textContent?.trim() === label
+    );
+    if (!found) throw new Error(`No ${label} access group`);
+    return found as HTMLElement;
+  }
+
+  /** The radio input of a mode, by the start of its label: 'All' or 'Only selected'. */
+  function modeRadio(
+    fixture: ComponentFixture<ClientCreateComponent>,
+    label: string,
+    mode: 'All' | 'Only selected'
+  ): HTMLInputElement {
+    const found = [...access(fixture, label).querySelectorAll('mat-radio-button')].find(
+      (candidate) => candidate.textContent?.trim().startsWith(mode)
+    );
+    if (!found) throw new Error(`No ${mode} radio for ${label}`);
+    return found.querySelector('input') as HTMLInputElement;
+  }
+
+  function warning(fixture: ComponentFixture<ClientCreateComponent>, label: string): string {
+    return (
+      access(fixture, label)
+        .querySelector('.allows-none-warning')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim() ?? ''
+    );
+  }
+
   function hint(fixture: ComponentFixture<ClientCreateComponent>, label: string): string {
-    return field(fixture, label).querySelector('mat-hint')?.textContent?.trim() ?? '';
+    return (
+      access(fixture, label)
+        .querySelector('mat-hint, .config-hint')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim() ?? ''
+    );
   }
 
   function button(
@@ -208,7 +244,9 @@ describe('ClientCreateComponent config restrictions', () => {
       'other-presentation',
       'stored-presentation',
     ]);
-    expect(hint(fixture, PRESENTATION)).toBe('Leave empty to allow all verification configs');
+    expect(hint(fixture, PRESENTATION)).toBe(
+      'The client may use only the selected verification configs.'
+    );
 
     expect(await submit(fixture)).toMatchObject({
       allowedPresentationConfigs: ['stored-presentation'],
@@ -368,7 +406,7 @@ describe('ClientCreateComponent config restrictions', () => {
   it('tells a role-limited caller that an unrestricted client stays unrestricted', async () => {
     responses['/api/client/restricted-client'] = {
       status: 200,
-      body: { ...stored, allowedPresentationConfigs: null, allowedIssuanceConfigs: [] },
+      body: { ...stored, allowedPresentationConfigs: null, allowedIssuanceConfigs: null },
     };
     const fixture = await render(['clients:manage', 'presentation:request']);
 
@@ -377,7 +415,58 @@ describe('ClientCreateComponent config restrictions', () => {
     expect(hint(fixture, CREDENTIAL)).toBe(
       'Locked: listing credential configs needs issuance:read. The client may use all credential configs.'
     );
-    expect(select(fixture, PRESENTATION).getAttribute('aria-disabled')).toBe('false');
+    expect(modeRadio(fixture, CREDENTIAL, 'All').checked).toBe(true);
+    expect(modeRadio(fixture, CREDENTIAL, 'Only selected').disabled).toBe(true);
+    expect(modeRadio(fixture, PRESENTATION, 'All').checked).toBe(true);
+    expect(modeRadio(fixture, PRESENTATION, 'Only selected').disabled).toBe(false);
+
+    // Unchanged, both stay unlimited: null, not an empty list that allows none.
+    expect(await submit(fixture)).toMatchObject({
+      allowedPresentationConfigs: null,
+      allowedIssuanceConfigs: null,
+    });
+  });
+
+  it('keeps a client limited to an empty list limited to none and says so', async () => {
+    responses['/api/client/restricted-client'] = {
+      status: 200,
+      body: { ...stored, allowedPresentationConfigs: [], allowedIssuanceConfigs: null },
+    };
+    const fixture = await render(ALL_ROLES);
+
+    expect(modeRadio(fixture, PRESENTATION, 'Only selected').checked).toBe(true);
+    // The warning says what an empty list means; the hint stays neutral.
+    expect(hint(fixture, PRESENTATION)).toBe('Select the verification configs the client may use.');
+    expect(warning(fixture, PRESENTATION)).toBe(
+      'warningNone selected: the client may use no verification configs, and its requests that use them answer 403. Select some, or choose all verification configs.'
+    );
+    // In a live region, so screen readers announce it.
+    expect(
+      access(fixture, PRESENTATION)
+        .querySelector('.allows-none-warning')
+        ?.closest('[role="status"]')
+    ).not.toBeNull();
+    expect(warning(fixture, CREDENTIAL)).toBe('');
+
+    expect(await submit(fixture)).toMatchObject({
+      allowedPresentationConfigs: [],
+      allowedIssuanceConfigs: null,
+    });
+  });
+
+  it('lifts the limit when the user chooses all configs', async () => {
+    const fixture = await render(ALL_ROLES);
+
+    modeRadio(fixture, CREDENTIAL, 'All').click();
+    fixture.detectChanges();
+
+    expect(hint(fixture, CREDENTIAL)).toBe(
+      'The client may use all credential configs, including those created later.'
+    );
+    expect(await submit(fixture)).toMatchObject({
+      allowedPresentationConfigs: ['stored-presentation'],
+      allowedIssuanceConfigs: null,
+    });
   });
 
   it('keeps both selects locked for a client with roles the caller may not manage', async () => {
@@ -421,7 +510,9 @@ describe('ClientCreateComponent config restrictions', () => {
     expect(hint(fixture, PRESENTATION)).toBe('Loading verification configs…');
     expect(hint(fixture, CREDENTIAL)).toBe('Loading credential configs…');
     for (const label of [PRESENTATION, CREDENTIAL]) {
-      expect(select(fixture, label).getAttribute('aria-disabled')).toBe('true');
+      // A new client may use all configs until the user chooses otherwise.
+      expect(modeRadio(fixture, label, 'All').checked).toBe(true);
+      expect(modeRadio(fixture, label, 'Only selected').disabled).toBe(true);
     }
   });
 
@@ -434,9 +525,45 @@ describe('ClientCreateComponent config restrictions', () => {
     await settleRender(fixture);
 
     expect(hint(fixture, CREDENTIAL)).toBe(
-      'No credential configs exist yet. The client may use all of them, including those created later.'
+      'The client may use all credential configs, including those created later.'
+    );
+    modeRadio(fixture, CREDENTIAL, 'Only selected').click();
+    fixture.detectChanges();
+
+    expect(hint(fixture, CREDENTIAL)).toBe(
+      'No credential configs exist yet. Choose all credential configs to allow those created later.'
     );
     expect(select(fixture, CREDENTIAL).getAttribute('aria-disabled')).toBe('false');
+    expect(warning(fixture, CREDENTIAL)).toContain(
+      'None selected: the client may use no credential configs'
+    );
+  });
+
+  it('focuses the checked radio after a successful retry of a client that may use all configs', async () => {
+    responses['/api/client/restricted-client'] = {
+      status: 200,
+      body: { ...stored, allowedIssuanceConfigs: null },
+    };
+    responses['/api/issuer/credentials'] = {
+      status: 503,
+      body: { statusCode: 503, message: 'Try later' },
+    };
+    const fixture = await render(ALL_ROLES);
+    const retry = retryCredentials(fixture);
+    retry?.focus();
+
+    responses['/api/issuer/credentials'] = { status: 200, body: [{ id: 'other-issuance' }] };
+    retry?.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.componentInstance.configLoadState.issuanceConfigs).toBe('loaded');
+    });
+    await settleRender(fixture);
+
+    const all = modeRadio(fixture, CREDENTIAL, 'All');
+    expect(all.checked).toBe(true);
+    expect(all.disabled).toBe(false);
+    expect(document.activeElement).toBe(all);
   });
 });
 
@@ -716,7 +843,7 @@ describe('ClientCreateComponent create', () => {
   let dialog: MatDialog;
   let snackBar: { open: ReturnType<typeof vi.fn> };
 
-  async function submitNewClient(answer: object): Promise<void> {
+  async function submitNewClient(answer: object, values: object = {}): Promise<void> {
     create = vi.fn(async () => answer);
     snackBar = { open: vi.fn() };
     await TestBed.configureTestingModule({
@@ -748,10 +875,24 @@ describe('ClientCreateComponent create', () => {
       afterClosed: () => of(undefined),
     } as ReturnType<MatDialog['open']>);
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    component.clientForm.patchValue({ clientId: 'shop', roles: ['issuance:offer'] });
+    component.clientForm.patchValue({ clientId: 'shop', roles: ['issuance:offer'], ...values });
 
     await component.onSubmit();
   }
+
+  it('sends null for all configs and the selected list, an empty one included, otherwise', async () => {
+    await submitNewClient(
+      { clientId: 'shop', roles: ['issuance:offer'] },
+      { issuanceConfigsMode: 'list', allowedIssuanceConfigs: [] }
+    );
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedPresentationConfigs: null,
+        allowedIssuanceConfigs: [],
+      })
+    );
+  });
 
   afterEach(() => vi.restoreAllMocks());
 

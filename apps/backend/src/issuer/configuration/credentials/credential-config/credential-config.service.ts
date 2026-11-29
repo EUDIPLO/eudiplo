@@ -11,6 +11,7 @@ import {
     getChangedFields,
     resolveAuditActor,
 } from "../../../../audit-log/audit-log-context.util.js";
+import { configAllowListAllows } from "../../../../auth/client/domain/config-allow-list.js";
 import { TokenPayload } from "../../../../auth/token.decorator.js";
 import { CertService } from "../../../../crypto/key/cert/cert.service.js";
 import { KeyUsageType } from "../../../../crypto/key/types/key-usage-type.js";
@@ -57,8 +58,9 @@ export interface CredentialConfigUpdateOptions {
     revokeOnDisclosurePolicyChange?: boolean;
     /**
      * The credential configurations the caller is limited to
-     * (`allowedIssuanceConfigs`); none or an empty list is no limit. A
-     * limited caller may not revoke the credentials of another configuration.
+     * (`allowedIssuanceConfigs`); none (null) is no limit, an empty list
+     * allows no configuration. A limited caller may not revoke the
+     * credentials of another configuration.
      */
     allowedCredentialConfigurationIds?: readonly string[] | null;
 }
@@ -392,11 +394,12 @@ export class CredentialConfigService {
         id: string,
         options: CredentialConfigUpdateOptions,
     ): void {
-        const limit = options.allowedCredentialConfigurationIds;
         if (
             options.revokeOnDisclosurePolicyChange &&
-            limit?.length &&
-            !limit.includes(id)
+            !configAllowListAllows(
+                options.allowedCredentialConfigurationIds,
+                id,
+            )
         ) {
             throw new ForbiddenException(
                 `Client is not authorized to revoke credentials of credential configuration ${id}`,
