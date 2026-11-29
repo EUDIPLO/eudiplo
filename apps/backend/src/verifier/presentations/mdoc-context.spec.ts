@@ -9,7 +9,6 @@ import {
     sameSubjectCertificates,
 } from "../../../test/trust/certificate-chain.fixture.js";
 import { CertificatePathBuilder } from "../../shared/utils/certificate-path.util.js";
-import { coseReadyJwk } from "../../shared/utils/cose-key-jwk.util.js";
 import { parseX509CertificateDer } from "../../shared/utils/x509-certificate-cache.js";
 import {
     CERTIFICATE_PATH_CONSTRAINT_FAILURE,
@@ -25,9 +24,7 @@ async function keysFor(alg: Alg) {
         extractable: true,
     });
     const toCoseKey = async (key: CryptoKey) =>
-        CoseKey.fromJwk(
-            coseReadyJwk((await exportJWK(key)) as Record<string, unknown>),
-        );
+        CoseKey.fromJwk((await exportJWK(key)) as Record<string, unknown>);
     return {
         privateKey: privateKey as CryptoKey,
         publicKey: publicKey as CryptoKey,

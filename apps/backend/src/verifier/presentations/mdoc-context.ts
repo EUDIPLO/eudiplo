@@ -22,7 +22,6 @@ import {
     certificateValidityAt,
     formatCertificateDate,
 } from "../../shared/utils/certificate-validity.util.js";
-import { coseReadyJwk } from "../../shared/utils/cose-key-jwk.util.js";
 import { parseX509CertificateDer } from "../../shared/utils/x509-certificate-cache.js";
 
 const NOBLE_CURVES = { ES256: p256, ES384: p384, ES512: p521 } as const;
@@ -449,12 +448,7 @@ export const mdocContext: Omit<MdocContext, "fetch"> = {
             });
 
             return CoseKey.fromJwk(
-                coseReadyJwk(
-                    (await exportJWK(key)) as unknown as Record<
-                        string,
-                        unknown
-                    >,
-                ),
+                (await exportJWK(key)) as unknown as Record<string, unknown>,
             );
         },
 
