@@ -29,6 +29,10 @@ import {
 } from "./trust-list-profile.js";
 
 import {
+    specsWithEmptyAllowLists,
+    withoutEmptyAllowLists,
+} from "./client-allow-lists.js";
+import {
     rolesBeforeRoleModel11,
     upgradeRolesToRoleModel11,
 } from "./client-roles.js";
@@ -1005,30 +1009,50 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 3,
         // 11.0 narrowed clients:manage and the issuance and presentation
         // manage roles; the client gets the roles that now hold their rights.
-        migrate: (spec) => {
-            if (!Array.isArray(spec.roles)) return { spec };
+        // An empty allow-list allowed every configuration and allows none
+        // since 11.0, so it is removed: the client keeps its access.
+        migrate: (input) => {
+            const issues: ConfigMigrationIssue[] = [];
+            const { spec, removed } = withoutEmptyAllowLists(input);
+            for (const field of removed) {
+                issues.push({
+                    severity: "warning",
+                    code: "CLIENT_EMPTY_ALLOW_LIST_REMOVED",
+                    path: `/spec/${field}`,
+                    message: `Removed the empty ${field}, which allowed every configuration before 11.0, so the client keeps its access. Since 11.0 an empty list allows no configuration; list the IDs to limit the client.`,
+                });
+            }
+            const result = (migrated: Record<string, unknown>) =>
+                issues.length ? { spec: migrated, issues } : { spec: migrated };
+            if (!Array.isArray(spec.roles)) return result(spec);
             const before = spec.roles as string[];
             const roles = upgradeRolesToRoleModel11(before);
             const added = roles.slice(before.length);
-            if (added.length === 0) return { spec };
-            return {
-                spec: { ...spec, roles },
-                issues: [
-                    {
-                        severity: "warning",
-                        code: "CLIENT_ROLES_ADDED",
-                        path: "/spec/roles",
-                        message: `Added ${added.join(" and ")} so the client keeps its access: clients:manage no longer reads the audit log, and issuance:manage and presentation:manage no longer change key chains. Remove them if the client does not need them.`,
-                    },
-                ],
-            };
+            if (added.length === 0) return result(spec);
+            issues.push({
+                severity: "warning",
+                code: "CLIENT_ROLES_ADDED",
+                path: "/spec/roles",
+                message: `Added ${added.join(" and ")} so the client keeps its access: clients:manage no longer reads the audit log, and issuance:manage and presentation:manage no longer change key chains. Remove them if the client does not need them.`,
+            });
+            return result({ ...spec, roles });
         },
-        earlierSpecs: (spec) =>
-            Array.isArray(spec.roles)
+        // Every combination of earlier roles and removed empty allow-lists. A
+        // spec with an empty allow-list is no result of this step.
+        earlierSpecs: (spec) => {
+            if (withoutEmptyAllowLists(spec).removed.length > 0) return [];
+            const withEarlierRoles = Array.isArray(spec.roles)
                 ? rolesBeforeRoleModel11(spec.roles as string[]).map(
                       (roles) => ({ ...spec, roles }),
                   )
-                : [],
+                : [];
+            return [spec, ...withEarlierRoles]
+                .flatMap((candidate) => [
+                    candidate,
+                    ...specsWithEmptyAllowLists(candidate),
+                ])
+                .slice(1);
+        },
     },
     {
         id: "kms-config-v2-algorithms",

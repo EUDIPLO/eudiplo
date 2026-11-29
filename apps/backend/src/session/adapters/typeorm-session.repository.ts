@@ -12,6 +12,7 @@ import {
     type SelectQueryBuilder,
 } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
+import { isConfigAllowListLimited } from "../../auth/client/domain/config-allow-list.js";
 import { hashAuthorizationCode } from "../../issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import type {
     ExternalSessionBinding,
@@ -412,26 +413,38 @@ export class TypeOrmSessionRepository implements SessionRepository {
                 { openStatuses: [...OPEN_SESSION_STATUSES] },
             );
         }
+        // An empty allow-list leaves out every session of its type; `IN ()`
+        // is no valid SQL, so it gets a condition of its own.
         const { presentation, issuance } = query.configLimits ?? {};
-        if (presentation?.length)
-            qb.andWhere(
-                "(s.requestId IS NULL OR s.requestId IN (:...allowedRequestIds))",
-                { allowedRequestIds: presentation },
-            );
-        if (issuance?.length) {
-            const [offersOnlyAllowed, parameters] =
-                this.offersOnlyCredentialConfigurations(issuance);
-            qb.andWhere(
-                `(s.requestId IS NOT NULL OR (${offersOnlyAllowed}))`,
-                parameters,
-            );
+        if (isConfigAllowListLimited(presentation)) {
+            if (presentation.length === 0) {
+                qb.andWhere("s.requestId IS NULL");
+            } else {
+                qb.andWhere(
+                    "(s.requestId IS NULL OR s.requestId IN (:...allowedRequestIds))",
+                    { allowedRequestIds: presentation },
+                );
+            }
+        }
+        if (isConfigAllowListLimited(issuance)) {
+            if (issuance.length === 0) {
+                qb.andWhere("s.requestId IS NOT NULL");
+            } else {
+                const [offersOnlyAllowed, parameters] =
+                    this.offersOnlyCredentialConfigurations(issuance);
+                qb.andWhere(
+                    `(s.requestId IS NOT NULL OR (${offersOnlyAllowed}))`,
+                    parameters,
+                );
+            }
         }
         return qb;
     }
 
     /**
-     * Every offered credential configuration is one of `allowed`; never for a
-     * session without stored ids, none or an empty list.
+     * Every offered credential configuration is one of `allowed`, a non-empty
+     * list (the caller handles an empty one). Never true for a session
+     * without stored ids or with an empty list of them.
      */
     private offersOnlyCredentialConfigurations(
         allowed: readonly string[],

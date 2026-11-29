@@ -231,25 +231,61 @@ describe("deferred credential lifecycle", () => {
             markFailed,
         };
 
-        await new FailDeferredCredential(repository).execute(
-            "tenant-1",
-            "transaction-1",
-            "Identity verification failed",
-        );
+        await new FailDeferredCredential(repository).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            errorMessage: "Identity verification failed",
+        });
         expect(markFailed).toHaveBeenCalledWith(
             "tenant-1",
             "transaction-1",
             "Identity verification failed",
         );
 
-        await new FailDeferredCredential(repository).execute(
-            "tenant-1",
-            "transaction-1",
-        );
+        await new FailDeferredCredential(repository).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+        });
         expect(markFailed).toHaveBeenLastCalledWith(
             "tenant-1",
             "transaction-1",
             "Transaction marked as failed",
         );
     });
+
+    it.each([[[]], [["other-credential"]]])(
+        "treats a transaction outside the caller's allow-list %j as missing",
+        async (allowed) => {
+            const issuer: DeferredCredentialIssuer = { issue: vi.fn() };
+            const repository = {
+                find: vi.fn(async () => transaction),
+                findPending: vi.fn(async () => transaction),
+                markReady: vi.fn(),
+                markFailed: vi.fn(),
+            };
+
+            await expect(
+                new CompleteDeferredCredential(
+                    repository,
+                    { getForTenant: vi.fn() },
+                    issuer,
+                ).execute({
+                    tenantId: "tenant-1",
+                    transactionId: "transaction-1",
+                    claims: {},
+                    allowedCredentialConfigurationIds: allowed,
+                }),
+            ).resolves.toBeNull();
+            await expect(
+                new FailDeferredCredential(repository).execute({
+                    tenantId: "tenant-1",
+                    transactionId: "transaction-1",
+                    allowedCredentialConfigurationIds: allowed,
+                }),
+            ).resolves.toBeNull();
+            expect(issuer.issue).not.toHaveBeenCalled();
+            expect(repository.markReady).not.toHaveBeenCalled();
+            expect(repository.markFailed).not.toHaveBeenCalled();
+        },
+    );
 });

@@ -84,3 +84,4 @@ export { UpgradeClientRolesToRoleModel111786900000000 } from "./1786900000000-Up
 export { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "./1787000000000-AddAllowUntrustedIssuersToPresentationConfig.js";
 export { AddRetiredKeysToKeyChain1787100000000 } from "./1787100000000-AddRetiredKeysToKeyChain.js";
 export { AddTrustListProfile1787250000000 } from "./1787250000000-AddTrustListProfile.js";
+export { NullEmptyClientAllowLists1787300000000 } from "./1787300000000-NullEmptyClientAllowLists.js";

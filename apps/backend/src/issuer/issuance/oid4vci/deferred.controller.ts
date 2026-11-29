@@ -68,7 +68,8 @@ export class DeferredController {
     })
     @ApiResponse({
         status: 404,
-        description: "Transaction not found",
+        description:
+            "No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs",
     })
     @ApiResponse({
         status: 409,
@@ -87,6 +88,8 @@ export class DeferredController {
                 tenantId: user.entity!.id,
                 transactionId,
                 claims: body.claims,
+                allowedCredentialConfigurationIds:
+                    user.client?.allowedIssuanceConfigs,
             })
             .catch((error: unknown) => {
                 // A fault of the issuer's configuration that a rotation or a
@@ -151,7 +154,8 @@ export class DeferredController {
     })
     @ApiResponse({
         status: 404,
-        description: "Transaction not found",
+        description:
+            "No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs",
     })
     @HttpCode(HttpStatus.OK)
     @Post(":transactionId/fail")
@@ -160,11 +164,13 @@ export class DeferredController {
         @Body() body: FailDeferredDto,
         @Token() user: TokenPayload,
     ): Promise<DeferredOperationResponse> {
-        const transaction = await this.failDeferredCredential.execute(
-            user.entity!.id,
+        const transaction = await this.failDeferredCredential.execute({
+            tenantId: user.entity!.id,
             transactionId,
-            body.error,
-        );
+            errorMessage: body.error,
+            allowedCredentialConfigurationIds:
+                user.client?.allowedIssuanceConfigs,
+        });
 
         if (!transaction) {
             throw new NotFoundException(

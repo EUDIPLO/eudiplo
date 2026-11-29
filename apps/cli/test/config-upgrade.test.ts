@@ -322,6 +322,37 @@ describe("config upgrade", () => {
             "keys:manage",
         ]);
     });
+
+    it("removes an empty allow-list of a v2 client file, which allowed every configuration", async () => {
+        const { cwd, context, output } = await setup();
+        const file = join(cwd, "shop.json");
+        await writeFile(
+            file,
+            JSON.stringify({
+                $schema: schemaUrl("Client", 2),
+                spec: {
+                    clientId: "shop",
+                    roles: ["issuance:offer"],
+                    allowedIssuanceConfigs: [],
+                    allowedPresentationConfigs: ["age"],
+                },
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", file], context)).toBe(0);
+        const result = JSON.parse(
+            await readFile(`${file}.upgraded.json`, "utf8"),
+        );
+        expect(result.$schema).toBe(schemaUrl("Client", 3));
+        expect(result.spec).toEqual({
+            clientId: "shop",
+            roles: ["issuance:offer"],
+            allowedPresentationConfigs: ["age"],
+        });
+        expect(output.stdout + output.stderr).toContain(
+            "CLIENT_EMPTY_ALLOW_LIST_REMOVED",
+        );
+    });
     it("upgrades a v3 presentation configuration to v4 with the spec unchanged", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "presentation-folder");

@@ -33,6 +33,9 @@ export const KMS_CREDENTIAL_DESTINATIONS: Record<
     },
 };
 
+/** The kind of the fields that hold KMS provider credentials. */
+export const KMS_CONFIG_KIND = "KmsConfig";
+
 /** An AWS region name, such as `eu-central-1` or `us-gov-west-1`. */
 const AWS_REGION = /^[a-z]{2}(?:-[a-z0-9]+)+-\d$/;
 
@@ -138,7 +141,7 @@ export function kmsCredentialUse(
               : undefined;
     return {
         scope,
-        field: `KmsConfig:providers.*.${path
+        field: `${KMS_CONFIG_KIND}:providers.*.${path
             .map((part) => (typeof part === "number" ? "*" : part))
             .join(".")}`,
         ...(typeof destination === "string" ? { destination } : {}),

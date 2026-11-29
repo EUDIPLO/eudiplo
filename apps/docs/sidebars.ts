@@ -32,6 +32,7 @@ const sidebars: SidebarsConfig = {
         'cookbooks/revocable-credentials',
         'cookbooks/trusted-issuers',
         'cookbooks/eudi-hub-certificates',
+        'cookbooks/secret-references',
         'cookbooks/production-vm',
         'cookbooks/manage-with-cli',
         'troubleshooting',

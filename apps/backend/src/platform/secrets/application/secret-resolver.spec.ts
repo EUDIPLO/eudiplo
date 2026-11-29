@@ -90,6 +90,31 @@ describe("SecretResolver", () => {
         expect(vault.reads).toBe(1);
     });
 
+    it("refuses a reserved reference, also once its value is cached", async () => {
+        await resolver.resolve(SHOP, use);
+        resolver.reserve({ reservedFor: () => undefined });
+        resolver.reserve({
+            reservedFor: (reference) =>
+                reference.source === "vault" && reference.path.endsWith("shop")
+                    ? "KmsConfig"
+                    : undefined,
+        });
+
+        await expect(resolver.resolve(SHOP, use)).rejects.toThrow(
+            /keeps it to the fields of KmsConfig, not WebhookEndpoint:auth\.config\.value/,
+        );
+        expect(
+            (
+                await resolver.resolve(SHOP, {
+                    ...use,
+                    field: "KmsConfig:providers.*.vaultToken",
+                })
+            ).reveal(),
+        ).toBe("v1");
+        expect((await resolver.resolve(ref("a"), use)).reveal()).toBe("a");
+        expect(vault.reads).toBe(2);
+    });
+
     it("refuses values that are no valid reference", async () => {
         await expect(resolver.resolve("plain", use)).rejects.toBeInstanceOf(
             SecretReferenceInvalidError,

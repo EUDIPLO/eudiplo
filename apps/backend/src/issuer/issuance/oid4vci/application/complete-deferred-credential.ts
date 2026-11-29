@@ -1,4 +1,8 @@
 import type { Jwk } from "@owf/jose";
+import {
+    type ConfigAllowList,
+    configAllowListAllows,
+} from "../../../../auth/client/domain/config-allow-list.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
 import type {
@@ -11,6 +15,12 @@ export interface CompleteDeferredCredentialInput {
     tenantId: string;
     transactionId: string;
     claims: Record<string, unknown>;
+    /**
+     * The credential configurations the caller is limited to
+     * (`allowedIssuanceConfigs`): a transaction of another one is treated as
+     * missing. Null or absent is no limit; an empty list allows none.
+     */
+    allowedCredentialConfigurationIds?: ConfigAllowList;
 }
 
 export class CompleteDeferredCredential {
@@ -30,7 +40,14 @@ export class CompleteDeferredCredential {
             input.tenantId,
             input.transactionId,
         );
-        if (!transaction) return null;
+        if (
+            !transaction ||
+            !configAllowListAllows(
+                input.allowedCredentialConfigurationIds,
+                transaction.credentialConfigurationId,
+            )
+        )
+            return null;
 
         const session = await this.sessions.getForTenant(
             transaction.tenantId,
