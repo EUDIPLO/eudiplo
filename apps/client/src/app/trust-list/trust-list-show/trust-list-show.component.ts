@@ -48,10 +48,13 @@ import {
   presentationConfigReferencesTrustList,
 } from '../trust-list-reference';
 import { RoleLockDirective } from '../../common/role-lock.directive';
+import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 
 interface EntityInfo {
   name: string;
+  tradeName?: string;
+  memberState?: string;
   lang?: string;
   uri?: string;
   country?: string;
@@ -63,14 +66,20 @@ interface EntityInfo {
   phone?: string;
 }
 
-interface InternalEntity {
+/** Only on an entity of a wallet providers list, and of a mixed list stored by 10.x. */
+interface EntityProfileFields {
+  walletSolution?: { name: string; uniqueIdentifier: string };
+  providerType?: string;
+}
+
+interface InternalEntity extends EntityProfileFields {
   type: 'internal';
   issuerKeyChainId: string;
   revocationKeyChainId: string;
   info: EntityInfo;
 }
 
-interface ExternalEntity {
+interface ExternalEntity extends EntityProfileFields {
   type: 'external';
   issuerCertPem: string;
   revocationCertPem: string;
@@ -106,6 +115,62 @@ type TrustListEntity = InternalEntity | ExternalEntity;
 export class TrustListShowComponent implements OnInit {
   /** Creating, changing and deleting it needs issuance:manage or presentation:manage; reading needs less. */
   readonly writeRoles = SHARED_WRITE_ROLES;
+
+  /** How the page names the profile of the list. */
+  get profileLabel(): string {
+    const profile = this.trustList?.profile ?? 'eaa-providers';
+    return TRUST_LIST_PROFILE_OPTIONS.find((option) => option.value === profile)?.label ?? profile;
+  }
+
+  /**
+   * Whether the entity was a wallet provider of a list that mixed them with attestation providers
+   * in 10.x, which keeps its `providerType` until the list is split.
+   */
+  isLegacyWalletProvider(entity: TrustListEntity): boolean {
+    return (
+      !!this.trustList?.upgradeIssues?.some((issue) => issue.code === 'TRUST_LIST_PROFILE_MIXED') &&
+      entity.providerType === 'wallet-provider'
+    );
+  }
+
+  /**
+   * Where the previous versions are published: the scheme's URI, else, for a PID or wallet
+   * providers list, the public endpoint EUDIPLO serves them at.
+   */
+  get previousVersionsUri(): string {
+    const own = this.trustList?.scheme?.previousVersionsUri;
+    if (own) return own;
+    const profile = this.trustList?.profile;
+    return profile && profile !== 'eaa-providers' && this.publicUrl
+      ? `${this.publicUrl}/versions`
+      : '';
+  }
+
+  /** The scheme operator's postal address in one line, without empty parts. */
+  operatorAddressLine(address: {
+    streetAddress: string;
+    postalCode?: string;
+    locality?: string;
+    country: string;
+  }): string {
+    const place = [address.postalCode, address.locality].filter(Boolean).join(' ');
+    return [address.streetAddress, place, address.country].filter(Boolean).join(', ');
+  }
+
+  /** The scheme operator's electronic address in one line, without empty parts. */
+  operatorContactLine(address: { contactUri: string; website: string; phone?: string }): string {
+    return [address.contactUri, address.website, address.phone].filter(Boolean).join(' · ');
+  }
+
+  /** The identifiers an eaa-providers list publishes instead of the EUDIPLO-defined defaults. */
+  get identifierOverrides(): { label: string; value: string }[] {
+    const identifiers = this.trustList?.identifiers;
+    if (!identifiers) return [];
+    return IDENTIFIER_FIELDS.filter((field) => identifiers[field.key]).map((field) => ({
+      label: field.label,
+      value: identifiers[field.key]!,
+    }));
+  }
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);

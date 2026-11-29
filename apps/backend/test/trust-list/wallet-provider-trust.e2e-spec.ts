@@ -18,6 +18,7 @@ import type { BuiltInAuthorizationServerConfig } from "../../src/issuer/configur
 import { IssuanceService } from "../../src/issuer/configuration/issuance/issuance.service.js";
 import { validateAttestationProofTrust } from "../../src/issuer/issuance/oid4vci/attestation-proof-trust.util.js";
 import { resolveWalletAttestationPolicy } from "../../src/issuer/issuance/oid4vci/authorization/domain/wallet-attestation-policy.js";
+import { TrustListProfileInUseError } from "../../src/issuer/trust-list/domain/trust-list-reference.js";
 import { TrustListService } from "../../src/issuer/trust-list/trustlist.service.js";
 import { TrustStoreService } from "../../src/trust/trust-store.service.js";
 import { walletSolutionServiceTypes } from "../../src/trust/types.js";
@@ -225,11 +226,7 @@ describe("Hosted wallet provider trust", () => {
             .get(TrustListService)
             .findOne(tenantId, "oidf-wallet-providers");
         expect(list.sequenceNumber).toBe(2);
-        expect(
-            list.entityConfig?.every(
-                (entity) => entity.providerType === "wallet-provider",
-            ),
-        ).toBe(true);
+        expect(list.profile).toBe("wallet-providers");
     });
     test("signs with the selected key chain when the tenant has multiple list signers", async () => {
         const signer = await generateCaSignedJwk({
@@ -264,18 +261,31 @@ describe("Hosted wallet provider trust", () => {
         ).resolves.toMatchObject({ entities: expect.any(Array) });
     });
 
-    test("keeps credential-provider service types when providerType is omitted", async () => {
+    test("keeps the profile while the issuance configuration uses the list, and publishes EAA types for eaa-providers", async () => {
         const lists = app.get(TrustListService);
         const config = await lists.exportTrustList(
             tenantId,
             "oidf-wallet-providers",
         );
-        const list = await lists.update(tenantId, config.id!, {
+        const eaa = {
             ...config,
+            scheme: config.scheme!,
+            profile: "eaa-providers" as const,
             entities: config.entities.map(
-                ({ providerType: _type, ...entity }) => entity,
+                ({ walletSolution: _solution, ...entity }) => entity,
             ),
-        });
+        };
+        // The issuance configuration checks attestations against this list.
+        await expect(lists.update(tenantId, config.id!, eaa)).rejects.toThrow(
+            TrustListProfileInUseError,
+        );
+        const tenant = await app
+            .get<Repository<TenantEntity>>(getRepositoryToken(TenantEntity))
+            .findOneByOrFail({ id: tenantId });
+        const list = await lists.create(
+            { ...eaa, id: "oidf-wallet-providers-as-eaa" },
+            tenant,
+        );
         const payload = decodeJwt(list.jwt) as any;
         expect(payload.LoTE.ListAndSchemeInformation.LoTEType).toBe(
             "http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList",

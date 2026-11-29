@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { LoTE } from "@owf/eudi-lote";
-import { managedTrustListAt } from "../issuer/trust-list/domain/trust-list-reference.js";
+import {
+    managedTrustListAt,
+    managedTrustListUrl,
+} from "../issuer/trust-list/domain/trust-list-reference.js";
 import { TrustListService } from "../issuer/trust-list/trustlist.service.js";
 import {
     type CollectedTrustedEntities,
@@ -243,7 +246,7 @@ export class TrustStoreService {
             );
         const baseUrl = this.settings.internalUrl || this.settings.publicUrl;
         return {
-            url: `${baseUrl.replace(/\/$/, "")}/issuers/${encodeURIComponent(tenantId)}/trust-list/${encodeURIComponent(id)}`,
+            url: managedTrustListUrl(baseUrl, { tenantId, id }),
             verifierX509Der,
             storedSequenceNumber: sequenceNumber,
         };

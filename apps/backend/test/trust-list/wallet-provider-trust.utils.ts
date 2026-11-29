@@ -9,6 +9,7 @@ import { IssuanceService } from "../../src/issuer/configuration/issuance/issuanc
 import type { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-create.dto.js";
 import { TrustListService } from "../../src/issuer/trust-list/trustlist.service.js";
 import { TrustStoreService } from "../../src/trust/trust-store.service.js";
+import { TEST_TRUST_LIST_SCHEME } from "./trust-list-scheme.fixture.js";
 
 /** Publish fresh OIDF attester roots through EUDIPLO's real trust-list endpoint. */
 export async function configureWalletProviderTrust(
@@ -27,11 +28,12 @@ export async function configureWalletProviderTrust(
     const config: TrustListCreateDto = {
         id,
         description: "OIDF test wallet and key attestation providers",
-        entities: attesterRoots.map(({ name, certificate }) => {
+        profile: "wallet-providers",
+        scheme: TEST_TRUST_LIST_SCHEME,
+        entities: attesterRoots.map(({ name, certificate }, index) => {
             const pem = new X509Certificate(certificate).toString("pem");
             return {
                 type: "external",
-                providerType: "wallet-provider",
                 issuerCertPem: pem,
                 // The test provider uses the same CA for issuance and status.
                 revocationCertPem: pem,
@@ -40,6 +42,15 @@ export async function configureWalletProviderTrust(
                     contactUri: "info@example.com",
                     website: "https://example.com/",
                     lang: "en",
+                    country: "DE",
+                    memberState: "DE",
+                    phone: "+49-30-1234567",
+                    streetAddress: "Example Street 1",
+                    uri: "https://example.com/terms",
+                },
+                walletSolution: {
+                    name: `${name} wallet`,
+                    uniqueIdentifier: `urn:eudiplo:test:wallet-solution:${index + 1}`,
                 },
             };
         }),

@@ -21,8 +21,10 @@ import { TrustListInputError } from "./domain/trust-list-input.js";
 import {
     referencesVisibleTo,
     TrustListInUseError,
+    TrustListProfileInUseError,
     type TrustListReferenceKind,
     trustListInUseMessage,
+    trustListProfileInUseMessage,
 } from "./domain/trust-list-reference.js";
 import { TrustListCreateDto } from "./dto/trust-list-create.dto.js";
 import { TrustListInUseDto } from "./dto/trust-list-in-use.dto.js";
@@ -36,6 +38,8 @@ const readOnly = [
     "keyChain",
     "data",
     "entityConfig",
+    "upgradeIssues",
+    "warnings",
     "sequenceNumber",
     "jwt",
     "createdAt",
@@ -63,7 +67,7 @@ function saveError(error: unknown): never {
 }
 
 const BAD_REQUEST =
-    "The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602). errors[].path names each field";
+    "The body fails validation, or a field names a key chain that does not exist or has the wrong usage type, or holds a value a trust list cannot publish: keyChainId needs a trustList key chain, issuerKeyChainId an attestation one and revocationKeyChainId a statusList or attestation one; issuerCertPem and revocationCertPem need an X.509 certificate, info.country an ISO 3166-1 alpha-2 code in capital letters (UK, EL, EU as exceptions), info.lang a lower-case RFC 5646 language tag and info.uri an absolute URI in serialized form (ETSI TS 119 602); scheme needs a name, the operator address, an informationUri and either policyUri or legalNotice; a pid-providers or wallet-providers list needs info.memberState (EU Member State, GR for Greece), info.country, info.streetAddress, info.phone and info.uri on every entity, a wallet-providers list a walletSolution, and only an eaa-providers list may set identifiers. errors[].path names each field";
 const LIST_NOT_FOUND = "The tenant has no trust list with this ID";
 
 /**
@@ -193,7 +197,7 @@ export class TrustListController {
     @ApiResponse({
         status: 409,
         description:
-            "Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId",
+            "Another update or a renewal was published since the list was read, so read it again and retry; or the body sets no keyChainId and the key chain the list is signed with no longer has usage type trustList, so name a trustList key chain in keyChainId; or (code TRUST_LIST_PROFILE_IN_USE) the list publishes wallet providers that the issuance configuration checks wallet and key attestations against, and the body sets another profile than wallet-providers",
     })
     updateTrustList(
         @Param("id") id: string,
@@ -203,7 +207,28 @@ export class TrustListController {
     ) {
         return this.trustListService
             .update(token.entity!.id, id, body)
-            .catch(saveError);
+            .catch((error: unknown) => {
+                if (error instanceof TrustListProfileInUseError) {
+                    // Configurations the caller may not read are only counted.
+                    const references = referencesVisibleTo(
+                        error.references,
+                        (kind) =>
+                            readRoles[kind].some((role) =>
+                                token.roles?.includes(role),
+                            ),
+                    );
+                    throw new ConflictException({
+                        code: "TRUST_LIST_PROFILE_IN_USE",
+                        message: trustListProfileInUseMessage(
+                            id,
+                            references,
+                            (kind) => readRoles[kind],
+                        ),
+                        references,
+                    });
+                }
+                return saveError(error);
+            });
     }
 
     /**

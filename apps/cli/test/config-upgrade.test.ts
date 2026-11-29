@@ -592,6 +592,54 @@ describe("config upgrade", () => {
         await expect(access(`${source}.upgraded.json`)).rejects.toThrow();
     });
 
+    it("blocks a v2 trust list upgrade on the scheme, the profile of a mixed list and the Annex E fields", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "trust-list.json");
+        const entity = (providerType?: string) => ({
+            type: "internal",
+            issuerKeyChainId: "issuer",
+            revocationKeyChainId: "status",
+            ...(providerType ? { providerType } : {}),
+            info: {
+                name: "Example",
+                contactUri: "info@example.com",
+                website: "https://example.com/",
+            },
+        });
+
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("TrustList", 2),
+                spec: { id: "wallets", entities: [entity("wallet-provider")] },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        for (const line of [
+            "/spec/scheme: required-input TRUST_LIST_SCHEME_MISSING",
+            "/spec/entities/0/walletSolution: required-input TRUST_LIST_WALLET_SOLUTION_MISSING",
+            "/spec/entities/0/info/phone: required-input TRUST_LIST_ENTITY_PHONE_MISSING",
+        ]) {
+            expect(output.stderr).toContain(line);
+        }
+        await expect(access(`${source}.upgraded.json`)).rejects.toThrow();
+
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("TrustList", 2),
+                spec: {
+                    id: "mixed",
+                    entities: [entity("wallet-provider"), entity()],
+                },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        expect(output.stderr).toContain(
+            "/spec/entities: required-input TRUST_LIST_PROFILE_MIXED",
+        );
+    });
+
     it("upgrades a v2 credential configuration without unsupported constraint keywords", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "pid.json");
@@ -773,14 +821,62 @@ describe("config upgrade", () => {
         ).toBe(kms);
     });
 
-    it("upgrades a bare trust list export to a v2 document", async () => {
+    it("wraps a bare 10.x trust list export as v2 and stops at the v2 -> v3 step", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "trust-list-export");
+        await mkdir(join(source, "trust-lists"), { recursive: true });
+        // The form of GET /api/trust-list/{id}/export in 10.x.
+        await writeFile(
+            join(source, "trust-lists", "providers.json"),
+            JSON.stringify({
+                id: "providers",
+                description: "Attestation providers",
+                entities: [
+                    {
+                        type: "internal",
+                        issuerKeyChainId: "issuer",
+                        revocationKeyChainId: "revocation",
+                        info: {
+                            name: "Provider",
+                            contactUri: "info@example.com",
+                            website: "https://example.com/",
+                        },
+                    },
+                ],
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        // Read as v2, so the v1 web site check does not apply; v3 asks for the scheme.
+        expect(output.stderr).not.toContain("TRUST_LIST_WEBSITE_MISSING");
+        expect(output.stderr).toContain(
+            "/spec/scheme: required-input TRUST_LIST_SCHEME_MISSING",
+        );
+        await expect(
+            access(join(`${source}.upgraded`, "trust-lists", "providers.json")),
+        ).rejects.toThrow();
+    });
+
+    it("upgrades a bare 11.0 trust list export to a v3 document", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "trust-list-export");
         await mkdir(join(source, "trust-lists"), { recursive: true });
         // The form of GET /api/trust-list/{id}/export.
         const spec = {
             id: "providers",
-            description: "Wallet providers",
+            description: "Attestation providers",
+            profile: "eaa-providers",
+            scheme: {
+                name: "Example EAA providers",
+                operatorAddress: {
+                    streetAddress: "Example Street 1",
+                    country: "DE",
+                    contactUri: "info@example.com",
+                    website: "https://example.com/",
+                },
+                informationUri: "https://example.com/scheme",
+                policyUri: "https://example.com/policy",
+            },
             entities: [
                 {
                     type: "internal",
@@ -803,7 +899,6 @@ describe("config upgrade", () => {
             await runCli(["config", "upgrade", source], context),
             output.stderr,
         ).toBe(0);
-        expect(output.stderr).not.toContain("TRUST_LIST_WEBSITE_MISSING");
         const result = JSON.parse(
             await readFile(
                 join(`${source}.upgraded`, "trust-lists", "providers.json"),
@@ -811,7 +906,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result).toEqual({
-            $schema: schemaUrl("TrustList", 2),
+            $schema: schemaUrl("TrustList", 3),
             metadata: { generation: 1 },
             spec,
         });

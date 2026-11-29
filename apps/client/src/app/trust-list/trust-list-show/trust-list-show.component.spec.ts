@@ -64,6 +64,26 @@ describe('TrustListShowComponent', () => {
     expect(component.isEmail('info@example.com')).toBe(true);
     expect(component.isEmail('https://example.com/contact')).toBe(false);
   });
+
+  it('joins the operator address without separators for missing parts', () => {
+    expect(
+      component.operatorAddressLine({ streetAddress: 'Example Street 1', country: 'DE' })
+    ).toBe('Example Street 1, DE');
+    expect(
+      component.operatorAddressLine({
+        streetAddress: 'Example Street 1',
+        postalCode: '10115',
+        locality: 'Berlin',
+        country: 'DE',
+      })
+    ).toBe('Example Street 1, 10115 Berlin, DE');
+    expect(
+      component.operatorContactLine({
+        contactUri: 'trust@example.com',
+        website: 'https://example.com/',
+      })
+    ).toBe('trust@example.com · https://example.com/');
+  });
 });
 
 describe('TrustListShowComponent public URL', () => {
@@ -134,6 +154,101 @@ describe('TrustListShowComponent public URL', () => {
       'http://eudiplo:3000/issuers/membership-demo/trust-list/membership-issuers'
     );
     expect(fixture.nativeElement.textContent).toContain('did not report its public URL');
+  });
+
+  it('shows the profile, the scheme information and what a list of an earlier release lacks', async () => {
+    Object.assign(trustList, {
+      profile: 'pid-providers',
+      scheme: null,
+      upgradeIssues: [{ path: 'scheme', code: 'TRUST_LIST_SCHEME_MISSING', message: 'Add it.' }],
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+      expect(text).toContain('PID providers (ETSI TS 119 602 Annex D)');
+      expect(text).toContain('This list needs an update');
+      expect(text).toContain('Add it.');
+      expect(text).toContain('No scheme information yet.');
+    } finally {
+      for (const key of ['profile', 'scheme', 'upgradeIssues']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+    }
+  });
+
+  it('shows the scheme information, with defaults marked, and the identifiers a list replaces', async () => {
+    Object.assign(trustList, {
+      profile: 'wallet-providers',
+      scheme: {
+        name: 'Example scheme',
+        operatorAddress: {
+          streetAddress: 'Example Street 1',
+          country: 'DE',
+          contactUri: 'trust@example.com',
+          website: 'https://example.com/',
+        },
+        informationUri: 'https://example.com/scheme',
+        legalNotice: 'Notice',
+      },
+      identifiers: { issuanceServiceType: 'https://rulebook.example/Issuance' },
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+      expect(text).toContain('EU:Example scheme');
+      expect(text).toContain('(default: the tenant name)');
+      expect(text).toContain('Example Street 1, DE');
+      expect(text).toContain(
+        'https://eudiplo.example.com/issuers/membership-demo/trust-list/membership-issuers/versions (default)'
+      );
+      expect(text).toContain('Notice');
+      expect(text).toContain('Issuance service type');
+      expect(text).toContain('https://rulebook.example/Issuance');
+    } finally {
+      for (const key of ['profile', 'scheme', 'identifiers']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+    }
+  });
+
+  it('shows the wallet solution of each entity and labels the wallet providers of a mixed 10.x list', async () => {
+    const info = {
+      name: 'Provider',
+      contactUri: 'info@example.com',
+      website: 'https://e.example/',
+    };
+    Object.assign(trustList, {
+      profile: 'eaa-providers',
+      upgradeIssues: [{ path: 'entities', code: 'TRUST_LIST_PROFILE_MIXED', message: 'Split.' }],
+      entityConfig: [
+        { type: 'external', providerType: 'wallet-provider', info },
+        {
+          type: 'external',
+          info,
+          walletSolution: { name: 'Example Wallet', uniqueIdentifier: 'urn:example:wallet:1' },
+        },
+      ],
+    });
+    try {
+      const fixture = await render('https://eudiplo.example.com');
+      const element = fixture.nativeElement as HTMLElement;
+      const tags = [...element.querySelectorAll('.tag.legacy')];
+      expect(tags.map((tag) => tag.textContent?.trim())).toEqual(['Wallet provider (10.x)']);
+      for (const header of element.querySelectorAll<HTMLElement>('mat-expansion-panel-header')) {
+        header.click();
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(element.textContent).toContain('Example Wallet');
+      expect(element.textContent).toContain('urn:example:wallet:1');
+    } finally {
+      for (const key of ['profile', 'upgradeIssues']) {
+        delete (trustList as Record<string, unknown>)[key];
+      }
+      trustList.entityConfig = [];
+    }
   });
 });
 

@@ -1,3 +1,5 @@
+import { ConflictError } from "../../../shared/domain/conflict-error.js";
+
 /** A managed trust list that configurations of its tenant may reference. */
 export interface ManagedTrustList {
     tenantId: string;
@@ -37,6 +39,33 @@ export function trustListReferenceId(
     id: string,
 ): string | undefined {
     return kind === "IssuanceConfig" ? undefined : id;
+}
+
+/**
+ * The URL the public endpoint serves a managed list at below `baseUrl`
+ * (`PUBLIC_URL` or `INTERNAL_URL`): `<baseUrl>/issuers/<tenant>/trust-list/<id>`,
+ * which {@link managedTrustListAt} reads back.
+ */
+export function managedTrustListUrl(
+    baseUrl: string,
+    list: ManagedTrustList,
+): string {
+    return `${withoutTrailingSlashes(baseUrl.trim())}/issuers/${encodeURIComponent(list.tenantId)}/trust-list/${encodeURIComponent(list.id)}`;
+}
+
+/** `value` without the slashes it ends with, in linear time. */
+function withoutTrailingSlashes(value: string): string {
+    let end = value.length;
+    while (end > 0 && value[end - 1] === "/") end--;
+    return value.slice(0, end);
+}
+
+/** Where the public endpoint lists the previous versions of a managed list. */
+export function managedTrustListVersionsUrl(
+    baseUrl: string,
+    list: ManagedTrustList,
+): string {
+    return `${managedTrustListUrl(baseUrl, list)}/versions`;
 }
 
 function decoded(segment: string): string {
@@ -226,7 +255,7 @@ export function trustListInUseMessage(
 }
 
 /** Thrown when a trust list cannot be deleted because configurations reference it. */
-export class TrustListInUseError extends Error {
+export class TrustListInUseError extends ConflictError {
     constructor(
         readonly trustListId: string,
         readonly references: TrustListReference[],
@@ -234,4 +263,27 @@ export class TrustListInUseError extends Error {
         super(trustListInUseMessage(trustListId, references));
         this.name = "TrustListInUseError";
     }
+}
+
+/**
+ * Thrown when an update would take its wallet providers from a list that the
+ * issuance configuration checks wallet and key attestations against.
+ */
+export class TrustListProfileInUseError extends ConflictError {
+    constructor(
+        readonly trustListId: string,
+        readonly references: TrustListReference[],
+    ) {
+        super(trustListProfileInUseMessage(trustListId, references));
+        this.name = "TrustListProfileInUseError";
+    }
+}
+
+/** Message that names the configurations a profile change would break. */
+export function trustListProfileInUseMessage(
+    trustListId: string,
+    references: TrustListReference[],
+    readRoles?: TrustListReferenceReadRoles,
+): string {
+    return `Trust list ${JSON.stringify(trustListId)} publishes the wallet providers that ${describeTrustListReferences(references, readRoles)} checks wallet and key attestations against. Keep profile "wallet-providers", or remove these references first.`;
 }

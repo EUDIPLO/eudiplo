@@ -346,3 +346,32 @@ mat-panel-description {
   margin: 0;
   color: var(--mat-sys-on-surface-variant);
 }
+
+// A list stored by an earlier release says what it lacks
+.upgrade-card {
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 8%, var(--mat-sys-surface));
+
+  p {
+    margin: 4px 0 0;
+  }
+}
+
+.upgrade-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.upgrade-icon {
+  flex: none;
+  color: var(--mat-sys-tertiary);
+}
+
+.upgrade-issues {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.tag.legacy {
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 16%, var(--mat-sys-surface));
+}

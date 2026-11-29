@@ -1607,10 +1607,16 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     return trustList.get(name) as FormControl;
   }
 
-  /** The tenant's trust lists that name a wallet provider, the only ones a wallet attestation can match. */
+  /**
+   * The tenant's wallet providers lists, the only ones a wallet attestation can match. A list
+   * stored by 10.x that mixed wallet and attestation providers keeps its provider types until it
+   * is split, and still publishes wallet providers.
+   */
   get walletProviderTrustListOptions(): TrustList[] {
-    return this.trustLists.filter((list) =>
-      list.entityConfig?.some((entity) => entity['providerType'] === 'wallet-provider')
+    return this.trustLists.filter(
+      (list) =>
+        list.profile === 'wallet-providers' ||
+        list.entityConfig?.some((entity) => entity['providerType'] === 'wallet-provider')
     );
   }
 

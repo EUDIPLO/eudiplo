@@ -15,6 +15,7 @@ import { KeyUsageType } from "../../src/crypto/key/types/key-usage-type.js";
 import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { TrustListCreateDto } from "../../src/issuer/trust-list/dto/trust-list-create.dto.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import {
     callbacks,
     createPresentationRequest,
@@ -114,6 +115,7 @@ describe("Presentation - status list key chain sharing the issuer key (e2e)", ()
             id: trustListId,
             description: "PID issuer with a shared status list key",
             keyChainId: TRUST_LIST_KEY_CHAIN_ID,
+            scheme: TEST_TRUST_LIST_SCHEME,
             entities: [
                 {
                     type: "internal",

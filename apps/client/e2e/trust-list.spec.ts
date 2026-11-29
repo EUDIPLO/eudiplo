@@ -5,7 +5,11 @@ import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { certificatePem, createKeyChain } from './support/key-chains';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant } from './support/tenants';
-import { createTrustList } from './support/trust-lists';
+import {
+  createTrustList,
+  fillTrustListScheme,
+  TEST_TRUST_LIST_SCHEME,
+} from './support/trust-lists';
 
 function isTrustListRequest(response: Response): boolean {
   return response.url().endsWith('/api/trust-list') && response.request().method() === 'GET';
@@ -94,9 +98,9 @@ test.describe('entities', () => {
         id: 'rows',
         description: 'Three entities',
         keyChainId,
+        scheme: TEST_TRUST_LIST_SCHEME,
         entities: ['A', 'B', 'C'].map((name) => ({
           type: 'external',
-          providerType: 'attestation-provider',
           issuerCertPem: certificatePem,
           revocationCertPem: certificatePem,
           info: {
@@ -181,7 +185,7 @@ test.describe('edit page', () => {
       'issuance:manage',
       'keys:manage',
     ]);
-    await createTrustList(tenant.token, id, 'Loaded on the edit page');
+    await createTrustList(tenant.token, id, 'Loaded on the edit page', 'eaa-providers');
     await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
     return tenant.token;
   }
@@ -436,6 +440,7 @@ test.describe('create page', () => {
     await expect(create).toHaveAttribute('target', '_blank');
 
     await page.getByRole('textbox', { name: 'ID', exact: true }).fill('own-issuers');
+    await fillTrustListScheme(page);
     await page.getByRole('button', { name: 'Add Internal Entity' }).click();
     const entity = page.getByRole('region', { name: /Internal Entity #1/ });
     await entity.getByRole('combobox', { name: /^Issuer Key Chain/ }).click();
@@ -472,5 +477,98 @@ test.describe('create page', () => {
     });
     expect(stored.ok, await stored.clone().text()).toBe(true);
     expect(((await stored.json()) as { keyChainId: string }).keyChainId).toBe(keyChainId);
+  });
+
+  test('a wallet providers list asks for the Annex E fields and publishes the wallet solution', async ({
+    page,
+  }) => {
+    test.skip(
+      !hasRootCredentials,
+      'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
+    );
+    const tenant = await createTenant('trust-list-wallets', 'Trust List Wallets', [
+      'issuance:manage',
+      'keys:manage',
+    ]);
+    await createKeyChain(tenant.token, 'attestation', 'Wallet attester');
+    await createKeyChain(tenant.token, 'statusList', 'Wallet status list');
+    await createKeyChain(tenant.token, 'trustList', 'Wallet list signing');
+    await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+    await page.goto('/trust-list/create');
+
+    await page.getByRole('textbox', { name: 'ID', exact: true }).fill('wallets');
+    await page.getByRole('combobox', { name: 'Profile' }).click();
+    await page.getByRole('option', { name: /^Wallet providers/ }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    // Only an attestation providers list replaces its identifiers.
+    await expect(page.getByRole('region', { name: 'Identifiers' })).toHaveCount(0);
+    await fillTrustListScheme(page);
+    // A legal notice instead of the policy URI, which the form then neither checks nor sends.
+    const scheme = page.getByRole('region', { name: 'Scheme Information' });
+    await scheme.getByRole('radio', { name: 'Legal notice text' }).check();
+    await scheme.getByRole('textbox', { name: 'Legal Notice' }).fill('Example legal notice');
+    await page.getByRole('button', { name: 'Add Internal Entity' }).click();
+    const entity = page.getByRole('region', { name: /Internal Entity #1/ });
+    await entity.getByRole('combobox', { name: /^Issuer Key Chain/ }).click();
+    await page.getByRole('option', { name: /^Wallet attester/ }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await entity.getByRole('combobox', { name: /^Revocation Key Chain/ }).click();
+    await page.getByRole('option', { name: /^Wallet status list/ }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await entity.getByRole('textbox', { name: 'Entity Name' }).fill('Example Wallet Provider');
+    await entity.getByRole('textbox', { name: 'E-mail Address' }).fill('info@example.com');
+    await entity.getByRole('textbox', { name: 'Website' }).fill('https://example.com/');
+
+    // The wallet solution is the first field the profile still needs.
+    const save = page.getByRole('button', { name: 'Create Trust List' });
+    await expect(save).not.toHaveAttribute('aria-busy', 'true');
+    await save.click();
+    const solutionName = entity.getByRole('textbox', { name: 'Wallet Solution Name' });
+    await expect(solutionName).toBeFocused();
+    await expect(entity.getByText('Enter the name of the wallet solution.')).toBeVisible();
+    await expect(page).toHaveURL(/\/trust-list\/create$/);
+
+    await solutionName.fill('Example Wallet');
+    await entity
+      .getByRole('textbox', { name: 'Reference Number (URI)' })
+      .fill('urn:example:wallet-solution:1');
+    await entity
+      .getByRole('textbox', { name: 'Information URI' })
+      .fill('https://example.com/terms');
+    await entity.getByRole('textbox', { name: 'Country' }).fill('DE');
+    await entity.getByRole('textbox', { name: 'Telephone' }).fill('+49-30-1234567');
+    await entity.getByRole('textbox', { name: 'Street Address' }).fill('Example Street 1');
+    // The floating label of the empty select covers it, so open it from the keyboard.
+    await entity.getByRole('combobox', { name: /^Member State/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'DE', exact: true }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await save.click();
+    await expect(page).toHaveURL(/\/trust-list\/wallets$/);
+    await expect(page.getByText('Wallet providers (ETSI TS 119 602 Annex E)')).toBeVisible();
+
+    const stored = await fetch(`${resolvedE2EConfig.apiBaseUrl}/api/trust-list/wallets`, {
+      headers: { Authorization: `Bearer ${tenant.token}` },
+    });
+    expect(stored.ok, await stored.clone().text()).toBe(true);
+    const list = (await stored.json()) as {
+      profile: string;
+      scheme: Record<string, unknown>;
+      entityConfig: { walletSolution?: object }[];
+      data: { LoTE: { ListAndSchemeInformation: { LoTEType: string; SchemeName: object[] } } };
+    };
+    expect(list.profile).toBe('wallet-providers');
+    expect(list.scheme).toMatchObject({ legalNotice: 'Example legal notice' });
+    expect(list.scheme).not.toHaveProperty('policyUri');
+    expect(list.entityConfig[0].walletSolution).toEqual({
+      name: 'Example Wallet',
+      uniqueIdentifier: 'urn:example:wallet-solution:1',
+    });
+    expect(list.data.LoTE.ListAndSchemeInformation.LoTEType).toBe(
+      'http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList'
+    );
+    expect(list.data.LoTE.ListAndSchemeInformation.SchemeName).toEqual([
+      { lang: 'en', value: 'EU:E2E test scheme' },
+    ]);
   });
 });

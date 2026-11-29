@@ -105,3 +105,13 @@ table {
     display: none;
   }
 }
+
+// A list stored by an earlier release that lacks the scheme information
+.needs-update {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: var(--mat-sys-corner-small);
+  background-color: color-mix(in srgb, var(--mat-sys-tertiary) 12%, var(--mat-sys-surface));
+  color: var(--mat-sys-on-surface);
+  font-size: 0.8125rem;
+}

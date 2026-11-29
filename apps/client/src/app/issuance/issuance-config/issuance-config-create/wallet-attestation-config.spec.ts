@@ -221,9 +221,10 @@ describe('wallet attestation configuration round trips', () => {
       {
         id: 'wallet-providers',
         description: 'Wallets',
-        entityConfig: [{ providerType: 'wallet-provider' }],
+        profile: 'wallet-providers',
+        entityConfig: [{}],
       },
-      { id: 'issuers', entityConfig: [{ providerType: 'attestation-provider' }] },
+      { id: 'issuers', profile: 'eaa-providers', entityConfig: [{}] },
     ] as unknown as TrustList[];
 
     function withLists(fetch: () => Promise<TrustList[]>) {
@@ -280,6 +281,21 @@ describe('wallet attestation configuration round trips', () => {
       expect(host.managedTrustListNote('wallet-providers')).toBeNull();
       expect(host.managedTrustListNote('issuers')).toBe('no wallet provider');
       expect(host.managedTrustListNote('gone')).toBe('not found');
+    });
+
+    it('also offers a mixed 10.x list, which still publishes its wallet providers', async () => {
+      const mixed = {
+        id: 'mixed',
+        profile: 'eaa-providers',
+        entityConfig: [{ providerType: 'wallet-provider' }, {}],
+      } as unknown as TrustList;
+      const host = withLists(async () => [...lists, mixed]);
+      await host.loadTrustLists();
+      expect(host.walletProviderTrustListOptions.map((list) => list.id)).toEqual([
+        'wallet-providers',
+        'mixed',
+      ]);
+      expect(host.managedTrustListNote('mixed')).toBeNull();
     });
 
     it('reports a failed load and loads again on retry', async () => {

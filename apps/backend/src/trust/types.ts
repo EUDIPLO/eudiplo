@@ -1,3 +1,5 @@
+import { TRUST_LIST_PROFILE_IDENTIFIERS as managedListTypes } from "@eudiplo/config-format/trust-list-profile.js";
+
 /**
  * How a trust list is published: `lote`, a List of Trusted Entities (ETSI TS
  * 119 602) as signed JWT, or `trusted-list`, an ETSI TS 119 612 Trusted List
@@ -112,17 +114,19 @@ export function serviceTypeMatches(
  * fetched; they must stay `http://` to match trust list entries exactly.
  */
 export const ServiceTypeIdentifiers = {
-    EaaIssuance: "http://uri.etsi.org/19602/SvcType/EAA/Issuance", // NOSONAR: ETSI identifier URI, not fetched
-    EaaRevocation: "http://uri.etsi.org/19602/SvcType/EAA/Revocation", // NOSONAR: ETSI identifier URI, not fetched
-    PIDIssuance: "http://uri.etsi.org/19602/SvcType/PID/Issuance", // NOSONAR: ETSI identifier URI, not fetched
-    PIDRevocation: "http://uri.etsi.org/19602/SvcType/PID/Revocation", // NOSONAR: ETSI identifier URI, not fetched
+    // The types EUDIPLO's managed lists publish come from the same table,
+    // so writer and reader cannot drift apart.
+    EaaIssuance: managedListTypes["eaa-providers"].issuanceServiceType,
+    EaaRevocation: managedListTypes["eaa-providers"].revocationServiceType,
+    PIDIssuance: managedListTypes["pid-providers"].issuanceServiceType,
+    PIDRevocation: managedListTypes["pid-providers"].revocationServiceType,
     PubEaaIssuance: "http://uri.etsi.org/19602/SvcType/PubEAA/Issuance", // NOSONAR: ETSI identifier URI, not fetched
     PubEaaRevocation: "http://uri.etsi.org/19602/SvcType/PubEAA/Revocation", // NOSONAR: ETSI identifier URI, not fetched
     WalletSolution: "http://uri.etsi.org/19602/SvcType/WalletSolution", // NOSONAR: ETSI identifier URI, not fetched
     WalletSolutionIssuance:
-        "http://uri.etsi.org/19602/SvcType/WalletSolution/Issuance", // NOSONAR: ETSI identifier URI, not fetched
+        managedListTypes["wallet-providers"].issuanceServiceType,
     WalletSolutionRevocation:
-        "http://uri.etsi.org/19602/SvcType/WalletSolution/Revocation", // NOSONAR: ETSI identifier URI, not fetched
+        managedListTypes["wallet-providers"].revocationServiceType,
     /**
      * Qualified service for the issuance of qualified electronic attestations
      * of attributes (QEAA), from ETSI TS 119 612 V2.4.1 clause 5.5.1.1. Only

@@ -33,7 +33,7 @@ export const TRUST_LIST_COUNTRY_MESSAGE =
     'Use an ISO 3166-1 alpha-2 code in capital letters, for example DE, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5).';
 
 export const TRUST_LIST_COUNTRY_DESCRIPTION =
-    'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU.';
+    'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.';
 
 /**
  * A well-formed IETF RFC 5646 language tag in lower case, as ETSI TS 119 602
@@ -54,7 +54,7 @@ export const TRUST_LIST_LANGUAGE_DESCRIPTION =
     "Optional language of the entity's name, postal address, contact and information URI: an IETF RFC 5646 language tag in lower case, for example en or de-at (ETSI TS 119 602 clause 6.1.4). Defaults to en. With another language, the list publishes these texts in that language and again under en with the same text, since every list supports English (clause 6.1.4); service names are published in English only.";
 
 export const TRUST_LIST_URI_DESCRIPTION =
-    "Optional absolute URI where relying parties find information about the entity, published as TEInformationURI. Write it as a URL parser serializes it, for example https://example.com/about with spaces percent-encoded.";
+    'Optional absolute URI where relying parties find information about the entity, published as TEInformationURI. Required on "pid-providers" and "wallet-providers" lists, where it is the web page with the policies, terms and conditions of the provider (Tables D.2 and E.2). Write it as a URL parser serializes it, for example https://example.com/about with spaces percent-encoded.';
 
 /** Explains the accepted URIs; shared by the API, the CLI and the migration. */
 export const TRUST_LIST_URI_MESSAGE =
@@ -158,7 +158,7 @@ export const TRUST_LIST_PHONE_PATTERN = String.raw`^(?:tel:)?\+(?:[0-9][().-]?){
 const PHONE = new RegExp(TRUST_LIST_PHONE_PATTERN);
 
 export const TRUST_LIST_PHONE_DESCRIPTION =
-    "Optional telephone number of the entity in international form, for example +49-30-1234567 or tel:+49-30-1234567, published as a tel: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2).";
+    'Optional telephone number of the entity in international form, for example +49-30-1234567 or tel:+49-30-1234567, published as a tel: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2). Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2).';
 
 /** Explains the accepted telephone numbers, for the API and the JSON Schema. */
 export const TRUST_LIST_PHONE_MESSAGE =

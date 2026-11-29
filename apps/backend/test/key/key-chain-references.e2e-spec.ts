@@ -19,6 +19,7 @@ import type {
     ConfigResourceKind,
 } from "../../src/platform/config-portability/config-resource.types.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import { getTenantAdminToken, readConfig } from "../utils.js";
 import { createKeyChain } from "../utils-ec.js";
 
@@ -138,6 +139,7 @@ describe("DELETE /key-chain/{id} while configurations name the key chain", () =>
                 id: "tl",
                 description: "PID issuers",
                 keyChainId: trustListKeyChain,
+                scheme: TEST_TRUST_LIST_SCHEME,
                 entities: [
                     {
                         type: "internal",
@@ -600,7 +602,7 @@ describe("replace imports and key chains that configurations name", () => {
         await api()
             .post("/trust-list")
             .set("Authorization", auth)
-            .send({ id: "tl-b", entities })
+            .send({ id: "tl-b", scheme: TEST_TRUST_LIST_SCHEME, entities })
             .expect(201);
 
         const result = await plan(
@@ -611,6 +613,7 @@ describe("replace imports and key chains that configurations name", () => {
                         kind: "TrustList",
                         document: document("TrustList", {
                             id: "tl-b",
+                            scheme: TEST_TRUST_LIST_SCHEME,
                             entities,
                         }),
                     },

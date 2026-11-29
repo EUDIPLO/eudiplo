@@ -17,6 +17,7 @@ import type {
     ConfigResourceKind,
 } from "../../src/platform/config-portability/config-resource.types.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
 import { getTenantAdminToken, readConfig } from "../utils.js";
 
 const tenant = "replace-trust-list-references";
@@ -199,6 +200,7 @@ describe("replace imports and trust lists that configurations reference", () => 
                 .send({
                     id,
                     keyChainId: trustListKeyChain,
+                    scheme: TEST_TRUST_LIST_SCHEME,
                     entities: [
                         {
                             type: "internal",

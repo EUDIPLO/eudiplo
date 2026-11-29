@@ -45,8 +45,10 @@ documents it writes mean what the files meant to 10.x. A bare file with a
 field that only a later version has, which 10.x therefore refused, gets the
 first version with that field: a presentation file with
 `allowUntrustedIssuers` or `allowOverasking` becomes v6, and a trust list file with `website` or
-`phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` writes it,
-v2. The upgrade leaves a bare `kms.json` as it is.
+`phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` of 10.x
+writes it, v2, whose upgrade then stops at the v2 → v3 step with the
+required inputs of TrustList v3; one with `scheme` or `profile`, as the export
+of 11.0 writes it, becomes v3. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -71,7 +73,7 @@ rejects versions newer than its own.
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 1               |           |
-| `TrustList`          | `TrustListConfigFile`         | 2               |           |
+| `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
 | `StatusList`         | `StatusListConfigFile`        | 1               |           |
 
@@ -100,9 +102,23 @@ read v3 files.
 ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). v1 has no
 `website`, so the v1 step only reports: it stops with the required input
 `TRUST_LIST_WEBSITE_MISSING` at `/spec/entities/<index>/info/website` and names
-the other values to change; rewrite the file as v2. `eudiplo config upgrade` wraps a bare trust
+the other values to change; rewrite the file as v3. `eudiplo config upgrade` wraps a bare trust
 list file with `website` or `phone` in an entity's `info` as v2 (10.x read it
-as v1 and refused it). 9.x cannot read v2 files.
+as v1 and refused it); its upgrade then stops at the v2 → v3 step. 9.x cannot
+read v2 files.
+
+**TrustList v3** comes with EUDIPLO 11.0. It replaces the entities'
+`providerType` with one `profile` per list (`eaa-providers`, `pid-providers`,
+`wallet-providers`) and adds the required `scheme`, the optional `identifiers`
+of an `eaa-providers` list, `walletSolution` on the entities of a wallet
+providers list and `info.tradeName`; PID and wallet providers lists also need
+each entity's `memberState`, `country`, `phone`, `streetAddress` and `uri` ([Trust List Profiles](../trust/trust-list-profiles.md)). No v2
+value supplies the scheme, so the v2 step only reports: it stops with
+`TRUST_LIST_SCHEME_MISSING` at `/spec/scheme`, `TRUST_LIST_PROFILE_MIXED` at
+`/spec/entities` for a list that mixed wallet and attestation providers, and
+the missing fields of each wallet provider; rewrite the file as v3.
+`eudiplo config upgrade` wraps a bare trust list file with `scheme` or
+`profile`, as the export of 11.0 writes it, as v3. 10.x cannot read v3 files.
 
 **PresentationConfig v4** came with EUDIPLO 10.0. It adds the optional
 `allowedOrigins`, the web origins that may request the presentation over the

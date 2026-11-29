@@ -71,9 +71,11 @@ import {
     entityKeyChainUsageRefusal,
     storedEntityKeyChains,
 } from "../../issuer/trust-list/domain/trust-list-entity-key-chains.js";
+import { takesWalletProviders } from "../../issuer/trust-list/domain/trust-list-profile.js";
 import {
     describeTrustListReferences,
     isTrustListReferenceKind,
+    trustListProfileInUseMessage,
     trustListReferenceId,
 } from "../../issuer/trust-list/domain/trust-list-reference.js";
 import {
@@ -1094,6 +1096,11 @@ export class ConfigBundleService {
                 items,
                 ownershipSource,
             )),
+            ...(await this.blockTrustListProfileChangesInUse(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
         );
         const trustAnchors = await this.trustAnchorEntityIdsAfter(
             tenantId,
@@ -1234,6 +1241,82 @@ export class ConfigBundleService {
             );
         }
         return issues;
+    }
+
+    /**
+     * Blocks an update that moves a list publishing wallet providers to
+     * another profile while the issuance configuration, as the import leaves
+     * it, still checks wallet and key attestations against the list: the
+     * apply would refuse it after writing the documents before it. A bundle
+     * that also removes the reference stays applicable.
+     */
+    private async blockTrustListProfileChangesInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const updated = items.filter(
+            (item) => item.kind === "TrustList" && item.action === "update",
+        );
+        if (updated.length === 0) return [];
+        const change: ConfigurationChange = this.plannedChange(
+            documents,
+            items,
+            isTrustListReferenceKind,
+            trustListReferenceId,
+        );
+        // Each list is checked on its own and blocks only its own item.
+        const issues = await Promise.all(
+            updated.map(async (item) => {
+                const document = documents.find(
+                    (candidate) =>
+                        candidate.kind === "TrustList" &&
+                        resourceId(candidate) === item.id,
+                );
+                const profile = (
+                    document?.spec as { profile?: unknown } | undefined
+                )?.profile;
+                const stored = await this.trustLists.findOne({
+                    where: { tenantId, id: item.id },
+                    select: {
+                        tenantId: true,
+                        id: true,
+                        profile: true,
+                        entityConfig: true,
+                    },
+                });
+                if (
+                    !stored ||
+                    !takesWalletProviders(
+                        stored,
+                        typeof profile === "string"
+                            ? (profile as Parameters<
+                                  typeof takesWalletProviders
+                              >[1])
+                            : undefined,
+                    )
+                ) {
+                    return undefined;
+                }
+                const references = (
+                    await this.trustListReferences.findAfter(
+                        { tenantId, id: item.id },
+                        change,
+                    )
+                ).filter((reference) => reference.kind === "IssuanceConfig");
+                if (references.length === 0) return undefined;
+                return this.block(item, {
+                    severity: "error",
+                    code: "TRUST_LIST_PROFILE_IN_USE",
+                    path: "/spec/profile",
+                    message: trustListProfileInUseMessage(item.id, references),
+                    resource: { kind: "TrustList", id: item.id },
+                });
+            }),
+        );
+        return issues.filter(
+            (issue): issue is ConfigMigrationIssue => issue !== undefined,
+        );
     }
 
     /**

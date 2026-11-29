@@ -4,6 +4,7 @@ import { expect, test } from './support/test';
 import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { acceptCredentialOffer, type HolderCredential, presentCredential } from './support/wallet';
+import { fillTrustListScheme } from './support/trust-lists';
 
 // Walks the "Issue and verify" cookbook in the Web Client: chapter 2
 // (apps/docs/docs/cookbooks/first-credential.md) and chapter 3
@@ -239,15 +240,18 @@ test('issue and verify cookbook', async ({ page }) => {
       .getByRole('textbox', { name: 'Description' })
       .fill('Issuers accepted for membership checks');
     await selectOption(page, 'Signing Key Chain', /Membership trust list signing/);
-    await page.getByRole('button', { name: 'Add Internal Entity' }).click();
-    await expect(page.getByRole('combobox', { name: 'Provider type' })).toHaveText(
-      'Credential provider'
+    // A list of attestation providers is the default profile.
+    await expect(page.getByRole('combobox', { name: 'Profile' })).toHaveText(
+      'Attestation (EAA) providers'
     );
+    await fillTrustListScheme(page);
+    await page.getByRole('button', { name: 'Add Internal Entity' }).click();
     await selectOption(page, 'Issuer Key Chain', /Membership credential signing/);
     await selectOption(page, 'Revocation Key Chain', /Membership status list signing/);
-    await page.getByRole('textbox', { name: 'Entity Name' }).fill('Membership Demo');
-    await page.getByRole('textbox', { name: 'E-mail Address' }).fill('info@membership.example');
-    await page.getByRole('textbox', { name: 'Website' }).fill('https://membership.example/');
+    const entity = page.getByRole('region', { name: /Internal Entity #1/ });
+    await entity.getByRole('textbox', { name: 'Entity Name' }).fill('Membership Demo');
+    await entity.getByRole('textbox', { name: 'E-mail Address' }).fill('info@membership.example');
+    await entity.getByRole('textbox', { name: 'Website' }).fill('https://membership.example/');
     await page.getByRole('button', { name: 'Create Trust List' }).click();
     // Saving opens the trust list's page.
     await expect(page).toHaveURL(/\/trust-list\/membership-issuers$/);

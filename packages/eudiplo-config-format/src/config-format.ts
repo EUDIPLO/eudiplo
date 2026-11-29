@@ -22,6 +22,11 @@ import {
     trustListCountryCode,
     trustListLanguageTag,
 } from "./trust-list-entity-info.js";
+import {
+    TRUST_LIST_PROFILE_MIXED_MESSAGE,
+    trustListProfileIssues,
+    trustListProfileOfProviderTypes,
+} from "./trust-list-profile.js";
 
 import {
     specsWithEmptyAllowLists,
@@ -67,7 +72,7 @@ export const CONFIG_FORMATS = {
         file: "WebhookEndpointConfigFile",
         version: 1,
     },
-    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 2 },
+    TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
     FederationTrustAnchor: {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
@@ -178,7 +183,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * added, and a trust list with an entity whose `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
- * v2 always stops on the missing web site).
+ * v2 always stops on the missing web site), or with `scheme` or `profile`,
+ * which TrustList v3 added and the export of 11.0 writes. A v2 trust list
+ * then stops at the v2 -> v3 step, which asks for the scheme.
  */
 export function bareFileVersion(
     kind: ConfigResourceKind,
@@ -190,7 +197,11 @@ export function bareFileVersion(
         return "type" in spec ? 2 : 1;
     }
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
-    if (kind === "TrustList") return hasTrustListV2EntityInfo(spec) ? 2 : 1;
+    if (kind === "TrustList") {
+        // The export of 11.0 has `scheme`, which TrustList v3 added.
+        if ("scheme" in spec || "profile" in spec) return 3;
+        return hasTrustListV2EntityInfo(spec) ? 2 : 1;
+    }
     if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     if (kind === "PresentationConfig") {
         if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
@@ -674,10 +685,78 @@ const trustListV1ToV2: ConfigMigration = {
                 severity: "required-input",
                 code: "TRUST_LIST_WEBSITE_MISSING",
                 path: `${path}/website`,
-                message: `Add website after changing $schema to ${schemaUrl("TrustList", 2)}: ETSI TS 119 602 clause 6.5.3.2 requires a web site, and v1 has no such field. ${TRUST_LIST_WEBSITE_MESSAGE}`,
+                message: `Add website and write the file as TrustList v3 ($schema ${schemaUrl("TrustList", 3)}, which also needs scheme and profile): ETSI TS 119 602 clause 6.5.3.2 requires a web site, and v1 has no such field. ${TRUST_LIST_WEBSITE_MESSAGE}`,
             });
         });
         return { spec, issues };
+    },
+};
+
+/**
+ * TrustList v3 replaces the `providerType` of each entity with one `profile`
+ * per list (`eaa-providers`, `pid-providers`, `wallet-providers`) and adds
+ * the scheme information of ETSI TS 119 602 clause 6.3.0 (`scheme`), which
+ * every list publishes, and the wallet solution of each wallet provider
+ * (`walletSolution`, Table E.3). The profile is derived from the
+ * `providerType` values: `wallet-providers` when every entity is a wallet
+ * provider, else `eaa-providers`. A PID list cannot be told from an EAA list
+ * by a v2 file; set `profile` to `pid-providers` by hand. A mixed list cannot
+ * be converted, and no v2 value supplies the scheme information, the wallet
+ * solution or, on a wallet providers list, a missing country, telephone
+ * number, street address or information URI, so each is a required input:
+ * the step only reports, naming every field to add, and migrateDocument
+ * keeps the v2 document.
+ */
+const trustListV2ToV3: ConfigMigration = {
+    id: "trust-list-v3-profile-scheme",
+    kind: "TrustList",
+    from: 2,
+    to: 3,
+    migrate(spec) {
+        const entities = Array.isArray(spec.entities) ? spec.entities : [];
+        const issues: ConfigMigrationIssue[] = [];
+        const profile = trustListProfileOfProviderTypes(
+            entities.map((entity) =>
+                object(entity) ? entity.providerType : undefined,
+            ),
+        );
+        if (!profile) {
+            issues.push({
+                severity: "required-input",
+                code: "TRUST_LIST_PROFILE_MIXED",
+                path: "/spec/entities",
+                message: `The list mixes wallet providers and attestation providers. ${TRUST_LIST_PROFILE_MIXED_MESSAGE}`,
+            });
+        }
+        const migrated: Record<string, unknown> = {
+            ...spec,
+            ...(profile ? { profile } : {}),
+            entities: entities.map((entity) => {
+                if (!object(entity) || !profile) return entity;
+                const { providerType: _, ...rest } = entity;
+                return rest;
+            }),
+        };
+        // A v2 file has no scheme (the v2 schema refuses the field), so the
+        // step only reports: it always ends with this required input, and
+        // migrateDocument keeps the v2 document.
+        issues.push({
+            severity: "required-input",
+            code: "TRUST_LIST_SCHEME_MISSING",
+            path: "/spec/scheme",
+            message: `Add scheme after changing $schema to ${schemaUrl("TrustList", 3)}: ETSI TS 119 602 clause 6.3.0 requires the scheme name (scheme.name), the address of the scheme operator (scheme.operatorAddress with streetAddress, country, contactUri and website), the scheme information URI (scheme.informationUri) and the policy or legal notice (scheme.policyUri or scheme.legalNotice) on every list.`,
+        });
+        if (profile) {
+            for (const issue of trustListProfileIssues(migrated)) {
+                issues.push({
+                    severity: "required-input",
+                    code: issue.code,
+                    path: `/spec/${issue.path.join("/")}`,
+                    message: issue.message,
+                });
+            }
+        }
+        return { spec: migrated, issues };
     },
 };
 
@@ -1143,6 +1222,7 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     presentationConfigV4ToV5,
     presentationConfigV5ToV6,
     trustListV1ToV2,
+    trustListV2ToV3,
 ];
 export function schemaUrl(
     kind: ConfigResourceKind,

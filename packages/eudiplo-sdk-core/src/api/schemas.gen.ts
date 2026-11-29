@@ -8229,6 +8229,26 @@ export const PresentationConfigUpdateDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const TrustListWalletSolutionSchema = {
+    type: 'object',
+    properties: {
+        name: {
+            type: 'string',
+            description: 'Name of the wallet solution, published as ServiceName of both services of the entity (ETSI TS 119 602 Table E.3).',
+            maxLength: 512
+        },
+        uniqueIdentifier: {
+            type: 'string',
+            format: 'uri',
+            description: 'Reference number of the wallet solution as an absolute URI, for example a URN, published in the ServiceUniqueIdentifier extension of both services (ETSI TS 119 602 clause 6.6.9.1 and Table E.3).'
+        }
+    },
+    required: [
+        'name',
+        'uniqueIdentifier'
+    ]
+} as const;
+
 export const TrustListEntityInfoSchema = {
     type: 'object',
     properties: {
@@ -8240,12 +8260,26 @@ export const TrustListEntityInfoSchema = {
         uri: {
             type: 'string',
             format: 'uri',
-            description: 'Optional absolute URI where relying parties find information about the entity, published as TEInformationURI. Write it as a URL parser serializes it, for example https://example.com/about with spaces percent-encoded.'
+            description: 'Optional absolute URI where relying parties find information about the entity, published as TEInformationURI. Required on "pid-providers" and "wallet-providers" lists, where it is the web page with the policies, terms and conditions of the provider (Tables D.2 and E.2). Write it as a URL parser serializes it, for example https://example.com/about with spaces percent-encoded.'
         },
         country: {
             type: 'string',
             pattern: '^[A-Z]{2}$',
-            description: 'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU.'
+            description: 'Optional country of the postal address: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5). Defaults to EU. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a), which name the responsible EU Member State in memberState.'
+        },
+        streetAddress: {
+            type: 'string',
+            description: 'Optional street address. Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2 a).'
+        },
+        tradeName: {
+            type: 'string',
+            maxLength: 512,
+            description: 'Optional official registration identifier of the entity, for example its organizationIdentifier such as VATDE-123456789, published as TETradeName (ETSI TS 119 602 clause 6.5.2; Tables D.2 and E.2 require it where such an identifier exists).'
+        },
+        memberState: {
+            type: 'string',
+            pattern: '^[A-Z]{2}$',
+            description: 'The EU Member State responsible for the provider, as ISO 3166-1 alpha-2 code (GR for Greece), published in TEInformationURI as http://uri.etsi.org/19602/ListOfTrustedEntities/PIDProvider/<code> or .../WalletProvider/<code> (ETSI TS 119 602 Tables D.2 and E.2 c). Required on "pid-providers" and "wallet-providers" lists and refused on others.'
         },
         contactUri: {
             type: 'string',
@@ -8261,7 +8295,7 @@ export const TrustListEntityInfoSchema = {
         phone: {
             type: 'string',
             pattern: '^(?:tel:)?\\+(?:[0-9][().-]?){2,14}[0-9]$',
-            description: 'Optional telephone number of the entity in international form, for example +49-30-1234567 or tel:+49-30-1234567, published as a tel: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2).'
+            description: 'Optional telephone number of the entity in international form, for example +49-30-1234567 or tel:+49-30-1234567, published as a tel: URI in TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2). Required on "pid-providers" and "wallet-providers" lists (Tables D.2 and E.2).'
         },
         name: {
             type: 'string'
@@ -8270,9 +8304,6 @@ export const TrustListEntityInfoSchema = {
             type: 'string'
         },
         postalCode: {
-            type: 'string'
-        },
-        streetAddress: {
             type: 'string'
         }
     },
@@ -8292,14 +8323,13 @@ export const InternalTrustListEntitySchema = {
             ],
             type: 'string'
         },
-        providerType: {
-            enum: [
-                'attestation-provider',
-                'wallet-provider'
-            ],
-            type: 'string',
-            default: 'attestation-provider',
-            description: 'Provider role published in the trust list.'
+        walletSolution: {
+            description: 'The wallet solution of a wallet provider (ETSI TS 119 602 Table E.3): its name, published as ServiceName, and its reference number as a URI, published in the ServiceUniqueIdentifier extension, both as the Commission publishes them in the Official Journal. Required on every entity of a "wallet-providers" list and refused on others.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/TrustListWalletSolution'
+                }
+            ]
         },
         issuerKeyChainId: {
             type: 'string'
@@ -8328,14 +8358,13 @@ export const ExternalTrustListEntitySchema = {
             ],
             type: 'string'
         },
-        providerType: {
-            enum: [
-                'attestation-provider',
-                'wallet-provider'
-            ],
-            type: 'string',
-            default: 'attestation-provider',
-            description: 'Provider role published in the trust list.'
+        walletSolution: {
+            description: 'The wallet solution of a wallet provider (ETSI TS 119 602 Table E.3): its name, published as ServiceName, and its reference number as a URI, published in the ServiceUniqueIdentifier extension, both as the Commission publishes them in the Official Journal. Required on every entity of a "wallet-providers" list and refused on others.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/TrustListWalletSolution'
+                }
+            ]
         },
         issuerCertPem: {
             type: 'string'
@@ -8355,15 +8384,172 @@ export const ExternalTrustListEntitySchema = {
     ]
 } as const;
 
+export const TrustListIdentifiersSchema = {
+    type: 'object',
+    properties: {
+        loteType: {
+            type: 'string',
+            format: 'uri',
+            description: 'LoTEType (clause 6.3.3). Defaults to http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList.'
+        },
+        statusDeterminationApproach: {
+            type: 'string',
+            format: 'uri',
+            description: 'StatusDeterminationApproach (clause 6.3.8). Defaults to http://uri.etsi.org/19602/EUEAAProvidersList/StatusDetn/EU.'
+        },
+        schemeTypeCommunityRules: {
+            type: 'string',
+            format: 'uri',
+            description: 'SchemeTypeCommunityRules (clause 6.3.9). Defaults to http://uri.etsi.org/19602/EUEAAProviders/schemerules/EU.'
+        },
+        issuanceServiceType: {
+            type: 'string',
+            format: 'uri',
+            description: 'ServiceTypeIdentifier of the issuer certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Issuance.'
+        },
+        revocationServiceType: {
+            type: 'string',
+            format: 'uri',
+            description: 'ServiceTypeIdentifier of the revocation certificates. Defaults to http://uri.etsi.org/19602/SvcType/EAA/Revocation.'
+        }
+    }
+} as const;
+
+export const TrustListSchemeOperatorAddressSchema = {
+    type: 'object',
+    properties: {
+        streetAddress: {
+            type: 'string',
+            description: 'Street address of the scheme operator (clause 6.3.5.1).',
+            maxLength: 512
+        },
+        locality: {
+            type: 'string',
+            maxLength: 512,
+            description: 'Optional locality or city.'
+        },
+        postalCode: {
+            type: 'string',
+            maxLength: 512,
+            description: 'Optional postal code.'
+        },
+        country: {
+            type: 'string',
+            pattern: '^[A-Z]{2}$',
+            description: 'Country of the scheme operator: an ISO 3166-1 alpha-2 code in capital letters, with "UK" for the United Kingdom, "EL" for Greece and "EU" for the European Union (ETSI TS 119 602 clause 6.1.5).'
+        },
+        contactUri: {
+            type: 'string',
+            pattern: '^(?:mailto:)?[A-Za-z0-9!$\'*+_~-]+(?:\\.[A-Za-z0-9!$\'*+_~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$',
+            description: 'E-mail address of the help line of the scheme operator, published as a mailto: URI (ETSI TS 119 602 clause 6.3.5.2).'
+        },
+        website: {
+            type: 'string',
+            format: 'uri',
+            pattern: '^https?://[^\\s/?#]+(?:[/?#]\\S*)?$',
+            description: 'Web site of the scheme operator, an absolute http or https URI (ETSI TS 119 602 clause 6.3.5.2).'
+        },
+        phone: {
+            type: 'string',
+            pattern: '^(?:tel:)?\\+(?:[0-9][().-]?){2,14}[0-9]$',
+            description: 'Optional telephone number of the help line in international form, published as a tel: URI (ETSI TS 119 602 clause 6.3.5.2).'
+        }
+    },
+    required: [
+        'streetAddress',
+        'country',
+        'contactUri',
+        'website'
+    ]
+} as const;
+
+export const TrustListSchemeSchema = {
+    type: 'object',
+    properties: {
+        name: {
+            type: 'string',
+            description: 'Name of the scheme, unique among the schemes of the operator, without a territory prefix: the list publishes it in English as "EU:<name>" (ETSI TS 119 602 clause 6.3.6).',
+            maxLength: 512
+        },
+        operatorName: {
+            type: 'string',
+            maxLength: 512,
+            description: 'Optional name of the scheme operator (SchemeOperatorName, clause 6.3.4). Defaults to the tenant name.'
+        },
+        operatorAddress: {
+            description: 'Postal and electronic address of the scheme operator, where it provides a help line for matters of the list (SchemeOperatorAddress, clause 6.3.5). Published in English.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/TrustListSchemeOperatorAddress'
+                }
+            ]
+        },
+        informationUri: {
+            type: 'string',
+            format: 'uri',
+            description: 'URI of a page where relying parties find information about the scheme and the list: its scope, the approval process and criteria, and contacts (SchemeInformationURI, clause 6.3.7; Tables D.1 and E.1 a).'
+        },
+        previousVersionsUri: {
+            type: 'string',
+            format: 'uri',
+            description: 'Optional URI where relying parties retrieve all previous instances of the list, published as a second SchemeInformationURI (Tables D.1 and E.1 b). A "pid-providers" or "wallet-providers" list without one publishes the public endpoint that serves its previous versions, <PUBLIC_URL>/issuers/<tenant>/trust-list/<id>/versions.'
+        },
+        policyUri: {
+            type: 'string',
+            format: 'uri',
+            description: 'URI of the policy under which the scheme operator operates, published as LoTEPolicy (PolicyOrLegalNotice, clause 6.3.11). Set either policyUri or legalNotice.'
+        },
+        legalNotice: {
+            type: 'string',
+            maxLength: 8192,
+            description: 'Text of the legal notice of the scheme, published in English as LoTELegalNotice (PolicyOrLegalNotice, clause 6.3.11). Set either policyUri or legalNotice.'
+        }
+    },
+    required: [
+        'name',
+        'operatorAddress',
+        'informationUri'
+    ]
+} as const;
+
 export const TrustListCreateDtoSchema = {
     type: 'object',
     properties: {
+        profile: {
+            description: 'Profile of the list, which decides the identifiers it publishes: "eaa-providers" (default) for providers of electronic attestations of attributes, with EUDIPLO-defined identifiers that `identifiers` can replace; "pid-providers" for PID providers (ETSI TS 119 602 Annex D); "wallet-providers" for wallet providers (Annex E). Every entity of the list is published under this profile.',
+            enum: [
+                'eaa-providers',
+                'pid-providers',
+                'wallet-providers'
+            ],
+            type: 'string',
+            default: 'eaa-providers'
+        },
+        identifiers: {
+            description: 'Optional identifiers an "eaa-providers" list publishes instead of the EUDIPLO-defined defaults, for a scheme or rulebook that defines its own (ETSI TS 119 602 clause 6.6.1 and Annex C.1): LoTE type, status determination approach, scheme rules and the issuance and revocation service types, each an absolute URI. Only for profile "eaa-providers"; PID and wallet providers lists publish the identifiers of their annex.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/TrustListIdentifiers'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
         description: {
             type: 'string'
         },
         data: {
             type: 'object',
             description: 'The full trust list JSON (generated LoTE structure)'
+        },
+        scheme: {
+            description: 'Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/TrustListScheme'
+                }
+            ]
         },
         entities: {
             type: 'array',
@@ -8393,13 +8579,86 @@ export const TrustListCreateDtoSchema = {
         }
     },
     required: [
+        'scheme',
         'entities'
+    ]
+} as const;
+
+export const TrustListUpgradeIssueSchema = {
+    type: 'object',
+    properties: {
+        path: {
+            type: 'string',
+            description: 'Path of the field in the trust list configuration, for example scheme or entities.0.walletSolution.'
+        },
+        code: {
+            type: 'string',
+            description: 'Stable code of the issue.'
+        },
+        message: {
+            type: 'string',
+            description: 'What to change.'
+        }
+    },
+    required: [
+        'path',
+        'code',
+        'message'
     ]
 } as const;
 
 export const TrustListSchema = {
     type: 'object',
     properties: {
+        profile: {
+            description: 'Profile of the list, which decides the identifiers it publishes: "eaa-providers" (default) for providers of electronic attestations of attributes, with EUDIPLO-defined identifiers that `identifiers` can replace; "pid-providers" for PID providers (ETSI TS 119 602 Annex D); "wallet-providers" for wallet providers (Annex E). Every entity of the list is published under this profile.',
+            enum: [
+                'eaa-providers',
+                'pid-providers',
+                'wallet-providers'
+            ],
+            type: 'string',
+            default: 'eaa-providers'
+        },
+        scheme: {
+            description: 'Scheme information of the list (ETSI TS 119 602 clause 6.3): the scheme name, the address of the scheme operator, the scheme information URI and the policy or legal notice, which clause 6.3.0 requires on every list with explicit scheme information. Null on a list stored by an earlier release until it is updated.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/TrustListScheme'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        identifiers: {
+            description: 'Optional identifiers an "eaa-providers" list publishes instead of the EUDIPLO-defined defaults, for a scheme or rulebook that defines its own (ETSI TS 119 602 clause 6.6.1 and Annex C.1): LoTE type, status determination approach, scheme rules and the issuance and revocation service types, each an absolute URI. Only for profile "eaa-providers"; PID and wallet providers lists publish the identifiers of their annex.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/TrustListIdentifiers'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        upgradeIssues: {
+            description: 'Set on a list stored by an earlier release that lacks fields this release needs (for example the scheme information, or the wallet solution of a wallet provider). The list stays published with its previous content until an update with the missing fields clears this.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/TrustListUpgradeIssue'
+            }
+        },
+        warnings: {
+            description: 'Only in the response of a create or update: what it noticed but did not refuse, for example that the subject of the signing certificate does not name the scheme territory EU and the scheme operator (ETSI TS 119 602 clause 6.8.0).',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
         id: {
             type: 'string',
             description: 'Unique identifier for the trust list'

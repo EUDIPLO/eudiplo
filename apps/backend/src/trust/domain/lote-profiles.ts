@@ -1,3 +1,4 @@
+import { TRUST_LIST_PROFILE_IDENTIFIERS as managedListTypes } from "@eudiplo/config-format/trust-list-profile.js";
 import { ServiceTypeIdentifiers } from "../types.js";
 
 /**
@@ -35,15 +36,15 @@ import { ServiceTypeIdentifiers } from "../types.js";
 
 /** List types of ETSI TS 119 602 Annex C.2, plus the one EUDIPLO publishes. */
 export const LoteTypes = {
-    PIDProviders: "http://uri.etsi.org/19602/LoTEType/EUPIDProvidersList", // NOSONAR: ETSI identifier URI, not fetched
-    WalletProviders: "http://uri.etsi.org/19602/LoTEType/EUWalletProvidersList", // NOSONAR: ETSI identifier URI, not fetched
+    PIDProviders: managedListTypes["pid-providers"].loteType,
+    WalletProviders: managedListTypes["wallet-providers"].loteType,
     WRPACProviders: "http://uri.etsi.org/19602/LoTEType/EUWRPACProvidersList", // NOSONAR: ETSI identifier URI, not fetched
     WRPRCProviders: "http://uri.etsi.org/19602/LoTEType/EUWRPRCProvidersList", // NOSONAR: ETSI identifier URI, not fetched
     PubEAAProviders: "http://uri.etsi.org/19602/LoTEType/EUPubEAAProvidersList", // NOSONAR: ETSI identifier URI, not fetched
     RegistrarsAndRegisters:
         "http://uri.etsi.org/19602/LoTEType/EURegistrarsAndRegistersList", // NOSONAR: ETSI identifier URI, not fetched
     /** The lists of EAA providers EUDIPLO publishes; no annex defines it. */
-    EAAProviders: "http://uri.etsi.org/19602/LoTEType/EUEAAProvidersList", // NOSONAR: ETSI identifier URI, not fetched
+    EAAProviders: managedListTypes["eaa-providers"].loteType,
 } as const;
 
 export const ServiceStatuses = {
