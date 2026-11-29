@@ -91,15 +91,20 @@ describe("checkRegistrationCertificate", () => {
                 { ...dcqlQuery.credentials[0], id: "mdl" },
             ],
         };
-        const problem = checkRegistrationCertificate(
-            certificate([["given_name"]]),
-            query,
-            { allowOverasking: false, now },
-        ).problem;
-        expect(problem?.message).toContain(
-            "does not authorize the requested DCQL credentials: , mdl.",
+        const message = (credentials: unknown[]) =>
+            checkRegistrationCertificate(
+                certificate([["given_name"]]),
+                { credentials },
+                { allowOverasking: false, now },
+            ).problem?.message;
+        expect(message(query.credentials)).toContain(
+            "does not authorize the requested DCQL credentials: mdl.",
         );
-        expect(problem?.message).not.toContain("[object Object]");
+        expect(message(query.credentials)).not.toContain("[object Object]");
+        // Without a string ID, the sentence ends without a list.
+        expect(message([query.credentials[0]])).toMatch(
+            /^Registration certificate does not authorize the requested DCQL credentials\. Request/,
+        );
     });
 
     it("runs the overasking check alone, without the time check, and ignores a non-JWT", () => {
