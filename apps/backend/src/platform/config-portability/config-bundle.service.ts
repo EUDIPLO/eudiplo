@@ -2383,6 +2383,7 @@ export class ConfigBundleService {
                     // Only an opt-in is exported, like a default left unset.
                     allowUntrustedIssuers:
                         entity.allowUntrustedIssuers || undefined,
+                    allowOverasking: entity.allowOverasking || undefined,
                 };
             case "AttributeProvider":
             case "WebhookEndpoint":

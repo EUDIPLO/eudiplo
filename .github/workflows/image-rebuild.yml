@@ -1,0 +1,409 @@
+name: Rebuild Release Images
+
+# A release promotes the CI image of its commit and then never changes it, so
+# Debian and Alpine fixes published after the release only reach users with the
+# next release. Container image scan (image-scan.yml) reports them against
+# `latest` every day. This workflow rebuilds the images of the latest release
+# from its commit when Trivy finds a HIGH or CRITICAL vulnerability with a fixed
+# version in their OS packages: the code stays the same, `apt-get upgrade` and
+# `apk upgrade` pick up the fixed packages. A rebuilt image is smoke-tested on
+# both platforms and scanned again. It replaces `:X.Y.Z`, `:X.Y`, `:X` and
+# `:latest` only when it has fewer such findings on both platforms and none the
+# release did not have.
+#
+# Only the latest release is rebuilt: older versions are not supported
+# (SECURITY.md), and moving `:X` or `:latest` back to an older release would be
+# wrong. Base images stay at the digests pinned in the release's Dockerfile and
+# the lockfile stays as it was, so findings in Node.js, nginx or npm packages
+# need a release and are not counted here.
+on:
+  schedule:
+    # Monday, after the daily scan at 04:17.
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild and tag even when Trivy finds no fixable HIGH or CRITICAL OS vulnerability
+        type: boolean
+        default: false
+      dry_run:
+        description: Build, test and scan, but do not move the release tags
+        type: boolean
+        default: false
+
+permissions: {}
+
+# The group of a versioned release (release.yml): a rebuild never runs while a
+# release moves the same tags.
+concurrency:
+  group: versioned-release
+  cancel-in-progress: false
+
+env:
+  HAS_DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+  FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  plan:
+    name: Check the latest release images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+      images: ${{ steps.matrix.outputs.images }}
+      builds: ${{ steps.matrix.outputs.builds }}
+    steps:
+      # Same guard as release.yml: only the workflow file on main moves tags.
+      - name: Require the main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run Rebuild Release Images on main, not ${GITHUB_REF}"
+          exit 1
+
+      # The tag must still point to the commit the release images were built
+      # from (their revision label): tags can be moved, and the rebuild must
+      # not publish an untested commit under a released version.
+      - name: Find the latest release and its commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The latest release has the tag '${TAG}', not vX.Y.Z"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
+          for IMAGE in eudiplo eudiplo-client; do
+            REVISION=$(docker buildx imagetools inspect "ghcr.io/eudiplo/${IMAGE}:${VERSION}" --format '{{json .Image}}' |
+              jq -r '(.["linux/amd64"] // .).config.Labels["org.opencontainers.image.revision"] // empty')
+            if [[ "$REVISION" != "$SHA" ]]; then
+              echo "::error::${TAG} points to ${SHA}, but ghcr.io/eudiplo/${IMAGE}:${VERSION} was built from '${REVISION}'"
+              exit 1
+            fi
+          done
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "sha=${SHA}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Latest release: ${TAG} (${SHA})"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      # OS packages only: that is what a rebuild can fix. A scan that fails
+      # fails the run instead of counting as a finding.
+      - name: Scan eudiplo
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/eudiplo:${{ steps.release.outputs.version }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: eudiplo.json
+
+      - name: Scan eudiplo-client
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/eudiplo-client:${{ steps.release.outputs.version }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: eudiplo-client.json
+          skip-setup-trivy: true
+
+      - name: Choose the images to rebuild
+        id: matrix
+        run: |
+          set -euo pipefail
+          IMAGES='[]'
+          for ENTRY in eudiplo:backend:eudiplo eudiplo-client:client:client; do
+            IFS=':' read -r IMAGE KIND TARGET <<< "$ENTRY"
+            FINDINGS=$(scripts/trivy-findings.sh "${IMAGE}.json")
+            echo "${IMAGE}: $(jq length <<< "$FINDINGS") fixable HIGH or CRITICAL OS vulnerabilities" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$FORCE" == 'true' || "$FINDINGS" != '[]' ]]; then
+              IMAGES=$(jq -c --arg i "$IMAGE" --arg k "$KIND" --arg t "$TARGET" --argjson f "$FINDINGS" \
+                '. + [{"image": $i, "kind": $k, "target": $t, "findings": $f}]' <<< "$IMAGES")
+            fi
+          done
+          BUILDS=$(jq -c '[.[] as $i | (
+            {"platform": "linux/amd64", "runner": "ubuntu-latest", "arch": "amd64"},
+            {"platform": "linux/arm64", "runner": "ubuntu-24.04-arm", "arch": "arm64"}
+          ) | . + $i]' <<< "$IMAGES")
+          echo "images=${IMAGES}" >> "$GITHUB_OUTPUT"
+          echo "builds=${BUILDS}" >> "$GITHUB_OUTPUT"
+          if [[ "$IMAGES" == '[]' ]]; then
+            echo "Nothing to rebuild." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    name: Build ${{ matrix.image }} (${{ matrix.arch }})
+    needs: [plan]
+    if: needs.plan.outputs.images != '[]'
+    strategy:
+      # The two images are independent: one failing must not hold back the other.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # The smoke-test script comes from this workflow's commit, the build
+      # context from the release commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          path: release
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The same labels CI gives an image, with the release's version and
+      # commit instead of the branch.
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/eudiplo/${{ matrix.image }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.plan.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+
+      # no-cache: the OS upgrade step must run again, not come from a cache.
+      # The image is pushed by digest only; no tag moves before publish.
+      - name: Build and push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: release
+          file: release/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: ${{ matrix.platform }}
+          no-cache: true
+          build-args: |
+            VERSION=${{ needs.plan.outputs.version }}
+            REVISION=${{ needs.plan.outputs.sha }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=ghcr.io/eudiplo/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      # Runs natively on each platform's runner.
+      - name: Smoke-test the image
+        env:
+          KIND: ${{ matrix.kind }}
+          REF: ghcr.io/eudiplo/${{ matrix.image }}@${{ steps.push.outputs.digest }}
+        run: scripts/smoke-test-image.sh "$KIND" "$REF"
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.image }}-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish ${{ matrix.image }}
+    needs: [plan, build]
+    # Each image whose builds all passed; a failed build of one image skips
+    # only that image here.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.images != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ matrix.image }}-digest-*
+          path: ${{ runner.temp }}/digests
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Require both platforms
+        id: digests
+        env:
+          DIGESTS: ${{ runner.temp }}/digests
+          NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          for ARCH in amd64 arm64; do
+            if [[ ! -d "${DIGESTS}/${NAME}-digest-${ARCH}" ]]; then
+              echo "::error::The ${ARCH} build of ${NAME} did not pass; nothing is tagged."
+              exit 1
+            fi
+            echo "${ARCH}=sha256:$(ls "${DIGESTS}/${NAME}-digest-${ARCH}")" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Scan the rebuilt amd64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/${{ matrix.image }}@${{ steps.digests.outputs.amd64 }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: rebuilt-amd64.json
+
+      - name: Scan the rebuilt arm64 image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/${{ matrix.image }}@${{ steps.digests.outputs.arm64 }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: rebuilt-arm64.json
+          skip-setup-trivy: true
+
+      # A finding the release did not have stops the run. A rebuild that fixes
+      # nothing on one of the platforms moves no tag but is no failure: the
+      # fix may not have reached Debian or Alpine yet.
+      - name: Compare with the release
+        id: compare
+        env:
+          BEFORE: ${{ toJSON(matrix.findings) }}
+          NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          IMPROVED=true
+          for ARCH in amd64 arm64; do
+            AFTER=$(scripts/trivy-findings.sh "rebuilt-${ARCH}.json")
+            ADDED=$(jq -c --argjson before "$BEFORE" '. - $before' <<< "$AFTER")
+            echo "${NAME} ${ARCH}: $(jq length <<< "$BEFORE") fixable HIGH or CRITICAL OS vulnerabilities before, $(jq length <<< "$AFTER") after the rebuild" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$ADDED" != '[]' ]]; then
+              echo "::error::The rebuilt ${ARCH} image has vulnerabilities the release does not have: $(jq -r 'join(", ")' <<< "$ADDED")"
+              exit 1
+            fi
+            if [[ "$(jq length <<< "$AFTER")" -ge "$(jq length <<< "$BEFORE")" ]]; then
+              IMPROVED=false
+            fi
+          done
+          if [[ "$IMPROVED" == 'true' || "$FORCE" == 'true' ]]; then
+            echo "tag=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The rebuild of ${NAME} fixed nothing on at least one platform; no tag moved."
+            echo "tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to GitHub Container Registry
+        if: env.DRY_RUN != 'true' && steps.compare.outputs.tag == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        if: env.DRY_RUN != 'true' && steps.compare.outputs.tag == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The shared concurrency group keeps release.yml out while this runs, but
+      # a release published another way (gh release create, the web UI) is not
+      # held back by it, and then owns the tags.
+      - name: Check the release is still the latest
+        if: env.DRY_RUN != 'true' && steps.compare.outputs.tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [[ "$TAG" != "$EXPECTED" ]]; then
+            echo "::error::The latest release is now ${TAG}, not ${EXPECTED}; the rebuilt images are not tagged."
+            exit 1
+          fi
+
+      # The same tags as scripts/release-docker.sh gives a release.
+      - name: Tag the rebuilt image
+        if: env.DRY_RUN != 'true' && steps.compare.outputs.tag == 'true'
+        env:
+          IMAGE: ghcr.io/eudiplo/${{ matrix.image }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIGESTS: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          IFS='.' read -r MAJOR MINOR _ <<< "$VERSION"
+          SOURCES=()
+          for FILE in "$DIGESTS"/*/*; do
+            SOURCES+=("${IMAGE}@sha256:$(basename "$FILE")")
+          done
+          docker buildx imagetools create \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:${MAJOR}.${MINOR}" \
+            -t "${IMAGE}:${MAJOR}" \
+            -t "${IMAGE}:latest" \
+            "${SOURCES[@]}"
+          DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Tagged ${IMAGE}:${VERSION} as ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a dry run
+        if: env.DRY_RUN == 'true'
+        env:
+          DIGESTS: ${{ runner.temp }}/digests
+        run: |
+          echo "Dry run: no tag moved. Rebuilt digests of ${{ matrix.image }}:" >> "$GITHUB_STEP_SUMMARY"
+          for FILE in "$DIGESTS"/*/*; do
+            echo "- $(basename "$(dirname "$FILE")"): sha256:$(basename "$FILE")" >> "$GITHUB_STEP_SUMMARY"
+          done

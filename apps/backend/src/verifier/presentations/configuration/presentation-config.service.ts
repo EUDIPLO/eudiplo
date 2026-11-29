@@ -206,6 +206,7 @@ export class PresentationConfigService {
             // A replaced config takes the file's value: an omitted opt-in
             // turns a stored one off instead of keeping it.
             allowUntrustedIssuers: vprequest.allowUntrustedIssuers === true,
+            allowOverasking: vprequest.allowOverasking === true,
             tenantId,
         } as PresentationConfig;
         await this.registrationCertificates.validate(merged);
@@ -261,13 +262,19 @@ export class PresentationConfigService {
 
         // A stored certificate that has expired since does not block other
         // changes; it is checked when it, the DCQL query or the access key
-        // chain changes.
+        // chain changes. Turning allowOverasking off checks only overasking,
+        // so an overasking certificate does not stay without the opt-in.
         if (
             Object.hasOwn(vprequest, "registration_cert") ||
             Object.hasOwn(vprequest, "dcql_query") ||
             Object.hasOwn(vprequest, "accessKeyChainId")
         ) {
             await this.registrationCertificates.validate(merged);
+        } else if (
+            existing.allowOverasking === true &&
+            merged.allowOverasking !== true
+        ) {
+            this.registrationCertificates.validateOverasking(merged);
         }
 
         const saved = await this.repository.save(merged);
@@ -381,6 +388,7 @@ function sanitizeForLog(config: PresentationConfig): Record<string, unknown> {
         allowedOrigins: config.allowedOrigins,
         readerAuth: config.readerAuth,
         allowUntrustedIssuers: config.allowUntrustedIssuers,
+        allowOverasking: config.allowOverasking,
     };
 }
 

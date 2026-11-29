@@ -372,11 +372,19 @@
                   @if (dcqlChangedWithCertificate) {
                     <output class="reg-cert-dcql-changed">
                       <mat-icon aria-hidden="true">info</mat-icon>
-                      <span>
-                        The DCQL query changed. If the certificate does not cover the new query,
-                        saving fails: remove the JWT, save, and request a new certificate on the
-                        Security tab.
-                      </span>
+                      @if (allowsOverasking) {
+                        <span>
+                          The DCQL query changed. With {{ allowOveraskingLabel }} on, a certificate
+                          that does not cover the new query is still attached; request a new one on
+                          the Security tab so it matches the query again.
+                        </span>
+                      } @else {
+                        <span>
+                          The DCQL query changed. If the certificate does not cover the new query,
+                          saving fails: remove the JWT, save, and request a new certificate on the
+                          Security tab.
+                        </span>
+                      }
                     </output>
                   }
                   @if (registrationCertStatus !== 'none') {
@@ -438,12 +446,68 @@
                       rows="4"
                       placeholder="Paste a registration certificate JWT"
                     ></textarea>
-                    <mat-hint>
-                      It must be valid and authorize every credential the DCQL query requests;
-                      otherwise saving fails. After you change the query, remove the JWT, save, and
-                      request a new certificate on the Security tab.
-                    </mat-hint>
+                    @if (allowsOverasking) {
+                      <mat-hint>
+                        It must be a valid JWT, within its validity period and issued to the relying
+                        party of the access certificate; otherwise saving fails. With
+                        {{ allowOveraskingLabel }} on, it need not cover the DCQL query.
+                      </mat-hint>
+                    } @else {
+                      <mat-hint>
+                        It must be valid and authorize every credential the DCQL query requests;
+                        otherwise saving fails. After you change the query, remove the JWT, save,
+                        and request a new certificate on the Security tab.
+                      </mat-hint>
+                    }
                   </mat-form-field>
+
+                  <div class="untrusted-issuers">
+                    <mat-slide-toggle
+                      formControlName="allowOverasking"
+                      aria-describedby="allow-overasking-hint"
+                    >
+                      {{ allowOveraskingLabel }}
+                    </mat-slide-toggle>
+                    @if (allowsOverasking) {
+                      <p id="allow-overasking-hint" class="untrusted-warning" role="note">
+                        <mat-icon aria-hidden="true">warning</mat-icon>
+                        <span>
+                          <strong
+                            >{{ allowOveraskingLabel }} is on: overasking is not prevented.</strong
+                          >
+                          @if (hasRegistrationCertJwt) {
+                            The registration certificate is attached even when it does not authorize
+                            every credential and claim the query requests, so wallets see a request
+                            for more than the relying party is registered for and may refuse it. Its
+                            validity and relying party are still checked.
+                          } @else {
+                            This config has no registration certificate yet, so the setting has no
+                            effect until you add one; then a certificate that does not authorize
+                            every credential and claim the query requests is attached.
+                          }
+                          Use this with caution, for development and interoperability tests only.
+                          <a
+                            href="https://docs.eudiplo.dev/trust/registration-certificates#overasking-check"
+                            target="_blank"
+                            rel="noopener"
+                            >Overasking check (opens in a new tab)</a
+                          >
+                        </span>
+                      </p>
+                    } @else {
+                      <p id="allow-overasking-hint" class="hint">
+                        @if (hasRegistrationCertJwt) {
+                          Off: a certificate that does not authorize every credential and claim the
+                          query requests blocks saving. Request a new certificate for the query on
+                          the Security tab, or, for development and interoperability tests only,
+                          turn this on.
+                        } @else {
+                          Off by default: a certificate that does not authorize every requested
+                          credential is refused. Without a certificate this setting has no effect.
+                        }
+                      </p>
+                    }
+                  </div>
 
                   <mat-form-field>
                     <mat-label>Privacy Policy URL</mat-label>
@@ -657,6 +721,18 @@
                       <dt>Registration certificate</dt>
                       <dd>{{ registrationCertSummary }}</dd>
                     </div>
+                    @if (allowsOverasking) {
+                      <div>
+                        <dt>{{ allowOveraskingLabel }}</dt>
+                        <dd>
+                          {{
+                            hasRegistrationCertJwt
+                              ? 'On: overasking is not prevented'
+                              : 'On, no effect: no registration certificate'
+                          }}
+                        </dd>
+                      </div>
+                    }
                     <div>
                       <dt>Webhook</dt>
                       <dd>{{ form.get('webhookEndpointId')?.value || 'None' }}</dd>

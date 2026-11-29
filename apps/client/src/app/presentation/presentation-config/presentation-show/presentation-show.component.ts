@@ -25,6 +25,7 @@ import {
   formatRegistrationCertExpiresIn,
   getRegistrationCertStatus,
   getRegistrationCertTimes,
+  ALLOW_OVERASKING_LABEL,
   REGISTRATION_CERT_STATUS_LABELS,
   type RegistrationCertStatus,
   type RegistrationCertTimes,
@@ -208,6 +209,20 @@ export class PresentationShowComponent implements OnInit {
   }
 
   readonly issuerTrustLabels = ISSUER_TRUST_LABELS;
+
+  readonly allowOveraskingLabel = ALLOW_OVERASKING_LABEL;
+
+  /** Value of the `allowOverasking` row: the opt-in only acts on a registration certificate. */
+  get allowOveraskingValue(): string {
+    if (!this.config?.allowOverasking) {
+      return this.registrationCertJwt
+        ? 'Off: overasking is prevented'
+        : 'Off (no registration certificate)';
+    }
+    return this.registrationCertJwt
+      ? 'On: overasking is not prevented'
+      : 'On, no effect: no registration certificate';
+  }
 
   get statusCheckMode(): 'strict' | 'best_effort' | 'disabled' {
     const configured = (this.config as any)?.statusCheckMode;

@@ -35,7 +35,7 @@
 - **Key Management**: Pluggable, supports filesystem and cloud KMS (see backend config).
 - **Session Management**: Real-time updates via polling in client.
 - **Environment Variables**: Each app has its own `.env` or `example.env`.
-- **Skipping checks**: A switch that turns off a check of the normal, secure flow is named `SKIP_<CHECK>` (e.g. `SKIP_OVERASKING_CHECK`), defaults to `false`, and is declared with a `disables` meta in [skip-validation.schema.ts](../apps/backend/src/platform/config/skip-validation.schema.ts) so the startup warning names the protection it turns off. Do not add ad-hoc `ALLOW_*`/`DISABLE_*` flags or `NODE_ENV` checks to bypass validation.
+- **Skipping checks**: Do not add instance-wide switches that turn off a check of the normal, secure flow. The resource that needs the exception opts in with its own `allow<…>` field defaulting to `false` (e.g. `allowUntrustedIssuers`, `allowOverasking` on a presentation configuration), and the Web Client warns while it is on. Removed `SKIP_*` variables are listed in [removed-skip-flags.ts](../apps/backend/src/platform/config/removed-skip-flags.ts) so the backend refuses to start while one is still `true`. Do not add ad-hoc `ALLOW_*`/`DISABLE_*`/`SKIP_*` flags or `NODE_ENV` checks to bypass validation.
 - **Testing**: Use framework-native tools (Vitest for backend, Angular CLI for client).
 - **Docs**: Main docs in [apps/docs](../apps/docs), with API docs via Swagger/OpenAPI.
 

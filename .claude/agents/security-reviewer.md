@@ -58,7 +58,7 @@ Resource bounds and denial of service
 
 Key material and secrets
 - Private keys, `MASTER_SECRET`, KMS credentials, client secrets and registrar secrets are never logged, never returned in responses, never written to exported configuration bundles, and encrypted at rest where the existing columns are.
-- Key attestation and key binding checks are not weakened. New `SKIP_<CHECK>` switches default to `false` and live in `apps/backend/src/platform/config/skip-validation.schema.ts`.
+- Key attestation and key binding checks are not weakened. No instance-wide switch turns a check off: an exception is a per-resource `allow<…>` opt-in that defaults to `false` (for example `allowUntrustedIssuers`, `allowOverasking`), and removed `SKIP_*` variables stay in `apps/backend/src/platform/config/removed-skip-flags.ts` so the backend refuses to start with them.
 - Randomness comes from `crypto`, comparisons of secrets are constant-time, JWT algorithms are allow-listed.
 
 Input validation

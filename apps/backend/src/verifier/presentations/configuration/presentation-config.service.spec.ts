@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { PresentationConfigService } from "./presentation-config.service.js";
+import { PresentationRegistrationCertificateService } from "./presentation-registration-certificate.service.js";
 
 const trustedPid = {
     id: "pid",
@@ -17,6 +18,7 @@ function setup(
         stored?: unknown[];
         storedAllowUntrustedIssuers?: boolean;
         validate?: ReturnType<typeof vi.fn>;
+        registrationCertificates?: unknown;
         unregistered?: ReturnType<typeof vi.fn>;
     } = {},
 ) {
@@ -32,8 +34,9 @@ function setup(
     };
     const configImportService = { importConfigsForTenant: vi.fn() };
     const auditLogService = { record: vi.fn() };
-    const registrationCertificates = {
+    const registrationCertificates = options.registrationCertificates ?? {
         validate: options.validate ?? vi.fn(),
+        validateOverasking: vi.fn(),
     };
     const federationTrustAnchors = {
         unregistered:
@@ -337,6 +340,183 @@ describe("PresentationConfigService imported registration certificate", () => {
             }),
         );
         expect(repository.delete).not.toHaveBeenCalled();
+    });
+
+    it("checks the certificate with the config's allowOverasking and turns an omitted opt-in off on replace", async () => {
+        const validate = vi.fn();
+        const { service, repository } = setup({ validate });
+
+        await service.storePresentationConfig("tenant", {
+            id: "pid",
+            allowOverasking: true,
+            dcql_query: { credentials: [trustedPid] },
+            registration_cert: { jwt: "imported" },
+        } as any);
+        expect(validate).toHaveBeenLastCalledWith(
+            expect.objectContaining({ allowOverasking: true }),
+        );
+
+        await service.storePresentationConfig("tenant", {
+            id: "pid",
+            dcql_query: { credentials: [trustedPid] },
+            registration_cert: { jwt: "imported" },
+        } as any);
+        expect(validate).toHaveBeenLastCalledWith(
+            expect.objectContaining({ allowOverasking: false }),
+        );
+        expect(repository.save).toHaveBeenLastCalledWith(
+            expect.objectContaining({ allowOverasking: false }),
+        );
+    });
+
+    describe("turning allowOverasking off", () => {
+        const unsigned = (payload: Record<string, unknown>) =>
+            `e30.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.`;
+        const certificate = (vct: string, exp: number) =>
+            unsigned({
+                exp,
+                credentials: [
+                    { format: "dc+sd-jwt", meta: { vct_values: [vct] } },
+                ],
+            });
+        const now = () => Math.floor(Date.now() / 1000);
+
+        function withStoredCertificate(jwt: string) {
+            const registrationCertificates =
+                new PresentationRegistrationCertificateService(
+                    { publicUrl: "https://eudiplo.example" },
+                    {
+                        find: vi
+                            .fn()
+                            .mockRejectedValue(new NotFoundException("none")),
+                    } as never,
+                    {
+                        setContext: vi.fn(),
+                        warn: vi.fn(),
+                        error: vi.fn(),
+                    } as never,
+                );
+            const validate = vi.spyOn(registrationCertificates, "validate");
+            const context = setup({ registrationCertificates });
+            context.repository.findOneBy.mockResolvedValue({
+                id: "pid",
+                tenantId: "tenant",
+                dcql_query: { credentials: [trustedPid] },
+                registration_cert: { jwt },
+                allowOverasking: true,
+            });
+            return { ...context, validate };
+        }
+
+        it("is refused while the stored certificate overasks", async () => {
+            const { service, repository, validate } = withStoredCertificate(
+                certificate("urn:other", now() + 3600),
+            );
+
+            await expect(
+                service.updatePresentationConfig("pid", "tenant", {
+                    allowOverasking: false,
+                } as any),
+            ).rejects.toThrow(
+                "Registration certificate does not authorize the requested DCQL credentials",
+            );
+            expect(validate).not.toHaveBeenCalled();
+            expect(repository.save).not.toHaveBeenCalled();
+        });
+
+        it("saves when the stored certificate covers the query but has expired", async () => {
+            const { service, repository } = withStoredCertificate(
+                certificate("urn:eudi:pid:1", now() - 3600),
+            );
+
+            await service.updatePresentationConfig("pid", "tenant", {
+                allowOverasking: false,
+            } as any);
+
+            expect(repository.save).toHaveBeenCalledWith(
+                expect.objectContaining({ allowOverasking: false }),
+            );
+        });
+
+        it("still refuses an expired certificate when the update also replaces it", async () => {
+            const { service, repository } = withStoredCertificate(
+                certificate("urn:eudi:pid:1", now() + 3600),
+            );
+
+            await expect(
+                service.updatePresentationConfig("pid", "tenant", {
+                    allowOverasking: false,
+                    registration_cert: {
+                        jwt: certificate("urn:eudi:pid:1", now() - 3600),
+                    },
+                } as any),
+            ).rejects.toThrow("Registration certificate is expired");
+            expect(repository.save).not.toHaveBeenCalled();
+        });
+
+        it("lets a folder import replace a stored config with an overasking certificate only with allowOverasking", async () => {
+            const { service, repository, configImportService } =
+                withStoredCertificate(
+                    certificate("urn:eudi:pid:1", now() + 3600),
+                );
+            await (service as any).importForTenant("tenant");
+            const { deleteExisting, processItem } =
+                configImportService.importConfigsForTenant.mock.calls[0][1];
+            const file = {
+                id: "pid",
+                dcql_query: { credentials: [trustedPid] },
+                registration_cert: {
+                    jwt: certificate("urn:other", now() + 3600),
+                },
+            };
+
+            await expect(deleteExisting("tenant", file)).rejects.toThrow(
+                "Registration certificate does not authorize the requested DCQL credentials: pid.",
+            );
+            expect(repository.delete).not.toHaveBeenCalled();
+
+            const optedIn = { ...file, allowOverasking: true };
+            await deleteExisting("tenant", optedIn);
+            expect(repository.delete).toHaveBeenCalledWith({
+                id: "pid",
+                tenantId: "tenant",
+            });
+            await processItem("tenant", optedIn);
+            expect(repository.save).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    id: "pid",
+                    allowOverasking: true,
+                    registration_cert: optedIn.registration_cert,
+                }),
+            );
+        });
+    });
+
+    it("keeps a stored allowOverasking on an update that does not name it, without checking the certificate", async () => {
+        const validate = overasking();
+        const { service, repository, registrationCertificates } = setup({
+            validate,
+        });
+        repository.findOneBy.mockResolvedValue({
+            id: "pid",
+            tenantId: "tenant",
+            dcql_query: { credentials: [trustedPid] },
+            registration_cert: { jwt: "stored" },
+            allowOverasking: true,
+        });
+
+        await service.updatePresentationConfig("pid", "tenant", {
+            description: "renamed",
+        });
+
+        expect(validate).not.toHaveBeenCalled();
+        expect(
+            (registrationCertificates as { validateOverasking: unknown })
+                .validateOverasking,
+        ).not.toHaveBeenCalled();
+        expect(repository.save).toHaveBeenCalledWith(
+            expect.objectContaining({ allowOverasking: true }),
+        );
     });
 
     it("does not check the certificate when an update leaves it and the DCQL query alone", async () => {

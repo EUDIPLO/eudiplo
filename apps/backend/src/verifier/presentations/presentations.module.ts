@@ -81,8 +81,6 @@ export const verifyPresentationResponseProvider: Provider = {
             inject: [ConfigService],
             useFactory: (config: ConfigService): PresentationSettings => ({
                 publicUrl: config.getOrThrow<string>("PUBLIC_URL"),
-                skipOveraskingCheck:
-                    config.get<boolean>("SKIP_OVERASKING_CHECK") ?? false,
             }),
         },
         SdjwtvcverifierService,
