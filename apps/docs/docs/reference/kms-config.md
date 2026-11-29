@@ -34,7 +34,9 @@ The servers of its providers must pass the outbound URL policy
 Unlike configuration import files, `kms.json` has no `${VAR:default}` syntax. `defaultProvider` must match a provider `id`, and
 provider IDs must be unique.
 
-Both files are either the bare content below or a `KmsConfig` document with
+Both files are either the bare content below, which unlike other files of a
+configuration folder is still accepted because the backend writes the tenant's
+file in that form, or a `KmsConfig` document with
 `$schema` (`https://eudiplo.dev/schemas/v2/KmsConfigFile.schema.json`, older
 versions are migrated) and the content in `spec`; see
 [Document envelope](config-bundle-format.md#document-envelope). A document of

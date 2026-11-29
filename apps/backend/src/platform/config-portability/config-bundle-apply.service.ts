@@ -876,7 +876,7 @@ export class ConfigBundleApplyService {
             await this.keyChainService.importKeyChain(
                 tenantId,
                 {
-                    ...this.migrationService.unwrapForLegacyImporter(document),
+                    ...this.migrationService.importerSpec(document),
                     description: spec.description ?? null,
                 } as any,
                 { fromRequest },

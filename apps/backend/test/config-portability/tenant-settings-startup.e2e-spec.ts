@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { type INestApplication, Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { DataSource } from "typeorm";
@@ -69,7 +70,11 @@ describe("tenant settings detached from the startup folder", () => {
             mkdirSync(join(configRoot, id), { recursive: true });
             writeFileSync(
                 join(configRoot, id, "info.json"),
-                JSON.stringify({ name: id, description: descriptionInFile }),
+                JSON.stringify({
+                    $schema: schemaUrl("Tenant"),
+                    metadata: { generation: 1 },
+                    spec: { name: id, description: descriptionInFile },
+                }),
             );
         }
 

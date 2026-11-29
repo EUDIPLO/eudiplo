@@ -7,12 +7,17 @@ import {
     writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
     type ConfigBundle,
     ConfigBundleCodec,
 } from "@eudiplo/config-format/config-bundle.js";
-import { CONFIG_RESOURCE_KINDS } from "@eudiplo/config-format/config-format.js";
+import {
+    bareConfigFileIssue,
+    CONFIG_RESOURCE_KINDS,
+    type ConfigResourceKind,
+    schemaUrl,
+} from "@eudiplo/config-format/config-format.js";
 import {
     TENANT_FOLDER_RESOURCES,
     TENANT_FOLDER_TENANT,
@@ -77,9 +82,8 @@ describe("config plan / import with a tenant folder", () => {
                 async () => new Response(JSON.stringify(plan), { status: 200 }),
             ),
         };
-        await writeJson(join(tenant, "info.json"), { name: "Acme" });
-        // A bare file without envelope, as written by hand or by older exports.
-        await writeJson(join(tenant, "clients", "portal.json"), {
+        await writeConfig(join(tenant, "info.json"), { name: "Acme" });
+        await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
             secret: "${PORTAL_SECRET}",
             roles: ["issuance:manage"],
@@ -198,18 +202,18 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("maps every folder file to its bundle path, in a fixed order", async () => {
-        await writeJson(join(tenant, "clients", "b.json"), {
+        await writeConfig(join(tenant, "clients", "b.json"), {
             clientId: "b",
             roles: ["issuance:manage"],
         });
-        await writeJson(join(tenant, "clients", "a.json"), {
+        await writeConfig(join(tenant, "clients", "a.json"), {
             clientId: "a",
             roles: ["issuance:manage"],
         });
-        await writeJson(join(tenant, "issuance", "issuance.json"), {
+        await writeConfig(join(tenant, "issuance", "issuance.json"), {
             authorizationServers: [{ id: "as", type: "built-in" }],
         });
-        await writeJson(join(tenant, "key-chain-defaults.json"), {});
+        await writeConfig(join(tenant, "key-chain-defaults.json"), {});
         // An image whose name starts with a dot is an asset, as at startup.
         await writeFile(join(tenant, "images", ".hidden.png"), "png-bytes");
 
@@ -288,8 +292,30 @@ describe("config plan / import with a tenant folder", () => {
         expect(output.stderr).not.toContain("leak");
     });
 
+    it("refuses a bare file offline with the message of the backend", async () => {
+        await writeJson(join(tenant, "clients", "bare.json"), {
+            clientId: "bare",
+            roles: ["issuance:manage"],
+        });
+
+        const code = await runPortabilityCommand(
+            "plan",
+            config,
+            {
+                positionals: ["acme"],
+                flags: { format: "text", "allow-env": "PORTAL_SECRET" },
+            },
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(context.fetch).not.toHaveBeenCalled();
+        expect(output.stderr).toContain("clients/bare.json");
+        expect(output.stderr).toContain(bareConfigFileIssue("Client").message);
+    });
+
     it("validates the folder offline and never contacts the server when it is invalid", async () => {
-        await writeJson(join(tenant, "clients", "broken.json"), {
+        await writeConfig(join(tenant, "clients", "broken.json"), {
             clientId: "broken",
             roles: "not-a-list",
         });
@@ -315,7 +341,7 @@ describe("config plan / import with a tenant folder", () => {
 
     it("sends the folder as a file: the escaped form stays and a filled-in value is escaped", async () => {
         context.env.PORTAL_SECRET = "pa${NOT_A_PLACEHOLDER}ss";
-        await writeJson(join(tenant, "clients", "portal.json"), {
+        await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
             secret: "${PORTAL_SECRET}",
             // Text an export wrote in its escaped form.
@@ -487,7 +513,7 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("leaves the CONFIG_FOLDER variable rules to tenant validate: the CLI fills the folder", async () => {
-        await writeJson(join(tenant, "info.json"), {
+        await writeConfig(join(tenant, "info.json"), {
             name: "${AWS_SESSION_TOKEN}",
         });
 
@@ -552,7 +578,7 @@ describe("config plan / import with a tenant folder", () => {
         // that resource with SECRET_REQUIRED, so the CLI does not stop here.
         expect(code).toBe(0);
         expect(output.stderr).toContain(
-            "clients/portal.json /secret: Unresolved placeholder ${PORTAL_SECRET}",
+            "clients/portal.json /spec/secret: Unresolved placeholder ${PORTAL_SECRET}",
         );
         expect(output.stderr).toContain("SECRET_REQUIRED");
         const bundle = await sentBundle(bundleCalls(context)[0][1]);
@@ -587,7 +613,9 @@ describe("config plan / import with a tenant folder", () => {
             const outside = join(cwd, "outside");
             await mkdir(outside);
             await writeFile(join(outside, "id_rsa"), "private-key");
-            await writeJson(join(outside, "info.json"), { name: "Elsewhere" });
+            await writeConfig(join(outside, "info.json"), {
+                name: "Elsewhere",
+            });
             await rm(join(tenant, name), { recursive: true });
             await symlink(
                 isDirectory ? outside : join(outside, name),
@@ -634,7 +662,7 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("never fills in the CLI's own EUDIPLO_* variables", async () => {
-        await writeJson(join(tenant, "clients", "portal.json"), {
+        await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
             secret: "${EUDIPLO_TOKEN}",
             roles: ["issuance:manage"],
@@ -834,6 +862,28 @@ describe("config plan / import with a tenant folder", () => {
 async function writeJson(path: string, value: unknown): Promise<void> {
     await mkdir(join(path, ".."), { recursive: true });
     await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** The kind of a tenant folder file the tests write as a document. */
+function kindOf(path: string): ConfigResourceKind | undefined {
+    const normalized = path.split(sep).join("/");
+    if (normalized.endsWith("/info.json")) return "Tenant";
+    if (normalized.endsWith("/key-chain-defaults.json"))
+        return "KeyChainDefaults";
+    if (normalized.endsWith("/issuance/issuance.json")) return "IssuanceConfig";
+    if (normalized.includes("/clients/")) return "Client";
+    return undefined;
+}
+
+/** Writes a spec as a document of the current version. */
+async function writeConfig(path: string, spec: unknown): Promise<void> {
+    const kind = kindOf(path);
+    if (!kind) throw new Error(`No resource kind for ${path}`);
+    await writeJson(path, {
+        $schema: schemaUrl(kind),
+        metadata: { generation: 1 },
+        spec,
+    });
 }
 
 async function sentZip(init: RequestInit | undefined): Promise<Buffer> {

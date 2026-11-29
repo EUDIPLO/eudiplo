@@ -1,11 +1,12 @@
 import {
-    bareFileVersion,
+    acceptsBareConfigFile,
+    bareConfigFileIssue,
+    bareDocument,
     isConfigDocument,
     migrateDocument,
     normalizeDocument,
     resourceId,
     retiredConfigIssue,
-    schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import {
     validateConfigDocument,
@@ -16,12 +17,27 @@ import { ConfigResourceRegistry } from "./config-resource.registry.js";
 import type {
     ConfigDocument,
     ConfigFile,
+    ConfigMigrationIssue,
     ConfigMigrationResult,
     ConfigResourceKind,
 } from "./config-resource.types.js";
 import { withoutNullRotationValues } from "./key-chain-document.js";
 
 type Spec = Record<string, any>;
+
+/**
+ * A configuration folder file without the document envelope, which EUDIPLO
+ * 11.0 no longer reads (`BARE_CONFIG_FILE`). The message names the file.
+ */
+export class BareConfigFileError extends Error {
+    constructor(
+        readonly file: string,
+        readonly issue: ConfigMigrationIssue,
+    ) {
+        super(`${file}: ${issue.message}`);
+    }
+}
+
 @Injectable()
 export class ConfigMigrationService {
     constructor(private readonly registry: ConfigResourceRegistry) {}
@@ -38,37 +54,25 @@ export class ConfigMigrationService {
         }
     }
 
-    detectLegacyVersion(kind: ConfigResourceKind, spec: Spec): number {
-        return bareFileVersion(kind, spec);
-    }
-
-    wrapLegacy(
+    /**
+     * The document a configuration folder file holds. A file without
+     * `$schema` is refused with {@link BareConfigFileError}, except a bare
+     * `kms.json`, which the backend writes itself (acceptsBareConfigFile)
+     * and which is read as the version `bareFileVersion` gives it (bareDocument).
+     *
+     * @param file the file as the error names it, such as `info.json`.
+     */
+    documentOfFile(
         kind: ConfigResourceKind,
-        spec: Spec,
-        id?: string,
-    ): ConfigDocument {
-        const definition = this.registry.get(kind);
-        const version = this.detectLegacyVersion(kind, spec);
-        const resourceId =
-            id ??
-            String(
-                spec.id ?? spec.clientId ?? definition.singletonId ?? "unknown",
-            );
-        if (kind === "KeyChain" && spec.key && !spec.keySource) {
-            spec = {
-                ...spec,
-                keySource: { type: "private-jwk", jwk: spec.key },
-            };
-            delete spec.key;
-        }
-        if (!this.registry.get(kind).singletonId)
-            spec[kind === "Client" ? "clientId" : "id"] = resourceId;
-        return {
-            $schema: schemaUrl(kind, version),
-            kind,
-            metadata: { generation: 1 },
-            spec,
-        };
+        payload: unknown,
+        file: string,
+    ): ConfigFile {
+        if (this.isDocument(payload)) return payload;
+        if (!payload || typeof payload !== "object" || Array.isArray(payload))
+            throw new Error("The file holds no JSON object");
+        if (!acceptsBareConfigFile(kind))
+            throw new BareConfigFileError(file, bareConfigFileIssue(kind));
+        return bareDocument(kind, payload as Spec);
     }
 
     upgrade(input: ConfigFile): ConfigMigrationResult {
@@ -98,7 +102,11 @@ export class ConfigMigrationService {
         }
     }
 
-    unwrapForLegacyImporter(document: ConfigDocument): Record<string, unknown> {
+    /**
+     * The spec of a document as the importers of the resource services read
+     * it: a private key chain key as `key`, and the resource ID in `id`.
+     */
+    importerSpec(document: ConfigDocument): Record<string, unknown> {
         let spec = structuredClone(document.spec) as Spec;
         if (document.kind === "KeyChain")
             spec = withoutNullRotationValues(spec);

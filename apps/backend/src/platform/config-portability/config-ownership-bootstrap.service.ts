@@ -14,6 +14,7 @@ import { kmsConfigFilePath } from "../../crypto/key/kms/kms-config-file.js";
 import { ConfigImportModeService } from "../config-import/config-import-mode.service.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
 import { ConfigOwnershipService } from "./config-ownership.service.js";
+import type { ConfigDocument } from "./config-resource.types.js";
 
 @Injectable()
 export class ConfigOwnershipBootstrapService implements OnApplicationBootstrap {
@@ -53,15 +54,21 @@ export class ConfigOwnershipBootstrapService implements OnApplicationBootstrap {
                 continue;
             }
             const raw = readFileSync(file);
-            let document: ReturnType<ConfigMigrationService["wrapLegacy"]>;
+            let document: ConfigDocument;
             try {
                 const payload = JSON.parse(raw.toString("utf8"));
+                // A bare kms.json, as the backend writes it, is wrapped and
+                // its envelope normalized, but its spec is not checked
+                // against the schema: only its generation counts here, and
+                // the tenant's key operations report an invalid spec.
                 document = this.migrationService.isDocument(payload)
                     ? this.migrationService.upgrade(payload).document
-                    : this.migrationService.wrapLegacy(
-                          "KmsConfig",
-                          payload,
-                          "kms",
+                    : this.migrationService.normalize(
+                          this.migrationService.documentOfFile(
+                              "KmsConfig",
+                              payload,
+                              "kms.json",
+                          ),
                       );
             } catch {
                 // One tenant's file must not stop the startup of the others.

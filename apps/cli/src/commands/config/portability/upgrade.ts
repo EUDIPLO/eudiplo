@@ -25,7 +25,8 @@ import {
     withoutRetiredResources,
 } from "@eudiplo/config-format/config-bundle.js";
 import {
-    bareFileVersion,
+    acceptsBareConfigFile,
+    bareDocument,
     CONFIG_SINGLETON_IDS,
     type ConfigResourceKind,
     isConfigDocument,
@@ -34,7 +35,6 @@ import {
     RETIRED_TENANT_FOLDER_FILES,
     resourceId,
     retiredConfigIssue,
-    schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import { atomicWriteFile } from "@eudiplo/config-format/config-io.js";
 import {
@@ -190,11 +190,7 @@ export function wrapBare(
         singleton[kind] ?? spec.id ?? spec.clientId ?? basename(path, ".json"),
     );
     if (!singleton[kind]) spec[kind === "Client" ? "clientId" : "id"] = id;
-    return {
-        $schema: schemaUrl(kind, bareFileVersion(kind, input)),
-        metadata: { generation: 1 },
-        spec,
-    };
+    return bareDocument(kind, spec);
 }
 async function folderFiles(path: string): Promise<string[]> {
     const files: string[] = [];
@@ -215,6 +211,8 @@ async function upgradeFolder(
 ): Promise<number> {
     const outputs = new Map<string, string>();
     const removed: string[] = [];
+    // Bare kms.json files, which stay as they are.
+    let kept = 0;
     let changed = 0;
     for (const file of await folderFiles(source)) {
         if (
@@ -243,6 +241,14 @@ async function upgradeFolder(
         }
         const kind = inferredKind(relative(source, file));
         if (!kind && !isConfigDocument(input)) continue;
+        // The backend writes the tenant's kms.json in this form and reads it
+        // in both, so a bare kms.json needs no upgrade and is copied as it
+        // is; `config validate` checks it.
+        if (kind && acceptsBareConfigFile(kind) && !isConfigDocument(input)) {
+            context.stdout.write(`${relative(source, file)}: current\n`);
+            kept++;
+            continue;
+        }
         const candidate = isConfigDocument(input)
             ? input
             : wrapBare(kind!, input, file);
@@ -256,10 +262,10 @@ async function upgradeFolder(
             `${JSON.stringify(output, null, 2)}\n`,
         );
     }
-    if (!outputs.size)
+    if (!outputs.size && !kept)
         throw new Error(`No configuration documents found in ${source}`);
     context.stdout.write(
-        `${outputs.size + removed.length - changed} current, ${changed} require upgrading\n`,
+        `${outputs.size + removed.length + kept - changed} current, ${changed} require upgrading\n`,
     );
     if (parsed.flags.check === true) return changed ? 1 : 0;
     if (parsed.flags["dry-run"] === true) return 0;

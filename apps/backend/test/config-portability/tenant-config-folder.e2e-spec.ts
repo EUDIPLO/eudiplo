@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import type { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
@@ -54,7 +55,11 @@ describe("tenant IDs that are no config folder name", () => {
         mkdirSync(join(tenantFolder, "webhook-endpoints"));
         writeFileSync(
             join(tenantFolder, "info.json"),
-            JSON.stringify({ name: victim }),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: victim },
+            }),
         );
         cpSync(
             resolve(
