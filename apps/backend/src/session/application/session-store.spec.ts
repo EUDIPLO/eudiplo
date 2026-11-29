@@ -248,11 +248,26 @@ describe("SessionStore", () => {
         expect(repository.deleteForTenant).not.toHaveBeenCalled();
     });
 
+    it("deletes no presentation session for a caller limited to no presentation configuration", async () => {
+        const { store, repository } = createStore({
+            findForTenant: vi
+                .fn()
+                .mockResolvedValue({ ...session, requestId: "pid" }),
+        });
+
+        await store.deleteForTenant("tenant-1", "session-1", undefined, {
+            presentation: [],
+        });
+
+        expect(repository.findForTenant).toHaveBeenCalledOnce();
+        expect(repository.deleteForTenant).not.toHaveBeenCalled();
+    });
+
     it("deletes without reading first for a caller without limits", async () => {
         const { store, repository } = createStore();
 
         await store.deleteForTenant("tenant-1", "session-1", undefined, {
-            presentation: [],
+            presentation: null,
         });
 
         expect(repository.findForTenant).not.toHaveBeenCalled();

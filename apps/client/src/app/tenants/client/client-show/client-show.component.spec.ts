@@ -368,6 +368,53 @@ describe('ClientShowComponent details', () => {
       ['Credential configs', 'All of them, including those created later'],
     ]);
   });
+
+  it('says that an empty list allows no configuration', async () => {
+    client.setConfig({
+      fetch: vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              clientId: 'shop',
+              roles: ['issuance:offer'],
+              allowedPresentationConfigs: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+      ),
+    });
+    await TestBed.configureTestingModule({
+      imports: [ClientShowComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { paramMap: convertToParamMap({ id: 'shop' }) } },
+        },
+        { provide: ApiService, useValue: { getClientId: () => 'admin', sessionEnded$: NEVER } },
+        {
+          provide: JwtService,
+          useValue: { getRoles: () => ['clients:manage'], canUseConfigPortability: () => false },
+        },
+        { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ClientShowComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.client).toBeDefined());
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+
+    expect(
+      Array.from(page.querySelectorAll('.restriction'), (section) =>
+        text(section.querySelector('.no-access, .unrestricted'))?.replace(/^\S+ /, '')
+      )
+    ).toEqual([
+      'None: the client may use no verification configs',
+      // An absent list allows all of them.
+      'All of them, including those created later',
+    ]);
+  });
 });
 
 describe('ClientShowComponent load failure', () => {

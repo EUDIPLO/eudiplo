@@ -123,42 +123,52 @@ describe("Credential configuration - revocation on disclosure policy change", ()
         expect(stored.body.embeddedDisclosurePolicy).toEqual(POLICY_A);
     });
 
-    test("refuses a client limited to other credential configurations, changing nothing", async () => {
-        const client = await request(app.getHttpServer())
-            .post("/client")
-            .set("Authorization", `Bearer ${authToken}`)
-            .send({
-                clientId: "disclosure-policy-limited",
-                roles: [Role.Issuances],
-                allowedIssuanceConfigs: [OTHER_CONFIG],
-            })
-            .expect(201);
-        const token = await request(app.getHttpServer())
-            .post("/api/oauth2/token")
-            .send({
-                client_id: client.body.clientId,
-                client_secret: client.body.clientSecret,
-                grant_type: "client_credentials",
-            })
-            .expect(201);
+    test.each([
+        [
+            "other credential configurations",
+            "disclosure-policy-limited",
+            [OTHER_CONFIG],
+        ],
+        ["no credential configuration", "disclosure-policy-none", []],
+    ])(
+        "refuses a client limited to %s, changing nothing",
+        async (_, clientId, allowedIssuanceConfigs) => {
+            const client = await request(app.getHttpServer())
+                .post("/client")
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    clientId,
+                    roles: [Role.Issuances],
+                    allowedIssuanceConfigs,
+                })
+                .expect(201);
+            const token = await request(app.getHttpServer())
+                .post("/api/oauth2/token")
+                .send({
+                    client_id: client.body.clientId,
+                    client_secret: client.body.clientSecret,
+                    grant_type: "client_credentials",
+                })
+                .expect(201);
 
-        await request(app.getHttpServer())
-            .patch(
-                `/issuer/credentials/${CONFIG}?revokeOnDisclosurePolicyChange=true`,
-            )
-            .set("Authorization", `Bearer ${token.body.access_token}`)
-            .send({ embeddedDisclosurePolicy: POLICY_B })
-            .expect(403);
+            await request(app.getHttpServer())
+                .patch(
+                    `/issuer/credentials/${CONFIG}?revokeOnDisclosurePolicyChange=true`,
+                )
+                .set("Authorization", `Bearer ${token.body.access_token}`)
+                .send({ embeddedDisclosurePolicy: POLICY_B })
+                .expect(403);
 
-        const stored = await request(app.getHttpServer())
-            .get(`/issuer/credentials/${CONFIG}`)
-            .set("Authorization", `Bearer ${authToken}`)
-            .expect(200);
-        expect(stored.body.embeddedDisclosurePolicy).toEqual(POLICY_A);
-        for (const index of indexes) {
-            expect(await publishedStatus(listId, index)).toBe(0);
-        }
-    });
+            const stored = await request(app.getHttpServer())
+                .get(`/issuer/credentials/${CONFIG}`)
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            expect(stored.body.embeddedDisclosurePolicy).toEqual(POLICY_A);
+            for (const index of indexes) {
+                expect(await publishedStatus(listId, index)).toBe(0);
+            }
+        },
+    );
 
     test("keeps the credentials valid when the same policy is set again", async () => {
         await patch(

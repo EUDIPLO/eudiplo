@@ -83,3 +83,4 @@ export { AddWalletInstanceRevocation1786800000000 } from "./1786800000000-AddWal
 export { UpgradeClientRolesToRoleModel111786900000000 } from "./1786900000000-UpgradeClientRolesToRoleModel11.js";
 export { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "./1787000000000-AddAllowUntrustedIssuersToPresentationConfig.js";
 export { AddRetiredKeysToKeyChain1787100000000 } from "./1787100000000-AddRetiredKeysToKeyChain.js";
+export { NullEmptyClientAllowLists1787300000000 } from "./1787300000000-NullEmptyClientAllowLists.js";

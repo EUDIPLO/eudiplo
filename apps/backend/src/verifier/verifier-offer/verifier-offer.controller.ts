@@ -14,6 +14,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
+import { configAllowListAllows } from "../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
@@ -96,15 +97,17 @@ export class VerifierOfferController {
         @Body() body: PresentationRequest,
         @Token() user: TokenPayload,
     ) {
-        // Check resource-level authorization
-        if (user.client?.allowedPresentationConfigs?.length) {
-            if (
-                !user.client.allowedPresentationConfigs.includes(body.requestId)
-            ) {
-                throw new ForbiddenException(
-                    `Client is not authorized to use presentation config: ${body.requestId}`,
-                );
-            }
+        // The client's allow-list, when it has one, limits the configurations;
+        // an empty list allows none.
+        if (
+            !configAllowListAllows(
+                user.client?.allowedPresentationConfigs,
+                body.requestId,
+            )
+        ) {
+            throw new ForbiddenException(
+                `Client is not authorized to use presentation config: ${body.requestId}`,
+            );
         }
 
         assertNoRequestWebhookReference(this.secrets, body.webhook, "webhook");
