@@ -16,6 +16,8 @@ Secret references are off until you set
 Without it, a value such as `${vault:…}` is an ordinary API key and is sent as
 written, as in earlier versions.
 
+To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key as a secret reference](../cookbooks/secret-references.md).
+
 ## Where references are read
 
 | Resource           | Field               | Read                                   |
