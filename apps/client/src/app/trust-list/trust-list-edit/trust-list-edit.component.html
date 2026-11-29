@@ -148,10 +148,10 @@
                 <mat-error>{{ fieldError('profile') }}</mat-error>
               </mat-form-field>
               @if (profileChangeWarning; as warning) {
-                <p class="profile-warning" role="status">
+                <output class="profile-warning">
                   <mat-icon class="hint-icon" aria-hidden="true">warning</mat-icon>
                   <span>{{ warning }}</span>
-                </p>
+                </output>
               }
             </div>
           </mat-card-content>

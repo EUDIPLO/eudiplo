@@ -1278,90 +1278,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
 
     // Disabled controls, those of another profile or policy kind, are not in `value`.
     const formValue = this.form.value;
-
-    // Transform entities to API format (both internal and external now have info)
-    const entities = formValue.entities.map((entity: any) => {
-      const info = {
-        name: entity.infoName,
-        lang: entity.infoLang || undefined,
-        uri: entity.infoUri || undefined,
-        country: entity.infoCountry || undefined,
-        locality: entity.infoLocality || undefined,
-        postalCode: entity.infoPostalCode || undefined,
-        streetAddress: entity.infoStreetAddress || undefined,
-        tradeName: entity.infoTradeName || undefined,
-        memberState: entity.infoMemberState || undefined,
-        contactUri: entity.infoContactUri,
-        website: entity.infoWebsite,
-        phone: entity.infoPhone || undefined,
-      };
-
-      // Only an entity of a wallet providers list has a wallet solution.
-      const walletSolution =
-        formValue.profile === 'wallet-providers'
-          ? {
-              walletSolution: {
-                name: entity.walletSolutionName,
-                uniqueIdentifier: entity.walletSolutionUniqueIdentifier,
-              },
-            }
-          : {};
-      if (entity.type === 'internal') {
-        return {
-          type: 'internal',
-          issuerKeyChainId: entity.issuerKeyChainId,
-          revocationKeyChainId: entity.revocationKeyChainId,
-          info,
-          ...walletSolution,
-        };
-      } else {
-        return {
-          type: 'external',
-          issuerCertPem: entity.issuerCertPem,
-          revocationCertPem: entity.revocationCertPem,
-          info,
-          ...walletSolution,
-        };
-      }
-    });
-
-    const scheme = formValue.scheme;
-    const address = scheme.operatorAddress;
-    // Only an eaa-providers list replaces identifiers; empty fields keep the defaults.
-    const identifiers =
-      formValue.profile === 'eaa-providers'
-        ? Object.fromEntries(
-            Object.entries((formValue.identifiers ?? {}) as Record<string, string>).filter(
-              ([, value]) => value
-            )
-          )
-        : {};
-    const body = {
-      id: formValue.id,
-      description: formValue.description || undefined,
-      keyChainId: formValue.keyChainId || undefined,
-      profile: formValue.profile,
-      scheme: {
-        name: scheme.name,
-        operatorName: scheme.operatorName || undefined,
-        operatorAddress: {
-          streetAddress: address.streetAddress,
-          locality: address.locality || undefined,
-          postalCode: address.postalCode || undefined,
-          country: address.country,
-          contactUri: address.contactUri,
-          website: address.website,
-          phone: address.phone || undefined,
-        },
-        informationUri: scheme.informationUri,
-        previousVersionsUri: scheme.previousVersionsUri || undefined,
-        ...(scheme.policyKind === 'legalNotice'
-          ? { legalNotice: scheme.legalNotice }
-          : { policyUri: scheme.policyUri }),
-      },
-      identifiers: Object.keys(identifiers).length ? identifiers : undefined,
-      entities,
-    };
+    const body = trustListBody(formValue);
 
     this.saving = true;
     try {
@@ -1374,10 +1291,7 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
         ? 'Trust list updated successfully'
         : 'Trust list created successfully';
       // Clause 6.8.0 findings do not block the save; the user reads them before moving on.
-      const warnings = saved.data?.warnings ?? [];
-      this.snackBar.open(warnings.length ? `${done}. ${warnings.join(' ')}` : done, 'Close', {
-        duration: warnings.length ? 15000 : 3000,
-      });
+      this.showSaved(done, saved.data?.warnings ?? []);
 
       // The saved list's page, as federation trust anchors open theirs
       this.router.navigate(['/trust-list', this.trustListId ?? formValue.id]);
@@ -1445,17 +1359,25 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     );
   }
 
+  /** Says the list was saved, with what the backend noticed but did not refuse. */
+  private showSaved(done: string, warnings: string[]): void {
+    if (warnings.length === 0) {
+      this.snackBar.open(done, 'Close', { duration: 3000 });
+      return;
+    }
+    this.snackBar.open(`${done}. ${warnings.join(' ')}`, 'Close', { duration: 15000 });
+  }
+
   /** Message under the scheme operator's country. */
   schemeCountryError(): string {
     const path = 'scheme.operatorAddress.country';
     const errors = this.form.get(path)?.errors ?? {};
     return this.fieldError(
       path,
-      errors['required']
-        ? 'Enter the country of the scheme operator, for example DE.'
-        : errors['country']
-          ? COUNTRY_MESSAGE
-          : ''
+      firstErrorMessage(errors, {
+        required: 'Enter the country of the scheme operator, for example DE.',
+        country: COUNTRY_MESSAGE,
+      })
     );
   }
 
@@ -1477,11 +1399,10 @@ export class TrustListEditComponent implements OnInit, PageWithUnsavedChanges {
     const errors = this.form.get(path)?.errors ?? {};
     return this.fieldError(
       path,
-      errors['required']
-        ? 'Choose the EU Member State responsible for the provider.'
-        : errors['memberState']
-          ? TRUST_LIST_MEMBER_STATE_MESSAGE
-          : ''
+      firstErrorMessage(errors, {
+        required: 'Choose the EU Member State responsible for the provider.',
+        memberState: TRUST_LIST_MEMBER_STATE_MESSAGE,
+      })
     );
   }
 
@@ -1597,4 +1518,92 @@ function trustListControlPath(path: string): string | null {
     /^(entities\.\d+\.)info\.(\w)(\w*)$/,
     (_, entity: string, first: string, rest: string) => `${entity}info${first.toUpperCase()}${rest}`
   );
+}
+
+/** The message of the first error in `messages` that `errors` has, '' for none. */
+function firstErrorMessage(
+  errors: ValidationErrors,
+  messages: Readonly<Record<string, string>>
+): string {
+  return Object.entries(messages).find(([key]) => errors[key])?.[1] ?? '';
+}
+
+/** The API body of an entity of the form; only a wallet providers entity has a wallet solution. */
+function entityBody(entity: any, profile: TrustListProfile) {
+  const info = {
+    name: entity.infoName,
+    lang: entity.infoLang || undefined,
+    uri: entity.infoUri || undefined,
+    country: entity.infoCountry || undefined,
+    locality: entity.infoLocality || undefined,
+    postalCode: entity.infoPostalCode || undefined,
+    streetAddress: entity.infoStreetAddress || undefined,
+    tradeName: entity.infoTradeName || undefined,
+    memberState: entity.infoMemberState || undefined,
+    contactUri: entity.infoContactUri,
+    website: entity.infoWebsite,
+    phone: entity.infoPhone || undefined,
+  };
+  const walletSolution =
+    profile === 'wallet-providers'
+      ? {
+          walletSolution: {
+            name: entity.walletSolutionName,
+            uniqueIdentifier: entity.walletSolutionUniqueIdentifier,
+          },
+        }
+      : {};
+  const certificates =
+    entity.type === 'internal'
+      ? {
+          issuerKeyChainId: entity.issuerKeyChainId,
+          revocationKeyChainId: entity.revocationKeyChainId,
+        }
+      : { issuerCertPem: entity.issuerCertPem, revocationCertPem: entity.revocationCertPem };
+  return { type: entity.type, ...certificates, info, ...walletSolution };
+}
+
+/** The scheme information of the form as the API takes it. */
+function schemeBody(scheme: any) {
+  const address = scheme.operatorAddress;
+  return {
+    name: scheme.name,
+    operatorName: scheme.operatorName || undefined,
+    operatorAddress: {
+      streetAddress: address.streetAddress,
+      locality: address.locality || undefined,
+      postalCode: address.postalCode || undefined,
+      country: address.country,
+      contactUri: address.contactUri,
+      website: address.website,
+      phone: address.phone || undefined,
+    },
+    informationUri: scheme.informationUri,
+    previousVersionsUri: scheme.previousVersionsUri || undefined,
+    ...(scheme.policyKind === 'legalNotice'
+      ? { legalNotice: scheme.legalNotice }
+      : { policyUri: scheme.policyUri }),
+  };
+}
+
+/** The create or update body of the form's value. */
+function trustListBody(formValue: any) {
+  // Only an eaa-providers list replaces identifiers; empty fields keep the defaults.
+  const identifiers =
+    formValue.profile === 'eaa-providers'
+      ? Object.fromEntries(
+          Object.entries((formValue.identifiers ?? {}) as Record<string, string>).filter(
+            ([, value]) => value
+          )
+        )
+      : {};
+  return {
+    id: formValue.id,
+    description: formValue.description || undefined,
+    keyChainId: formValue.keyChainId || undefined,
+    profile: formValue.profile,
+    scheme: schemeBody(formValue.scheme),
+    identifiers: Object.keys(identifiers).length ? identifiers : undefined,
+    entities: formValue.entities.map((entity: any) => entityBody(entity, formValue.profile)),
+  };
 }

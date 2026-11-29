@@ -1108,76 +1108,24 @@ export class TrustListService {
         walletSolution?: TrustListWalletSolution,
     ): LoTETrustedEntity {
         const langs = trustListEntityLanguages(info.lang);
-        const names =
-            profile === "wallet-providers"
-                ? {
-                      // Table E.3: the name of the wallet solution.
-                      issuance: walletSolution!.name,
-                      revocation: walletSolution!.name,
-                  }
-                : SERVICE_NAMES[profile];
-        // Table E.3: the reference number of the wallet solution.
-        const extensions = walletSolution
-            ? [{ ServiceUniqueIdentifier: walletSolution.uniqueIdentifier }]
-            : [];
-
-        // Service names are English labels, so they are published in English only.
-        const issuanceService = withExtensions(
-            withCertificates(service(), issuerCertBase64),
-            extensions,
-        )
-            .name(names.issuance, DEFAULT_LANG)
-            .type(identifiers.issuanceServiceType)
-            .build();
-
-        const revocationService = withExtensions(
-            withCertificates(service(), revocationCertBase64),
-            extensions,
-        )
-            .name(names.revocation, DEFAULT_LANG)
-            .type(identifiers.revocationServiceType)
-            .build();
-
-        const entityBuilder = trustedEntity()
-            .addService(issuanceService)
-            .addService(revocationService);
-
+        const entityBuilder = trustedEntity();
+        for (const entityService of entityServices(
+            issuerCertBase64,
+            revocationCertBase64,
+            { profile, identifiers },
+            walletSolution,
+        )) {
+            entityBuilder.addService(entityService);
+        }
         const informationUriPrefix =
             TRUST_LIST_ENTITY_INFORMATION_URI_PREFIX[profile];
         for (const lang of langs) {
-            entityBuilder.name(info.name, lang);
-            if (info.tradeName) {
-                // Tables D.2 and E.2: the official registration identifier.
-                entityBuilder.tradeName(info.tradeName, lang);
-            }
-            if (info.uri) {
-                entityBuilder.infoUri(info.uri, lang);
-            }
-            if (informationUriPrefix && info.memberState) {
-                // Tables D.2 and E.2 c): the Member State responsible for
-                // the provider.
-                entityBuilder.infoUri(
-                    `${informationUriPrefix}${info.memberState}`,
-                    lang,
-                );
-            }
-            // Postal address is required by @owf/eudi-lote - use "EU" as default country
-            entityBuilder.postalAddress(
-                {
-                    Country: info.country || "EU",
-                    ...(info.locality ? { Locality: info.locality } : {}),
-                    ...(info.postalCode ? { PostalCode: info.postalCode } : {}),
-                    StreetAddress: info.streetAddress || "",
-                },
+            addEntityInformation(
+                entityBuilder,
+                info,
                 lang,
+                informationUriPrefix,
             );
-            // TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2): the
-            // e-mail address as a mailto: URI and the web site, both
-            // required by TrustListCreateSchema. The mailto: prefix is added
-            // here, not left to the builder, so the published form does not
-            // depend on the library.
-            entityBuilder.email(trustListMailtoUri(info.contactUri), lang);
-            entityBuilder.website(info.website, lang);
         }
         const entity = entityBuilder.build();
         if (info.phone) {
@@ -1396,4 +1344,95 @@ function withExtensions<
 >(builder: Builder, extensions: readonly unknown[]): Builder {
     for (const extension of extensions) builder.addExtension(extension);
     return builder;
+}
+
+/**
+ * The issuance and revocation services of an entity: the types of the list's
+ * profile, the wallet solution's name and reference number on a wallet
+ * providers list (Table E.3), else the profile's English service names.
+ */
+function entityServices(
+    issuerCertBase64: string | string[],
+    revocationCertBase64: string | string[],
+    { profile, identifiers }: TrustListEntityProfile,
+    walletSolution?: TrustListWalletSolution,
+) {
+    const names =
+        profile === "wallet-providers"
+            ? {
+                  // Table E.3: the name of the wallet solution.
+                  issuance: walletSolution!.name,
+                  revocation: walletSolution!.name,
+              }
+            : SERVICE_NAMES[profile];
+    // Table E.3: the reference number of the wallet solution.
+    const extensions = walletSolution
+        ? [{ ServiceUniqueIdentifier: walletSolution.uniqueIdentifier }]
+        : [];
+    // Service names are English labels, so they are published in English only.
+    const build = (
+        certificates: string | string[],
+        name: string,
+        type: string,
+    ) =>
+        withExtensions(withCertificates(service(), certificates), extensions)
+            .name(name, DEFAULT_LANG)
+            .type(type)
+            .build();
+    return [
+        build(
+            issuerCertBase64,
+            names.issuance,
+            identifiers.issuanceServiceType,
+        ),
+        build(
+            revocationCertBase64,
+            names.revocation,
+            identifiers.revocationServiceType,
+        ),
+    ];
+}
+
+/**
+ * The entity's texts in one language: name, trade name, information URIs
+ * (with the Member State URI of Tables D.2 and E.2 c), postal address and
+ * electronic address.
+ */
+function addEntityInformation(
+    entityBuilder: ReturnType<typeof trustedEntity>,
+    info: TrustListEntityInfo,
+    lang: string,
+    informationUriPrefix: string | undefined,
+): void {
+    entityBuilder.name(info.name, lang);
+    if (info.tradeName) {
+        // Tables D.2 and E.2: the official registration identifier.
+        entityBuilder.tradeName(info.tradeName, lang);
+    }
+    if (info.uri) {
+        entityBuilder.infoUri(info.uri, lang);
+    }
+    if (informationUriPrefix && info.memberState) {
+        // Tables D.2 and E.2 c): the Member State responsible for the provider.
+        entityBuilder.infoUri(
+            `${informationUriPrefix}${info.memberState}`,
+            lang,
+        );
+    }
+    // Postal address is required by @owf/eudi-lote - use "EU" as default country
+    entityBuilder.postalAddress(
+        {
+            Country: info.country || "EU",
+            ...(info.locality ? { Locality: info.locality } : {}),
+            ...(info.postalCode ? { PostalCode: info.postalCode } : {}),
+            StreetAddress: info.streetAddress || "",
+        },
+        lang,
+    );
+    // TEElectronicAddress (ETSI TS 119 602 clause 6.5.3.2): the e-mail
+    // address as a mailto: URI and the web site, both required by
+    // TrustListCreateSchema. The mailto: prefix is added here, not left to
+    // the builder, so the published form does not depend on the library.
+    entityBuilder.email(trustListMailtoUri(info.contactUri), lang);
+    entityBuilder.website(info.website, lang);
 }

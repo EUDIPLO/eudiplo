@@ -1174,63 +1174,64 @@ export class ConfigBundleService {
             (item) => item.kind === "TrustList" && item.action === "update",
         );
         if (updated.length === 0) return [];
-        const issues: ConfigMigrationIssue[] = [];
-        let change: ConfigurationChange | undefined;
-        for (const item of updated) {
-            const document = documents.find(
-                (candidate) =>
-                    candidate.kind === "TrustList" &&
-                    resourceId(candidate) === item.id,
-            );
-            const profile = (
-                document?.spec as { profile?: unknown } | undefined
-            )?.profile;
-            const stored = await this.trustLists.findOne({
-                where: { tenantId, id: item.id },
-                select: {
-                    tenantId: true,
-                    id: true,
-                    profile: true,
-                    entityConfig: true,
-                },
-            });
-            if (
-                !stored ||
-                !takesWalletProviders(
-                    stored,
-                    typeof profile === "string"
-                        ? (profile as Parameters<
-                              typeof takesWalletProviders
-                          >[1])
-                        : undefined,
-                )
-            ) {
-                continue;
-            }
-            change ??= this.plannedChange(
-                documents,
-                items,
-                isTrustListReferenceKind,
-                trustListReferenceId,
-            );
-            const references = (
-                await this.trustListReferences.findAfter(
-                    { tenantId, id: item.id },
-                    change,
-                )
-            ).filter((reference) => reference.kind === "IssuanceConfig");
-            if (references.length === 0) continue;
-            issues.push(
-                this.block(item, {
+        const change: ConfigurationChange = this.plannedChange(
+            documents,
+            items,
+            isTrustListReferenceKind,
+            trustListReferenceId,
+        );
+        // Each list is checked on its own and blocks only its own item.
+        const issues = await Promise.all(
+            updated.map(async (item) => {
+                const document = documents.find(
+                    (candidate) =>
+                        candidate.kind === "TrustList" &&
+                        resourceId(candidate) === item.id,
+                );
+                const profile = (
+                    document?.spec as { profile?: unknown } | undefined
+                )?.profile;
+                const stored = await this.trustLists.findOne({
+                    where: { tenantId, id: item.id },
+                    select: {
+                        tenantId: true,
+                        id: true,
+                        profile: true,
+                        entityConfig: true,
+                    },
+                });
+                if (
+                    !stored ||
+                    !takesWalletProviders(
+                        stored,
+                        typeof profile === "string"
+                            ? (profile as Parameters<
+                                  typeof takesWalletProviders
+                              >[1])
+                            : undefined,
+                    )
+                ) {
+                    return undefined;
+                }
+                const references = (
+                    await this.trustListReferences.findAfter(
+                        { tenantId, id: item.id },
+                        change,
+                    )
+                ).filter((reference) => reference.kind === "IssuanceConfig");
+                if (references.length === 0) return undefined;
+                return this.block(item, {
                     severity: "error",
                     code: "TRUST_LIST_PROFILE_IN_USE",
                     path: "/spec/profile",
                     message: trustListProfileInUseMessage(item.id, references),
                     resource: { kind: "TrustList", id: item.id },
-                }),
-            );
-        }
-        return issues;
+                });
+            }),
+        );
+        return issues.filter(
+            (issue): issue is ConfigMigrationIssue => issue !== undefined,
+        );
     }
 
     /**

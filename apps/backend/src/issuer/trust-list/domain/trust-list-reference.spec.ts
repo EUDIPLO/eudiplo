@@ -252,4 +252,13 @@ describe("managedTrustListUrl", () => {
             }),
         ).toBe("https://x.example/issuers/a/trust-list/b/versions");
     });
+
+    it("strips a long run of trailing slashes in linear time", () => {
+        const base = `https://x.example${"/".repeat(100_000)}x${"/".repeat(100_000)}`;
+        const started = performance.now();
+        const url = managedTrustListUrl(base, { tenantId: "a", id: "b" });
+        expect(performance.now() - started).toBeLessThan(1000);
+        expect(url.endsWith("x/issuers/a/trust-list/b")).toBe(true);
+        expect(url).toContain(`${"/".repeat(100_000)}x/issuers`);
+    });
 });
