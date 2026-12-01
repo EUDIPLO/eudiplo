@@ -111,7 +111,7 @@ sequenceDiagram
     E-->>W: transaction_id, interval
     loop until ready
         W->>E: POST deferred_credential
-        E-->>W: issuance_pending
+        E-->>W: 202 transaction_id, interval
     end
     BE->>E: POST /api/issuer/deferred/{transactionId}/complete (claims)
     W->>E: POST deferred_credential

@@ -215,6 +215,171 @@ export const TerminusHealthCheckResultSchema = {
     ]
 } as const;
 
+export const RegisterEventResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        eventId: {
+            type: 'string',
+            description: 'Unique ID of the event (UUID)'
+        },
+        tenantId: {
+            type: 'string'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Position in the tenant\'s register, 1, 2, 3, ... without gaps'
+        },
+        timestamp: {
+            type: 'string',
+            description: 'When the event was recorded, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)'
+        },
+        sessionId: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        reference: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The caller\'s reference of the session (`reference` of the offer request), if any'
+        },
+        type: {
+            type: 'string',
+            description: 'Event type, such as `credential.signed`'
+        },
+        outcome: {
+            enum: [
+                'success',
+                'failure'
+            ],
+            type: 'string'
+        },
+        reason: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        details: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: true,
+            description: 'Identifiers, outcomes and digests of the event type'
+        },
+        prevHash: {
+            type: 'string',
+            description: 'Hash of the tenant\'s previous event (hex)'
+        },
+        hash: {
+            type: 'string',
+            description: 'SHA-256 (hex) of the RFC 8785 JSON of all other members of the event'
+        }
+    },
+    required: [
+        'eventId',
+        'tenantId',
+        'sequence',
+        'timestamp',
+        'sessionId',
+        'reference',
+        'type',
+        'outcome',
+        'reason',
+        'details',
+        'prevHash',
+        'hash'
+    ]
+} as const;
+
+export const EventChainProblemDtoSchema = {
+    type: 'object',
+    properties: {
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the event that failed, or the one expected there'
+        },
+        problem: {
+            enum: [
+                'hash_mismatch',
+                'prev_hash_mismatch',
+                'sequence_gap',
+                'tenant_mismatch',
+                'malformed'
+            ],
+            type: 'string'
+        },
+        message: {
+            type: 'string'
+        }
+    },
+    required: [
+        'sequence',
+        'problem',
+        'message'
+    ]
+} as const;
+
+export const EventChainVerificationDtoSchema = {
+    type: 'object',
+    properties: {
+        valid: {
+            type: 'boolean',
+            description: 'Whether every checked event is intact and linked'
+        },
+        count: {
+            type: 'number',
+            description: 'Number of events checked'
+        },
+        firstSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        lastSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        firstPrevHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`prevHash` of the first checked event'
+        },
+        headHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`hash` of the last checked event'
+        },
+        error: {
+            description: 'The first problem found; checking stops there',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/EventChainProblemDto'
+                }
+            ]
+        }
+    },
+    required: [
+        'valid',
+        'count',
+        'firstSequence',
+        'lastSequence',
+        'firstPrevHash',
+        'headHash'
+    ]
+} as const;
+
 export const RoleDtoSchema = {
     type: 'object',
     properties: {
@@ -10787,6 +10952,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -10904,6 +11070,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12903,6 +13070,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
+            maxItems: 6,
             type: 'array',
             items: {
                 type: 'string',
@@ -13005,6 +13173,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',

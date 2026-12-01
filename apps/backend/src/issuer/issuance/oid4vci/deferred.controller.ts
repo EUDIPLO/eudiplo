@@ -134,7 +134,7 @@ export class DeferredController {
         summary: "Fail a deferred credential transaction",
         description:
             "Marks a deferred credential transaction as failed. " +
-            "The wallet will receive an invalid_transaction_id error when attempting retrieval.",
+            "The wallet will receive a credential_request_denied error, with this message as error_description, when attempting retrieval.",
     })
     @ApiBody({
         type: FailDeferredDto,

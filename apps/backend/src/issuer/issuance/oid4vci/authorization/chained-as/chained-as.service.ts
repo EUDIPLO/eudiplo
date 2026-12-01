@@ -13,6 +13,11 @@ import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
+import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../../../../../platform/secrets/application/secret-references.js";
@@ -145,6 +150,8 @@ export class ChainedAsService {
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
         @Optional() private readonly metricService?: MetricService,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {
         this.discoveryHitsCounter = this.metricService?.getCounter(
             "chained_as_discovery_cache_hits_total",
@@ -751,6 +758,12 @@ export class ChainedAsService {
         this.logger.debug(
             `Upstream auth completed for session ${session.id}, redirecting to wallet`,
         );
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "authorization.completed",
+            details: { method: "chained" },
+        });
 
         return buildAuthorizationCodeRedirect(
             session.redirectUri,
@@ -897,6 +910,17 @@ export class ChainedAsService {
         );
 
         await this.sessionRepository.save(session);
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "token.issued",
+            details: {
+                grantType: request.grant_type,
+                dpopBound: Boolean(dpopJkt),
+                refreshToken: Boolean(refreshToken),
+                authorizationServer: "chained",
+            },
+        });
 
         return {
             access_token: accessToken,
