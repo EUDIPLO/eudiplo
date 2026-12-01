@@ -465,8 +465,9 @@ export function readTenantTemplates(text: string): string[] {
  * tenant folder, its `kms.json` included, as far as the CLI can tell:
  *
  * - `PUBLIC_URL` is always allowed.
- * - With the instance's `templates.tenant` (`--secret-policy`), every other
- *   variable it does not list is refused, with the backend's reason.
+ * - With the instance's `templates.tenant` (`--secret-policy`, or the
+ *   default policy file), every other variable it does not list is refused,
+ *   with the backend's reason; `--no-secret-policy` gives an empty list.
  * - Without it, the cloud credentials of the instance are refused, as the
  *   backend does unless the operator lists one by its exact name, and every
  *   other variable gets a warning that the instance must list it.

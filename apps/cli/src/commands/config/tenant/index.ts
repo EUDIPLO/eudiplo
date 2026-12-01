@@ -1,6 +1,10 @@
 import { Command, Option } from "commander";
 import type { CommandContext } from "../../../types.js";
 import { loadCliState, parsedArgs, type SetExitCode } from "../../shared.js";
+import {
+    noSecretPolicyOption,
+    secretPolicyOption,
+} from "../validate/secret-policy-options.js";
 import { tenantCommand } from "./action.js";
 
 export function createTenantCommand(
@@ -62,10 +66,8 @@ export function createTenantCommand(
                 .choices(["text", "json"])
                 .default("text"),
         )
-        .option(
-            "--secret-policy <file>",
-            "the instance's secret policy file (SECRET_POLICY_FILE): check placeholders against its templates.tenant instead of warning for each variable; defaults to secret-policy.json of the configuration folder, if it exists",
-        )
+        .addOption(secretPolicyOption())
+        .addOption(noSecretPolicyOption())
         .action(async (tenantId, options) => {
             const { config } = await loadCliState(context);
             setExitCode(

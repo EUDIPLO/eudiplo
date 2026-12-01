@@ -2,6 +2,10 @@ import { Command, Option } from "commander";
 import type { CommandContext } from "../../../types.js";
 import { loadCliState, parsedArgs, type SetExitCode } from "../../shared.js";
 import { runValidate } from "./action.js";
+import {
+    noSecretPolicyOption,
+    secretPolicyOption,
+} from "./secret-policy-options.js";
 
 export function createValidateCommand(
     context: CommandContext,
@@ -19,10 +23,8 @@ export function createValidateCommand(
                 .choices(["text", "json"])
                 .default("text"),
         )
-        .option(
-            "--secret-policy <file>",
-            "the instance's secret policy file (SECRET_POLICY_FILE): check placeholders against its templates.tenant instead of warning for each variable; defaults to secret-policy.json of the configuration folder, if it exists",
-        )
+        .addOption(secretPolicyOption())
+        .addOption(noSecretPolicyOption())
         .action(async (scope, path, options) => {
             const state = await loadCliState(context);
             const positionals = [scope, path].filter(

@@ -739,6 +739,68 @@ describe("eudiplo config validate tenant(s)", () => {
         );
     });
 
+    it("checks without a secret policy with --no-secret-policy", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        context.env.PUBLIC_URL = "https://eudiplo.example";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL} at ${PUBLIC_URL}",
+            roles: ["issuance:manage"],
+        });
+        // Would allow SHOP_URL, and is not valid: neither may be read.
+        await writeFile(join(cwd, "secret-policy.json"), "[]");
+
+        for (const args of [
+            ["config", "validate", "tenant", tenantDir, "--no-secret-policy"],
+            ["config", "validate", "tenants", cwd, "--no-secret-policy"],
+            [
+                "config",
+                "tenant",
+                "validate",
+                "--config-directory",
+                cwd,
+                "--no-secret-policy",
+            ],
+        ]) {
+            output.stdout = "";
+            output.stderr = "";
+            expect(await runCli(args, context), args.join(" ")).toBe(1);
+            expect(output.stdout).toContain(
+                "${SHOP_URL} is not available to tenants",
+            );
+            expect(output.stdout).not.toContain("PUBLIC_URL");
+            expect(output.stderr).not.toMatch(/secret policy/i);
+        }
+
+        // Given both, the last one wins.
+        const allowing = join(cwd, "allowing.json");
+        await writeFile(
+            allowing,
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+        const base = ["config", "validate", "tenants", cwd];
+        output.stdout = "";
+        expect(
+            await runCli(
+                [...base, "--secret-policy", allowing, "--no-secret-policy"],
+                context,
+            ),
+        ).toBe(1);
+        expect(output.stdout).toContain(
+            "${SHOP_URL} is not available to tenants",
+        );
+        expect(
+            await runCli(
+                [...base, "--no-secret-policy", "--secret-policy", allowing],
+                context,
+            ),
+        ).toBe(0);
+    });
+
     it("checks every tenant under a root against --secret-policy, also through config tenant validate", async () => {
         const { context, output, cwd } = await createContext();
         context.env.SHOP_URL = "https://shop.example";

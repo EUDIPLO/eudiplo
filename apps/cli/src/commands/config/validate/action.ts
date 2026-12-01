@@ -48,7 +48,7 @@ export async function validateTenantConfig(
     const pathArg = parsed.positionals[1];
     if (!pathArg) {
         throw new Error(
-            `Usage: eudiplo config validate ${scope} <path> [--format text|json] [--secret-policy <file>]`,
+            `Usage: eudiplo config validate ${scope} <path> [--format text|json] [--secret-policy <file>] [--no-secret-policy]`,
         );
     }
 
@@ -59,19 +59,25 @@ export async function validateTenantConfig(
 
     const rootPath = isAbsolute(pathArg) ? pathArg : join(context.cwd, pathArg);
     const policyArg = readStringFlag(parsed.flags, "secret-policy");
-    // Like the backend without SECRET_POLICY_FILE: secret-policy.json of the
-    // configuration folder, which holds the tenant folders, if it exists.
-    const tenantTemplates = policyArg
-        ? await readPolicyTemplates(
-              isAbsolute(policyArg) ? policyArg : join(context.cwd, policyArg),
-          )
-        : await readPolicyTemplates(
-              join(
-                  scope === "tenants" ? rootPath : dirname(rootPath),
-                  "secret-policy.json",
-              ),
-              context,
-          );
+    // --no-secret-policy matches the backend with an empty SECRET_POLICY_FILE;
+    // no flag matches it with SECRET_POLICY_FILE unset, which reads
+    // secret-policy.json of the configuration folder if it exists.
+    const tenantTemplates =
+        parsed.flags["no-secret-policy"] === true
+            ? []
+            : policyArg
+              ? await readPolicyTemplates(
+                    isAbsolute(policyArg)
+                        ? policyArg
+                        : join(context.cwd, policyArg),
+                )
+              : await readPolicyTemplates(
+                    join(
+                        scope === "tenants" ? rootPath : dirname(rootPath),
+                        "secret-policy.json",
+                    ),
+                    context,
+                );
     const schemas = await loadTenantConfigSchemas();
     const results =
         scope === "tenant"
@@ -125,7 +131,7 @@ async function readPolicyTemplates(
         );
     }
     defaultFor?.stderr.write(
-        `Checking placeholders against the secret policy ${path} (pass --secret-policy to use another file)\n`,
+        `Checking placeholders against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
     );
     try {
         return readTenantTemplates(text);
