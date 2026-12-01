@@ -1,7 +1,7 @@
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-    webhookOutboxEntities,
+    webhookOutboxStoreEntities,
     webhookOutboxStoreContract,
 } from "../../../test/webhook/webhook-outbox-store.contract.js";
 
@@ -11,7 +11,7 @@ beforeAll(async () => {
     db = await new DataSource({
         type: "better-sqlite3",
         database: ":memory:",
-        entities: webhookOutboxEntities,
+        entities: webhookOutboxStoreEntities,
         synchronize: true,
     }).initialize();
 });

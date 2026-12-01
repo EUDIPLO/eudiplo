@@ -131,7 +131,7 @@ The built-in, chained and OID4VP servers share one policy (9.0):
 - Refreshing keeps the original expiry. Chained and OID4VP servers rotate the refresh token; the built-in server keeps the original one.
 - With `refreshTokenEnabled: false`, the token endpoint answers `unsupported_grant_type` and the metadata omits the `refresh_token` grant.
 
-Refresh only helps while the issuance session exists: sessions are removed after the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings). Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
+Refresh only helps within the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings): after it, the session is deleted or, when it is kept as an issuance record or under legal hold, its claims and refresh token are cleared ([Data Retention](../operate/data-retention.md)). Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
 
 ## DPoP
 

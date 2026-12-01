@@ -93,16 +93,36 @@ export class SessionTypeStatsDto {
 export class SessionRetentionDto {
     @ApiProperty({
         description:
-            "Seconds after creation when the maintenance job processes a session",
+            "Seconds after creation when the maintenance job clears the claims of a session",
     })
     ttlSeconds!: number;
 
     @ApiProperty({
         enum: SessionCleanupMode,
         description:
-            "full: processed sessions are deleted and no longer counted; anonymize: they are kept with their status and still counted",
+            "full: sessions are deleted and no longer counted once their TTL and evidence retention have passed, except kept issuance records and sessions under legal hold; anonymize: sessions are kept with their status and still counted",
     })
     cleanupMode!: SessionCleanupMode;
+
+    @ApiProperty({
+        description:
+            "Seconds after creation when presented credentials and their verification results are removed",
+    })
+    evidenceRetentionSeconds!: number;
+
+    @ApiProperty({
+        type: Number,
+        nullable: true,
+        description:
+            "Seconds after which a session log entry is deleted, counted from the entry; null keeps them until their session is deleted",
+    })
+    logRetentionSeconds!: number | null;
+
+    @ApiProperty({
+        description:
+            "Whether issuance sessions whose credentials carry a status are kept (anonymized, never deleted)",
+    })
+    keepIssuanceRecords!: boolean;
 }
 
 /**

@@ -91,6 +91,13 @@ const MAX_ERROR_LENGTH = 500;
 const truncate = (error: string) =>
     error.length > MAX_ERROR_LENGTH ? error.slice(0, MAX_ERROR_LENGTH) : error;
 
+/**
+ * No legal hold names the event's session, by its ID or its `reference`
+ * (read from the session, which a hold keeps). Identifiers are quoted for
+ * PostgreSQL, where the session ID is a uuid.
+ */
+const NOT_HELD_EVENT = `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" LEFT JOIN "session" "hs" ON CAST("hs"."id" AS varchar) = "webhook_event"."sessionId" AND "hs"."tenantId" = "h"."tenantId" WHERE "h"."tenantId" = "webhook_event"."tenantId" AND ("h"."sessionId" = "webhook_event"."sessionId" OR "h"."reference" = "hs"."reference"))`;
+
 @Injectable()
 export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
     /**
@@ -392,6 +399,9 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
             .createQueryBuilder()
             .delete()
             .where(`"expiresAt" < :now`, { now: now.getTime() })
+            // Events of a session under legal hold stay until it is lifted:
+            // their bodies can hold presented credentials, which are evidence.
+            .andWhere(NOT_HELD_EVENT)
             .execute();
         return result.affected ?? 0;
     }

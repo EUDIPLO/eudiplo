@@ -99,6 +99,7 @@ const sidebars: SidebarsConfig = {
         'operate/keycloak',
         'operate/oidc-provider',
         'operate/database',
+        'operate/data-retention',
         'operate/encryption-keys',
         'operate/secret-references',
         'operate/object-storage',

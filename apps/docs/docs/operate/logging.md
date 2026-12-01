@@ -73,7 +73,8 @@ LOG_SESSION_STORE=errors
 Read the entries with `GET /api/session/:id/logs` (role `issuance:offer` for
 issuance sessions, `presentation:request` for presentation sessions,
 `sessions:read` for both) or in the **Logs** tab of a session in the web client.
-They are deleted with their session ([session retention](database.md#session-retention)).
+They are deleted with their session, or earlier after `SESSION_LOG_RETENTION`
+seconds; entries of sessions under legal hold are kept ([Data Retention](data-retention.md)).
 `verbose` exposes internal file paths of the server to everyone who can read
 the session logs; use it for debugging only. The web client shows a stored
 stack trace collapsed under **Stack trace**.
@@ -97,7 +98,7 @@ federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
 and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
-reason), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+reason), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
 resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
 is recorded as `credential_status_changed` and every bulk revocation as
 `bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and

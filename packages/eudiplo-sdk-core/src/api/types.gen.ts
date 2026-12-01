@@ -257,13 +257,25 @@ export type ImportTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -294,13 +306,25 @@ export type ImportTenantDto = {
 
 export type SessionStorageConfig = {
     /**
-     * Time-to-live for sessions in seconds. If not set, uses global SESSION_TTL.
+     * Retention of session claims in seconds: after it, claims, offers, requests and keys are cleared, or the session is deleted in cleanupMode 'full'. If not set, uses global SESSION_TTL.
      */
     ttlSeconds?: number;
     /**
-     * Cleanup mode: 'full' deletes everything, 'anonymize' keeps metadata but removes PII.
+     * Cleanup mode: 'full' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; 'anonymize' never deletes and only clears personal data.
      */
     cleanupMode?: 'full' | 'anonymize';
+    /**
+     * Retention in seconds of evidence: presented credentials and their verification results. If not set, uses SESSION_EVIDENCE_RETENTION, or the TTL. With cleanupMode 'full' a session is deleted once both its TTL and its evidence retention have passed.
+     */
+    evidenceRetentionSeconds?: number;
+    /**
+     * Retention in seconds of stored session log entries. If not set, uses SESSION_LOG_RETENTION, or keeps them until their session is deleted.
+     */
+    logRetentionSeconds?: number;
+    /**
+     * Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. If not set, uses SESSION_KEEP_ISSUANCE_RECORDS (default true).
+     */
+    keepIssuanceRecords?: boolean;
 };
 
 export type StatusListConfig = {
@@ -424,13 +448,25 @@ export type CreateTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -522,13 +558,25 @@ export type UpdateTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -581,7 +629,7 @@ export type UpdateDefaultAccessKeyChainDto = {
 export type AuditLogResponseDto = {
     id: string;
     tenantId: string;
-    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
+    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
     actorType: 'user' | 'client' | 'system';
     actorId?: string;
     actorDisplay?: string;
@@ -4409,6 +4457,16 @@ export type SessionOutcomeDto = {
     credentials?: Array<SessionOutcomeCredentialDto>;
 };
 
+/**
+ * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+ */
+export const SessionDeletionProtection = { LEGAL_HOLD: 'legal_hold', ISSUANCE_RECORD: 'issuance_record' } as const;
+
+/**
+ * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+ */
+export type SessionDeletionProtection = typeof SessionDeletionProtection[keyof typeof SessionDeletionProtection];
+
 export type AuthorizeQueries = {
     issuer_state?: string;
     response_type?: string;
@@ -4556,6 +4614,10 @@ export type Session = {
      * the session log only.
      */
     outcome?: SessionOutcomeDto | null;
+    /**
+     * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+     */
+    deletionProtection?: Array<SessionDeletionProtection>;
     /**
      * Unique identifier for the session.
      */
@@ -4821,13 +4883,25 @@ export type PaginatedSessionResponseDto = {
 
 export type SessionRetentionDto = {
     /**
-     * Seconds after creation when the maintenance job processes a session
+     * Seconds after creation when the maintenance job clears the claims of a session
      */
     ttlSeconds: number;
     /**
-     * full: processed sessions are deleted and no longer counted; anonymize: they are kept with their status and still counted
+     * full: sessions are deleted and no longer counted once their TTL and evidence retention have passed, except kept issuance records and sessions under legal hold; anonymize: sessions are kept with their status and still counted
      */
     cleanupMode: 'full' | 'anonymize';
+    /**
+     * Seconds after creation when presented credentials and their verification results are removed
+     */
+    evidenceRetentionSeconds: number;
+    /**
+     * Seconds after which a session log entry is deleted, counted from the entry; null keeps them until their session is deleted
+     */
+    logRetentionSeconds: number | null;
+    /**
+     * Whether issuance sessions whose credentials carry a status are kept (anonymized, never deleted)
+     */
+    keepIssuanceRecords: boolean;
 };
 
 export type SessionStatusCountsDto = {
@@ -5066,15 +5140,77 @@ export type StatusChangeResultDto = {
     sessionIds: Array<string>;
 };
 
+export type LegalHold = {
+    /**
+     * ID of the legal hold
+     */
+    id: string;
+    /**
+     * Tenant of the legal hold
+     */
+    tenantId: string;
+    /**
+     * The session the hold applies to
+     */
+    sessionId?: string | null;
+    /**
+     * The session reference the hold applies to: every session of the tenant with this reference, also sessions created later
+     */
+    reference?: string | null;
+    /**
+     * Why the hold was set
+     */
+    reason: string;
+    /**
+     * When the hold was set
+     */
+    createdAt: string;
+    /**
+     * Who set the hold: `type` (`user`, `client` or `system`) and the `id` of the user or client
+     */
+    createdBy?: {
+        type: 'user' | 'client' | 'system';
+        id?: string;
+    };
+    tenant?: TenantEntity;
+};
+
+export type CreateLegalHoldDto = {
+    /**
+     * The session to hold. Name exactly one of sessionId or reference.
+     */
+    sessionId?: string;
+    /**
+     * The session reference to hold: every session of the tenant with this reference, also sessions created later. Name exactly one of sessionId or reference.
+     */
+    reference?: string;
+    /**
+     * Why the hold is set, for example a case number. Stored in plaintext with the hold and in the audit log: never put personal data into it.
+     */
+    reason: string;
+};
+
 export type UpdateSessionConfigDto = {
     /**
-     * Time-to-live for sessions in seconds. Set to null to use global default.
+     * Retention of session claims in seconds; see SessionStorageConfig. Set to null to use global default.
      */
     ttlSeconds?: number | null | null;
     /**
-     * Cleanup mode: 'full' deletes everything, 'anonymize' keeps metadata but removes PII.
+     * Cleanup mode: 'full' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; 'anonymize' never deletes and only clears personal data.
      */
     cleanupMode?: 'full' | 'anonymize';
+    /**
+     * Retention in seconds of evidence: presented credentials and their verification results. Set to null to use the global default (SESSION_EVIDENCE_RETENTION, or the TTL).
+     */
+    evidenceRetentionSeconds?: number | null | null;
+    /**
+     * Retention in seconds of stored session log entries. Set to null to use the global default (SESSION_LOG_RETENTION, or until the session is deleted).
+     */
+    logRetentionSeconds?: number | null | null;
+    /**
+     * Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. Set to null to use the global default (SESSION_KEEP_ISSUANCE_RECORDS).
+     */
+    keepIssuanceRecords?: boolean | null;
 };
 
 export type StatusListImportDto = {
@@ -7539,11 +7675,11 @@ export type AuditLogControllerGetAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -7593,11 +7729,11 @@ export type AuditLogControllerSearchAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -9381,6 +9517,13 @@ export type SessionControllerDeleteSessionData = {
     url: '/api/session/{id}';
 };
 
+export type SessionControllerDeleteSessionErrors = {
+    /**
+     * The session is under legal hold, or it is an issuance record the tenant keeps; nothing was changed
+     */
+    409: unknown;
+};
+
 export type SessionControllerDeleteSessionResponses = {
     /**
      * Session deleted. A missing session, a session of another type than the client's roles cover and a session of a configuration outside the client's limits are left untouched and answer 204 as well.
@@ -9556,11 +9699,79 @@ export type SessionControllerRevokeByReferenceResponses = {
 
 export type SessionControllerRevokeByReferenceResponse = SessionControllerRevokeByReferenceResponses[keyof SessionControllerRevokeByReferenceResponses];
 
+export type LegalHoldControllerListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/legal-hold';
+};
+
+export type LegalHoldControllerListResponses = {
+    200: Array<LegalHold>;
+};
+
+export type LegalHoldControllerListResponse = LegalHoldControllerListResponses[keyof LegalHoldControllerListResponses];
+
+export type LegalHoldControllerCreateData = {
+    body: CreateLegalHoldDto;
+    path?: never;
+    query?: never;
+    url: '/api/legal-hold';
+};
+
+export type LegalHoldControllerCreateErrors = {
+    /**
+     * No session with this sessionId in the tenant
+     */
+    404: unknown;
+};
+
+export type LegalHoldControllerCreateResponses = {
+    201: LegalHold;
+};
+
+export type LegalHoldControllerCreateResponse = LegalHoldControllerCreateResponses[keyof LegalHoldControllerCreateResponses];
+
+export type LegalHoldControllerLiftData = {
+    body?: never;
+    path: {
+        /**
+         * The legal hold ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/legal-hold/{id}';
+};
+
+export type LegalHoldControllerLiftErrors = {
+    /**
+     * No legal hold with this ID in the tenant
+     */
+    404: unknown;
+};
+
+export type LegalHoldControllerLiftResponses = {
+    /**
+     * Legal hold lifted
+     */
+    204: void;
+};
+
+export type LegalHoldControllerLiftResponse = LegalHoldControllerLiftResponses[keyof LegalHoldControllerLiftResponses];
+
 export type SessionConfigControllerResetConfigData = {
     body?: never;
     path?: never;
     query?: never;
     url: '/api/session-config';
+};
+
+export type SessionConfigControllerResetConfigErrors = {
+    /**
+     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     */
+    403: unknown;
 };
 
 export type SessionConfigControllerResetConfigResponses = {
@@ -9593,6 +9804,13 @@ export type SessionConfigControllerUpdateConfigData = {
     path?: never;
     query?: never;
     url: '/api/session-config';
+};
+
+export type SessionConfigControllerUpdateConfigErrors = {
+    /**
+     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     */
+    403: unknown;
 };
 
 export type SessionConfigControllerUpdateConfigResponses = {

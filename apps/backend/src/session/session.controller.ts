@@ -41,6 +41,7 @@ import {
     CancelSession,
     SessionNotCancellable,
 } from "./application/cancel-session.js";
+import { SessionDeletionRefused } from "./application/session-errors.js";
 import { SessionStore } from "./application/session-store.js";
 import type { SessionData } from "./domain/session-data.js";
 import { typeOfSession } from "./domain/session-list.js";
@@ -104,19 +105,31 @@ export class SessionController {
     @ApiResponse({ status: 200, type: PaginatedSessionResponseDto })
     @Get()
     @Audited("session_listed", { kind: "read" })
-    getAllSessions(
+    async getAllSessions(
         @Token() token: TokenPayload,
         @Query() query: SessionQueryDto,
     ): Promise<PaginatedSessionResponseDto> {
-        return this.sessions.listForTenant(
-            token.entity!.id,
-            {
-                ...query,
-                hideOpen: readOnlySessionTypes(token),
-                configLimits: sessionConfigLimits(token),
-            },
-            sessionReadScope(token),
-        );
+        const tenantId = token.entity!.id;
+        const [page, retention] = await Promise.all([
+            this.sessions.listForTenant(
+                tenantId,
+                {
+                    ...query,
+                    hideOpen: readOnlySessionTypes(token),
+                    configLimits: sessionConfigLimits(token),
+                },
+                sessionReadScope(token),
+            ),
+            this.sessionConfig.getEffectiveConfig(tenantId),
+        ]);
+        return {
+            ...page,
+            items: await this.sessions.withDeletionProtection(
+                tenantId,
+                page.items,
+                retention,
+            ),
+        };
     }
 
     /**
@@ -163,12 +176,18 @@ export class SessionController {
         @Param("id") id: string,
         @Token() token: TokenPayload,
     ): Promise<SessionData> {
-        const session = await this.sessions.getForReader(
-            token.entity!.id,
+        const tenantId = token.entity!.id;
+        const found = await this.sessions.getForReader(
+            tenantId,
             id,
             sessionReadScope(token),
             readOnlySessionTypes(token),
             sessionConfigLimits(token),
+        );
+        const [session] = await this.sessions.withDeletionProtection(
+            tenantId,
+            [found],
+            await this.sessionConfig.getEffectiveConfig(tenantId),
         );
         // API keys of the webhooks the session calls are write-only.
         const redacted = redactSecrets(
@@ -190,10 +209,20 @@ export class SessionController {
     @Delete(":id")
     // sessions:read only reads sessions.
     @Secured([Role.IssuanceOffer, Role.PresentationRequest])
+    @ApiOperation({
+        summary: "Delete a session",
+        description:
+            "Deletes the session with its log entries. Sessions listed with a `deletionProtection` cannot be deleted: a session under legal hold, and, while the tenant keeps issuance records (`keepIssuanceRecords`, default true), an issuance session whose credentials carry a status.",
+    })
     @ApiResponse({
         status: 204,
         description:
             "Session deleted. A missing session, a session of another type than the client's roles cover and a session of a configuration outside the client's limits are left untouched and answer 204 as well.",
+    })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The session is under legal hold, or it is an issuance record the tenant keeps; nothing was changed",
     })
     @HttpCode(204)
     @Audited("session_deleted")
@@ -201,13 +230,22 @@ export class SessionController {
         @Param("id") id: string,
         @Token() user: TokenPayload,
     ): Promise<void | typeof NOT_CHANGED> {
-        const deleted = await this.sessions.deleteForTenant(
-            user.entity!.id,
-            id,
-            sessionChangeScope(user),
-            sessionConfigLimits(user),
-        );
-        return deleted ? undefined : NOT_CHANGED;
+        const tenantId = user.entity!.id;
+        try {
+            const deleted = await this.sessions.deleteForTenant(
+                tenantId,
+                id,
+                await this.sessionConfig.getEffectiveConfig(tenantId),
+                sessionChangeScope(user),
+                sessionConfigLimits(user),
+            );
+            return deleted ? undefined : NOT_CHANGED;
+        } catch (error) {
+            if (error instanceof SessionDeletionRefused) {
+                throw new ConflictException(error.message);
+            }
+            throw error;
+        }
     }
 
     /**

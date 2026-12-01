@@ -14,6 +14,7 @@ import {
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 import { isConfigAllowListLimited } from "../../auth/client/domain/config-allow-list.js";
 import { hashAuthorizationCode } from "../../issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
+import { StatusMapping } from "../../issuer/status-list/entities/status-mapping.entity.js";
 import type {
     ExternalSessionBinding,
     NewSession,
@@ -21,11 +22,16 @@ import type {
     SessionResultUpdate,
     SessionUpdate,
 } from "../domain/session-data.js";
-import type {
-    SessionListQuery,
-    SessionSummary,
-    SessionType,
+import {
+    type SessionListQuery,
+    type SessionSummary,
+    type SessionType,
+    typeOfSession,
 } from "../domain/session-list.js";
+import {
+    SessionDeletionProtection,
+    type SessionRetentionProtection,
+} from "../domain/session-retention.js";
 import {
     parseSessionSearch,
     type SessionSearch,
@@ -43,12 +49,44 @@ import {
     type SessionFailureCodeCount,
     type SessionTypeStatusCount,
 } from "../domain/session-stats.js";
+import { LegalHold } from "../entities/legal-hold.entity.js";
 import { Session } from "../entities/session.entity.js";
+import { SessionLogEntry } from "../entities/session-log-entry.entity.js";
 import type {
     SessionCount,
     SessionCredentialOffer,
+    SessionProtectionSubject,
     SessionRepository,
 } from "../ports/session.repository.js";
+
+/**
+ * A legal hold names the session `s` or its reference. Identifiers are quoted
+ * for PostgreSQL; `id` is a uuid there, the hold's `sessionId` a varchar.
+ */
+const NOT_HELD = `NOT EXISTS (SELECT 1 FROM "legal_hold" "h" WHERE "h"."tenantId" = s.tenantId AND ("h"."sessionId" = CAST(s.id AS varchar) OR "h"."reference" = s.reference))`;
+
+/** The session `s` is an issuance session with status entries. */
+const IS_ISSUANCE_RECORD = `s.requestId IS NULL AND EXISTS (SELECT 1 FROM "status_mapping" "m" WHERE "m"."tenantId" = s.tenantId AND "m"."sessionId" = CAST(s.id AS varchar))`;
+
+/**
+ * Claims, offers, authorization requests, keys, the subject at an external
+ * authorization server and the refresh token: cleared after the TTL, so a
+ * kept issuance record holds no personal data and no usable token.
+ */
+const CLAIM_COLUMNS = [
+    "credentialPayload",
+    "externalSubject",
+    "refresh_token",
+    "auth_queries",
+    "offer",
+    "requestObject",
+    "responseEncryptionPrivateJwk",
+] as const satisfies readonly (keyof Session)[];
+
+/** Presented credentials and their verification results. */
+const EVIDENCE_COLUMNS = [
+    "credentials",
+] as const satisfies readonly (keyof Session)[];
 
 /** Issuance sessions have no `requestId`, as in {@link typeWhere}. */
 const ISSUANCE_CASE = "CASE WHEN s.requestId IS NULL THEN 1 ELSE 0 END";
@@ -529,13 +567,28 @@ export class TypeOrmSessionRepository implements SessionRepository {
     async deleteForTenant(
         tenantId: string,
         sessionId: string,
-        type?: SessionType,
+        type: SessionType | undefined,
+        protection: SessionRetentionProtection,
     ): Promise<boolean> {
-        const result = await this.sessions.delete({
-            id: sessionId,
-            tenantId,
-            ...typeWhere(type),
-        });
+        // One statement, so a hold set or a status entry allocated meanwhile
+        // is never deleted around.
+        const session = this.sessions
+            .createQueryBuilder("s")
+            .select("s.id")
+            .where("s.tenantId = :tenantId", { tenantId })
+            .andWhere("s.id = :sessionId", { sessionId })
+            .andWhere(NOT_HELD);
+        if (type === "issuance") session.andWhere("s.requestId IS NULL");
+        else if (type === "presentation")
+            session.andWhere("s.requestId IS NOT NULL");
+        if (protection.keepIssuanceRecords)
+            session.andWhere(`NOT (${IS_ISSUANCE_RECORD})`);
+        const result = await this.sessions
+            .createQueryBuilder()
+            .delete()
+            .where(`id IN (${session.getQuery()})`)
+            .setParameters(session.getParameters())
+            .execute();
         return (result.affected ?? 0) > 0;
     }
 
@@ -588,11 +641,17 @@ export class TypeOrmSessionRepository implements SessionRepository {
     async deleteSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,
+        protection: SessionRetentionProtection,
     ): Promise<number> {
-        const result = await this.sessions.delete({
-            tenantId,
-            createdAt: LessThan(cutoff),
-        });
+        const candidates = this.retentionCandidates(tenantId, cutoff);
+        if (protection.keepIssuanceRecords)
+            candidates.andWhere(`NOT (${IS_ISSUANCE_RECORD})`);
+        const result = await this.sessions
+            .createQueryBuilder()
+            .delete()
+            .where(`id IN (${candidates.getQuery()})`)
+            .setParameters(candidates.getParameters())
+            .execute();
         const affected = result.affected ?? 0;
         if (affected > 0)
             this.logger.log(
@@ -601,32 +660,157 @@ export class TypeOrmSessionRepository implements SessionRepository {
         return affected;
     }
 
-    async anonymizeSessionsCreatedBefore(
+    removeClaimsOfSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,
     ): Promise<number> {
-        const query = this.sessions.createQueryBuilder().update();
-        const result = await query
-            .set({
-                credentials: () => "NULL",
-                credentialPayload: () => "NULL",
-                auth_queries: () => "NULL",
-                offer: () => "NULL",
-                requestObject: () => "NULL",
-                responseEncryptionPrivateJwk: () => "NULL",
-                // Otherwise TypeORM sets it to now; anonymizing keeps the timestamps.
-                updatedAt: () => query.escape("updatedAt"),
-            })
-            .where("tenantId = :tenantId", { tenantId })
-            .andWhere("createdAt < :cutoffDate", { cutoffDate: cutoff })
-            .andWhere(
-                "(credentials IS NOT NULL OR credentialPayload IS NOT NULL OR auth_queries IS NOT NULL OR offer IS NOT NULL OR requestObject IS NOT NULL OR responseEncryptionPrivateJwk IS NOT NULL)",
-            )
+        return this.clearColumns(tenantId, cutoff, CLAIM_COLUMNS, "claims");
+    }
+
+    removeEvidenceOfSessionsCreatedBefore(
+        tenantId: string,
+        cutoff: Date,
+    ): Promise<number> {
+        return this.clearColumns(
+            tenantId,
+            cutoff,
+            EVIDENCE_COLUMNS,
+            "evidence",
+        );
+    }
+
+    async deleteSessionLogsBefore(
+        tenantId: string,
+        cutoff: Date,
+    ): Promise<number> {
+        // Log entries of held sessions stay, whatever their age.
+        const sessions = this.sessions
+            .createQueryBuilder("s")
+            .select("s.id")
+            .where("s.tenantId = :tenantId", { tenantId })
+            .andWhere(NOT_HELD);
+        const result = await this.sessions.manager
+            .getRepository(SessionLogEntry)
+            .createQueryBuilder()
+            .delete()
+            .where("timestamp < :logCutoff", { logCutoff: cutoff })
+            .andWhere(`sessionId IN (${sessions.getQuery()})`)
+            .setParameters({ ...sessions.getParameters(), logCutoff: cutoff })
             .execute();
         const affected = result.affected ?? 0;
         if (affected > 0)
             this.logger.log(
-                `Anonymized ${affected} sessions for tenant ${tenantId}`,
+                `Deleted ${affected} session log entries for tenant ${tenantId}`,
+            );
+        return affected;
+    }
+
+    async deletionProtectionFor(
+        tenantId: string,
+        sessions: readonly SessionProtectionSubject[],
+        protection: SessionRetentionProtection,
+    ): Promise<Map<string, SessionDeletionProtection[]>> {
+        const result = new Map<string, SessionDeletionProtection[]>();
+        if (sessions.length === 0) return result;
+        const ids = sessions.map((session) => session.id);
+        const references = [
+            ...new Set(
+                sessions
+                    .map((session) => session.reference)
+                    .filter((reference): reference is string => !!reference),
+            ),
+        ];
+        const holds = await this.sessions.manager
+            .getRepository(LegalHold)
+            .find({
+                where: [
+                    { tenantId, sessionId: In(ids) },
+                    ...(references.length > 0
+                        ? [{ tenantId, reference: In(references) }]
+                        : []),
+                ],
+                select: { id: true, sessionId: true, reference: true },
+            });
+        const heldIds = new Set(holds.map((hold) => hold.sessionId));
+        const heldReferences = new Set(holds.map((hold) => hold.reference));
+        const issuanceIds = sessions
+            .filter((session) => typeOfSession(session) === "issuance")
+            .map((session) => session.id);
+        const records =
+            protection.keepIssuanceRecords && issuanceIds.length > 0
+                ? new Set(
+                      (
+                          await this.sessions.manager
+                              .getRepository(StatusMapping)
+                              .createQueryBuilder("m")
+                              .select("DISTINCT m.sessionId", "sessionId")
+                              .where("m.tenantId = :tenantId", { tenantId })
+                              .andWhere("m.sessionId IN (:...issuanceIds)", {
+                                  issuanceIds,
+                              })
+                              .getRawMany<{ sessionId: string }>()
+                      ).map((row) => row.sessionId),
+                  )
+                : new Set<string>();
+        for (const session of sessions) {
+            const reasons: SessionDeletionProtection[] = [];
+            if (
+                heldIds.has(session.id) ||
+                (session.reference && heldReferences.has(session.reference))
+            )
+                reasons.push(SessionDeletionProtection.LegalHold);
+            if (records.has(session.id))
+                reasons.push(SessionDeletionProtection.IssuanceRecord);
+            result.set(session.id, reasons);
+        }
+        return result;
+    }
+
+    /**
+     * The tenant's sessions created before `cutoff` that no legal hold
+     * names, as a subquery selecting their ids.
+     */
+    private retentionCandidates(
+        tenantId: string,
+        cutoff: Date,
+    ): SelectQueryBuilder<Session> {
+        return this.sessions
+            .createQueryBuilder("s")
+            .select("s.id")
+            .where("s.tenantId = :tenantId", { tenantId })
+            .andWhere("s.createdAt < :cutoff", { cutoff })
+            .andWhere(NOT_HELD);
+    }
+
+    /** Set the columns to NULL on the retention candidates that still have a value in one. */
+    private async clearColumns(
+        tenantId: string,
+        cutoff: Date,
+        columns: readonly (keyof Session)[],
+        category: string,
+    ): Promise<number> {
+        const anyValue = columns
+            .map((column) => "s." + column + " IS NOT NULL")
+            .join(" OR ");
+        const candidates = this.retentionCandidates(tenantId, cutoff).andWhere(
+            `(${anyValue})`,
+        );
+        const query = this.sessions.createQueryBuilder().update();
+        const result = await query
+            .set({
+                ...Object.fromEntries(
+                    columns.map((column) => [column, () => "NULL"]),
+                ),
+                // Otherwise TypeORM sets it to now; anonymizing keeps the timestamps.
+                updatedAt: () => query.escape("updatedAt"),
+            })
+            .where(`id IN (${candidates.getQuery()})`)
+            .setParameters(candidates.getParameters())
+            .execute();
+        const affected = result.affected ?? 0;
+        if (affected > 0)
+            this.logger.log(
+                `Removed ${category} of ${affected} sessions for tenant ${tenantId}`,
             );
         return affected;
     }

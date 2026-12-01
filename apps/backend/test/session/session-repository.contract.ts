@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
+import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
+import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
 import { TypeOrmSessionRepository } from "../../src/session/adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "../../src/session/adapters/typeorm-session-retention-policies.js";
 import type { SessionListQuery } from "../../src/session/domain/session-list.js";
@@ -14,15 +16,29 @@ import {
     stateUpdate,
 } from "../../src/session/domain/session-state.js";
 import { MAX_FAILURE_CODE_LENGTH } from "../../src/session/domain/session-stats.js";
+import { LegalHold } from "../../src/session/entities/legal-hold.entity.js";
 import { Session } from "../../src/session/entities/session.entity.js";
+import { SessionLogEntry } from "../../src/session/entities/session-log-entry.entity.js";
 
-export const sessionEntities = [Session, TenantEntity, ClientEntity];
+export const sessionEntities = [
+    Session,
+    TenantEntity,
+    ClientEntity,
+    SessionLogEntry,
+    LegalHold,
+    StatusMapping,
+    StatusListEntity,
+];
 const offer: CredentialOfferObject = {
     credential_issuer: "https://issuer.example/tenant-a",
     credential_configuration_ids: ["pid"],
 };
 
 export { initializeTestEncryption } from "../persistence/test-encryption.js";
+
+/** Neither kept issuance records nor anything but legal holds protect sessions. */
+const KEEP_NONE = { keepIssuanceRecords: false };
+const KEEP_RECORDS = { keepIssuanceRecords: true };
 
 /** The same observable contract runs against real SQLite and PostgreSQL adapters. */
 export function sessionRepositoryContract(getDataSource: () => DataSource) {
@@ -33,7 +49,19 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
         const walletNonce = "wallet-nonce-a";
         beforeEach(async () => {
             const db = getDataSource();
-            await db.getRepository(Session).clear();
+            // Child tables first: PostgreSQL cannot truncate a referenced table.
+            for (const entity of [
+                SessionLogEntry,
+                LegalHold,
+                StatusMapping,
+                StatusListEntity,
+                Session,
+            ])
+                await db
+                    .getRepository(entity)
+                    .createQueryBuilder()
+                    .delete()
+                    .execute();
             await db
                 .getRepository(TenantEntity)
                 .save({ id: "tenant-a", sessionConfig: null });
@@ -96,7 +124,10 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             });
             expect(
                 await adapter.findForTenant("tenant-a", sessionId),
-            ).toMatchObject({ offer, requestId: "updated" });
+            ).toMatchObject({
+                offer,
+                requestId: "updated",
+            });
         });
 
         it("updates only the tenant target, preserving omitted values and clearing explicit nulls", async () => {
@@ -118,7 +149,10 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).toBe(1);
             expect(
                 await adapter.findForTenant("tenant-a", sessionId),
-            ).toMatchObject({ requestObject: "signed", offer });
+            ).toMatchObject({
+                requestObject: "signed",
+                offer,
+            });
             const changed = {
                 ...offer,
                 credential_configuration_ids: ["replacement"],
@@ -234,7 +268,10 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).resolves.toBe(false);
             expect(
                 await adapter.findForTenant("tenant-a", sessionId),
-            ).toMatchObject({ status: SessionStatus.Fetched, consumed: false });
+            ).toMatchObject({
+                status: SessionStatus.Fetched,
+                consumed: false,
+            });
 
             await adapter.updateForTenant("tenant-a", sessionId, {
                 expiresAt: new Date(Date.now() + 60_000),
@@ -269,7 +306,9 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             }
             expect(
                 await adapter.findByIdForInternalFlow(sessionId),
-            ).toMatchObject({ id: sessionId });
+            ).toMatchObject({
+                id: sessionId,
+            });
             expect(
                 await adapter.findByIdForInternalFlow(randomUUID()),
             ).toBeNull();
@@ -346,14 +385,21 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 walletNonce: sessionId,
             });
             expect(await adapter.findForWalletRequest(sessionId)).toMatchObject(
-                { id: nonceMatch },
+                {
+                    id: nonceMatch,
+                },
             );
             // ISO 18013-7 sessions are answered only at their own endpoint.
             await adapter.updateForTenant("tenant-b", nonceMatch, {
                 dcApiProtocol: "iso-18013-7",
             });
             expect(await adapter.findForWalletRequest(sessionId)).toBeNull();
-            await adapter.deleteForTenant("tenant-b", nonceMatch);
+            await adapter.deleteForTenant(
+                "tenant-b",
+                nonceMatch,
+                undefined,
+                KEEP_NONE,
+            );
             // The session ID finds nothing, whatever the session's type.
             expect(await adapter.findForWalletRequest(sessionId)).toBeNull();
             await adapter.updateForTenant("tenant-a", sessionId, {
@@ -378,7 +424,9 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             });
             expect(
                 await adapter.findIso18013Session("iso-nonce"),
-            ).toMatchObject({ id: isoSession });
+            ).toMatchObject({
+                id: isoSession,
+            });
             // The management API lists the session ID; it finds nothing.
             expect(await adapter.findIso18013Session(isoSession)).toBeNull();
         });
@@ -908,7 +956,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
 
             beforeEach(async () => {
                 const repository = getDataSource().getRepository(Session);
-                await repository.clear();
+                await repository.createQueryBuilder().delete().execute();
                 await repository.save([
                     {
                         id: ids.pidOffer,
@@ -1029,17 +1077,29 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 });
                 expect(
                     await list({ credentialConfigurationId: "pid" }),
-                ).toEqual({ total: 1, ids: [ids.pidOffer] });
+                ).toEqual({
+                    total: 1,
+                    ids: [ids.pidOffer],
+                });
                 expect(
                     await list({ credentialConfigurationId: "pid-mdoc" }),
-                ).toEqual({ total: 1, ids: [ids.pidOffer] });
+                ).toEqual({
+                    total: 1,
+                    ids: [ids.pidOffer],
+                });
                 // Only whole configuration ids match.
                 expect(await list({ credentialConfigurationId: "pi" })).toEqual(
-                    { total: 0, ids: [] },
+                    {
+                        total: 0,
+                        ids: [],
+                    },
                 );
                 expect(
                     await list({ failureCode: "trust_chain_not_trusted" }),
-                ).toEqual({ total: 1, ids: [ids.failedAge] });
+                ).toEqual({
+                    total: 1,
+                    ids: [ids.failedAge],
+                });
                 expect(await list({ id: "3F2" })).toEqual({
                     total: 2,
                     ids: [ids.pidOffer, ids.mdlOffer],
@@ -1361,17 +1421,32 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
 
         it("deletes only the requested tenant's session and tolerates repeated or missing deletes", async () => {
             const repository = getDataSource().getRepository(Session);
-            expect(await adapter.deleteForTenant("tenant-b", sessionId)).toBe(
-                false,
-            );
+            await expect(
+                adapter.deleteForTenant(
+                    "tenant-b",
+                    sessionId,
+                    undefined,
+                    KEEP_NONE,
+                ),
+            ).resolves.toBe(false);
             expect(await repository.existsBy({ id: sessionId })).toBe(true);
-            expect(await adapter.deleteForTenant("tenant-a", sessionId)).toBe(
-                true,
-            );
+            await expect(
+                adapter.deleteForTenant(
+                    "tenant-a",
+                    sessionId,
+                    undefined,
+                    KEEP_NONE,
+                ),
+            ).resolves.toBe(true);
             expect(await repository.existsBy({ id: sessionId })).toBe(false);
             // A repeated delete finds nothing to delete.
             await expect(
-                adapter.deleteForTenant("tenant-a", sessionId),
+                adapter.deleteForTenant(
+                    "tenant-a",
+                    sessionId,
+                    undefined,
+                    KEEP_NONE,
+                ),
             ).resolves.toBe(false);
         });
 
@@ -1413,12 +1488,14 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 "tenant-a",
                 presentationId,
                 "issuance",
+                KEEP_NONE,
             );
             expect(
                 await adapter.deleteForTenant(
                     "tenant-a",
                     sessionId,
                     "presentation",
+                    KEEP_NONE,
                 ),
             ).toBe(false);
             expect(await repository.existsBy({ id: presentationId })).toBe(
@@ -1430,8 +1507,14 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 "tenant-a",
                 presentationId,
                 "presentation",
+                KEEP_NONE,
             );
-            await adapter.deleteForTenant("tenant-a", sessionId, "issuance");
+            await adapter.deleteForTenant(
+                "tenant-a",
+                sessionId,
+                "issuance",
+                KEEP_NONE,
+            );
             expect(await repository.existsBy({ id: presentationId })).toBe(
                 false,
             );
@@ -1554,7 +1637,11 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 },
             ]);
             await expect(
-                adapter.deleteSessionsCreatedBefore("tenant-a", cutoff),
+                adapter.deleteSessionsCreatedBefore(
+                    "tenant-a",
+                    cutoff,
+                    KEEP_NONE,
+                ),
             ).resolves.toBe(1);
             expect(await repository.findOneBy({ id: sessionId })).toBeNull();
             expect(
@@ -1562,11 +1649,15 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).not.toBeNull();
             expect(await repository.findOneBy({ id: otherId })).not.toBeNull();
             await expect(
-                adapter.deleteSessionsCreatedBefore("tenant-a", cutoff),
+                adapter.deleteSessionsCreatedBefore(
+                    "tenant-a",
+                    cutoff,
+                    KEEP_NONE,
+                ),
             ).resolves.toBe(0);
         });
 
-        it("anonymizes exactly the existing sensitive fields as SQL NULL, retaining metadata and making retries no-ops", async () => {
+        it("removes exactly the existing claim fields as SQL NULL, retaining evidence and metadata and making retries no-ops", async () => {
             const repository = getDataSource().getRepository(Session);
             const cutoff = new Date("2025-01-02T12:00:00Z");
             await repository.save({
@@ -1580,6 +1671,8 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 offer,
                 requestObject: "signed-request",
                 responseEncryptionPrivateJwk: { kty: "oct", k: "private-key" },
+                externalSubject: "subject-at-external-as",
+                refresh_token: "refresh-token-hash",
                 status: SessionStatus.Completed,
                 requestId: "presentation",
                 errorReason: "preserved",
@@ -1600,7 +1693,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 },
             ]);
             await expect(
-                adapter.anonymizeSessionsCreatedBefore("tenant-a", cutoff),
+                adapter.removeClaimsOfSessionsCreatedBefore("tenant-a", cutoff),
             ).resolves.toBe(1);
             const stored = await repository.findOneByOrFail({ id: sessionId });
             expect(stored).toMatchObject({
@@ -1609,9 +1702,11 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 errorReason: "preserved",
                 updatedAt: new Date("2025-01-01T13:00:00Z"),
             });
+            expect(stored.credentials).toEqual([]);
             const fields = [
-                "credentials",
                 "credentialPayload",
+                "externalSubject",
+                "refresh_token",
                 "auth_queries",
                 "offer",
                 "requestObject",
@@ -1631,7 +1726,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     (await repository.findOneByOrFail({ id })).offer,
                 ).toEqual(offer);
             await expect(
-                adapter.anonymizeSessionsCreatedBefore("tenant-a", cutoff),
+                adapter.removeClaimsOfSessionsCreatedBefore("tenant-a", cutoff),
             ).resolves.toBe(0);
         });
 
@@ -1669,6 +1764,288 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             expect(
                 await repository.findOneBy({ id: sessionId }),
             ).not.toBeNull();
+        });
+
+        describe("retention protection", () => {
+            const old = new Date("2025-01-01T12:00:00Z");
+            const cutoff = new Date("2025-01-02T12:00:00Z");
+
+            async function hold(
+                tenantId: string,
+                target: { sessionId?: string; reference?: string },
+            ) {
+                await getDataSource()
+                    .getRepository(LegalHold)
+                    .insert({
+                        id: randomUUID(),
+                        tenantId,
+                        sessionId: target.sessionId ?? null,
+                        reference: target.reference ?? null,
+                        reason: "case 1",
+                        createdBy: { type: "client", id: "admin" },
+                    });
+            }
+
+            async function statusEntry(tenantId: string, id: string) {
+                const db = getDataSource();
+                await db.getRepository(StatusListEntity).save({
+                    id: "list",
+                    tenantId,
+                    elements: [],
+                    stack: [],
+                    bits: 1,
+                });
+                await db.getRepository(StatusMapping).insert({
+                    tenantId,
+                    sessionId: id,
+                    statusListId: "list",
+                    list: "https://issuer.example/status/list",
+                    index: 0,
+                    credentialConfigurationId: "pid",
+                });
+            }
+
+            it("leaves sessions a legal hold names, by ID or reference within the tenant, out of every retention step", async () => {
+                const repository = getDataSource().getRepository(Session);
+                const [byId, byReference, free, otherTenant] = [
+                    randomUUID(),
+                    randomUUID(),
+                    randomUUID(),
+                    randomUUID(),
+                ];
+                await repository.delete({ id: sessionId });
+                await repository.save([
+                    {
+                        id: byId,
+                        tenantId: "tenant-a",
+                        createdAt: old,
+                        offer,
+                        credentials: [],
+                    },
+                    {
+                        id: byReference,
+                        tenantId: "tenant-a",
+                        reference: "case-1",
+                        createdAt: old,
+                        offer,
+                        credentials: [],
+                    },
+                    { id: free, tenantId: "tenant-a", createdAt: old, offer },
+                    {
+                        id: otherTenant,
+                        tenantId: "tenant-b",
+                        reference: "case-1",
+                        createdAt: old,
+                    },
+                ]);
+                await hold("tenant-a", { sessionId: byId });
+                await hold("tenant-a", { reference: "case-1" });
+
+                await expect(
+                    adapter.removeClaimsOfSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                    ),
+                ).resolves.toBe(1);
+                await expect(
+                    adapter.removeEvidenceOfSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                    ),
+                ).resolves.toBe(0);
+                for (const id of [byId, byReference]) {
+                    const stored = await repository.findOneByOrFail({ id });
+                    expect(stored.offer).toEqual(offer);
+                    expect(stored.credentials).toEqual([]);
+                }
+                await expect(
+                    adapter.deleteForTenant(
+                        "tenant-a",
+                        byId,
+                        undefined,
+                        KEEP_NONE,
+                    ),
+                ).resolves.toBe(false);
+                await expect(
+                    adapter.deleteSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                        KEEP_NONE,
+                    ),
+                ).resolves.toBe(1);
+                expect(await repository.existsBy({ id: free })).toBe(false);
+                expect(await repository.existsBy({ id: byId })).toBe(true);
+                expect(await repository.existsBy({ id: byReference })).toBe(
+                    true,
+                );
+                // A hold of tenant-a's reference does not hold tenant-b's session.
+                await expect(
+                    adapter.deleteSessionsCreatedBefore(
+                        "tenant-b",
+                        cutoff,
+                        KEEP_NONE,
+                    ),
+                ).resolves.toBe(1);
+
+                const protection = await adapter.deletionProtectionFor(
+                    "tenant-a",
+                    [
+                        { id: byId, reference: null, requestId: null },
+                        {
+                            id: byReference,
+                            reference: "case-1",
+                            requestId: null,
+                        },
+                        { id: free, reference: "case-2", requestId: null },
+                    ],
+                    KEEP_NONE,
+                );
+                expect(Object.fromEntries(protection)).toEqual({
+                    [byId]: ["legal_hold"],
+                    [byReference]: ["legal_hold"],
+                    [free]: [],
+                });
+            });
+
+            it("keeps issuance sessions with status entries only while issuance records are kept", async () => {
+                const repository = getDataSource().getRepository(Session);
+                const [presentation, withoutStatus] = [
+                    randomUUID(),
+                    randomUUID(),
+                ];
+                await repository.update(sessionId, {
+                    createdAt: old,
+                    credentialPayload: { credentialConfigurationIds: ["pid"] },
+                });
+                await repository.save([
+                    {
+                        id: presentation,
+                        tenantId: "tenant-a",
+                        requestId: "pid-request",
+                        createdAt: old,
+                    },
+                    { id: withoutStatus, tenantId: "tenant-a", createdAt: old },
+                ]);
+                await statusEntry("tenant-a", sessionId);
+
+                await expect(
+                    adapter.deleteForTenant(
+                        "tenant-a",
+                        sessionId,
+                        "issuance",
+                        KEEP_RECORDS,
+                    ),
+                ).resolves.toBe(false);
+                expect(
+                    Object.fromEntries(
+                        await adapter.deletionProtectionFor(
+                            "tenant-a",
+                            [
+                                { id: sessionId, requestId: null },
+                                { id: presentation, requestId: "pid-request" },
+                                { id: withoutStatus, requestId: null },
+                            ],
+                            KEEP_RECORDS,
+                        ),
+                    ),
+                ).toEqual({
+                    [sessionId]: ["issuance_record"],
+                    [presentation]: [],
+                    [withoutStatus]: [],
+                });
+                await expect(
+                    adapter.deleteSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                        KEEP_RECORDS,
+                    ),
+                ).resolves.toBe(2);
+                // The record is anonymized, its status entry stays.
+                await expect(
+                    adapter.removeClaimsOfSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                    ),
+                ).resolves.toBe(1);
+                const record = await repository.findOneByOrFail({
+                    id: sessionId,
+                });
+                expect(record.offer).toBeNull();
+                expect(record.credentialPayload).toBeNull();
+                expect(
+                    await getDataSource()
+                        .getRepository(StatusMapping)
+                        .countBy({ sessionId }),
+                ).toBe(1);
+
+                await expect(
+                    adapter.deleteForTenant(
+                        "tenant-a",
+                        sessionId,
+                        undefined,
+                        KEEP_NONE,
+                    ),
+                ).resolves.toBe(true);
+            });
+
+            it("removes evidence on its own, keeping claims", async () => {
+                const repository = getDataSource().getRepository(Session);
+                await repository.update(sessionId, { createdAt: old });
+                await repository.save({
+                    id: sessionId,
+                    tenantId: "tenant-a",
+                    credentials: [],
+                });
+                await expect(
+                    adapter.removeEvidenceOfSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                    ),
+                ).resolves.toBe(1);
+                const stored = await repository.findOneByOrFail({
+                    id: sessionId,
+                });
+                expect(stored.credentials).toBeNull();
+                expect(stored.offer).toEqual(offer);
+                await expect(
+                    adapter.removeEvidenceOfSessionsCreatedBefore(
+                        "tenant-a",
+                        cutoff,
+                    ),
+                ).resolves.toBe(0);
+            });
+
+            it("deletes old log entries of the tenant's sessions that no legal hold names", async () => {
+                const db = getDataSource();
+                const logs = db.getRepository(SessionLogEntry);
+                const [held, otherTenant] = [randomUUID(), randomUUID()];
+                await db.getRepository(Session).save([
+                    { id: held, tenantId: "tenant-a" },
+                    { id: otherTenant, tenantId: "tenant-b" },
+                ]);
+                await hold("tenant-a", { sessionId: held });
+                for (const id of [sessionId, held, otherTenant])
+                    await logs.save([
+                        {
+                            sessionId: id,
+                            level: "info",
+                            message: "old",
+                            timestamp: old,
+                        },
+                        { sessionId: id, level: "info", message: "new" },
+                    ]);
+                await expect(
+                    adapter.deleteSessionLogsBefore("tenant-a", cutoff),
+                ).resolves.toBe(1);
+                expect(
+                    (await logs.find({ order: { message: "ASC" } }))
+                        .map(
+                            (entry) =>
+                                `${entry.sessionId === sessionId ? "a" : entry.sessionId === held ? "held" : "b"}:${entry.message}`,
+                        )
+                        .sort(),
+                ).toEqual(["a:new", "b:new", "b:old", "held:new", "held:old"]);
+            });
         });
 
         it("counts tenant/status/type buckets using the existing null request-id distinction", async () => {
@@ -1730,7 +2107,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                     },
                 ]),
             );
-            await repository.clear();
+            await repository.createQueryBuilder().delete().execute();
             await expect(adapter.countSessionsByStatus()).resolves.toEqual([]);
         });
 

@@ -105,7 +105,8 @@ it derives the key that decrypts private keys and session data.
 | CLI install, instances and drivers            | [CLI](cli.md)                                                 |
 | Export, validate and import configuration     | [Configuration as code](configuration-as-code.md)             |
 | Tenants, API clients, users and SSO           | [Tenants and access](tenants-and-access.md), [Keycloak](keycloak.md) |
-| Database, migrations, session retention       | [Database](database.md)                                       |
+| Database, migrations                          | [Database](database.md)                                       |
+| Session data retention, legal holds           | [Data Retention](data-retention.md)                           |
 | Encryption of data at rest                    | [Encryption keys](encryption-keys.md)                         |
 | Files, images and logos                       | [Object storage](object-storage.md)                           |
 | Signing keys in Vault, AWS KMS, HSM           | [Key management (KMS)](kms.md)                                |

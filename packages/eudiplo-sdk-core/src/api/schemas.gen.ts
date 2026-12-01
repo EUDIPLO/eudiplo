@@ -556,18 +556,34 @@ export const ImportTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -630,18 +646,34 @@ export const SessionStorageConfigSchema = {
     properties: {
         ttlSeconds: {
             type: 'number',
-            description: 'Time-to-live for sessions in seconds. If not set, uses global SESSION_TTL.',
+            description: 'Retention of session claims in seconds: after it, claims, offers, requests and keys are cleared, or the session is deleted in cleanupMode \'full\'. If not set, uses global SESSION_TTL.',
             example: 86400,
             minimum: 60
         },
         cleanupMode: {
             type: 'string',
-            description: 'Cleanup mode: \'full\' deletes everything, \'anonymize\' keeps metadata but removes PII.',
+            description: 'Cleanup mode: \'full\' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; \'anonymize\' never deletes and only clears personal data.',
             enum: [
                 'full',
                 'anonymize'
             ],
             default: 'full'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of evidence: presented credentials and their verification results. If not set, uses SESSION_EVIDENCE_RETENTION, or the TTL. With cleanupMode \'full\' a session is deleted once both its TTL and its evidence retention have passed.',
+            example: 31536000,
+            minimum: 60
+        },
+        logRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of stored session log entries. If not set, uses SESSION_LOG_RETENTION, or keeps them until their session is deleted.',
+            example: 2592000,
+            minimum: 60
+        },
+        keepIssuanceRecords: {
+            type: 'boolean',
+            description: 'Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. If not set, uses SESSION_KEEP_ISSUANCE_RECORDS (default true).'
         }
     }
 } as const;
@@ -896,18 +928,34 @@ export const CreateTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -1090,18 +1138,34 @@ export const UpdateTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -1246,6 +1310,8 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
+                'legal_hold_set',
+                'legal_hold_lifted',
                 'audit_log_pruned',
                 'session_listed',
                 'session_read',
@@ -9738,6 +9804,15 @@ export const SessionOutcomeDtoSchema = {
     ]
 } as const;
 
+export const SessionDeletionProtectionSchema = {
+    type: 'string',
+    enum: [
+        'legal_hold',
+        'issuance_record'
+    ],
+    description: 'Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.'
+} as const;
+
 export const AuthorizeQueriesSchema = {
     type: 'object',
     properties: {
@@ -10112,6 +10187,13 @@ export const SessionSchema = {
                 }
             ]
         },
+        deletionProtection: {
+            type: 'array',
+            description: 'Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.',
+            items: {
+                $ref: '#/components/schemas/SessionDeletionProtection'
+            }
+        },
         id: {
             type: 'string',
             description: 'Unique identifier for the session.'
@@ -10420,7 +10502,7 @@ export const SessionRetentionDtoSchema = {
     properties: {
         ttlSeconds: {
             type: 'number',
-            description: 'Seconds after creation when the maintenance job processes a session'
+            description: 'Seconds after creation when the maintenance job clears the claims of a session'
         },
         cleanupMode: {
             enum: [
@@ -10428,12 +10510,30 @@ export const SessionRetentionDtoSchema = {
                 'anonymize'
             ],
             type: 'string',
-            description: 'full: processed sessions are deleted and no longer counted; anonymize: they are kept with their status and still counted'
+            description: 'full: sessions are deleted and no longer counted once their TTL and evidence retention have passed, except kept issuance records and sessions under legal hold; anonymize: sessions are kept with their status and still counted'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Seconds after creation when presented credentials and their verification results are removed'
+        },
+        logRetentionSeconds: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Seconds after which a session log entry is deleted, counted from the entry; null keeps them until their session is deleted'
+        },
+        keepIssuanceRecords: {
+            type: 'boolean',
+            description: 'Whether issuance sessions whose credentials carry a status are kept (anonymized, never deleted)'
         }
     },
     required: [
         'ttlSeconds',
-        'cleanupMode'
+        'cleanupMode',
+        'evidenceRetentionSeconds',
+        'logRetentionSeconds',
+        'keepIssuanceRecords'
     ]
 } as const;
 
@@ -10838,11 +10938,106 @@ export const StatusChangeResultDtoSchema = {
     ]
 } as const;
 
+export const LegalHoldSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            description: 'ID of the legal hold'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant of the legal hold'
+        },
+        sessionId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The session the hold applies to'
+        },
+        reference: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The session reference the hold applies to: every session of the tenant with this reference, also sessions created later'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the hold was set'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When the hold was set'
+        },
+        createdBy: {
+            required: [
+                'type'
+            ],
+            type: 'object',
+            description: 'Who set the hold: `type` (`user`, `client` or `system`) and the `id` of the user or client',
+            properties: {
+                type: {
+                    type: 'string',
+                    enum: [
+                        'user',
+                        'client',
+                        'system'
+                    ]
+                },
+                id: {
+                    type: 'string'
+                }
+            }
+        },
+        tenant: {
+            $ref: '#/components/schemas/TenantEntity'
+        }
+    },
+    required: [
+        'id',
+        'tenantId',
+        'reason',
+        'createdAt'
+    ]
+} as const;
+
+export const CreateLegalHoldDtoSchema = {
+    type: 'object',
+    properties: {
+        sessionId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The session to hold. Name exactly one of sessionId or reference.'
+        },
+        reference: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The session reference to hold: every session of the tenant with this reference, also sessions created later. Name exactly one of sessionId or reference.'
+        },
+        reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 500,
+            description: 'Why the hold is set, for example a case number. Stored in plaintext with the hold and in the audit log: never put personal data into it.',
+            example: 'case 2026-114'
+        }
+    },
+    required: [
+        'reason'
+    ],
+    additionalProperties: false
+} as const;
+
 export const UpdateSessionConfigDtoSchema = {
     type: 'object',
     properties: {
         ttlSeconds: {
-            description: 'Time-to-live for sessions in seconds. Set to null to use global default.',
+            description: 'Retention of session claims in seconds; see SessionStorageConfig. Set to null to use global default.',
             example: 86400,
             minimum: 60,
             anyOf: [
@@ -10851,7 +11046,7 @@ export const UpdateSessionConfigDtoSchema = {
                         {
                             type: 'integer',
                             minimum: 60,
-                            maximum: 9007199254740991
+                            maximum: 3153600000
                         },
                         {
                             type: 'null'
@@ -10869,8 +11064,61 @@ export const UpdateSessionConfigDtoSchema = {
                 'full',
                 'anonymize'
             ],
-            description: 'Cleanup mode: \'full\' deletes everything, \'anonymize\' keeps metadata but removes PII.',
+            description: 'Cleanup mode: \'full\' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; \'anonymize\' never deletes and only clears personal data.',
             default: 'full'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of evidence: presented credentials and their verification results. Set to null to use the global default (SESSION_EVIDENCE_RETENTION, or the TTL).',
+            example: 31536000,
+            minimum: 60,
+            anyOf: [
+                {
+                    anyOf: [
+                        {
+                            type: 'integer',
+                            minimum: 60,
+                            maximum: 3153600000
+                        },
+                        {
+                            type: 'null'
+                        }
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        logRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of stored session log entries. Set to null to use the global default (SESSION_LOG_RETENTION, or until the session is deleted).',
+            example: 2592000,
+            minimum: 60,
+            anyOf: [
+                {
+                    anyOf: [
+                        {
+                            type: 'integer',
+                            minimum: 60,
+                            maximum: 3153600000
+                        },
+                        {
+                            type: 'null'
+                        }
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        keepIssuanceRecords: {
+            type: [
+                'boolean',
+                'null'
+            ],
+            description: 'Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. Set to null to use the global default (SESSION_KEEP_ISSUANCE_RECORDS).'
         }
     },
     additionalProperties: false

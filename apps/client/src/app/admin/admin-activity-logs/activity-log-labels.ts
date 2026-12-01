@@ -58,6 +58,10 @@ export const ACTION_TYPES = everyActionType([
   'config_resource_reattached',
   'config_resource_exported',
   'session_cancelled',
+  'session_config_updated',
+  'session_config_reset',
+  'legal_hold_set',
+  'legal_hold_lifted',
   'audit_log_pruned',
   'session_listed',
   'session_read',
@@ -138,6 +142,8 @@ const verbs: Record<string, { tone: ActionDescription['tone']; icon: string }> =
   withdrawn: { tone: 'tone-danger', icon: 'key_off' },
   denied: { tone: 'tone-danger', icon: 'gpp_bad' },
   failed: { tone: 'tone-danger', icon: 'lock' },
+  set: { tone: 'tone-info', icon: 'gavel' },
+  lifted: { tone: 'tone-neutral', icon: 'lock_open' },
 };
 
 /** Words of object types that are not simply capitalised. */

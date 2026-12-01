@@ -7,8 +7,8 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { AddWebhookOutbox1787600000000 } from "../../src/database/migrations/1787600000000-AddWebhookOutbox.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
-    webhookOutboxEntities,
     webhookOutboxStoreContract,
+    webhookOutboxStoreEntities,
 } from "./webhook-outbox-store.contract.js";
 
 describeWithContainers("PostgreSQL webhook outbox", () => {
@@ -19,7 +19,7 @@ describeWithContainers("PostgreSQL webhook outbox", () => {
         db = await new DataSource({
             type: "postgres",
             url: container.getConnectionUri(),
-            entities: webhookOutboxEntities,
+            entities: webhookOutboxStoreEntities,
             synchronize: true,
         }).initialize();
     }, 60_000);

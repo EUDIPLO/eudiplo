@@ -6,16 +6,28 @@ import { NOT_CHANGED } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import type { TokenPayload } from "../auth/token.decorator.js";
 import type { StatusListService } from "../issuer/status-list/status-list.service.js";
+import { ConflictError } from "../shared/domain/conflict-error.js";
 import {
     type CancelSession,
     SessionNotCancellable,
 } from "./application/cancel-session.js";
-import { SessionNotFound } from "./application/session-errors.js";
+import {
+    SessionDeletionRefused,
+    SessionNotFound,
+} from "./application/session-errors.js";
 import type { SessionStore } from "./application/session-store.js";
 import { SessionStatus } from "./domain/session-state.js";
 import type { SessionLogStoreService } from "./logging/session-log-store.service.js";
 import { SessionController } from "./session.controller.js";
 import type { SessionConfigService } from "./session-config.service.js";
+
+const RETENTION = {
+    ttlSeconds: 86400,
+    cleanupMode: "full",
+    evidenceRetentionSeconds: 86400,
+    logRetentionSeconds: null,
+    keepIssuanceRecords: true,
+};
 
 function createController() {
     const sessions = {
@@ -24,6 +36,12 @@ function createController() {
         getForReader: vi.fn().mockResolvedValue({ id: "session-1" }),
         deleteForTenant: vi.fn().mockResolvedValue(true),
         issuanceIdsByReference: vi.fn().mockResolvedValue([]),
+        withDeletionProtection: vi.fn(async (_tenant, items: unknown[]) =>
+            items.map((item) => ({
+                ...(item as object),
+                deletionProtection: [],
+            })),
+        ),
     };
     const logs = { findBySessionId: vi.fn().mockResolvedValue([]) };
     const cancel = { execute: vi.fn().mockResolvedValue(undefined) };
@@ -37,9 +55,7 @@ function createController() {
         }),
     };
     const sessionConfig = {
-        getEffectiveConfig: vi
-            .fn()
-            .mockResolvedValue({ ttlSeconds: 86400, cleanupMode: "full" }),
+        getEffectiveConfig: vi.fn().mockResolvedValue(RETENTION),
     };
     const controller = new SessionController(
         sessions as unknown as SessionStore,
@@ -208,6 +224,7 @@ describe("SessionController", () => {
                 ).toHaveBeenCalledExactlyOnceWith(
                     "tenant-1",
                     "session-1",
+                    RETENTION,
                     scope,
                     {},
                 );
@@ -251,6 +268,7 @@ describe("SessionController", () => {
             expect(sessions.deleteForTenant).toHaveBeenCalledExactlyOnceWith(
                 "tenant-1",
                 "session-1",
+                RETENTION,
                 "presentation",
                 {},
             );
@@ -338,6 +356,7 @@ describe("SessionController", () => {
             expect(sessions.deleteForTenant).toHaveBeenCalledExactlyOnceWith(
                 "tenant-1",
                 "session-1",
+                RETENTION,
                 "presentation",
                 limits,
             );
@@ -630,11 +649,67 @@ describe("SessionController", () => {
                 ),
             ).resolves.toEqual({
                 presentation: {},
-                retention: { ttlSeconds: 86400, cleanupMode: "full" },
+                retention: RETENTION,
             });
             expect(sessionConfig.getEffectiveConfig).toHaveBeenCalledWith(
                 "tenant-1",
             );
+        });
+    });
+
+    describe("deletion protection", () => {
+        it("adds the deletion protection to the listed sessions and to a session, by the tenant's retention", async () => {
+            const { controller, sessions } = createController();
+            sessions.listForTenant.mockResolvedValue({
+                items: [{ id: "a" }],
+                total: 1,
+            });
+            sessions.withDeletionProtection.mockImplementation(
+                async (_tenant, items: unknown[]) =>
+                    items.map((item) => ({
+                        ...(item as object),
+                        deletionProtection: ["legal_hold"],
+                    })),
+            );
+            const caller = token([Role.IssuanceOffer]);
+
+            await expect(
+                controller.getAllSessions(caller, query),
+            ).resolves.toMatchObject({
+                items: [{ id: "a", deletionProtection: ["legal_hold"] }],
+                total: 1,
+            });
+            await expect(
+                controller.getSession("session-1", caller),
+            ).resolves.toMatchObject({ deletionProtection: ["legal_hold"] });
+            for (const call of sessions.withDeletionProtection.mock.calls)
+                expect(call[2]).toEqual(RETENTION);
+        });
+
+        it("answers a refused deletion with 409 and the refusal's message", async () => {
+            const { controller, sessions } = createController();
+            sessions.deleteForTenant.mockRejectedValue(
+                new SessionDeletionRefused(["legal_hold"]),
+            );
+            await expect(
+                controller.deleteSession(
+                    "session-1",
+                    token([Role.IssuanceOffer]),
+                ),
+            ).rejects.toThrow(ConflictException);
+        });
+
+        it("refuses with an error that names the legal hold first", () => {
+            const both = new SessionDeletionRefused([
+                "issuance_record",
+                "legal_hold",
+            ]);
+            // A ConflictError: AllExceptionsFilter answers 409.
+            expect(both).toBeInstanceOf(ConflictError);
+            expect(both.message).toMatch(/legal hold/);
+            expect(
+                new SessionDeletionRefused(["issuance_record"]).message,
+            ).toMatch(/issuance record is kept/);
         });
     });
 });

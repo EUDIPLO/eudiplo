@@ -25,6 +25,7 @@ import type {
     WalletInstanceStatus,
 } from "../domain/session-data.js";
 import { SessionOutcome } from "../domain/session-outcome.js";
+import { SessionDeletionProtection } from "../domain/session-retention.js";
 import { SessionStatus } from "../domain/session-state.js";
 import { SessionOutcomeDto } from "../dto/session-outcome.dto.js";
 
@@ -406,4 +407,21 @@ export class Session {
      */
     @Column({ nullable: true })
     consumedAt?: Date;
+
+    /**
+     * Why the session cannot be deleted: `legal_hold` while a legal hold
+     * names it or its reference, `issuance_record` for an issuance session
+     * whose credentials carry a status while the tenant keeps issuance
+     * records. Empty when it can be deleted. Computed for the API, not
+     * stored.
+     */
+    @ApiProperty({
+        enum: SessionDeletionProtection,
+        enumName: "SessionDeletionProtection",
+        isArray: true,
+        required: false,
+        description:
+            "Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.",
+    })
+    deletionProtection?: SessionDeletionProtection[];
 }

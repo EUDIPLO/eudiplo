@@ -3,6 +3,8 @@ import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
+import { LegalHold } from "../../src/session/entities/legal-hold.entity.js";
+import { Session } from "../../src/session/entities/session.entity.js";
 import { TypeOrmWebhookOutboxStore } from "../../src/webhook/adapters/typeorm-webhook-outbox-store.js";
 import { WebhookOutbox } from "../../src/webhook/application/webhook-outbox.js";
 import {
@@ -26,6 +28,13 @@ export const webhookOutboxEntities = [
     WebhookEventEntity,
     WebhookEventSequenceEntity,
     WebhookEndpointDeliveryEntity,
+];
+
+/** The store's entities with the session tables its legal hold check reads. */
+export const webhookOutboxStoreEntities = [
+    ...webhookOutboxEntities,
+    Session,
+    LegalHold,
 ];
 
 const t0 = new Date("2026-12-01T10:00:00.000Z");
@@ -87,6 +96,8 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                 }
                 const source = db();
                 for (const entity of [
+                    LegalHold,
+                    Session,
                     WebhookEventEntity,
                     WebhookEndpointDeliveryEntity,
                     WebhookEventSequenceEntity,
@@ -453,6 +464,48 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                         .events,
                 ).toHaveLength(1);
             });
+
+            withDb(
+                "keeps events of a session under legal hold, by ID or reference, after their retention",
+                async () => {
+                    const source = db!();
+                    const referenced = "11111111-1111-4111-8111-111111111111";
+                    await source.getRepository(Session).insert({
+                        id: referenced,
+                        tenantId: "tenant-1",
+                        reference: "case-7",
+                    });
+                    for (const hold of [
+                        { sessionId: "session-held", reference: null },
+                        { sessionId: null, reference: "case-7" },
+                    ])
+                        await source.getRepository(LegalHold).insert({
+                            id: crypto.randomUUID(),
+                            tenantId: "tenant-1",
+                            ...hold,
+                            reason: "case",
+                            createdBy: { type: "client", id: "admin" },
+                        });
+                    const expired = { expiresAt: later(1000) };
+                    await store.append(
+                        newEvent({ ...expired, sessionId: "session-held" }),
+                    );
+                    await store.append(
+                        newEvent({ ...expired, sessionId: referenced }),
+                    );
+                    await store.append(newEvent(expired));
+
+                    expect(await store.deleteExpired(later(2000))).toBe(1);
+                    expect(
+                        (
+                            await store.list("tenant-1", {
+                                after: 0,
+                                limit: 10,
+                            })
+                        ).events.map((event) => event.sessionId),
+                    ).toEqual(["session-held", referenced]);
+                },
+            );
 
             withDb(
                 "keeps an endpoint's signing secret encrypted and its pause, and deletes both with the endpoint",

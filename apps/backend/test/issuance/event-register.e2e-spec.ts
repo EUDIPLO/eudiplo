@@ -38,7 +38,8 @@ describe("Event register", () => {
 
     beforeAll(async () => {
         ctx = await setupIssuanceTestApp({
-            extraRoles: [Role.AuditRead, Role.Clients],
+            // tenant:admin turns keepIssuanceRecords off, so an issued session can be deleted.
+            extraRoles: [Role.AuditRead, Role.Clients, Role.TenantAdmin],
         });
         app = ctx.app;
         authToken = ctx.authToken;
@@ -242,13 +243,23 @@ describe("Event register", () => {
 
     test("deleting the session leaves its events and the chain intact", async () => {
         const before = await eventsOf(completed);
+        // An issuance session with status entries is kept by default.
+        await api()
+            .put("/session-config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ keepIssuanceRecords: false })
+            .expect(200);
         await api()
             .delete(`/session/${completed}`)
             .trustLocalhost()
             .set("Authorization", `Bearer ${authToken}`)
-            .expect((response) => {
-                expect([200, 204]).toContain(response.status);
-            });
+            .expect(204);
+        await api()
+            .delete("/session-config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(204);
         expect(await eventsOf(completed)).toEqual(before);
         const verification = await authed("/events/verify").expect(200);
         expect(verification.body).toMatchObject({ valid: true });

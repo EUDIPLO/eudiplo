@@ -14,8 +14,14 @@ function setup() {
         deleteSessionsCreatedBefore: vi
             .fn<SessionRepository["deleteSessionsCreatedBefore"]>()
             .mockResolvedValue(0),
-        anonymizeSessionsCreatedBefore: vi
-            .fn<SessionRepository["anonymizeSessionsCreatedBefore"]>()
+        removeClaimsOfSessionsCreatedBefore: vi
+            .fn<SessionRepository["removeClaimsOfSessionsCreatedBefore"]>()
+            .mockResolvedValue(0),
+        removeEvidenceOfSessionsCreatedBefore: vi
+            .fn<SessionRepository["removeEvidenceOfSessionsCreatedBefore"]>()
+            .mockResolvedValue(0),
+        deleteSessionLogsBefore: vi
+            .fn<SessionRepository["deleteSessionLogsBefore"]>()
             .mockResolvedValue(0),
         deleteOrphanedSessionsCreatedBefore: vi
             .fn<SessionRepository["deleteOrphanedSessionsCreatedBefore"]>()
@@ -30,6 +36,9 @@ function setup() {
     const cleanup = new CleanupSessions(sessions, policies, changeState, {
         ttlSeconds: 3600,
         cleanupMode: SessionCleanupMode.Full,
+        evidenceRetentionSeconds: null,
+        logRetentionSeconds: null,
+        keepIssuanceRecords: true,
     });
     return { sessions, policies, changeState, cleanup };
 }
@@ -109,15 +118,27 @@ describe("CleanupSessions", () => {
             { tenantId: "nulls", ttlSeconds: null, cleanupMode: null },
         ]);
         await cleanup.execute();
+        const keep = { keepIssuanceRecords: true };
         expect(sessions.deleteSessionsCreatedBefore.mock.calls).toEqual([
+            ["default", new Date("2026-02-01T11:00:00Z"), keep],
+            ["ttl-only", new Date("2026-02-01T11:50:00Z"), keep],
+            ["nulls", new Date("2026-02-01T11:00:00Z"), keep],
+        ]);
+        // Claims and evidence follow the TTL in both modes by default.
+        const anonymized = [
             ["default", new Date("2026-02-01T11:00:00Z")],
-            ["ttl-only", new Date("2026-02-01T11:50:00Z")],
-            ["nulls", new Date("2026-02-01T11:00:00Z")],
-        ]);
-        expect(sessions.anonymizeSessionsCreatedBefore.mock.calls).toEqual([
             ["anonymize", new Date("2026-02-01T11:58:00Z")],
+            ["ttl-only", new Date("2026-02-01T11:50:00Z")],
             ["mode-only", new Date("2026-02-01T11:00:00Z")],
-        ]);
+            ["nulls", new Date("2026-02-01T11:00:00Z")],
+        ];
+        expect(sessions.removeClaimsOfSessionsCreatedBefore.mock.calls).toEqual(
+            anonymized,
+        );
+        expect(
+            sessions.removeEvidenceOfSessionsCreatedBefore.mock.calls,
+        ).toEqual(anonymized);
+        expect(sessions.deleteSessionLogsBefore).not.toHaveBeenCalled();
         expect(
             sessions.deleteOrphanedSessionsCreatedBefore,
         ).toHaveBeenCalledWith(
@@ -133,7 +154,9 @@ describe("CleanupSessions", () => {
             sessions.findExpiredSessionsForMaintenance,
         ).toHaveBeenCalledOnce();
         expect(sessions.deleteSessionsCreatedBefore).not.toHaveBeenCalled();
-        expect(sessions.anonymizeSessionsCreatedBefore).not.toHaveBeenCalled();
+        expect(
+            sessions.removeClaimsOfSessionsCreatedBefore,
+        ).not.toHaveBeenCalled();
         expect(
             sessions.deleteOrphanedSessionsCreatedBefore,
         ).not.toHaveBeenCalled();
@@ -149,7 +172,9 @@ describe("CleanupSessions", () => {
         await cleanup.execute();
         await cleanup.execute();
         expect(sessions.deleteSessionsCreatedBefore).toHaveBeenCalledOnce();
-        expect(sessions.anonymizeSessionsCreatedBefore).toHaveBeenCalledOnce();
+        expect(
+            sessions.removeClaimsOfSessionsCreatedBefore,
+        ).toHaveBeenCalledTimes(2);
     });
 
     it("does not proceed to retention if an expiry state change fails", async () => {
@@ -161,6 +186,14 @@ describe("CleanupSessions", () => {
         changeState.executeFrom.mockRejectedValue(error);
         await expect(cleanup.execute()).rejects.toBe(error);
         expect(policies.listForMaintenance).not.toHaveBeenCalled();
+        expect(sessions.deleteSessionsCreatedBefore).not.toHaveBeenCalled();
+        expect(
+            sessions.removeClaimsOfSessionsCreatedBefore,
+        ).not.toHaveBeenCalled();
+        expect(
+            sessions.removeEvidenceOfSessionsCreatedBefore,
+        ).not.toHaveBeenCalled();
+        expect(sessions.deleteSessionLogsBefore).not.toHaveBeenCalled();
         expect(
             sessions.deleteOrphanedSessionsCreatedBefore,
         ).not.toHaveBeenCalled();
@@ -179,5 +212,51 @@ describe("CleanupSessions", () => {
         expect(
             sessions.deleteOrphanedSessionsCreatedBefore,
         ).not.toHaveBeenCalled();
+    });
+
+    it("keeps evidence longer than claims and deletes in full mode only once both are due", async () => {
+        const { sessions, policies, cleanup } = setup();
+        policies.listForMaintenance.mockResolvedValue([
+            {
+                tenantId: "evidence",
+                ttlSeconds: 600,
+                evidenceRetentionSeconds: 7200,
+                logRetentionSeconds: 1800,
+                keepIssuanceRecords: false,
+            },
+            {
+                tenantId: "short-evidence",
+                ttlSeconds: 7200,
+                evidenceRetentionSeconds: 600,
+            },
+        ]);
+        await cleanup.execute();
+        expect(sessions.deleteSessionsCreatedBefore.mock.calls).toEqual([
+            [
+                "evidence",
+                new Date("2026-02-01T10:00:00Z"),
+                { keepIssuanceRecords: false },
+            ],
+            [
+                "short-evidence",
+                new Date("2026-02-01T10:00:00Z"),
+                { keepIssuanceRecords: true },
+            ],
+        ]);
+        expect(sessions.removeClaimsOfSessionsCreatedBefore.mock.calls).toEqual(
+            [
+                ["evidence", new Date("2026-02-01T11:50:00Z")],
+                ["short-evidence", new Date("2026-02-01T10:00:00Z")],
+            ],
+        );
+        expect(
+            sessions.removeEvidenceOfSessionsCreatedBefore.mock.calls,
+        ).toEqual([
+            ["evidence", new Date("2026-02-01T10:00:00Z")],
+            ["short-evidence", new Date("2026-02-01T11:50:00Z")],
+        ]);
+        expect(sessions.deleteSessionLogsBefore.mock.calls).toEqual([
+            ["evidence", new Date("2026-02-01T11:30:00Z")],
+        ]);
     });
 });
