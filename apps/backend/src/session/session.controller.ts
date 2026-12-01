@@ -21,6 +21,7 @@ import {
     AuditMeta,
     resolveAuditActor,
 } from "../audit-log/audit-log-context.util.js";
+import { Audited } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
@@ -94,6 +95,7 @@ export class SessionController {
     })
     @ApiResponse({ status: 200, type: PaginatedSessionResponseDto })
     @Get()
+    @Audited("session_listed", { kind: "read" })
     getAllSessions(
         @Token() token: TokenPayload,
         @Query() query: SessionQueryDto,
@@ -148,6 +150,7 @@ export class SessionController {
     @ApiResponse({ status: 200, type: Session })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
     @Get(":id")
+    @Audited("session_read", { kind: "read" })
     async getSession(
         @Param("id") id: string,
         @Token() token: TokenPayload,
@@ -251,6 +254,7 @@ export class SessionController {
     @ApiResponse({ status: 200, type: [SessionLogEntryResponseDto] })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
     @Get(":id/logs")
+    @Audited("session_logs_read", { kind: "read" })
     async getSessionLogs(
         @Param("id") id: string,
         @Token() token: TokenPayload,
@@ -270,6 +274,7 @@ export class SessionController {
      * @param id - The session ID.
      */
     @Get(":id/credential-status")
+    @Audited("session_credential_status_read", { kind: "read" })
     // Credential status is issuer data, like changing it with POST /revoke.
     @Secured([Role.IssuanceOffer, Role.CredentialStatus, Role.SessionsRead])
     @ApiParam({ name: "id", description: "The session ID", type: String })

@@ -39,3 +39,21 @@ describe("AuditLogService retention", () => {
         });
     });
 });
+
+describe("AuditLogService.recordSafely", () => {
+    test("writes the failure to the application log instead of throwing", async () => {
+        const service = new AuditLogService(
+            {
+                save: () => Promise.reject(new Error("database down")),
+            } as unknown as Repository<AuditLogEntity>,
+            {} as ConfigService,
+        );
+        await expect(
+            service.recordSafely({
+                tenantId: "t1",
+                actionType: "client_updated",
+                actor: { type: "client", id: "c1" },
+            }),
+        ).resolves.toBeUndefined();
+    });
+});

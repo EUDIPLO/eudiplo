@@ -17,4 +17,16 @@ export const AUDIT_LOG_VALIDATION_SCHEMA = Joi.object({
             "Keep only the newest N tenant activity audit log entries per tenant. Set to 0 to disable count-based pruning.",
         )
         .meta({ group: "log", order: 90 }),
+    AUDIT_LOG_READS: Joi.boolean()
+        .default(false)
+        .description(
+            "Record reads of sessions, session logs, session events and the credential status of a session in the tenant audit log. Identical reads are recorded at most once per minute.",
+        )
+        .meta({ group: "log", order: 91 }),
+    AUDIT_LOG_DENIALS: Joi.boolean()
+        .default(true)
+        .description(
+            "Record management API requests answered 401 or 403 for a known tenant, and failed client authentication at the token endpoint, in the tenant audit log. Identical entries are recorded at most once per minute.",
+        )
+        .meta({ group: "log", order: 92 }),
 });

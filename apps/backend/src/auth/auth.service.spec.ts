@@ -1,5 +1,6 @@
 import type { ConfigService } from "@nestjs/config";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AccessAuditService } from "../audit-log/access-audit.service.js";
 import { AuthService } from "./auth.service.js";
 import { readAuthSettings } from "./auth-settings.js";
 import type { OidcIssuerMetadata } from "./ports/oidc-issuer-metadata.js";
@@ -128,5 +129,76 @@ describe("AuthService token endpoint", () => {
         ).rejects.toThrow(
             "OAuth2 token endpoint is not available when using external OIDC provider",
         );
+    });
+});
+
+describe("AuthService failed client authentication", () => {
+    function builtinService(
+        known: { clientId: string; tenantId?: string | null } | null | Error,
+    ) {
+        const config = {
+            get: (key: string) => ({ PUBLIC_URL })[key],
+            getOrThrow: (key: string) => ({ PUBLIC_URL })[key],
+        } as unknown as ConfigService;
+        const recordAuthenticationFailure = vi
+            .fn()
+            .mockResolvedValue(undefined);
+        const service = new AuthService(
+            {} as never,
+            {
+                validateClientCredentials: vi.fn().mockResolvedValue(null),
+                getClientById:
+                    known instanceof Error
+                        ? vi.fn().mockRejectedValue(known)
+                        : vi.fn().mockResolvedValue(known),
+            } as never,
+            config,
+            readAuthSettings(config),
+            null,
+            {
+                denialsEnabled: true,
+                recordAuthenticationFailure,
+            } as unknown as AccessAuditService,
+        );
+        return { service, recordAuthenticationFailure };
+    }
+
+    it("records a wrong secret in the client's tenant, without the secret", async () => {
+        const { service, recordAuthenticationFailure } = builtinService({
+            clientId: "reader",
+            tenantId: "tenant-a",
+        });
+        await expect(
+            service.getOAuth2Token(
+                { client_id: "reader", client_secret: "wrong-secret" },
+                {},
+            ),
+        ).rejects.toThrow("Invalid client credentials");
+        expect(recordAuthenticationFailure).toHaveBeenCalledWith({
+            tenantId: "tenant-a",
+            clientId: "reader",
+            reason: "Invalid client credentials",
+        });
+        expect(
+            JSON.stringify(recordAuthenticationFailure.mock.calls),
+        ).not.toContain("wrong-secret");
+    });
+
+    it("records nothing for an unknown client, one without a tenant or a failed lookup", async () => {
+        for (const known of [
+            null,
+            { clientId: "root", tenantId: null },
+            new Error("database down"),
+        ]) {
+            const { service, recordAuthenticationFailure } =
+                builtinService(known);
+            await expect(
+                service.getOAuth2Token(
+                    { client_id: "root", client_secret: "wrong" },
+                    {},
+                ),
+            ).rejects.toThrow("Invalid client credentials");
+            expect(recordAuthenticationFailure).not.toHaveBeenCalled();
+        }
     });
 });

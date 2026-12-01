@@ -33,14 +33,17 @@ file. The file is not rotated; use `logrotate` or similar.
 
 `LOG_ENABLE_HTTP_LOGGER=true` logs requests and responses of the wallet-facing
 endpoints. Management API calls (`/api/...`) and `/health` are never logged this
-way. With `LOG_REDACT_SENSITIVE_DATA=true` (default), these values are replaced
-by `[redacted]`: the `Authorization`, `Cookie`, `DPoP`,
-`OAuth-Client-Attestation` and `OAuth-Client-Attestation-PoP` request headers,
-`Set-Cookie`, and the response fields `access_token`, `refresh_token`,
-`id_token`, `c_nonce`, `credential`, `credentials` and `attestation_challenge`.
+way. A request is logged with its method, URL, user agent and content type;
+the caller's IP address and forwarding headers (`X-Forwarded-For`,
+`Forwarded`) are not logged, also not for the public status list and trust
+list endpoints. Other request headers, such as `Authorization`, `Cookie` and
+`DPoP`, and response headers are never logged.
 
 `LOG_HTTP_RESPONSE_BODY=true` adds response bodies (up to
-`LOG_HTTP_RESPONSE_BODY_MAX_LENGTH` bytes). Bodies can contain credentials and
+`LOG_HTTP_RESPONSE_BODY_MAX_LENGTH` bytes). With `LOG_REDACT_SENSITIVE_DATA=true`
+(default), their fields `access_token`, `refresh_token`, `id_token`, `c_nonce`,
+`credential`, `credentials` and `attestation_challenge` are replaced by
+`[redacted]`. Bodies can contain credentials and
 personal data; enable it only while debugging.
 
 To inspect decrypted wallet responses during local debugging, set both
@@ -96,9 +99,83 @@ reason). Secrets are not recorded: the API keys of webhook endpoints and
 attribute providers and the upstream client secrets of chained authorization
 servers appear as `[REDACTED]`, and a changed secret is still listed among the
 changed fields. A [secret reference](secret-references.md#what-eudiplo-shows)
-in their place is no secret and is recorded as written. Not audited: key chains, trust lists, API clients and users (including
-role changes and secret rotation), KMS provider configuration,
-and session retention settings.
+in their place is no secret and is recorded as written. Not audited yet: KMS
+provider configuration, status lists (`/api/status-lists`), deleting a session,
+changing the status of issued credentials (`POST /api/session/revoke`),
+registration certificates stored from the EUDI Hub, cache clears and file
+uploads.
+
+Changes through the management API to these objects are recorded with the ID
+of the object in `after.id` and the names of the fields the request sent as
+changed fields, never their values (no key material, secrets or passwords):
+
+| Object | Actions |
+| --- | --- |
+| Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`) |
+| Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
+| API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
+| Users | `user_created`, `user_updated`, `user_deleted` |
+| Session retention settings | `session_config_updated`, `session_config_reset` |
+
+Deleting a client or user the tenant does not have answers `204` and is
+recorded as well. Changes made by a configuration import are recorded as the
+import (`config_bundle_imported`), not per object.
+
+### Access and authentication
+
+Refused requests and failed authentication are recorded unless
+`AUDIT_LOG_DENIALS=false`:
+
+| Action | Recorded when | `after` |
+| --- | --- | --- |
+| `access_denied` | A management API request with a valid access token of the tenant is answered `401` or `403`: a role is missing, an offer or configuration change names a configuration outside the client's `allowedIssuanceConfigs` / `allowedPresentationConfigs`, a role may not be granted | `status`, `method`, `route` (the route pattern such as `/api/session/:id`, not the called URL), `reason` |
+| `client_authentication_failed` | A client of the tenant sends a wrong secret to the token endpoint of the built-in authorization server (`POST /api/oauth2/token`) | `reason`; never the secret |
+
+The actor is the client or user of the token, or the client that tried to
+authenticate. Identical entries (same tenant, actor, status, method and route;
+for failed authentication the same client) are recorded once a minute per
+instance, with the reason of the first; the next one after the minute counts
+the repeats left out in `after.suppressed`. These entries are on by default and
+have their own budget under `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` (see below). Requests that name no tenant cannot
+go to a tenant's audit log: a missing, expired or invalid access token, a token
+without a tenant, an unknown client ID or the root client. Their `401` or `403`
+is written to the application log (`AllExceptionsFilter`) with method, path and
+reason.
+
+### Reads of sessions and evidence
+
+With `AUDIT_LOG_READS=true`, reads of personal data and evidence through the
+management API are recorded with the actor and the outcome
+(`after.outcome` is `allowed`, `not_found` or `failed`, with `after.status` when
+it did not succeed):
+
+| Action | Request |
+| --- | --- |
+| `session_listed` | `GET /api/session` |
+| `session_read` | `GET /api/session/{id}`, with presented credentials and claims (`after.sessionId`) |
+| `session_logs_read` | `GET /api/session/{id}/logs` |
+| `session_events_read` | `GET /api/session/{id}/events` (once per stream) |
+| `session_credential_status_read` | `GET /api/session/{id}/credential-status` |
+
+A read refused with `403` is recorded as `access_denied` instead. A session the
+client may not see (of another type than its roles cover, or of a configuration
+outside its limits) answers `404` and is recorded as a read with outcome
+`not_found`, so only with `AUDIT_LOG_READS=true`. Repeated identical reads (same
+actor, session, request and outcome) are recorded once a minute per instance,
+like denials, with `after.suppressed`: an open session page in the Web Client
+polls the session every few seconds. Reads are off
+by default because the Web Client reads a session each time it is opened, which
+can add many entries; switch them on where access to evidence must be
+traceable, and size `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` for the volume.
+
+```env
+AUDIT_LOG_READS=true      # record reads of sessions and evidence (default false)
+AUDIT_LOG_DENIALS=true    # record refused requests and failed client authentication (default true)
+```
+
+Audit entries record no IP address of the caller.
+
+### Reading and exporting the audit log
 
 Read the audit log under **Administration → Activity Logs** in the web client,
 or with role `audit:read` through the API:
@@ -118,7 +195,7 @@ search endpoint rejects unknown parameters, the list endpoint ignores them:
 | `actionType` | One of these actions, e.g. `oidc_client_deleted`; repeat the parameter for several |
 | `objectType` | All actions on one kind of object, e.g. `oidc_client` (not its secrets, which are `oidc_client_secret`) |
 | `actorType`, `actorId` | `user`, `client` or `system`; the id of the user or client |
-| `q` | Text in the action (`credential_config_created` or `Credential Config Created`), in the actor's id or the client it used (`actorId`, `actorDisplay`), or in a changed field's name. Ignores case; on SQLite only for ASCII letters |
+| `q` | Text in the action (`credential_config_created` or `Credential Config Created`), in the actor's id or the client it used (`actorId`, `actorDisplay`), in a changed field's name, or in a value the entry records in `after`, such as a session ID. Ignores case; on SQLite only for ASCII letters |
 | `requestId` | The `X-Request-Id` header of the call that caused the entry, to match it with your proxy or client logs. Recorded only when the caller or a reverse proxy sets the header |
 
 ```http
@@ -135,6 +212,12 @@ AUDIT_LOG_RETENTION_DAYS=365          # delete entries older than this, 0 = keep
 AUDIT_LOG_MAX_ENTRIES_PER_TENANT=10000  # keep only the newest N per tenant, 0 = all
 ```
 
+`AUDIT_LOG_MAX_ENTRIES_PER_TENANT` applies twice: to the access entries (reads,
+`access_denied`, `client_authentication_failed`) and, apart from them, to all
+other entries. A client that causes many refused requests or reads therefore
+cannot push the record of a change out of the log; a tenant keeps up to twice N
+entries.
+
 Each run writes one `audit_log_pruned` entry from the `system` actor for each
 tenant whose entries it deleted. `after.deletedEntries` is the number of deleted
 entries, and `after` names the limits that deleted them: `retentionDays` with
@@ -144,5 +227,9 @@ entries, and `after` names the limits that deleted them: `retentionDays` with
 and a run that deletes only those writes no new entry, so a tenant without other
 activity does not get a new entry every night.
 
+To keep the audit log outside EUDIPLO, for example in a SIEM, poll
+`GET /api/admin/audit-logs/search` with `from` set to the time of the last
+entry you read; entries are never changed after they are written.
+
 Use session logs to answer "what happened in this flow?" and the audit log for
-"who changed the configuration, and when?".
+"who changed the configuration or read a session, and when?".

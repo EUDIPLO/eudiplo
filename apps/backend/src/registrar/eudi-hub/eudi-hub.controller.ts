@@ -1,5 +1,6 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
@@ -71,6 +72,11 @@ export class EudiHubController {
     }
 
     @Post("access-certificate")
+    @Audited("key_chain_updated", {
+        objectId: ({ body }) => (body as { keyId?: string }).keyId,
+        fields: ["activeCertificate"],
+        details: () => ({ source: "eudi_hub" }),
+    })
     @ApiOperation({
         summary: "Request an access certificate from the EUDI Hub for a key",
         description:
