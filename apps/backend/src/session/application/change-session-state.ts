@@ -60,6 +60,7 @@ export class ChangeSessionState {
     announce(session: SessionLifecycleContext, status: SessionStatus): void {
         this.events.publishStatusChanged({
             sessionId: session.id,
+            tenantId: session.tenantId,
             status,
             updatedAt: new Date(),
         });

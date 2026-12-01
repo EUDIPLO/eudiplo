@@ -5,6 +5,7 @@ export const SESSION_STATUS_CHANGED = "session.status.changed";
 
 export interface SessionStatusChangedEvent {
     sessionId: string;
+    tenantId: string;
     status: SessionStatus;
     updatedAt: Date;
 }

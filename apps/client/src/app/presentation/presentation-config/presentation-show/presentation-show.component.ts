@@ -47,6 +47,7 @@ import type { EudiHubRegistrationCertificate } from '../../../registrar/eudi-hub
 import { formatLifetime } from '../../../utils/duration';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { PRESENTATION_WRITE_ROLES } from '../../../services/resource-roles';
+import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
 import {
   credentialsWithoutTrust,
   ISSUER_TRUST_LABELS,
@@ -235,6 +236,15 @@ export class PresentationShowComponent implements OnInit {
 
   get registrationCertStatus(): RegistrationCertStatus {
     return getRegistrationCertStatus(this.config);
+  }
+
+  /** Its webhook endpoint lists its events without the presentation result. */
+  get webhookEndpointWithoutResult(): boolean {
+    return leavesOutWebhookEvent(
+      (this.config as { webhookEndpoint?: { events?: string[] | null } } | undefined)
+        ?.webhookEndpoint,
+      'presentation.result'
+    );
   }
 
   get registrationCertLabel(): string {

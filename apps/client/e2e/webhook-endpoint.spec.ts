@@ -138,3 +138,28 @@ test('edits a webhook endpoint, returns to its page and deletes it from there', 
     (await tenantRequest(tenant, 'GET', '/issuer/webhook-endpoints/billing-events')).status
   ).toBe(404);
 });
+
+test('chooses the events of a webhook endpoint and shows them on its page', async ({ page }) => {
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto('/webhook-endpoints/create');
+  await page.getByRole('textbox', { name: 'ID', exact: true }).fill('session-events');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Session events');
+  await page.getByRole('textbox', { name: 'URL' }).fill('https://sessions.example.com/in');
+
+  await page.getByRole('combobox', { name: 'Events' }).click();
+  await page.getByRole('option', { name: /Session fetched by the wallet/ }).click();
+  await page.getByRole('option', { name: /Session expired/ }).click();
+  await page.keyboard.press('Escape');
+  // Without the presentation result, the endpoint cannot override the redirect.
+  await expect(page.getByRole('note')).toContainText('cannot override the redirect');
+
+  const create = page.getByRole('button', { name: 'Create', exact: true });
+  await expect(create).not.toHaveAttribute('aria-busy', 'true');
+  await create.click();
+  await expect(page).toHaveURL(/\/webhook-endpoints\/session-events$/);
+  await expect(page.getByText('Chosen for this endpoint')).toBeVisible();
+  await expect(page.locator('.event-list code')).toHaveText(['session.fetched', 'session.expired']);
+
+  const stored = await tenantRequest(tenant, 'GET', '/issuer/webhook-endpoints/session-events');
+  expect((await stored.json()).events).toEqual(['session.fetched', 'session.expired']);
+});

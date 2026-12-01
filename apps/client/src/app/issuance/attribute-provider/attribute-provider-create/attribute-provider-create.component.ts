@@ -15,6 +15,7 @@ import { ApiKeyEndpointFormComponent } from '../../../common/api-key-endpoint-fo
 import { LoadErrorComponent } from '../../../common/load-error.component';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
+import { attributeProviderSchema } from '../../../utils/schemas';
 
 @Component({
   selector: 'app-attribute-provider-create',
@@ -42,6 +43,7 @@ export class AttributeProviderCreateComponent extends ApiKeyEndpointFormComponen
   protected readonly noun = 'attribute provider';
   protected readonly detailsTitle = 'Provider Details';
   protected readonly jsonTitle = 'Attribute Provider JSON';
+  protected readonly jsonSchema = attributeProviderSchema;
 
   constructor(
     service: AttributeProviderService,

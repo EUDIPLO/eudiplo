@@ -61,12 +61,38 @@ export function endpointRepositoryContract(
                 .getRepository(entity)
                 .findOneByOrFail({ id: config.id, tenantId: "tenant-a" });
             expect(loaded).not.toBeInstanceOf(entity);
-            expect(loaded).toEqual({ ...config, description: null });
+            expect(loaded).toStrictEqual({
+                ...config,
+                description: null,
+                // Only webhook endpoints choose their events; null is the default.
+                ...(kind === "webhook-endpoint" ? { events: null } : {}),
+            });
             expect(JSON.parse(JSON.stringify(loaded))).toEqual(
                 JSON.parse(JSON.stringify(persisted)),
             );
             expect(loaded).not.toHaveProperty("tenant");
         });
+
+        if (kind === "webhook-endpoint") {
+            it("stores the chosen events and goes back to the default with null", async () => {
+                const repository =
+                    adapter as unknown as TypeOrmWebhookEndpointRepository;
+                await repository.save({
+                    ...config,
+                    events: ["session.fetched", "presentation.result"],
+                });
+                expect(
+                    (await repository.findForTenant("tenant-a", config.id))
+                        ?.events,
+                ).toEqual(["session.fetched", "presentation.result"]);
+
+                await repository.save({ ...config, events: null });
+                expect(
+                    (await repository.findForTenant("tenant-a", config.id))
+                        ?.events,
+                ).toBeNull();
+            });
+        }
 
         it("stores the API key encrypted and the rest of the auth readable", async () => {
             await adapter.save(config);

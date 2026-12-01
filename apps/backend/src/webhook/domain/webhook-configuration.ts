@@ -1,4 +1,5 @@
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
+import type { WebhookEvent } from "./webhook-events.js";
 
 export const WebhookAuthType = {
     API_KEY: "apiKey",
@@ -15,6 +16,11 @@ export interface WebhookConfiguration {
           }
         | { type: typeof WebhookAuthType.NONE };
     includeRawTokensFor?: string[];
+    /**
+     * The events this webhook receives; when not set, the events of
+     * `DEFAULT_WEBHOOK_EVENTS`. Claims webhooks ignore it.
+     */
+    events?: WebhookEvent[] | null;
     /**
      * Set only in memory for a stored webhook endpoint or attribute
      * provider, whose API key may be a secret reference that is resolved
@@ -53,11 +59,13 @@ export function storedWebhook(
         tenantId: string;
         url: string;
         auth: WebhookConfiguration["auth"];
+        events?: WebhookEvent[] | null;
     },
 ): WebhookConfiguration {
     return {
         url: entry.url,
         auth: entry.auth,
+        ...(entry.events ? { events: entry.events } : {}),
         storedAs: { kind, tenantId: entry.tenantId },
     };
 }
@@ -69,6 +77,7 @@ const AUDITED_ENDPOINT_FIELDS = [
     "url",
     "description",
     "auth",
+    "events",
 ] as const;
 
 type AuditedEndpoint = Partial<

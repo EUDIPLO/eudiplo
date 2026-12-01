@@ -658,3 +658,26 @@ describe('PresentationShowComponent page', () => {
     expect(deleteConfiguration).not.toHaveBeenCalled();
   });
 });
+
+describe('PresentationShowComponent webhook endpoint', () => {
+  it('warns only when the endpoint lists its events without the presentation result', async () => {
+    await TestBed.configureTestingModule({
+      imports: [PresentationShowComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    const component = TestBed.createComponent(PresentationShowComponent).componentInstance;
+
+    for (const [events, warns] of [
+      [null, false],
+      [['presentation.result'], false],
+      [['session.fetched'], true],
+    ] as const) {
+      component.config = {
+        id: 'pid',
+        webhookEndpointId: 'hook',
+        webhookEndpoint: { id: 'hook', events },
+      } as never;
+      expect(component.webhookEndpointWithoutResult, String(events)).toBe(warns);
+    }
+  });
+});

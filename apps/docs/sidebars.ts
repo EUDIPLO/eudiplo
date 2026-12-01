@@ -126,6 +126,7 @@ const sidebars: SidebarsConfig = {
         // The management API and the payloads EUDIPLO sends or expects.
         'reference/api',
         'reference/webhooks',
+        'reference/webhook-events',
         'reference/attribute-provider-api',
         'reference/session-outcome',
         // Configuration and operation.

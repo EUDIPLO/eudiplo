@@ -15,6 +15,7 @@ import {
     KeyChainEntity,
     KeyUsage,
 } from "../../src/crypto/key/entities/key-chain.entity.js";
+import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { TrustList } from "../../src/issuer/trust-list/entities/trust-list.entity.js";
 import { ConfigBundleService } from "../../src/platform/config-portability/config-bundle.service.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
@@ -266,6 +267,67 @@ describe("single-resource configuration documents", () => {
             }
         },
     );
+
+    it("exports the events of a webhook endpoint, and a file with null events goes back to the default", async () => {
+        const repository = app
+            .get(DataSource)
+            .getRepository(WebhookEndpointEntity);
+        const auth = await token(adminClientId("haip"), adminSecret);
+        await repository.update(
+            { tenantId: "haip", id: "notification" },
+            { events: ["presentation.result", "session.fetched"] },
+        );
+
+        const exported = await download(
+            auth,
+            "WebhookEndpoint",
+            "notification",
+        ).expect(200);
+        expect(exported.body.$schema).toBe(schemaUrl("WebhookEndpoint", 2));
+        expect(exported.body.spec.events).toEqual([
+            "presentation.result",
+            "session.fetched",
+        ]);
+
+        // The export names the API key as a reference, which the folder reads.
+        const reference =
+            "HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
+        expect(JSON.stringify(exported.body)).toContain(`\${env:${reference}}`);
+        process.env[reference] = fixtureSecrets.notification;
+        placeholders.add(reference);
+        // Like other fields, events a file leaves out keep their stored
+        // value; null goes back to the default events.
+        const path = join(
+            configRoot,
+            "haip",
+            "webhook-endpoints",
+            "notification.json",
+        );
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+            path,
+            JSON.stringify(
+                {
+                    ...exported.body,
+                    spec: { ...exported.body.spec, events: null },
+                },
+                null,
+                2,
+            ),
+        );
+        await app
+            .get(ConfigFolderBundleService)
+            .applyTenantFolder("haip", "upsert");
+
+        expect(
+            (
+                await repository.findOneByOrFail({
+                    tenantId: "haip",
+                    id: "notification",
+                })
+            ).events,
+        ).toBeNull();
+    });
 
     it("does not let another tenant's folder read a tenant's exported secret", async () => {
         // haip's folder gets a client that names demo's exported reference.

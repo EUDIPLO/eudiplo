@@ -98,6 +98,7 @@ import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../../common/fo
 import { jsonViewUnavailableReason } from '../../../common/json-view';
 import { formatLifetime } from '../../../utils/duration';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
+import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
 
 /** The sources of the options of the form's selects. */
 type CredentialConfigSource =
@@ -243,6 +244,15 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     key.preventDefault();
     key.stopPropagation();
     this.submitCredential();
+  }
+
+  /** The chosen webhook endpoint lists its events without the revocation webhook. */
+  get webhookEndpointWithoutRevocation(): boolean {
+    const id = this.form.get('webhookEndpointId')?.value;
+    return leavesOutWebhookEvent(
+      this.webhookEndpoints.find((endpoint) => endpoint.id === id),
+      'credentials.revoked'
+    );
   }
 
   /** Save and Back stay focusable while a save runs, so their tooltip says why they wait. */

@@ -792,6 +792,61 @@ describe("config upgrade", () => {
         );
         expect(result.spec).toEqual(spec);
     });
+    it("upgrades a v1 webhook endpoint file to v2 and wraps a bare one with events as v2", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "webhook-folder");
+        await mkdir(join(source, "webhook-endpoints"), { recursive: true });
+        await writeFile(
+            join(source, "info.json"),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "Example" },
+            }),
+        );
+        const v1 = {
+            id: "orders",
+            name: "Orders",
+            url: "https://orders.example/hook",
+            auth: { type: "none" },
+        };
+        await writeFile(
+            join(source, "webhook-endpoints", "orders.json"),
+            JSON.stringify({
+                $schema: schemaUrl("WebhookEndpoint", 1),
+                metadata: { generation: 1 },
+                spec: v1,
+            }),
+        );
+        const bare = {
+            id: "sessions",
+            name: "Sessions",
+            url: "https://sessions.example/hook",
+            auth: { type: "none" },
+            events: ["session.fetched", "session.expired"],
+        };
+        await writeFile(
+            join(source, "webhook-endpoints", "sessions.json"),
+            JSON.stringify(bare),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        const read = async (file: string) =>
+            JSON.parse(
+                await readFile(
+                    join(`${source}.upgraded`, "webhook-endpoints", file),
+                    "utf8",
+                ),
+            );
+        const v2Url =
+            "https://eudiplo.dev/schemas/v2/WebhookEndpointConfigFile.schema.json";
+        const orders = await read("orders.json");
+        expect(orders.$schema).toBe(v2Url);
+        expect(orders.spec).toEqual(v1);
+        const sessions = await read("sessions.json");
+        expect(sessions.$schema).toBe(v2Url);
+        expect(sessions.spec).toEqual(bare);
+    });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "bare-kms-folder");

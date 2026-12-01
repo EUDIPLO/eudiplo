@@ -6,6 +6,7 @@ import { SessionModule } from "../session/session.module.js";
 import { OutboundUrlPolicyModule } from "./outbound-url-policy.module.js";
 import { PRESENTATION_RESULT_PUBLISHER } from "./ports/presentation-result-publisher.js";
 import { SessionCancellationWebhookListener } from "./session-cancellation-webhook.listener.js";
+import { SessionStatusWebhookListener } from "./session-status-webhook.listener.js";
 import { WebhookService } from "./webhook.service.js";
 import { WebhookPresentationResultPublisher } from "./webhook-presentation-result-publisher.js";
 
@@ -25,6 +26,7 @@ import { WebhookPresentationResultPublisher } from "./webhook-presentation-resul
     providers: [
         WebhookService,
         SessionCancellationWebhookListener,
+        SessionStatusWebhookListener,
         WebhookPresentationResultPublisher,
         {
             provide: PRESENTATION_RESULT_PUBLISHER,

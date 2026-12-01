@@ -70,7 +70,7 @@ export const CONFIG_FORMATS = {
     WebhookEndpoint: {
         slug: "webhook-endpoint",
         file: "WebhookEndpointConfigFile",
-        version: 1,
+        version: 2,
     },
     TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
     FederationTrustAnchor: {
@@ -197,6 +197,7 @@ export function bareFileVersion(
         return "type" in spec ? 2 : 1;
     }
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
+    if (kind === "WebhookEndpoint") return "events" in spec ? 2 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
         if ("scheme" in spec || "profile" in spec) return 3;
@@ -1136,6 +1137,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         },
     },
     tenantConfigV3ToV4,
+    {
+        id: "webhook-endpoint-v2-events",
+        kind: "WebhookEndpoint",
+        from: 1,
+        to: 2,
+        // v2 only adds the optional `events`: a v1 spec is a valid v2 spec,
+        // whose endpoint keeps receiving the events it received before.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "key-chain-v2-type",
         kind: "KeyChain",

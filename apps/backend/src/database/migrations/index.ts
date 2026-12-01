@@ -86,3 +86,4 @@ export { AddRetiredKeysToKeyChain1787100000000 } from "./1787100000000-AddRetire
 export { AddAllowOveraskingToPresentationConfig1787200000000 } from "./1787200000000-AddAllowOveraskingToPresentationConfig.js";
 export { AddTrustListProfile1787250000000 } from "./1787250000000-AddTrustListProfile.js";
 export { NullEmptyClientAllowLists1787300000000 } from "./1787300000000-NullEmptyClientAllowLists.js";
+export { AddEventsToWebhookEndpoint1787400000000 } from "./1787400000000-AddEventsToWebhookEndpoint.js";

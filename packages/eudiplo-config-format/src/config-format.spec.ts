@@ -1339,6 +1339,45 @@ describe("portable schema identity and migrations", () => {
         expect(result.document.spec).toEqual({ access: "registrar" });
     });
 
+    it("accepts the events of a webhook endpoint only from WebhookEndpoint v2 on", () => {
+        const spec = {
+            id: "orders",
+            name: "Orders",
+            url: "https://orders.example/hook",
+            auth: { type: "none" },
+            events: ["presentation.result", "session.fetched"],
+        };
+        const issues = (version: number, value: Record<string, unknown> = spec) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("WebhookEndpoint", version),
+                    metadata: { generation: 1 },
+                    spec: value,
+                }),
+            );
+        expect(issues(1).length).toBeGreaterThan(0);
+        expect(issues(2)).toEqual([]);
+        expect(issues(2, { ...spec, events: [] }).length).toBeGreaterThan(0);
+        expect(issues(2, { ...spec, events: ["session.started"] }).length).toBeGreaterThan(0);
+        const { events: _, ...withoutEvents } = spec;
+        expect(bareFileVersion("WebhookEndpoint", spec)).toBe(2);
+        expect(bareFileVersion("WebhookEndpoint", withoutEvents)).toBe(1);
+        const v1 = {
+            $schema: schemaUrl("WebhookEndpoint", 1),
+            metadata: { generation: 1 },
+            spec: withoutEvents,
+        };
+        expect(issues(1, withoutEvents)).toEqual([]);
+        const result = migrateDocument(v1, validateConfigDocument);
+        expect(result.migrations).toEqual(["webhook-endpoint-v2-events"]);
+        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 2));
+        expect(result.document.spec).toEqual(withoutEvents);
+        expect(result.issues).toEqual([]);
+        const again = migrateDocument(result.document, validateConfigDocument);
+        expect(again.migrations).toEqual([]);
+        expect(again.document).toEqual(result.document);
+    });
+
     it("accepts a default access key chain only from tenant v2 on", () => {
         const spec = { name: "Demo Tenant", defaultAccessKeyChainId: "access" };
         expect(

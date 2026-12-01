@@ -432,6 +432,7 @@ describe("Issuance - revocation with the wallet unit", () => {
         expect(await credentialStatus(credential)).toBe(1);
         expect(webhook.isDone()).toBe(true);
         expect(delivered).toEqual({
+            type: "credentials.revoked",
             status: "revoked",
             reason: "wallet_unit_revoked",
             session: sessionId,

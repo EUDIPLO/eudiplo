@@ -25,6 +25,12 @@ import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
+import {
+  WEBHOOK_EVENT_OPTIONS,
+  leavesOutWebhookEvent,
+  leftOutDefaultEvents,
+  webhookEventLabel,
+} from '../webhook-events';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 
@@ -97,6 +103,31 @@ export class WebhookEndpointShowComponent implements OnInit {
     return getApiKeyAuthType(this.endpoint?.auth as { type?: string } | undefined) === 'None'
       ? 'No authentication'
       : 'API key';
+  }
+
+  /** Whether the endpoint lists its events; otherwise it gets the default ones. */
+  get choosesEvents(): boolean {
+    return !!this.endpoint?.events?.length;
+  }
+
+  /** The events the endpoint receives: its own, or the default ones. */
+  get receivedEvents(): { value: string; label: string }[] {
+    const events = this.endpoint?.events;
+    return events?.length
+      ? events.map((value) => ({ value, label: webhookEventLabel(value) }))
+      : WEBHOOK_EVENT_OPTIONS.filter((o) => o.byDefault);
+  }
+
+  /** The default events its own list leaves out, by their labels; '' when none. */
+  get leftOutDefaults(): string {
+    return leftOutDefaultEvents(this.endpoint?.events)
+      .map((o) => o.label)
+      .join(', ');
+  }
+
+  /** Its events leave out the presentation result, and with it the redirect override. */
+  get withoutPresentationResult(): boolean {
+    return leavesOutWebhookEvent(this.endpoint, 'presentation.result');
   }
 
   getAuthHeaderName(): string | null {

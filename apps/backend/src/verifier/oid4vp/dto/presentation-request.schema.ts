@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { WebhookConfigSchema } from "../../../webhook/webhook.schema.js";
+import { SessionWebhookConfigSchema } from "../../../webhook/webhook.schema.js";
 import { TransactionDataSchema } from "../../presentations/schemas/presentation-config.schema.js";
 
 export const ResponseType = {
@@ -26,7 +26,7 @@ export const PresentationRequestSchema = z
         requestId: z
             .string()
             .describe("Identifier of the presentation configuration to use."),
-        webhook: WebhookConfigSchema.optional().describe(
+        webhook: SessionWebhookConfigSchema.optional().describe(
             "Inline webhook override; otherwise the configured webhook is used.",
         ),
         redirectUri: z

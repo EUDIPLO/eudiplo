@@ -57,6 +57,7 @@ export class TypeOrmWebhookEndpointRepository
             description: config.description,
             url: config.url,
             auth: config.auth,
+            events: config.events ?? null,
         };
     }
 }

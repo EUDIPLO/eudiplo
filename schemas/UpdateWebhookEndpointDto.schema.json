@@ -85,6 +85,30 @@
         }
       ],
       "description": "Authentication configuration applied to outgoing webhook requests."
+    },
+    "events": {
+      "anyOf": [
+        {
+          "minItems": 1,
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "presentation.result",
+              "credential.notification",
+              "session.cancelled",
+              "credentials.revoked",
+              "session.fetched",
+              "session.expired"
+            ]
+          },
+          "description": "Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it."
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "additionalProperties": false,

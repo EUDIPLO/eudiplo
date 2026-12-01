@@ -616,6 +616,15 @@
                     <dd>{{ $any(config).webhookEndpointId }}</dd>
                   </div>
                 </dl>
+                @if (webhookEndpointWithoutResult) {
+                  <p class="untrusted-warning" role="note">
+                    <mat-icon aria-hidden="true">warning</mat-icon>
+                    <span>
+                      This endpoint's events leave out <strong>Presentation result</strong>: it gets
+                      no results of this config and cannot override the redirect.
+                    </span>
+                  </p>
+                }
 
                 <div class="card-actions">
                   <button

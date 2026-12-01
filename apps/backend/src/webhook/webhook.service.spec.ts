@@ -2,6 +2,8 @@ import { of } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 import { SecretReferences } from "../platform/secrets/application/secret-references.js";
 import type { SessionData } from "../session/domain/session-data.js";
+import { SessionStatus } from "../session/domain/session-state.js";
+import type { WebhookEvent } from "./domain/webhook-events.js";
 import { WebhookService } from "./webhook.service.js";
 
 describe("WebhookService presentation payloads", () => {
@@ -47,6 +49,7 @@ describe("WebhookService presentation payloads", () => {
         });
 
         expect(post.mock.calls[0][1]).toEqual({
+            type: "presentation.result",
             status: "completed",
             outcome,
             credentials: [
@@ -77,6 +80,7 @@ describe("WebhookService presentation payloads", () => {
 
         const payload = JSON.parse(JSON.stringify(post.mock.calls[0][1]));
         expect(payload).toEqual({
+            type: "presentation.result",
             status: "failed",
             outcome,
             session: "session-1",
@@ -84,7 +88,7 @@ describe("WebhookService presentation payloads", () => {
         });
     });
 
-    it("leaves the claims webhook payload unchanged", async () => {
+    it("sends no status or outcome without a result", async () => {
         const { service, post } = setup();
 
         await service.sendWebhook({
@@ -93,6 +97,7 @@ describe("WebhookService presentation payloads", () => {
         });
 
         expect(Object.keys(post.mock.calls[0][1])).toEqual([
+            "type",
             "credentials",
             "session",
             "transaction_data",
@@ -155,6 +160,7 @@ describe("WebhookService presentation payloads", () => {
         );
 
         expect(post.mock.calls[0][1]).toEqual({
+            type: "session.cancelled",
             status: "cancelled",
             session: "session-1",
             reference: "order-4711",
@@ -174,6 +180,7 @@ describe("WebhookService presentation payloads", () => {
 
         expect(policy.assertSafeUrl).toHaveBeenCalledWith(webhook.url);
         expect(post.mock.calls[0][1]).toEqual({
+            type: "credentials.revoked",
             status: "revoked",
             reason: "wallet_unit_revoked",
             session: "session-1",
@@ -224,8 +231,175 @@ describe("WebhookService presentation payloads", () => {
         await service.sendSessionCancelledWebhook(webhook, session);
 
         expect(post.mock.calls[0][1]).toEqual({
+            type: "session.cancelled",
             status: "cancelled",
             session: "session-1",
         });
+    });
+});
+
+describe("WebhookService events", () => {
+    const session = {
+        id: "session-1",
+        tenantId: "tenant-1",
+        reference: "order-4711",
+    } as unknown as SessionData;
+    const updatedAt = new Date("2026-12-01T10:00:00.000Z");
+
+    function setup() {
+        const post = vi.fn().mockReturnValue(of({ data: {} }));
+        const policy = {
+            assertSafeUrl: vi.fn().mockResolvedValue(undefined),
+            safeLookup: vi.fn(),
+        };
+        const service = new WebhookService(
+            { post } as never,
+            policy as never,
+            { setContext: vi.fn(), debug: vi.fn(), error: vi.fn() } as never,
+            new SecretReferences(),
+        );
+        return { service, post, policy };
+    }
+
+    const webhookFor = (events?: WebhookEvent[]) => ({
+        url: "https://events.example/hook",
+        auth: { type: "none" as const },
+        ...(events ? { events } : {}),
+    });
+
+    it("reports a fetched session with its status, reference and time", async () => {
+        const { service, post } = setup();
+
+        await service.sendSessionStatusWebhook(
+            webhookFor(["session.fetched"]),
+            session,
+            SessionStatus.Fetched,
+            updatedAt,
+        );
+
+        expect(post.mock.calls[0][1]).toEqual({
+            type: "session.fetched",
+            status: "fetched",
+            session: "session-1",
+            reference: "order-4711",
+            updatedAt: "2026-12-01T10:00:00.000Z",
+        });
+    });
+
+    it("reports an expired session as session.expired", async () => {
+        const { service, post } = setup();
+
+        await service.sendSessionStatusWebhook(
+            webhookFor(["session.expired"]),
+            session,
+            SessionStatus.Expired,
+            updatedAt,
+        );
+
+        expect(post.mock.calls[0][1]).toMatchObject({
+            type: "session.expired",
+            status: "expired",
+        });
+    });
+
+    it("sends neither fetched nor expired to a webhook without events", async () => {
+        const { service, post, policy } = setup();
+
+        await service.sendSessionStatusWebhook(
+            webhookFor(),
+            session,
+            SessionStatus.Fetched,
+            updatedAt,
+        );
+        await service.sendSessionStatusWebhook(
+            webhookFor(),
+            session,
+            SessionStatus.Expired,
+            updatedAt,
+        );
+
+        expect(post).not.toHaveBeenCalled();
+        expect(policy.assertSafeUrl).not.toHaveBeenCalled();
+    });
+
+    it("sends the events of before to a webhook without events", async () => {
+        const { service, post } = setup();
+        const webhook = webhookFor();
+
+        await service.sendWebhook({ webhook, session, result: undefined });
+        await service.sendWebhookNotification(webhook, session, {
+            id: "n-1",
+            credentialConfigurationId: "pid",
+        });
+        await service.sendSessionCancelledWebhook(webhook, session);
+        await service.sendCredentialsRevokedWebhook(webhook, {
+            session: "session-1",
+            credentialConfigurationId: "pid",
+            statusEntries: [],
+        });
+
+        expect(post.mock.calls.map(([, payload]) => payload.type)).toEqual([
+            "presentation.result",
+            "credential.notification",
+            "session.cancelled",
+            "credentials.revoked",
+        ]);
+    });
+
+    it("sends only the events the webhook lists", async () => {
+        const { service, post } = setup();
+        const webhook = webhookFor(["session.cancelled"]);
+
+        await service.sendWebhookNotification(webhook, session, {
+            id: "n-1",
+            credentialConfigurationId: "pid",
+        });
+        await service.sendCredentialsRevokedWebhook(webhook, {
+            session: "session-1",
+            credentialConfigurationId: "pid",
+            statusEntries: [],
+        });
+        await service.sendSessionStatusWebhook(
+            webhook,
+            session,
+            SessionStatus.Fetched,
+            updatedAt,
+        );
+        await service.sendSessionCancelledWebhook(webhook, session);
+
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0][1]).toMatchObject({
+            type: "session.cancelled",
+        });
+    });
+
+    it("answers a presentation result with nothing when the webhook leaves it out", async () => {
+        const { service, post, policy } = setup();
+
+        const response = await service.sendWebhook({
+            webhook: webhookFor(["session.fetched"]),
+            session,
+            result: {
+                status: "completed",
+                outcome: { result: "success" as const, credentials: [] },
+            },
+        });
+
+        expect(response).toEqual({});
+        expect(post).not.toHaveBeenCalled();
+        expect(policy.assertSafeUrl).not.toHaveBeenCalled();
+    });
+
+    it("always sends the claims webhook, whatever the events", async () => {
+        const { service, post } = setup();
+
+        await service.sendClaimsWebhook({
+            webhook: webhookFor(["session.fetched"]),
+            session: "session-1",
+            credentialConfigurationId: "pid",
+        });
+
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0][1]).not.toHaveProperty("type");
     });
 });

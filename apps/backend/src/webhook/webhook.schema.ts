@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { WebhookAuthType } from "./domain/webhook-configuration.js";
+import { WEBHOOK_EVENTS } from "./domain/webhook-events.js";
 
 export const ApiKeyConfigSchema = z
     .object({
@@ -55,4 +56,31 @@ export const WebhookConfigSchema = z
             ),
     })
     .describe("Webhook configuration used in issuance and presentation flows.")
+    .strict();
+
+/**
+ * The events a session webhook receives. Each delivery names its event in
+ * `type`.
+ */
+export const WebhookEventsSchema = z
+    .array(z.enum(WEBHOOK_EVENTS))
+    .min(1)
+    .max(WEBHOOK_EVENTS.length)
+    .refine((events) => new Set(events).size === events.length, {
+        message: "Each event may be listed only once.",
+    })
+    .describe(
+        "Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.",
+    );
+
+/**
+ * A webhook passed with a presentation request: it receives the events of
+ * its session, and may choose them.
+ */
+export const SessionWebhookConfigSchema = WebhookConfigSchema.extend({
+    events: WebhookEventsSchema.optional(),
+})
+    .describe(
+        "Webhook of a presentation request: receives the result and the other events of its session.",
+    )
     .strict();

@@ -282,6 +282,7 @@ describe("Presentation - Webhook Integration", () => {
         expect(nock.isDone()).toBe(true);
         // Failure webhooks carry status and outcome, never credentials.
         expect(received).toEqual({
+            type: "presentation.result",
             status: "failed",
             outcome: {
                 result: "failed",
@@ -337,6 +338,48 @@ describe("Presentation - Webhook Integration", () => {
             .expect(200);
         expect(sessionRes.body.status).toBe("failed");
         expect(sessionRes.body.outcome).toEqual(received?.outcome);
+    });
+
+    test("sends no result to a passed webhook whose events leave out presentation.result", async () => {
+        const result = nock("http://localhost:8787")
+            .post("/without-result")
+            .reply(200, { redirectUri: "https://rp.example/from-webhook" });
+
+        const res = await createPresentationRequest(app, authToken, {
+            response_type: ResponseType.URI,
+            requestId: "pid",
+            webhook: {
+                url: "http://localhost:8787/without-result",
+                auth: { type: AuthConfig.NONE },
+                events: ["session.cancelled"],
+            },
+        });
+        const sessionId = res.body.session;
+
+        const errorResponse = await request(app.getHttpServer())
+            .post(`/presentations/${walletNonceOf(res.body.uri)}/oid4vp`)
+            .trustLocalhost()
+            .send({
+                error: "access_denied",
+                state: walletNonceOf(res.body.uri),
+            })
+            .expect(200);
+
+        expect(result.isDone()).toBe(false);
+        // No webhook answer, so no redirect of the webhook.
+        expect(JSON.stringify(errorResponse.body)).not.toContain(
+            "rp.example/from-webhook",
+        );
+        const sessionRes = await request(app.getHttpServer())
+            .get(`/session/${sessionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(sessionRes.body.status).toBe("failed");
+        expect(sessionRes.body.parsedWebhook.events).toEqual([
+            "session.cancelled",
+        ]);
+        nock.cleanAll();
     });
 
     test("an unreachable failure webhook does not change the session result", async () => {

@@ -40,6 +40,24 @@ describe('CredentialConfigCreateComponent', () => {
     component.form.patchValue({ id: 'member', description: 'Membership', vctString: 'urn:member' });
   }
 
+  it('warns when the chosen webhook endpoint leaves out the revocation webhook', () => {
+    component.webhookEndpoints = [
+      { id: 'all', name: 'All', url: 'https://a', events: null },
+      { id: 'revoked', name: 'Revoked', url: 'https://r', events: ['credentials.revoked'] },
+      { id: 'status', name: 'Status', url: 'https://s', events: ['session.fetched'] },
+    ] as never;
+
+    for (const [id, warns] of [
+      ['', false],
+      ['all', false],
+      ['revoked', false],
+      ['status', true],
+    ] as const) {
+      component.form.get('webhookEndpointId')?.setValue(id);
+      expect(component.webhookEndpointWithoutRevocation, id).toBe(warns);
+    }
+  });
+
   it('counts a dragged step and a chosen lifetime or document type preset as unsaved changes', () => {
     component.addIaeAction();
     component.addIaeAction('redirect_to_web');

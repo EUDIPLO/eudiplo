@@ -40,9 +40,14 @@ describe("SessionEventsService", () => {
         getForTenant.mockResolvedValue({ id: "session-1", status, updatedAt });
     }
 
-    function live(status: SessionStatus, sessionId = "session-1") {
+    function live(
+        status: SessionStatus,
+        sessionId = "session-1",
+        tenantId = "tenant-1",
+    ) {
         service.handleSessionStatusChanged({
             sessionId,
+            tenantId,
             status,
             updatedAt,
         });
@@ -89,6 +94,18 @@ describe("SessionEventsService", () => {
 
         expect(stream.statuses).toEqual(["active", "fetched", "completed"]);
         expect(stream.isCompleted()).toBe(true);
+    });
+
+    it("ignores an in-process event of another tenant's session with the same ID", async () => {
+        stored(SessionStatus.Active);
+        const stream = subscribe();
+        await vi.advanceTimersByTimeAsync(0);
+
+        live(SessionStatus.Completed, "session-1", "tenant-2");
+
+        expect(stream.statuses).toEqual(["active"]);
+        expect(stream.isCompleted()).toBe(false);
+        stream.subscription.unsubscribe();
     });
 
     it.each([

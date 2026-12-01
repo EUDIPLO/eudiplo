@@ -564,6 +564,24 @@ describe('Verification config editor', () => {
     ).toBe('No changes');
   });
 
+  it('warns when the chosen webhook endpoint leaves out the presentation result', () => {
+    component.webhookEndpoints = [
+      { id: 'all', name: 'All', url: 'https://a', events: null },
+      { id: 'results', name: 'Results', url: 'https://r', events: ['presentation.result'] },
+      { id: 'status', name: 'Status', url: 'https://s', events: ['session.fetched'] },
+    ] as never;
+
+    for (const [id, warns] of [
+      ['', false],
+      ['all', false],
+      ['results', false],
+      ['status', true],
+    ] as const) {
+      component.form.get('webhookEndpointId')?.setValue(id);
+      expect(component.webhookEndpointWithoutResult, id).toBe(warns);
+    }
+  });
+
   it('loads a stored opt-in into the toggle and keeps it on save', async () => {
     route.snapshot.params = { id: 'existing' };
     route.snapshot.url = [{ path: 'existing' }, { path: 'edit' }];
