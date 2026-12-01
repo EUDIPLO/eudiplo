@@ -37,8 +37,15 @@ export class IssuancePolicyInUse extends ConflictError {
         readonly id: string,
         readonly credentialConfigIds: string[],
     ) {
+        const noun =
+            credentialConfigIds.length > 1
+                ? "credential configurations"
+                : "credential configuration";
+        const names = credentialConfigIds
+            .map((configId) => JSON.stringify(configId))
+            .join(", ");
         super(
-            `Issuance policy '${id}' is still referenced by credential configuration${credentialConfigIds.length > 1 ? "s" : ""} ${credentialConfigIds.map((configId) => `"${configId}"`).join(", ")}. Remove their policyId before deleting it.`,
+            `Issuance policy '${id}' is still referenced by ${noun} ${names}. Remove their policyId before deleting it.`,
         );
         this.name = "IssuancePolicyInUse";
     }

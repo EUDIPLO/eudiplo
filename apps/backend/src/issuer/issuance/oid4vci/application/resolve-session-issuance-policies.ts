@@ -51,25 +51,21 @@ export class ResolveSessionIssuancePolicies {
         credentialConfigurationIds: readonly string[],
         preAuthorized = false,
     ): Promise<SessionIssuancePolicy[]> {
+        const ids = [...new Set(credentialConfigurationIds)];
+        const policies = await Promise.all(
+            ids.map((id) => this.forConfiguration(tenantId, id)),
+        );
         const applied: SessionIssuancePolicy[] = [];
-        for (const credentialConfigurationId of new Set(
-            credentialConfigurationIds,
-        )) {
-            const policy = await this.forConfiguration(
-                tenantId,
-                credentialConfigurationId,
-            );
-            if (policy?.requiredPresentationConfigId && preAuthorized) {
+        for (const [index, policy] of policies.entries()) {
+            if (!policy) continue;
+            const credentialConfigurationId = ids[index];
+            if (policy.requiredPresentationConfigId && preAuthorized) {
                 throw new PresentationRequiredByPolicy(
                     credentialConfigurationId,
                     policy.id,
                 );
             }
-            if (policy) {
-                applied.push(
-                    toSessionPolicy(credentialConfigurationId, policy),
-                );
-            }
+            applied.push(toSessionPolicy(credentialConfigurationId, policy));
         }
         return applied;
     }

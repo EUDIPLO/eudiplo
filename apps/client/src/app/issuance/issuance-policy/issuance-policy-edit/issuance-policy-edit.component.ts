@@ -352,36 +352,12 @@ export class IssuancePolicyEditComponent implements OnInit, PageWithUnsavedChang
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving) return;
     if (this.form.invalid) {
-      const { id, oid, description, rules } = this.form.controls;
-      showFieldsToFix(this.form, {
-        snackBar: this.snackBar,
-        injector: this.injector,
-        container: () => this.formElement?.nativeElement,
-        sections: [
-          { name: 'Policy', controls: [id, oid, description] },
-          { name: 'Rules', controls: [rules] },
-        ],
-      });
+      this.showFieldsToFix();
       return;
     }
-    const value = this.form.getRawValue();
-    const oid = value.oid.trim();
-    const description = value.description.trim() || null;
-    const rules = this.buildRules();
-
     this.saving = true;
     try {
-      let saved: IssuancePolicy;
-      if (this.policyId && this.stored) {
-        // Only what changed, so a description alone keeps the version.
-        const body: Parameters<IssuancePolicyService['update']>[1] = {};
-        if (oid !== this.stored.oid) body.oid = oid;
-        if (description !== (this.stored.description ?? null)) body.description = description;
-        if (canonical(rules) !== canonical(this.stored.rules ?? {})) body.rules = rules;
-        saved = await this.service.update(this.policyId, body);
-      } else {
-        saved = await this.service.create({ id: value.id.trim(), oid, description, rules });
-      }
+      const saved = await this.save();
       this.form.markAsPristine();
       this.snackBar.open(
         this.policyId
@@ -392,25 +368,59 @@ export class IssuancePolicyEditComponent implements OnInit, PageWithUnsavedChang
       );
       await this.router.navigate(['/issuance-policies', saved.id]);
     } catch (error) {
-      // A 400 names each rule a credential config or the issuer settings contradict.
-      const message = showIssuesAtFields(
-        this.form,
-        error,
-        this.policyId
-          ? 'Failed to update the issuance policy'
-          : 'Failed to create the issuance policy'
-      );
-      if (this.policyId && hasHttpStatus(error, 409)) {
-        // Someone else changed the policy meanwhile: offer its stored state.
-        openErrorSnackBar(this.snackBar, message, 'Reload policy')
-          .onAction()
-          .subscribe(() => void this.reloadStored());
-      } else {
-        openErrorSnackBar(this.snackBar, message);
-      }
+      this.showSaveError(error);
     } finally {
       this.saving = false;
     }
+  }
+
+  private showFieldsToFix(): void {
+    const { id, oid, description, rules } = this.form.controls;
+    showFieldsToFix(this.form, {
+      snackBar: this.snackBar,
+      injector: this.injector,
+      container: () => this.formElement?.nativeElement,
+      sections: [
+        { name: 'Policy', controls: [id, oid, description] },
+        { name: 'Rules', controls: [rules] },
+      ],
+    });
+  }
+
+  /** Creates the policy, or updates it with only what changed. */
+  private save(): Promise<IssuancePolicy> {
+    const value = this.form.getRawValue();
+    const oid = value.oid.trim();
+    const description = value.description.trim() || null;
+    const rules = this.buildRules();
+    if (!this.policyId || !this.stored) {
+      return this.service.create({ id: value.id.trim(), oid, description, rules });
+    }
+    // Only what changed, so a description alone keeps the version.
+    const body: Parameters<IssuancePolicyService['update']>[1] = {};
+    if (oid !== this.stored.oid) body.oid = oid;
+    if (description !== (this.stored.description ?? null)) body.description = description;
+    if (canonical(rules) !== canonical(this.stored.rules ?? {})) body.rules = rules;
+    return this.service.update(this.policyId, body);
+  }
+
+  private showSaveError(error: unknown): void {
+    // A 400 names each rule a credential config or the issuer settings contradict.
+    const message = showIssuesAtFields(
+      this.form,
+      error,
+      this.policyId
+        ? 'Failed to update the issuance policy'
+        : 'Failed to create the issuance policy'
+    );
+    if (this.policyId && hasHttpStatus(error, 409)) {
+      // Someone else changed the policy meanwhile: offer its stored state.
+      openErrorSnackBar(this.snackBar, message, 'Reload policy')
+        .onAction()
+        .subscribe(() => void this.reloadStored());
+      return;
+    }
+    openErrorSnackBar(this.snackBar, message);
   }
 
   /** Loads the stored policy again, replacing the changes the backend refused. */

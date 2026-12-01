@@ -39,6 +39,54 @@ export interface IssuancePolicyImportConflict {
     message: string;
 }
 
+/** The issuance configuration as the import leaves it. */
+function issuanceAfter(
+    stored: PolicyIssuanceSettings | null,
+    change: IssuancePolicyImportChange,
+): PolicyIssuanceSettings | null {
+    if (change.issuanceDeleted) return null;
+    if (!change.issuance) return stored;
+    const written = Object.fromEntries(
+        Object.entries(change.issuance).filter(
+            ([, value]) => value !== undefined,
+        ),
+    );
+    return { ...stored, ...written } as PolicyIssuanceSettings;
+}
+
+/** `stored` with the writes and deletes of the import applied. */
+function after<T>(
+    stored: Map<string, T>,
+    written: Map<string, T>,
+    deleted: Set<string>,
+): Map<string, T> {
+    const result = new Map([...stored, ...written]);
+    for (const id of deleted) result.delete(id);
+    return result;
+}
+
+/**
+ * Where a contradiction is reported: on the credential configuration the
+ * import writes, else on the policy, else on the issuance configuration.
+ */
+function conflictTarget(
+    configId: string,
+    policyId: string,
+    change: IssuancePolicyImportChange,
+): Omit<IssuancePolicyImportConflict, "message"> {
+    if (change.credentialConfigs.has(configId)) {
+        return {
+            kind: "CredentialConfig",
+            id: configId,
+            path: "/spec/policyId",
+        };
+    }
+    if (change.policies.has(policyId)) {
+        return { kind: "IssuancePolicy", id: policyId, path: "/spec/rules" };
+    }
+    return { kind: "IssuanceConfig", id: "issuance", path: "/spec" };
+}
+
 /**
  * The contradictions between issuance policies and the configurations that
  * reference them once an import is applied, each on the resource whose
@@ -50,82 +98,54 @@ export function issuancePolicyImportConflicts(
     stored: ConfigurationsState,
     change: IssuancePolicyImportChange,
 ): IssuancePolicyImportConflict[] {
-    const policies = new Map([...stored.policies, ...change.policies]);
-    for (const id of change.deletedPolicies) policies.delete(id);
-    const configs = new Map([
-        ...stored.credentialConfigs,
-        ...change.credentialConfigs,
-    ]);
-    for (const id of change.deletedCredentialConfigs) configs.delete(id);
-    const issuance = change.issuanceDeleted
-        ? null
-        : change.issuance
-          ? ({
-                ...(stored.issuance ?? {}),
-                ...Object.fromEntries(
-                    Object.entries(change.issuance).filter(
-                        ([, value]) => value !== undefined,
-                    ),
-                ),
-            } as PolicyIssuanceSettings)
-          : stored.issuance;
+    const policies = after(
+        stored.policies,
+        change.policies,
+        change.deletedPolicies,
+    );
+    const configs = after(
+        stored.credentialConfigs,
+        change.credentialConfigs,
+        change.deletedCredentialConfigs,
+    );
+    const issuance = issuanceAfter(stored.issuance, change);
     const issuanceChanged = !!change.issuance || change.issuanceDeleted;
 
     const conflicts: IssuancePolicyImportConflict[] = [];
-    for (const [configId, config] of [...configs].sort(([left], [right]) =>
+    const sorted = [...configs].sort(([left], [right]) =>
         left.localeCompare(right),
-    )) {
+    );
+    for (const [configId, config] of sorted) {
         const policyId = config.policyId;
         if (!policyId) continue;
         const configChanged = change.credentialConfigs.has(configId);
         const rules = policies.get(policyId);
-        if (!rules) {
-            // A document naming a missing policy is reported by the generic
-            // reference check; a stored one loses its policy by a delete.
-            if (!configChanged && change.deletedPolicies.has(policyId)) {
-                conflicts.push({
-                    kind: "IssuancePolicy",
-                    id: policyId,
-                    path: "/metadata/id",
-                    message: `Issuance policy "${policyId}" is left out of this import, so replace mode deletes it, but credential configuration "${configId}" still references it. Keep the policy in the bundle or folder, or remove the reference.`,
-                });
-            }
-            continue;
+        // A document naming a missing policy is reported by the generic
+        // reference check; a stored one loses its policy by a delete.
+        if (!rules && !configChanged && change.deletedPolicies.has(policyId)) {
+            conflicts.push({
+                kind: "IssuancePolicy",
+                id: policyId,
+                path: "/metadata/id",
+                message: `Issuance policy "${policyId}" is left out of this import, so replace mode deletes it, but credential configuration "${configId}" still references it. Keep the policy in the bundle or folder, or remove the reference.`,
+            });
         }
-        const policyChanged = change.policies.has(policyId);
-        if (!configChanged && !policyChanged && !issuanceChanged) continue;
+        const touched =
+            configChanged || change.policies.has(policyId) || issuanceChanged;
+        if (!rules || !touched) continue;
         const violations = [
             ...credentialConfigViolations(rules, config),
             ...issuanceConfigViolations(rules, issuance),
         ];
         if (violations.length === 0) continue;
-        const message = issuancePolicyViolationMessage(
-            `Credential configuration "${configId}"`,
-            policyId,
-            violations,
-        );
-        if (configChanged) {
-            conflicts.push({
-                kind: "CredentialConfig",
-                id: configId,
-                path: "/spec/policyId",
-                message,
-            });
-        } else if (policyChanged) {
-            conflicts.push({
-                kind: "IssuancePolicy",
-                id: policyId,
-                path: "/spec/rules",
-                message,
-            });
-        } else {
-            conflicts.push({
-                kind: "IssuanceConfig",
-                id: "issuance",
-                path: "/spec",
-                message,
-            });
-        }
+        conflicts.push({
+            ...conflictTarget(configId, policyId, change),
+            message: issuancePolicyViolationMessage(
+                `Credential configuration "${configId}"`,
+                policyId,
+                violations,
+            ),
+        });
     }
     return conflicts;
 }

@@ -162,7 +162,7 @@
     </header>
 
     @if (showsRecordedVersion) {
-      <p class="recorded-note" role="status">
+      <output class="recorded-note">
         <mat-icon aria-hidden="true">history</mat-icon>
         <span
           >Showing version {{ requestedVersion }}, which a session recorded; the current version is
@@ -171,15 +171,15 @@
         <button matButton type="button" (click)="showCurrentVersion()">
           Show the current version
         </button>
-      </p>
+      </output>
     } @else if (requestedVersionMissing) {
-      <p class="recorded-note" role="status">
+      <output class="recorded-note">
         <mat-icon aria-hidden="true">info</mat-icon>
         <span
           >Version {{ requestedVersion }} is not stored; showing the current version
           {{ policy.version }}.</span
         >
-      </p>
+      </output>
     }
 
     <!-- Overview: what the policy is called, the OID credentials carry and its version -->
@@ -303,13 +303,13 @@
     <header class="page-header">
       <h2 #pageHeading tabindex="-1" class="page-title">Issuance Policy {{ id }}</h2>
     </header>
-    <p class="deleted-note" role="status">
+    <output class="deleted-note">
       <mat-icon aria-hidden="true">info</mat-icon>
       <span
         >This issuance policy was deleted. Its stored versions remain, so sessions that recorded one
         still show which rules applied.</span
       >
-    </p>
+    </output>
     <ng-container *ngTemplateOutlet="history" />
   } @else if (loadError) {
     <app-load-error [message]="loadError" (retry)="load()">

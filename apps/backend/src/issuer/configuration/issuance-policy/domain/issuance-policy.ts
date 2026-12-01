@@ -97,6 +97,152 @@ export interface PolicyIssuanceSettings {
     authorizationServers?: readonly PolicyAuthorizationServerSettings[] | null;
 }
 
+type Violation = IssuancePolicyViolation | undefined;
+
+function lifetimeViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    const max = rules.maxCredentialLifetimeSeconds;
+    if (max === undefined) return undefined;
+    if (config.lifeTime == null) {
+        return {
+            rule: "maxCredentialLifetimeSeconds",
+            message: `lifeTime must be set to at most ${max} seconds, but is not set`,
+        };
+    }
+    if (config.lifeTime > max) {
+        return {
+            rule: "maxCredentialLifetimeSeconds",
+            message: `lifeTime must be at most ${max} seconds, but is ${config.lifeTime}`,
+        };
+    }
+    return undefined;
+}
+
+function statusManagementViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    return rules.statusManagementRequired && config.statusManagement !== true
+        ? {
+              rule: "statusManagementRequired",
+              message: "statusManagement must be true",
+          }
+        : undefined;
+}
+
+function keyAttestationViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    return rules.keyAttestationRequired &&
+        !config.config?.keyAttestationsRequired
+        ? {
+              rule: "keyAttestationRequired",
+              message: "config.keyAttestationsRequired must be set",
+          }
+        : undefined;
+}
+
+function keyStorageViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    const levels = rules.acceptedKeyStorageLevels;
+    if (!levels) return undefined;
+    const accepted = levels.join(", ");
+    const required = config.config?.keyAttestationsRequired?.key_storage ?? [];
+    if (required.length === 0) {
+        return {
+            rule: "acceptedKeyStorageLevels",
+            message: `config.keyAttestationsRequired.key_storage must name one or more of ${accepted}`,
+        };
+    }
+    const other = required.filter((level) => !levels.includes(level));
+    if (other.length > 0) {
+        return {
+            rule: "acceptedKeyStorageLevels",
+            message: `config.keyAttestationsRequired.key_storage names ${other.join(", ")}, which the policy does not accept (accepted: ${accepted})`,
+        };
+    }
+    return undefined;
+}
+
+function presentationViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    const presentation = rules.requiredPresentationConfigId;
+    if (presentation === undefined) return undefined;
+    const listed = (config.iaeActions ?? []).some(
+        (action) =>
+            action.type === "openid4vp_presentation" &&
+            action.presentationConfigId === presentation,
+    );
+    return listed
+        ? undefined
+        : {
+              rule: "requiredPresentationConfigId",
+              message: `iaeActions must contain an openid4vp_presentation step with presentationConfigId "${presentation}"`,
+          };
+}
+
+function issuanceModeViolation(
+    rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    if (rules.issuanceMode === "deferred" && !config.attributeProviderId) {
+        return {
+            rule: "issuanceMode",
+            message:
+                "issuanceMode deferred needs an attributeProviderId: only an attribute provider defers issuance",
+        };
+    }
+    if (rules.issuanceMode === "deferred-with-approval") {
+        return {
+            rule: "issuanceMode",
+            message:
+                "issuanceMode deferred-with-approval needs an approval step, which this version of EUDIPLO does not have yet",
+        };
+    }
+    return undefined;
+}
+
+/** Whether a claim field would carry, or sit next to, the policy OID. */
+function definesPolicyOid(field: unknown): boolean {
+    const { path, namespace } =
+        (field as { path?: unknown; namespace?: unknown } | null) ?? {};
+    if (namespace === MDOC_POLICY_NAMESPACE) return true;
+    if (!Array.isArray(path)) return false;
+    return (
+        path[0] === MDOC_POLICY_NAMESPACE ||
+        (path.length === 1 && path[0] === CREDENTIAL_POLICY_OID_CLAIM)
+    );
+}
+
+function policyOidFieldViolation(
+    _rules: IssuancePolicyRules,
+    config: PolicyCredentialSettings,
+): Violation {
+    return (config.fields ?? []).some(definesPolicyOid)
+        ? {
+              rule: "oid",
+              message: `fields may not define ${CREDENTIAL_POLICY_OID_CLAIM} or use the namespace ${MDOC_POLICY_NAMESPACE}: EUDIPLO adds the policy OID itself`,
+          }
+        : undefined;
+}
+
+const CREDENTIAL_CONFIG_CHECKS = [
+    lifetimeViolation,
+    statusManagementViolation,
+    keyAttestationViolation,
+    keyStorageViolation,
+    presentationViolation,
+    issuanceModeViolation,
+    policyOidFieldViolation,
+];
+
 /**
  * The rules of `rules` that a credential configuration does not meet. Rules
  * that concern the issuance configuration are checked by
@@ -106,97 +252,78 @@ export function credentialConfigViolations(
     rules: IssuancePolicyRules,
     config: PolicyCredentialSettings,
 ): IssuancePolicyViolation[] {
-    const violations: IssuancePolicyViolation[] = [];
-    const max = rules.maxCredentialLifetimeSeconds;
-    if (max !== undefined) {
-        if (config.lifeTime == null) {
-            violations.push({
-                rule: "maxCredentialLifetimeSeconds",
-                message: `lifeTime must be set to at most ${max} seconds, but is not set`,
-            });
-        } else if (config.lifeTime > max) {
-            violations.push({
-                rule: "maxCredentialLifetimeSeconds",
-                message: `lifeTime must be at most ${max} seconds, but is ${config.lifeTime}`,
-            });
-        }
+    return CREDENTIAL_CONFIG_CHECKS.map((check) => check(rules, config)).filter(
+        (violation): violation is IssuancePolicyViolation => !!violation,
+    );
+}
+
+/** One place where the issuance configuration resolves wallet attestation. */
+interface WalletAttestationLevel {
+    where: string;
+    required: boolean;
+    trustLists: WalletProviderTrustListReference[];
+}
+
+/**
+ * The issuance level and every enabled managed authorization server, with
+ * the values that apply there (`resolveWalletAttestationPolicy`).
+ */
+function walletAttestationLevels(
+    issuance: PolicyIssuanceSettings,
+    managed: readonly PolicyAuthorizationServerSettings[],
+): WalletAttestationLevel[] {
+    const issuanceLevel: WalletAttestationLevel = {
+        where: "the issuance configuration",
+        required: issuance.walletAttestationRequired ?? false,
+        trustLists: issuance.walletProviderTrustLists ?? [],
+    };
+    return [
+        issuanceLevel,
+        ...managed.map((server) => ({
+            where: `authorization server "${server.id}"`,
+            required:
+                server.walletAttestationRequired ?? issuanceLevel.required,
+            trustLists:
+                server.walletProviderTrustLists ?? issuanceLevel.trustLists,
+        })),
+    ];
+}
+
+function externalServersViolation(
+    rule: IssuancePolicyViolation["rule"],
+    external: readonly PolicyAuthorizationServerSettings[],
+): IssuancePolicyViolation {
+    const several = external.length > 1;
+    const names = external.map((server) => JSON.stringify(server.id));
+    return {
+        rule,
+        message: `external authorization server${several ? "s" : ""} ${names.join(", ")} cannot be held to it: disable ${several ? "them" : "it"}`,
+    };
+}
+
+function trustListViolation(
+    level: WalletAttestationLevel,
+    accepted: readonly string[],
+): Violation {
+    const acceptedText = accepted.join(", ");
+    if (level.trustLists.length === 0) {
+        return {
+            rule: "acceptedWalletProviderTrustListIds",
+            message: `${level.where} must name wallet provider trust lists among ${acceptedText}`,
+        };
     }
-    if (rules.statusManagementRequired && config.statusManagement !== true) {
-        violations.push({
-            rule: "statusManagementRequired",
-            message: "statusManagement must be true",
-        });
-    }
-    const keyAttestations = config.config?.keyAttestationsRequired;
-    if (rules.keyAttestationRequired && !keyAttestations) {
-        violations.push({
-            rule: "keyAttestationRequired",
-            message: "config.keyAttestationsRequired must be set",
-        });
-    }
-    const levels = rules.acceptedKeyStorageLevels;
-    if (levels) {
-        const required = keyAttestations?.key_storage ?? [];
-        const other = required.filter((level) => !levels.includes(level));
-        if (required.length === 0) {
-            violations.push({
-                rule: "acceptedKeyStorageLevels",
-                message: `config.keyAttestationsRequired.key_storage must name one or more of ${levels.join(", ")}`,
-            });
-        } else if (other.length > 0) {
-            violations.push({
-                rule: "acceptedKeyStorageLevels",
-                message: `config.keyAttestationsRequired.key_storage names ${other.join(", ")}, which the policy does not accept (accepted: ${levels.join(", ")})`,
-            });
-        }
-    }
-    const presentation = rules.requiredPresentationConfigId;
-    if (
-        presentation !== undefined &&
-        !(config.iaeActions ?? []).some(
-            (action) =>
-                action.type === "openid4vp_presentation" &&
-                action.presentationConfigId === presentation,
+    const other = level.trustLists
+        .filter(
+            (ref) => !ref.trustListId || !accepted.includes(ref.trustListId),
         )
-    ) {
-        violations.push({
-            rule: "requiredPresentationConfigId",
-            message: `iaeActions must contain an openid4vp_presentation step with presentationConfigId "${presentation}"`,
-        });
+        .map((ref) => ref.trustListId ?? ref.url ?? "?");
+    if (other.length > 0) {
+        return {
+            rule: "acceptedWalletProviderTrustListIds",
+            message: `${level.where} names wallet provider trust lists the policy does not accept (${other.join(", ")}; accepted: ${acceptedText})`,
+        };
     }
-    if (rules.issuanceMode === "deferred" && !config.attributeProviderId) {
-        violations.push({
-            rule: "issuanceMode",
-            message:
-                "issuanceMode deferred needs an attributeProviderId: only an attribute provider defers issuance",
-        });
-    }
-    if (rules.issuanceMode === "deferred-with-approval") {
-        violations.push({
-            rule: "issuanceMode",
-            message:
-                "issuanceMode deferred-with-approval needs an approval step, which this version of EUDIPLO does not have yet",
-        });
-    }
-    if (
-        (config.fields ?? []).some((field) => {
-            const { path, namespace } =
-                (field as { path?: unknown; namespace?: unknown } | null) ?? {};
-            return (
-                namespace === MDOC_POLICY_NAMESPACE ||
-                (Array.isArray(path) &&
-                    (path[0] === MDOC_POLICY_NAMESPACE ||
-                        (path.length === 1 &&
-                            path[0] === CREDENTIAL_POLICY_OID_CLAIM)))
-            );
-        })
-    ) {
-        violations.push({
-            rule: "oid",
-            message: `fields may not define ${CREDENTIAL_POLICY_OID_CLAIM} or use the namespace ${MDOC_POLICY_NAMESPACE}: EUDIPLO adds the policy OID itself`,
-        });
-    }
-    return violations;
+    return undefined;
 }
 
 /**
@@ -210,79 +337,38 @@ export function issuanceConfigViolations(
     issuance: PolicyIssuanceSettings | null | undefined,
 ): IssuancePolicyViolation[] {
     const accepted = rules.acceptedWalletProviderTrustListIds;
-    if (!rules.walletAttestationRequired && !accepted) {
-        return [];
+    const walletRules: IssuancePolicyViolation["rule"][] = [];
+    if (rules.walletAttestationRequired) {
+        walletRules.push("walletAttestationRequired");
     }
+    if (accepted) walletRules.push("acceptedWalletProviderTrustListIds");
+    if (walletRules.length === 0) return [];
     // A tenant without a stored issuance configuration issues with the
     // defaults, which require no wallet attestation.
-    issuance ??= {};
-    const violations: IssuancePolicyViolation[] = [];
-    const servers = (issuance.authorizationServers ?? []).filter(
+    const settings = issuance ?? {};
+    const servers = (settings.authorizationServers ?? []).filter(
         (server) => server.enabled !== false,
     );
     const external = servers.filter((server) => server.type === "external");
     const managed = servers.filter((server) => server.type !== "external");
-    const levels: {
-        where: string;
-        required: boolean;
-        trustLists: WalletProviderTrustListReference[];
-    }[] = [
-        {
-            where: "the issuance configuration",
-            required: issuance.walletAttestationRequired ?? false,
-            trustLists: issuance.walletProviderTrustLists ?? [],
-        },
-        ...managed.map((server) => ({
-            where: `authorization server "${server.id}"`,
-            required:
-                server.walletAttestationRequired ??
-                issuance.walletAttestationRequired ??
-                false,
-            trustLists:
-                server.walletProviderTrustLists ??
-                issuance.walletProviderTrustLists ??
-                [],
-        })),
-    ];
-    for (const rule of [
-        ...(rules.walletAttestationRequired
-            ? (["walletAttestationRequired"] as const)
-            : []),
-        ...(accepted ? (["acceptedWalletProviderTrustListIds"] as const) : []),
-    ]) {
-        if (external.length > 0) {
-            violations.push({
-                rule,
-                message: `external authorization server${external.length > 1 ? "s" : ""} ${external.map((server) => `"${server.id}"`).join(", ")} cannot be held to it: disable ${external.length > 1 ? "them" : "it"}`,
-            });
-        }
-    }
-    for (const level of levels) {
+    const violations: Violation[] =
+        external.length > 0
+            ? walletRules.map((rule) =>
+                  externalServersViolation(rule, external),
+              )
+            : [];
+    for (const level of walletAttestationLevels(settings, managed)) {
         if (rules.walletAttestationRequired && !level.required) {
             violations.push({
                 rule: "walletAttestationRequired",
                 message: `${level.where} must set walletAttestationRequired to true`,
             });
         }
-        if (accepted) {
-            const other = level.trustLists.filter(
-                (ref) =>
-                    !ref.trustListId || !accepted.includes(ref.trustListId),
-            );
-            if (level.trustLists.length === 0) {
-                violations.push({
-                    rule: "acceptedWalletProviderTrustListIds",
-                    message: `${level.where} must name wallet provider trust lists among ${accepted.join(", ")}`,
-                });
-            } else if (other.length > 0) {
-                violations.push({
-                    rule: "acceptedWalletProviderTrustListIds",
-                    message: `${level.where} names wallet provider trust lists the policy does not accept (${other.map((ref) => ref.trustListId ?? ref.url ?? "?").join(", ")}; accepted: ${accepted.join(", ")})`,
-                });
-            }
-        }
+        if (accepted) violations.push(trustListViolation(level, accepted));
     }
-    return violations;
+    return violations.filter(
+        (violation): violation is IssuancePolicyViolation => !!violation,
+    );
 }
 
 /** Why a credential request is refused under a policy. */

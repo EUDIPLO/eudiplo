@@ -1142,8 +1142,6 @@ export class ConfigBundleService {
                 items,
                 trustAnchors,
             )),
-        );
-        issues.push(
             ...(await this.blockIssuancePolicyConflicts(
                 tenantId,
                 upgradedDocuments,

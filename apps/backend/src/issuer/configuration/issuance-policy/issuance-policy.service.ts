@@ -259,9 +259,14 @@ export class IssuancePolicyService {
                 ),
             ),
         ];
-        for (const policyId of policyIds) {
-            const policy = await this.repo.findForTenant(tenantId, policyId);
+        const policies = await Promise.all(
+            policyIds.map((policyId) =>
+                this.repo.findForTenant(tenantId, policyId),
+            ),
+        );
+        for (const policy of policies) {
             if (!policy) continue;
+            const policyId = policy.id;
             const violations = issuanceConfigViolations(policy.rules, issuance);
             if (violations.length > 0) {
                 throw violationError(
