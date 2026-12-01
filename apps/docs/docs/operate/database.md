@@ -89,7 +89,7 @@ handles sessions older than the retention period:
 | Variable               | Default | Meaning                                                                                                        |
 | ---------------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
 | `SESSION_TTL`          | `86400` | Retention period in seconds                                                                                    |
-| `SESSION_CLEANUP_MODE` | `full`  | `full` deletes old sessions; `anonymize` keeps status and timestamps but removes credentials, claims, offers, requests and keys |
+| `SESSION_CLEANUP_MODE` | `full`  | `full` deletes old sessions; `anonymize` keeps status and timestamps but removes credentials, claims, offers, requests and keys. Webhook events keep their bodies, presented credentials included, for `WEBHOOK_EVENT_RETENTION` ([Delivery](../reference/webhooks.md#delivery)) |
 
 A tenant can override both with `PUT /api/session-config` (roles
 `issuance:manage` or `presentation:manage`), or under

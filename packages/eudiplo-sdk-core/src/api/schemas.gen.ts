@@ -1224,6 +1224,9 @@ export const AuditLogResponseDtoSchema = {
                 'webhook_endpoint_created',
                 'webhook_endpoint_updated',
                 'webhook_endpoint_deleted',
+                'webhook_endpoint_signing_secret_generated',
+                'webhook_endpoint_resumed',
+                'webhook_event_redelivered',
                 'oidc_client_created',
                 'oidc_client_updated',
                 'oidc_client_deleted',
@@ -9366,6 +9369,233 @@ export const FederationTrustAnchorInUseDtoSchema = {
         'code',
         'message',
         'references'
+    ]
+} as const;
+
+export const WebhookEventDeliveryDtoSchema = {
+    type: 'object',
+    properties: {
+        status: {
+            enum: [
+                'pending',
+                'delivered',
+                'failed'
+            ],
+            type: 'string',
+            description: '`pending` until the receiver answers with 2xx (`delivered`) or the retry window ends (`failed`).'
+        },
+        attempts: {
+            type: 'number',
+            description: 'Attempts made so far.'
+        },
+        nextAttemptAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'When the next attempt is due; null when the event is not pending or waits for its paused endpoint.'
+        },
+        lastAttemptAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time'
+        },
+        lastError: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Why the last attempt failed.'
+        },
+        deliveredAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time'
+        },
+        webhookEndpointId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The webhook endpoint the event goes to; null for the webhook of a presentation request.'
+        }
+    },
+    required: [
+        'status',
+        'attempts'
+    ]
+} as const;
+
+export const WebhookEventDtoSchema = {
+    type: 'object',
+    properties: {
+        event_id: {
+            type: 'string',
+            description: 'Unique ID of the event, the same in every delivery (`webhook-id` header).'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Position of the event among the tenant\'s webhook events: increases by one per event, without gaps.'
+        },
+        type: {
+            enum: [
+                'presentation.result',
+                'credential.notification',
+                'session.cancelled',
+                'credentials.revoked',
+                'session.fetched',
+                'session.expired',
+                'credentials.status_changed'
+            ],
+            type: 'string'
+        },
+        occurredAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        session: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        reference: {
+            type: 'string',
+            description: 'The caller reference of the session, when it has one.'
+        },
+        body: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'The body the webhook receives, envelope included, without the raw tokens of `includeRawTokensFor`.'
+        },
+        delivery: {
+            $ref: '#/components/schemas/WebhookEventDeliveryDto'
+        }
+    },
+    required: [
+        'event_id',
+        'sequence',
+        'type',
+        'occurredAt',
+        'body',
+        'delivery'
+    ]
+} as const;
+
+export const WebhookEventPageDtoSchema = {
+    type: 'object',
+    properties: {
+        events: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/WebhookEventDto'
+            }
+        },
+        next: {
+            type: 'number',
+            description: 'Pass as `after` for the next page. It can be ahead of the last event of the page when events the caller may not read were skipped.'
+        },
+        hasMore: {
+            type: 'boolean',
+            description: 'Whether more events may follow `next` right now.'
+        }
+    },
+    required: [
+        'events',
+        'next',
+        'hasMore'
+    ]
+} as const;
+
+export const WebhookEndpointEventCountsDtoSchema = {
+    type: 'object',
+    properties: {
+        pending: {
+            type: 'number'
+        },
+        delivered: {
+            type: 'number'
+        },
+        failed: {
+            type: 'number'
+        }
+    },
+    required: [
+        'pending',
+        'delivered',
+        'failed'
+    ]
+} as const;
+
+export const WebhookEndpointDeliveryDtoSchema = {
+    type: 'object',
+    properties: {
+        signed: {
+            type: 'boolean',
+            description: 'Whether deliveries carry a `webhook-signature`, i.e. the endpoint has a signing secret.'
+        },
+        pausedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'Set while deliveries are paused after an event failed for the whole retry window.'
+        },
+        pauseReason: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        events: {
+            description: 'The endpoint\'s stored events per delivery status.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/WebhookEndpointEventCountsDto'
+                }
+            ]
+        }
+    },
+    required: [
+        'signed',
+        'events'
+    ]
+} as const;
+
+export const WebhookSigningSecretDtoSchema = {
+    type: 'object',
+    properties: {
+        signingSecret: {
+            type: 'string',
+            description: 'The new signing secret (`whsec_` and the base64 of 32 bytes). It replaces the old one at once and is not shown again.'
+        }
+    },
+    required: [
+        'signingSecret'
+    ]
+} as const;
+
+export const WebhookEndpointResumeDtoSchema = {
+    type: 'object',
+    properties: {
+        resumed: {
+            type: 'boolean',
+            description: 'Whether the endpoint was paused.'
+        },
+        pending: {
+            type: 'number',
+            description: 'Events of the endpoint that are now pending.'
+        }
+    },
+    required: [
+        'resumed',
+        'pending'
     ]
 } as const;
 

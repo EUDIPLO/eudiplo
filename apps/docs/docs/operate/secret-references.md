@@ -99,7 +99,7 @@ file outside it, or to an empty value.
 
 A tenant's own grants are namespaces: everything inside is the tenant's, and
 it may send those values to any URL the
-[outbound URL policy](../reference/webhooks.md#delivery) allows. Put
+[outbound URL policy](../reference/webhooks.md#redirect-and-limits) allows. Put
 only the tenant's own secrets there.
 
 Inside a tenant, every client that may write a secret field can name any

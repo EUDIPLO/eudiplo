@@ -27,6 +27,7 @@ const event: CredentialStatusChangedEvent = {
 };
 
 const endpoint = {
+    id: "endpoint-1",
     tenantId: "tenant-1",
     url: "https://endpoint.example/hook",
     auth: { type: "none" },
@@ -84,18 +85,24 @@ describe("CredentialStatusWebhookListener", () => {
         expect(sessions.getForTenant).not.toHaveBeenCalled();
         expect(
             webhooks.sendCredentialStatusChangedWebhook,
-        ).toHaveBeenCalledWith(expect.objectContaining({ url: endpoint.url }), {
-            session: "session-1",
-            reference: "order-1",
-            credentialConfigurationId: "pid",
-            status: 1,
-            previousStatus: [0],
-            reason: "fraud",
-            cause: "api",
-            statusEntries: [{ uri: "https://issuer.example/list-1", idx: 7 }],
-            changedAt: "2026-12-01T10:00:00.000Z",
-            publishedAt: "2026-12-01T10:00:01.000Z",
-        });
+        ).toHaveBeenCalledWith(
+            "tenant-1",
+            expect.objectContaining({ url: endpoint.url }),
+            {
+                session: "session-1",
+                reference: "order-1",
+                credentialConfigurationId: "pid",
+                status: 1,
+                previousStatus: [0],
+                reason: "fraud",
+                cause: "api",
+                statusEntries: [
+                    { uri: "https://issuer.example/list-1", idx: 7 },
+                ],
+                changedAt: "2026-12-01T10:00:00.000Z",
+                publishedAt: "2026-12-01T10:00:01.000Z",
+            },
+        );
     });
 
     it("falls back to the session's webhook", async () => {
@@ -109,7 +116,7 @@ describe("CredentialStatusWebhookListener", () => {
         await listener.handle(event);
 
         expect(
-            webhooks.sendCredentialStatusChangedWebhook.mock.calls[0]?.[0],
+            webhooks.sendCredentialStatusChangedWebhook.mock.calls[0]?.[1],
         ).toBe(parsedWebhook);
     });
 
@@ -128,7 +135,7 @@ describe("CredentialStatusWebhookListener", () => {
         await listener.handle(event);
 
         expect(
-            webhooks.sendCredentialStatusChangedWebhook.mock.calls[0]?.[0],
+            webhooks.sendCredentialStatusChangedWebhook.mock.calls[0]?.[1],
         ).toBe(parsedWebhook);
     });
 

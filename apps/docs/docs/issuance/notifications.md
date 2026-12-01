@@ -50,7 +50,7 @@ For `credential_failure` and `credential_deleted`, the event becomes the session
 
 The first event of a session decides its status and result. Later events, for another credential of the same offer or a repeated notification, are stored on their notification and posted to the webhook, but do not change the finished session.
 
-EUDIPLO records the event and, for the first event, the session status, then posts the event to the webhook endpoint. The payload and the authentication options are described in [Webhooks](../reference/webhooks.md). Delivery is best effort and not retried: a failed delivery is logged and changes neither the session status nor the answer to the wallet. Use the notification ID to detect duplicates.
+EUDIPLO records the event and, for the first event, the session status, then posts the event to the webhook endpoint. The payload and the authentication options are described in [Webhooks](../reference/webhooks.md). The event is stored and retried until your receiver answers with `2xx` ([Delivery](../reference/webhooks.md#delivery)); its delivery changes neither the session status nor the answer to the wallet. Use the `event_id` or the notification ID to detect duplicates.
 
 You can also read the recorded events from `notifications` of `GET /api/session/{id}`, for example to catch up after a failed delivery.
 

@@ -49,6 +49,8 @@ A webhook that lists `session.fetched` or `session.expired` in its `events` is t
 | `reference` | Your [reference](../concepts/sessions.md#your-own-reference), when one was set      |
 | `updatedAt` | When the status changed (ISO 8601)                                                  |
 
+The body starts with the [event envelope](webhooks.md#event-envelope) (`event_id`, `sequence`, `occurredAt`), left out above.
+
 - **`fetched`**: in a presentation, the wallet fetched the request; in an issuance, the wallet received its credentials and has not sent a [notification](webhooks.md#notification-webhook) yet. Presentations through the Digital Credentials API and ISO 18013-7 have no `fetched` step ([Presentation](../concepts/presentation.md)), so they never send it.
 - **`expired`**: the session cleanup, which runs every `SESSION_TIDY_UP_INTERVAL` seconds, found the session unfinished after its expiry. The webhook therefore arrives up to that interval after the session expired.
 
@@ -56,7 +58,7 @@ Final statuses are not reported here: `completed` and `failed` come with the pre
 
 ## Credential status webhook
 
-A webhook that lists `credentials.status_changed` is told about every change of the status of issued credentials: through `POST /api/session/revoke`, [by reference or in bulk](../issuance/revocation.md#revoke-by-reference), and the changes EUDIPLO makes itself ([causes](../issuance/revocation.md#reasons-and-requester)). Use it to inform the holder. One webhook is sent per session and credential type; bulk revocations and disclosure-policy changes work one status list at a time and send one per session, credential type and list. A bulk revocation waits for each delivery before it continues; other changes are sent at most 8 at a time per tenant with up to 500 waiting, and a further one is dropped with a log line. It goes to the webhook endpoint of the credential configuration when it has one that exists, otherwise to the session's webhook while the session exists, as the cancellation webhook does.
+A webhook that lists `credentials.status_changed` is told about every change of the status of issued credentials: through `POST /api/session/revoke`, [by reference or in bulk](../issuance/revocation.md#revoke-by-reference), and the changes EUDIPLO makes itself ([causes](../issuance/revocation.md#reasons-and-requester)). Use it to inform the holder. One webhook is sent per session and credential type; bulk revocations and disclosure-policy changes work one status list at a time and send one per session, credential type and list. Each one goes through the [outbox](webhooks.md#delivery): it is stored and retried until your receiver answers with `2xx`, and none is dropped; a bulk revocation waits until each event is stored before it continues. It goes to the webhook endpoint of the credential configuration when it has one that exists, otherwise to the session's webhook while the session exists, as the cancellation webhook does.
 
 ```json
 {
