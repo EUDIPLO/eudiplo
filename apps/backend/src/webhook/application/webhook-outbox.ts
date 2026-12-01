@@ -206,9 +206,7 @@ export class WebhookOutbox {
      * answer. A failed attempt is retried later like any other.
      * @throws Error when the attempt failed
      */
-    async publishAndAwaitAnswer(
-        input: PublishWebhookEvent,
-    ): Promise<unknown> {
+    async publishAndAwaitAnswer(input: PublishWebhookEvent): Promise<unknown> {
         const event = await this.record(input);
         if (!event) return undefined;
         const head = await this.store.head(event.tenantId, event.targetKey);
