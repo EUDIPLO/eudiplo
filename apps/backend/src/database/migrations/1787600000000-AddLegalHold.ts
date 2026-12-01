@@ -10,8 +10,8 @@ import {
  * Adds `legal_hold`: legal holds that suspend the deletion and anonymization
  * of one session or of every session of a tenant with a reference.
  */
-export class AddLegalHold1787500000000 implements MigrationInterface {
-    name = "AddLegalHold1787500000000";
+export class AddLegalHold1787600000000 implements MigrationInterface {
+    name = "AddLegalHold1787600000000";
 
     async up(queryRunner: QueryRunner): Promise<void> {
         if (await queryRunner.hasTable("legal_hold")) return;

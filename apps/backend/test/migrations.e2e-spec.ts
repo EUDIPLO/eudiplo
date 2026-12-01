@@ -39,7 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
-import { AddLegalHold1787500000000 } from "../src/database/migrations/1787500000000-AddLegalHold.js";
+import { AddLegalHold1787600000000 } from "../src/database/migrations/1787600000000-AddLegalHold.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -2756,8 +2756,8 @@ describe("Migration tests", () => {
         });
     });
 
-    describe("AddLegalHold1787500000000", () => {
-        const migration = new AddLegalHold1787500000000();
+    describe("AddLegalHold1787600000000", () => {
+        const migration = new AddLegalHold1787600000000();
         const table = "legal_hold";
 
         /** Schema from the entities, then the new table dropped again. */
