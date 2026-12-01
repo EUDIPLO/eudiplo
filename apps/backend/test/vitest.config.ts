@@ -6,7 +6,8 @@ export default defineConfig({
     test: {
         name: "backend-e2e",
         include: ["**/*.e2e-spec.ts"],
-        exclude: ["**/oidf/**"],
+        // Suites with their own config and CI job.
+        exclude: ["**/oidf/**", "**/eudi-dev/**"],
         globals: true,
         root: fileURLToPath(new URL("..", import.meta.url)),
         fileParallelism: false,
