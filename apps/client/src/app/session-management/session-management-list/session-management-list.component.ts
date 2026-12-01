@@ -574,9 +574,9 @@ export class SessionManagementListComponent implements OnInit, AfterViewInit {
     if (this.deletableSelected.length === 0) {
       return `None of the selected sessions can be deleted: ${KEPT_SESSIONS_REASON}`;
     }
-    return kept > 0
-      ? `Delete the selected sessions; ${kept} of them ${kept === 1 ? 'is' : 'are'} kept: ${KEPT_SESSIONS_REASON}`
-      : 'Delete selected sessions';
+    if (kept === 0) return 'Delete selected sessions';
+    const verb = kept === 1 ? 'is' : 'are';
+    return `Delete the selected sessions; ${kept} of them ${verb} kept: ${KEPT_SESSIONS_REASON}`;
   }
 
   async deleteSelectedSessions() {

@@ -40,9 +40,7 @@ const MAX_RETENTION_SECONDS = 3153600000;
 
 /** "A", "A and B", "A, B and C". */
 function joinList(items: string[]): string {
-  return items.length < 2
-    ? items.join('')
-    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
 /** The retention fields that `null` resets to the instance default. */
@@ -417,12 +415,11 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
       keepIssuanceRecords === undefined
         ? this.currentConfig?.keepIssuanceRecords
         : keepIssuanceRecords;
-    const records =
-      keep === false
-        ? ''
-        : keep === true
-          ? ' Issuance sessions whose credentials carry a status are kept and only anonymized.'
-          : ' Issuance sessions whose credentials carry a status are kept and only anonymized unless SESSION_KEEP_ISSUANCE_RECORDS is off.';
+    let records =
+      ' Issuance sessions whose credentials carry a status are kept and only anonymized';
+    if (keep === false) records = '';
+    else if (keep === true) records += '.';
+    else records += ' unless SESSION_KEEP_ISSUANCE_RECORDS is off.';
     return (
       `From the next cleanup run, sessions older than ${age} are ${cleanup}.${records} ` +
       DELETED_SESSION_CREDENTIALS

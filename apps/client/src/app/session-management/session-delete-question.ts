@@ -46,13 +46,18 @@ export function sessionDeleteQuestion(sessions: readonly Session[], kept = 0): s
     ids.join('\n'),
     pendingNote(count, pending),
     issuance ? DELETED_SESSION_CREDENTIALS : '',
-    kept > 0
-      ? `${kept} selected ${kept === 1 ? 'session is' : 'sessions are'} not deleted: ${KEPT_SESSIONS_REASON}.`
-      : '',
+    keptNote(kept),
     'This cannot be undone.',
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+/** Says how many selected sessions are kept; empty when none is. */
+function keptNote(kept: number): string {
+  if (kept === 0) return '';
+  const which = kept === 1 ? '1 selected session is' : `${kept} selected sessions are`;
+  return `${which} not deleted: ${KEPT_SESSIONS_REASON}.`;
 }
 
 /** Says that pending sessions lose their offer or request; empty when none is pending. */

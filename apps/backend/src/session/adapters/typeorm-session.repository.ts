@@ -774,8 +774,11 @@ export class TypeOrmSessionRepository implements SessionRepository {
         columns: readonly (keyof Session)[],
         category: string,
     ): Promise<number> {
+        const anyValue = columns
+            .map((column) => "s." + column + " IS NOT NULL")
+            .join(" OR ");
         const candidates = this.retentionCandidates(tenantId, cutoff).andWhere(
-            `(${columns.map((column) => `s.${column} IS NOT NULL`).join(" OR ")})`,
+            `(${anyValue})`,
         );
         const query = this.sessions.createQueryBuilder().update();
         const result = await query
