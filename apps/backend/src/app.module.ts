@@ -11,6 +11,7 @@ import { CoreModule } from "./core/core.module.js";
 import { CryptoModule } from "./crypto/crypto.module.js";
 import { KeyModule } from "./crypto/key/key.module.js";
 import { DatabaseModule } from "./database/database.module.js";
+import { EventRegisterModule } from "./event-register/event-register.module.js";
 import { IssuerModule } from "./issuer/issuer.module.js";
 import { VALIDATION_SCHEMA } from "./platform/config/combined.schema.js";
 import { ConfigImportModule } from "./platform/config-import/config-import.module.js";
@@ -42,6 +43,7 @@ import { VerifierModule } from "./verifier/verifier.module.js";
         // before TypeORM entities are loaded
         DataEncryptionModule,
         CoreModule,
+        EventRegisterModule,
         ConfigResourceCoreModule,
         AuthModule,
         AuditLogModule,

@@ -3,6 +3,10 @@ import { Test } from "@nestjs/testing";
 import { describe, expect, it, vi } from "vitest";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
 import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
@@ -21,6 +25,7 @@ import { builtInAuthorizationServerProviders } from "./authorization.module.js";
 describe("AuthorizationModule wiring", () => {
     it("constructs the built-in authorization server use cases from their ports", async () => {
         const dpopProofs = { register: vi.fn() };
+        const events = { ...NO_EVENTS };
         const moduleRef = await Test.createTestingModule({
             providers: [
                 ...builtInAuthorizationServerProviders,
@@ -65,6 +70,7 @@ describe("AuthorizationModule wiring", () => {
                 { provide: RecordFailedTxCodeAttempt, useValue: {} },
                 { provide: CreateSession, useValue: {} },
                 { provide: DPOP_PROOF_REPLAY_REGISTRY, useValue: dpopProofs },
+                { provide: EVENT_RECORDER, useValue: events },
             ],
         }).compile();
 
@@ -90,6 +96,9 @@ describe("AuthorizationModule wiring", () => {
         expect(moduleRef.get(AuthorizePushedRequest)).toBeInstanceOf(
             AuthorizePushedRequest,
         );
+        // The use cases that record evidence get the event register.
+        for (const useCase of [ExchangeAccessToken, AuthorizePushedRequest])
+            expect(moduleRef.get(useCase)).toHaveProperty("events", events);
         await expect(
             moduleRef
                 .get(BuildBuiltInAuthorizationServerMetadata)

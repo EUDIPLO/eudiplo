@@ -124,6 +124,9 @@ again after major upgrades. Each item links to the guide that explains it.
 - [ ] `AUDIT_LOG_READS=true` where reads of sessions and evidence must be
       traceable, and `AUDIT_LOG_DENIALS` is not `false`
       ([Logging](logging.md#reads-of-sessions-and-evidence)).
+- [ ] The [event register](../concepts/event-register.md#retention), which is
+      not pruned, has room to grow, and its exports are kept where the
+      database administrators cannot change them.
 - [ ] Logs do not capture personal data: `LOG_REDACT_SENSITIVE_DATA=true`,
       `LOG_HTTP_RESPONSE_BODY=false`, `LOG_OID4VP_DECRYPTED_RESPONSE=false`
       ([Logging](logging.md)).

@@ -89,6 +89,8 @@ To go from a log line or a pasted offer link to the session, search the session 
 
 ## Audit log
 
+The audit log covers management actions. The steps of each issuance are recorded in the tenant's hash-chained [event register](../concepts/event-register.md), which survives session deletion.
+
 Changes to a tenant and to its credential, issuance, presentation and
 status-list configurations, webhook endpoints, attribute providers,
 federation trust anchors and the clients of the
