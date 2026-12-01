@@ -1,5 +1,11 @@
-import { Inject, Injectable, UnauthorizedException } from "@nestjs/common";
+import {
+    Inject,
+    Injectable,
+    Optional,
+    UnauthorizedException,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { AccessAuditService } from "../audit-log/access-audit.service.js";
 import { AUTH_SETTINGS, type AuthSettings } from "./auth-settings.js";
 import { InternalClientsProvider } from "./client/adapters/internal-clients.service.js";
 import { CLIENTS_PROVIDER } from "./client/client.provider.js";
@@ -31,6 +37,7 @@ export class AuthService {
         @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
         @Inject(OIDC_ISSUER_METADATA)
         private readonly issuerMetadata: OidcIssuerMetadata | null,
+        @Optional() private readonly accessAudit?: AccessAuditService,
     ) {}
 
     /**
@@ -92,6 +99,7 @@ export class AuthService {
         );
 
         if (!client) {
+            await this.recordFailedAuthentication(clientId);
             throw new UnauthorizedException("Invalid client credentials");
         }
 
@@ -118,6 +126,26 @@ export class AuthService {
             expires_in: ACCESS_TOKEN_LIFETIME_SECONDS,
             state: body.state,
         };
+    }
+
+    /**
+     * Records a failed authentication of a client of a tenant in that
+     * tenant's audit log, never the secret. A client ID that names no client,
+     * or the root client, has no tenant log; such attempts are only in the
+     * application log's 401 line.
+     */
+    private async recordFailedAuthentication(clientId: string): Promise<void> {
+        if (!this.accessAudit?.denialsEnabled) return;
+        // The caller gets the 401 even when the lookup fails.
+        const known = await this.clients
+            .getClientById(clientId)
+            .catch(() => null);
+        if (!known?.tenantId) return;
+        await this.accessAudit.recordAuthenticationFailure({
+            tenantId: known.tenantId,
+            clientId: known.clientId,
+            reason: "Invalid client credentials",
+        });
     }
 
     /**

@@ -1,6 +1,7 @@
 import { Controller, Get, Logger, Param, Sse } from "@nestjs/common";
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Observable } from "rxjs";
+import { Audited } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
@@ -63,6 +64,7 @@ export class SessionEventsController {
      */
     @Get(":id/events")
     @Sse()
+    @Audited("session_events_read", { kind: "read" })
     @ApiOperation({
         summary: "Subscribe to session status updates",
         description:

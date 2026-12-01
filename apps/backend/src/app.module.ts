@@ -5,6 +5,7 @@ import { MulterModule } from "@nestjs/platform-express";
 import { ScheduleModule } from "@nestjs/schedule";
 import { memoryStorage } from "multer";
 import { LoggerModule } from "nestjs-pino";
+import { AuditLogModule } from "./audit-log/audit-log.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { CoreModule } from "./core/core.module.js";
 import { CryptoModule } from "./crypto/crypto.module.js";
@@ -45,6 +46,7 @@ import { VerifierModule } from "./verifier/verifier.module.js";
         EventRegisterModule,
         ConfigResourceCoreModule,
         AuthModule,
+        AuditLogModule,
         KeyModule.forRoot(),
         MulterModule.register({
             storage: memoryStorage(),

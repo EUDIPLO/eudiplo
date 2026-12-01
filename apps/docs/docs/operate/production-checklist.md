@@ -121,6 +121,9 @@ again after major upgrades. Each item links to the guide that explains it.
       retention (`AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT`)
       match your data protection rules ([Database](database.md#session-retention),
       [Logging](logging.md#audit-log)).
+- [ ] `AUDIT_LOG_READS=true` where reads of sessions and evidence must be
+      traceable, and `AUDIT_LOG_DENIALS` is not `false`
+      ([Logging](logging.md#reads-of-sessions-and-evidence)).
 - [ ] The [event register](../concepts/event-register.md#retention), which is
       not pruned, has room to grow, and its exports are kept where the
       database administrators cannot change them.
