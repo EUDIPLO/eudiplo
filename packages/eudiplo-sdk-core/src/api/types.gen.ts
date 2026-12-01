@@ -94,6 +94,81 @@ export type TerminusHealthCheckResult = {
     };
 };
 
+export type RegisterEventResponseDto = {
+    /**
+     * Unique ID of the event (UUID)
+     */
+    eventId: string;
+    tenantId: string;
+    /**
+     * Position in the tenant's register, 1, 2, 3, ... without gaps
+     */
+    sequence: number;
+    /**
+     * When the event was recorded, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)
+     */
+    timestamp: string;
+    sessionId: string | null;
+    /**
+     * The caller's reference of the session (`reference` of the offer request), if any
+     */
+    reference: string | null;
+    /**
+     * Event type, such as `credential.signed`
+     */
+    type: string;
+    outcome: 'success' | 'failure';
+    reason: string | null;
+    /**
+     * Identifiers, outcomes and digests of the event type
+     */
+    details: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Hash of the tenant's previous event (hex)
+     */
+    prevHash: string;
+    /**
+     * SHA-256 (hex) of the RFC 8785 JSON of all other members of the event
+     */
+    hash: string;
+};
+
+export type EventChainProblemDto = {
+    /**
+     * Sequence of the event that failed, or the one expected there
+     */
+    sequence: number;
+    problem: 'hash_mismatch' | 'prev_hash_mismatch' | 'sequence_gap' | 'tenant_mismatch' | 'malformed';
+    message: string;
+};
+
+export type EventChainVerificationDto = {
+    /**
+     * Whether every checked event is intact and linked
+     */
+    valid: boolean;
+    /**
+     * Number of events checked
+     */
+    count: number;
+    firstSequence: number | null;
+    lastSequence: number | null;
+    /**
+     * `prevHash` of the first checked event
+     */
+    firstPrevHash: string | null;
+    /**
+     * `hash` of the last checked event
+     */
+    headHash: string | null;
+    /**
+     * The first problem found; checking stops there
+     */
+    error?: EventChainProblemDto;
+};
+
 export type RoleDto = {
     /**
      * OAuth2 roles
@@ -6930,6 +7005,83 @@ export type AppControllerGetFrontendConfigResponses = {
 };
 
 export type AppControllerGetFrontendConfigResponse = AppControllerGetFrontendConfigResponses[keyof AppControllerGetFrontendConfigResponses];
+
+export type EventRegisterControllerListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events of this session
+         */
+        sessionId?: string;
+        /**
+         * Only events of these types. Repeat the parameter for several.
+         */
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed'>;
+        /**
+         * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
+         */
+        afterSequence?: number;
+        /**
+         * Maximum number of events (1–1000, default 100)
+         */
+        limit?: number;
+    };
+    url: '/api/events';
+};
+
+export type EventRegisterControllerListResponses = {
+    200: Array<RegisterEventResponseDto>;
+};
+
+export type EventRegisterControllerListResponse = EventRegisterControllerListResponses[keyof EventRegisterControllerListResponses];
+
+export type EventRegisterControllerVerifyData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events recorded at or after this time (ISO 8601 with offset). Without it, the range starts at the tenant's first stored event.
+         */
+        from?: string;
+        /**
+         * Only events recorded at or before this time (ISO 8601 with offset). Without it, the range ends at the tenant's last event.
+         */
+        to?: string;
+    };
+    url: '/api/events/verify';
+};
+
+export type EventRegisterControllerVerifyResponses = {
+    200: EventChainVerificationDto;
+};
+
+export type EventRegisterControllerVerifyResponse = EventRegisterControllerVerifyResponses[keyof EventRegisterControllerVerifyResponses];
+
+export type EventRegisterControllerExportData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events recorded at or after this time (ISO 8601 with offset). Without it, the range starts at the tenant's first stored event.
+         */
+        from?: string;
+        /**
+         * Only events recorded at or before this time (ISO 8601 with offset). Without it, the range ends at the tenant's last event.
+         */
+        to?: string;
+    };
+    url: '/api/events/export';
+};
+
+export type EventRegisterControllerExportResponses = {
+    /**
+     * JSON Lines: the manifest, then one event per line
+     */
+    200: string;
+};
+
+export type EventRegisterControllerExportResponse = EventRegisterControllerExportResponses[keyof EventRegisterControllerExportResponses];
 
 export type AuthControllerGetOAuth2TokenData = {
     body: ClientCredentialsDto;
