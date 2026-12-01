@@ -1913,6 +1913,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
             };
             expect(payloads).toEqual([
                 {
+                    type: "credential.notification",
                     notification,
                     session: offerResponse.body.session,
                     reference: "order-4711",
