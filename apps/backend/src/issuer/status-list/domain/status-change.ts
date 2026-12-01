@@ -80,7 +80,7 @@ export function automaticStatusChange(
 }
 
 /** One entry whose value a change actually changed. */
-export interface ChangedStatusEntry {
+interface ChangedStatusEntry {
     statusListId: string;
     index: number;
     uri: string;
@@ -113,3 +113,77 @@ export interface CredentialStatusChangedEvent {
 
 /** Name of the in-process event that carries a {@link CredentialStatusChangedEvent}. */
 export const CREDENTIAL_STATUS_CHANGED = "credential.status.changed";
+
+/** A changed status entry with the issuance it belongs to, as stored. */
+export interface ChangedEntryMapping {
+    sessionId: string;
+    credentialConfigurationId: string;
+    reference?: string | null;
+    statusListId: string;
+    index: number;
+    /** The status list URI. */
+    list: string;
+}
+
+/**
+ * The events of a stored change: one per session and credential
+ * configuration, with the previous status of each entry. An event is
+ * published once every list holding one of its entries was signed again.
+ * @param changes The changed entries with their previous status
+ * @param publishedAt When each list was signed again, if it was
+ */
+export function statusChangedEvents(
+    mappings: readonly ChangedEntryMapping[],
+    changes: readonly {
+        statusListId: string;
+        index: number;
+        previousStatus: number;
+    }[],
+    change: {
+        tenantId: string;
+        status: number;
+        context: StatusChangeContext;
+        changedAt: Date;
+        publishedAt: ReadonlyMap<string, Date | undefined>;
+    },
+): CredentialStatusChangedEvent[] {
+    const previous = new Map(
+        changes.map((c) => [`${c.statusListId}:${c.index}`, c.previousStatus]),
+    );
+    const events = new Map<string, CredentialStatusChangedEvent>();
+    for (const mapping of mappings) {
+        const key = `${mapping.sessionId}\u0000${mapping.credentialConfigurationId}`;
+        let event = events.get(key);
+        if (!event) {
+            event = {
+                tenantId: change.tenantId,
+                sessionId: mapping.sessionId,
+                ...(mapping.reference && { reference: mapping.reference }),
+                credentialConfigurationId: mapping.credentialConfigurationId,
+                status: change.status,
+                entries: [],
+                context: change.context,
+                changedAt: change.changedAt,
+            };
+            events.set(key, event);
+        }
+        event.entries.push({
+            statusListId: mapping.statusListId,
+            index: mapping.index,
+            uri: mapping.list,
+            previousStatus:
+                previous.get(`${mapping.statusListId}:${mapping.index}`) ?? 0,
+        });
+    }
+    for (const event of events.values()) {
+        const dates = event.entries.map((entry) =>
+            change.publishedAt.get(entry.statusListId),
+        );
+        if (dates.every((date) => date !== undefined)) {
+            event.publishedAt = new Date(
+                Math.max(...dates.map((date) => date.getTime())),
+            );
+        }
+    }
+    return [...events.values()];
+}

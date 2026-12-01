@@ -51,10 +51,10 @@ import type { AttestationKind } from "../../trust/domain/attestation-status-clai
 import type { CredentialConfiguration } from "../configuration/credentials/domain/credential-configuration.js";
 import {
     automaticStatusChange,
-    type ChangedStatusEntry,
-    type CredentialStatusChangedEvent,
+    type ChangedEntryMapping,
     MAX_ENTRIES_PER_REQUEST,
     type StatusChangeContext,
+    statusChangedEvents,
 } from "./domain/status-change.js";
 import {
     StatusListSigningCertificateExpired,
@@ -2208,79 +2208,49 @@ export class StatusListService implements OnApplicationBootstrap {
     ): Promise<void> {
         if (!this.statusChangeSink || changed.length === 0) return;
         try {
-            const events = new Map<string, CredentialStatusChangedEvent>();
+            const mappings: ChangedEntryMapping[] = [];
             for (const listId of new Set(changed.map((c) => c.statusListId))) {
-                const ofList = changed.filter((c) => c.statusListId === listId);
-                const previous = new Map(
-                    ofList.map((c) => [c.index, c.previousStatus]),
-                );
+                const indexes = changed
+                    .filter((c) => c.statusListId === listId)
+                    .map((c) => c.index);
                 for (
                     let start = 0;
-                    start < ofList.length;
+                    start < indexes.length;
                     start += MAPPING_LOOKUP_CHUNK_SIZE
                 ) {
-                    const mappings = await this.statusMappingRepository.find({
-                        select: {
-                            sessionId: true,
-                            credentialConfigurationId: true,
-                            reference: true,
-                            index: true,
-                            list: true,
-                        },
-                        where: {
-                            tenantId,
-                            statusListId: listId,
-                            index: In(
-                                ofList
-                                    .slice(
+                    mappings.push(
+                        ...(await this.statusMappingRepository.find({
+                            select: {
+                                sessionId: true,
+                                credentialConfigurationId: true,
+                                reference: true,
+                                statusListId: true,
+                                index: true,
+                                list: true,
+                            },
+                            where: {
+                                tenantId,
+                                statusListId: listId,
+                                index: In(
+                                    indexes.slice(
                                         start,
                                         start + MAPPING_LOOKUP_CHUNK_SIZE,
-                                    )
-                                    .map((c) => c.index),
-                            ),
-                        },
-                    });
-                    for (const mapping of mappings) {
-                        const key = `${mapping.sessionId}\u0000${mapping.credentialConfigurationId}`;
-                        let event = events.get(key);
-                        if (!event) {
-                            event = {
-                                tenantId,
-                                sessionId: mapping.sessionId,
-                                ...(mapping.reference && {
-                                    reference: mapping.reference,
-                                }),
-                                credentialConfigurationId:
-                                    mapping.credentialConfigurationId,
-                                status,
-                                entries: [],
-                                context,
-                                changedAt,
-                            };
-                            events.set(key, event);
-                        }
-                        const entry: ChangedStatusEntry = {
-                            statusListId: listId,
-                            index: mapping.index,
-                            uri: mapping.list,
-                            previousStatus: previous.get(mapping.index) ?? 0,
-                        };
-                        event.entries.push(entry);
-                    }
-                }
-            }
-            for (const event of events.values()) {
-                // Published once every list holding one of its entries is.
-                const dates = event.entries.map((entry) =>
-                    publishedAt.get(entry.statusListId),
-                );
-                if (dates.every((date) => date !== undefined)) {
-                    event.publishedAt = new Date(
-                        Math.max(...dates.map((date) => date.getTime())),
+                                    ),
+                                ),
+                            },
+                        })),
                     );
                 }
             }
-            await this.statusChangeSink.changed([...events.values()]);
+            await this.statusChangeSink.changed(
+                statusChangedEvents(mappings, changed, {
+                    tenantId,
+                    status,
+                    context,
+                    changedAt,
+                    publishedAt,
+                }),
+            );
         } catch (error) {
             this.logger.error(
                 `[${tenantId}] Could not report ${changed.length} status change(s): ${error instanceof Error ? error.message : String(error)}`,
