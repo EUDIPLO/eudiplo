@@ -206,7 +206,13 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
 
     async list(
         tenantId: string,
-        query: { after: number; limit: number; sessionTypes?: SessionType[] },
+        query: {
+            after: number;
+            limit: number;
+            sessionTypes?: SessionType[];
+            targetKey?: string;
+            status?: WebhookDeliveryStatus;
+        },
     ): Promise<WebhookEventPage> {
         const rows = this.rows
             .filter(
@@ -214,7 +220,9 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
                     row.tenantId === tenantId &&
                     row.sequence > query.after &&
                     (!query.sessionTypes ||
-                        query.sessionTypes.includes(row.scope.sessionType)),
+                        query.sessionTypes.includes(row.scope.sessionType)) &&
+                    (!query.targetKey || row.targetKey === query.targetKey) &&
+                    (!query.status || row.delivery.status === query.status),
             )
             .sort((a, b) => a.sequence - b.sequence)
             .slice(0, query.limit);

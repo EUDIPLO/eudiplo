@@ -10,6 +10,7 @@ import {
 import {
     HELD_UNTIL,
     targetKeyOf,
+    type WebhookDeliveryStatus,
     type WebhookEventRecord,
     type WebhookEventScope,
     type WebhookEventTarget,
@@ -507,7 +508,13 @@ export class WebhookOutbox {
     async listEvents(
         tenantId: string,
         reader: WebhookEventReader,
-        query: { after: number; limit: number },
+        query: {
+            after: number;
+            limit: number;
+            /** Only the events of this webhook endpoint. */
+            webhookEndpointId?: string;
+            status?: WebhookDeliveryStatus;
+        },
     ): Promise<{
         events: WebhookEventRecord[];
         next: number;
@@ -517,6 +524,18 @@ export class WebhookOutbox {
             after: query.after,
             limit: query.limit,
             sessionTypes: [...reader.types],
+            ...(query.webhookEndpointId
+                ? {
+                      targetKey: targetKeyOf(
+                          {
+                              kind: "endpoint",
+                              endpointId: query.webhookEndpointId,
+                          },
+                          null,
+                      ),
+                  }
+                : {}),
+            ...(query.status ? { status: query.status } : {}),
         });
         return {
             events: page.events.filter((event) =>

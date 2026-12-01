@@ -365,6 +365,35 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                 });
             });
 
+            test("lists the events of one target and one status", async () => {
+                const shop = await store.append(newEvent());
+                await store.append(newEvent({ targetKey: "session:other" }));
+                const failed = await store.append(newEvent());
+                await store.markFailed(failed.id, {
+                    attempts: 1,
+                    lastAttemptAt: t0,
+                    lastError: "down",
+                });
+
+                const ofShop = await store.list("tenant-1", {
+                    after: 0,
+                    limit: 10,
+                    targetKey: "endpoint:shop",
+                });
+                expect(ofShop.events.map((e) => e.id)).toEqual([
+                    shop.id,
+                    failed.id,
+                ]);
+                const failedOnly = await store.list("tenant-1", {
+                    after: 0,
+                    limit: 10,
+                    targetKey: "endpoint:shop",
+                    status: "failed",
+                });
+                expect(failedOnly.events.map((e) => e.id)).toEqual([failed.id]);
+                expect(failedOnly.lastSequence).toBe(failed.sequence);
+            });
+
             test("lists after a cursor, by session type, and counts per status", async () => {
                 await store.append(newEvent());
                 await store.append(

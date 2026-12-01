@@ -323,7 +323,13 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
 
     async list(
         tenantId: string,
-        query: { after: number; limit: number; sessionTypes?: SessionType[] },
+        query: {
+            after: number;
+            limit: number;
+            sessionTypes?: SessionType[];
+            targetKey?: string;
+            status?: WebhookDeliveryStatus;
+        },
     ): Promise<WebhookEventPage> {
         const builder = this.events
             .createQueryBuilder("event")
@@ -334,6 +340,16 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
         if (query.sessionTypes) {
             builder.andWhere(`event."sessionType" IN (:...types)`, {
                 types: query.sessionTypes.length ? query.sessionTypes : [""],
+            });
+        }
+        if (query.targetKey) {
+            builder.andWhere(`event."targetKey" = :targetKey`, {
+                targetKey: query.targetKey,
+            });
+        }
+        if (query.status) {
+            builder.andWhere("event.status = :status", {
+                status: query.status,
             });
         }
         const rows = await builder.getMany();

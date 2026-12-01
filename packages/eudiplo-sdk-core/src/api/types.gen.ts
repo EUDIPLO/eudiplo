@@ -8818,6 +8818,14 @@ export type WebhookEventControllerListData = {
          * Most events per page.
          */
         limit?: number;
+        /**
+         * Only the events of this webhook endpoint. `next` then moves over this endpoint's events only.
+         */
+        webhookEndpointId?: string;
+        /**
+         * Only events in this delivery status, for example `failed`.
+         */
+        status?: 'pending' | 'delivered' | 'failed';
     };
     url: '/api/webhook-events';
 };

@@ -119,6 +119,10 @@ export interface WebhookOutboxStore {
             limit: number;
             /** Only events of these session types; all when not set. */
             sessionTypes?: SessionType[];
+            /** Only events of this target. */
+            targetKey?: string;
+            /** Only events in this delivery status. */
+            status?: WebhookDeliveryStatus;
         },
     ): Promise<WebhookEventPage>;
     get(tenantId: string, id: string): Promise<WebhookEventRecord | null>;

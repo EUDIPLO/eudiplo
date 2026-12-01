@@ -20,6 +20,8 @@ const WebhookEventQuerySchema = z
             .min(1)
             .max(MAX_WEBHOOK_EVENT_PAGE)
             .default(100),
+        webhookEndpointId: z.string().trim().min(1).max(255).optional(),
+        status: z.enum(WebhookDeliveryStatus).optional(),
     })
     .strict();
 
@@ -42,6 +44,19 @@ export class WebhookEventQueryDto extends createZodDto(
         maximum: MAX_WEBHOOK_EVENT_PAGE,
     })
     limit: number = 100;
+
+    @ApiPropertyOptional({
+        description:
+            "Only the events of this webhook endpoint. `next` then moves over this endpoint's events only.",
+    })
+    webhookEndpointId?: string;
+
+    @ApiPropertyOptional({
+        enum: Object.values(WebhookDeliveryStatus),
+        description:
+            "Only events in this delivery status, for example `failed`.",
+    })
+    status?: WebhookDeliveryStatus;
 }
 
 const DELIVERY_STATUSES = Object.values(WebhookDeliveryStatus);

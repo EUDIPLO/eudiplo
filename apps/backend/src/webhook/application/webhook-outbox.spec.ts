@@ -714,6 +714,29 @@ describe("WebhookOutbox", () => {
             ).rejects.toThrow("not found");
         });
 
+        it("lists the events of one webhook endpoint", async () => {
+            const o = outbox();
+            await cancelled(o, "s-1");
+            await cancelled(o, "s-2", {
+                url: "https://result.example",
+                auth: { type: "none" },
+            });
+            await settle();
+
+            const page = await o.listEvents("tenant-1", everyone, {
+                after: 0,
+                limit: 10,
+                webhookEndpointId: "shop",
+            });
+            expect(page.events.map((e) => e.sessionId)).toEqual(["s-1"]);
+            const failed = await o.listEvents("tenant-1", everyone, {
+                after: 0,
+                limit: 10,
+                status: "failed",
+            });
+            expect(failed.events).toEqual([]);
+        });
+
         it("moves the cursor past events the reader may not see", async () => {
             const o = await events();
             const limited = reader({

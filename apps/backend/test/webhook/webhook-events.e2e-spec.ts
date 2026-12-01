@@ -266,6 +266,36 @@ describe("Webhook outbox and event API", () => {
         });
     });
 
+    test("filters by webhook endpoint and delivery status", async () => {
+        const deliveries: Delivery[] = [];
+        receive(deliveries, 200);
+        const session = await cancelledOffer();
+        await vi.waitFor(() => expect(deliveries).toHaveLength(1), {
+            timeout: 10_000,
+        });
+
+        const ofEndpoint = await auth(
+            api().get(
+                "/webhook-events?webhookEndpointId=outbox-events&status=delivered&limit=500",
+            ),
+        ).expect(200);
+        expect(
+            ofEndpoint.body.events.every(
+                (e: any) =>
+                    e.delivery.webhookEndpointId === "outbox-events" &&
+                    e.delivery.status === "delivered",
+            ),
+        ).toBe(true);
+        expect(ofEndpoint.body.events.map((e: any) => e.session)).toContain(
+            session,
+        );
+        const ofOther = await auth(
+            api().get("/webhook-events?webhookEndpointId=nope"),
+        ).expect(200);
+        expect(ofOther.body.events).toEqual([]);
+        await auth(api().get("/webhook-events?status=lost")).expect(400);
+    });
+
     test("rejects a cursor that is not a number", async () => {
         await auth(api().get("/webhook-events?after=abc")).expect(400);
     });
