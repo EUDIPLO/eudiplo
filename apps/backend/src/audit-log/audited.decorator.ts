@@ -4,7 +4,7 @@ import type { AuditActionType } from "./audit-action-types.js";
 export const AUDITED_KEY = "audited";
 
 /** What the handler received and answered, to name the object of an entry. */
-export interface AuditedCall {
+interface AuditedCall {
     params: Record<string, string | undefined>;
     query: Record<string, unknown>;
     body: unknown;

@@ -7,7 +7,7 @@ import {
 } from "./audit-log.service.js";
 
 /** How a read of a session or its evidence ended. */
-export type ReadOutcome = "allowed" | "not_found" | "failed";
+type ReadOutcome = "allowed" | "not_found" | "failed";
 
 export interface RecordReadInput {
     tenantId: string;
