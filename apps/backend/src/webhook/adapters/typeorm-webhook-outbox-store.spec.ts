@@ -1,5 +1,5 @@
 import { DataSource } from "typeorm";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
     webhookOutboxEntities,
     webhookOutboxStoreContract,
@@ -18,6 +18,18 @@ beforeAll(async () => {
 
 afterAll(async () => {
     if (db?.isInitialized) await db.destroy();
+});
+
+describe("webhook_event schema", () => {
+    it("refuses a second event with the same sequence of a tenant", async () => {
+        const table = await db.createQueryRunner().getTable("webhook_event");
+        const index = table?.indices.find(
+            (candidate) => candidate.name === "IDX_webhook_event_sequence",
+        );
+
+        expect(index?.isUnique).toBe(true);
+        expect(index?.columnNames).toEqual(["tenantId", "sequence"]);
+    });
 });
 
 webhookOutboxStoreContract(() => db);
