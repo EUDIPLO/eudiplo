@@ -121,7 +121,7 @@ export class WebhookEndpointShowComponent implements OnInit {
           this.loadError = getApiErrorMessage(error, 'Failed to load webhook endpoint');
         }
       );
-      this.loadDelivery(id);
+      void this.loadDelivery(id);
     }
   }
 
