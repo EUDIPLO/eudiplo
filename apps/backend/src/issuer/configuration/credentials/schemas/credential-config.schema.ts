@@ -440,6 +440,20 @@ export const ActiveCredentialPolicySchema = z
         "Issuer-side policy limiting the number of simultaneously active credentials per subject.",
     );
 
+export const DeferredApprovalRuleSchema = z
+    .object({
+        fourEyes: z
+            .boolean()
+            .optional()
+            .describe(
+                "Require two approvals by different people. The second approver may not be the person who created the offer.",
+            ),
+    })
+    .strict()
+    .describe(
+        "Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request.",
+    );
+
 const IssuerMetadataCredentialConfigSchema = z
     .object({
         format: z
@@ -576,6 +590,11 @@ export const CredentialConfigCreateSchema = z
         embeddedDisclosurePolicy: EmbeddedDisclosurePolicySchema.nullable()
             .optional()
             .describe("Optional embedded disclosure policy."),
+        approval: DeferredApprovalRuleSchema.nullable()
+            .optional()
+            .describe(
+                "Optional approval of every credential before it is issued. Without it, credentials are issued without approval.",
+            ),
     })
     .strict()
     .superRefine((value, context) => {

@@ -6,7 +6,10 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  */
 export type DeferredCredentialErrorCode =
     | "issuance_pending"
-    | "invalid_transaction_id";
+    | "invalid_transaction_id"
+    // Section 9.3 allows the Credential Error codes of Section 8.3.1.2;
+    // this one for a transaction an approver rejected.
+    | "credential_request_denied";
 
 /**
  * Exception for OID4VCI Deferred Credential errors.
@@ -21,6 +24,9 @@ export type DeferredCredentialErrorCode =
  *
  * - `invalid_transaction_id`: HTTP 400 - The transaction_id is invalid
  *   (e.g., not found, already used, or expired).
+ *
+ * - `credential_request_denied`: HTTP 400 - An approver rejected the
+ *   transaction; the wallet should not retry.
  */
 export class DeferredCredentialException extends HttpException {
     constructor(

@@ -605,6 +605,7 @@ export class CredentialConfigService {
             schemaMeta: config.schemaMeta,
             iaeActions: config.iaeActions,
             keyChainId: config.keyChainId,
+            approval: config.approval,
         };
     }
 }

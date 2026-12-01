@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 5,
+        version: 6,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -203,7 +203,10 @@ export function bareFileVersion(
         if ("scheme" in spec || "profile" in spec) return 3;
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
-    if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    if (kind === "CredentialConfig") {
+        if ("approval" in spec) return 6;
+        return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    }
     if (kind === "PresentationConfig") {
         if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
             return 6;
@@ -1039,7 +1042,8 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 1,
         to: 2,
         // v2 only adds the roles audit:read, sessions:read, credentials:status
-        // and keys:manage: a v1 spec is a valid v2 spec.
+        // and keys:manage: a v1 spec is a valid v2 spec. (v3 also accepts
+        // issuance:approve, which no earlier file can name.)
         migrate: (spec) => ({ spec }),
     },
     {
@@ -1203,6 +1207,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v5 only adds the optional `format` (`date`, `date-time`) on string
         // claim fields: a v4 spec is a valid v5 spec, and fields without it
         // issue as before (mDOC dates as text strings).
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v6-approval",
+        kind: "CredentialConfig",
+        from: 5,
+        to: 6,
+        // v6 only adds the optional `approval` (deferred issuance with
+        // approval): a v5 spec is a valid v6 spec whose credentials are
+        // issued without approval, as before.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

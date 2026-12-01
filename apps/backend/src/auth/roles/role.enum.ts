@@ -16,8 +16,10 @@ export enum Role {
     PresentationRead = "presentation:read",
     // to manage issuer resources: credential and issuance configurations, attribute providers, status lists and their settings, trust lists, federation trust anchors, webhook endpoints and session settings, and, together with registrar:manage, to request an issuer registration certificate from the EUDI Hub
     Issuances = "issuance:manage",
-    // to create credential offers, complete or fail deferred issuance, and read, cancel or delete issuance sessions and the status of their credentials
+    // to create credential offers, list, read, complete or fail deferred issuance, and read, cancel or delete issuance sessions and the status of their credentials
     IssuanceOffer = "issuance:offer",
+    // to list deferred issuance transactions and approve or reject those that wait for approval; separate from issuance:offer so that the person who creates an offer need not be the one who approves its credential
+    IssuanceApprove = "issuance:approve",
     // to read issuer resources: credential and issuance configurations, issuer settings, attribute providers, status lists and their settings, trust lists, federation trust anchors, webhook endpoints, session settings and key chains, without changing them
     IssuanceRead = "issuance:read",
     // to manage the tenant's API clients with the roles the caller may grant
@@ -49,6 +51,7 @@ export const allRoles = [
     Role.Tenants,
     Role.TenantAdmin,
     Role.IssuanceOffer,
+    Role.IssuanceApprove,
     Role.Issuances,
     Role.IssuanceRead,
     Role.PresentationRequest,

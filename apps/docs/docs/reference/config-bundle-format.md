@@ -296,7 +296,7 @@ document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
-`presentation:read` and `keys:export`. Migrating a v2 document adds
+`presentation:read`, `keys:export` and `issuance:approve`. Migrating a v2 document adds
 `audit:read` to a client with `clients:manage` and `keys:manage` to one with
 `issuance:manage` or `presentation:manage`, unless it has `tenant:admin` or
 `tenants:manage`, so it keeps the access those roles had in 10.x; the

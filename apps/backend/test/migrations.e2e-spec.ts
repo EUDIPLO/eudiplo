@@ -39,6 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
+import { AddDeferredApproval1787640000000 } from "../src/database/migrations/1787640000000-AddDeferredApproval.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1340,6 +1341,47 @@ describe("Migration tests", () => {
                 `INSERT INTO "webhook_endpoint_entity" ("id", "tenantId", "name", "url", "auth") VALUES ('orders', 't', 'Orders', 'https://orders.example/hook', '{"type":"none"}')`,
             ],
             row: `"id" = 'orders'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddDeferredApproval1787640000000",
+        new AddDeferredApproval1787640000000(),
+        {
+            table: "deferred_transaction_entity",
+            column: "revision",
+            entities: async () => {
+                const [
+                    { DeferredTransactionEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/issuance/oid4vci/entities/deferred-transaction.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [DeferredTransactionEntity, TenantEntity, ClientEntity];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "deferred_transaction_entity" ("transactionId", "tenantId", "sessionId", "credentialConfigurationId", "status", "interval", "expiresAt") VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', 't', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'pid', 'pending', 5, '2030-01-01 00:00:00')`,
+            ],
+            row: `"transactionId" = '7c9e6679-7425-40de-944b-e07fc1f90ae7'`,
+            defaultValue: { sqlite: 0, postgres: 0 },
+            // An existing transaction needs no approval and holds no dataset.
+            afterUp: async (dataSource) => {
+                const [row] = await dataSource.query(
+                    `SELECT "approvalsRequired", "datasetDigest", "claims", "rejectionReason" FROM "deferred_transaction_entity"`,
+                );
+                expect(row).toEqual({
+                    approvalsRequired: 0,
+                    datasetDigest: null,
+                    claims: null,
+                    rejectionReason: null,
+                });
+            },
         },
     );
 

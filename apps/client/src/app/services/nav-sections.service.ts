@@ -17,6 +17,7 @@ export const NAV_SECTION_ROUTES: Record<NavSection, string[]> = {
   integrations: ['/webhook-endpoints'],
   issuance: [
     '/offer/issuance',
+    '/deferred-issuance',
     '/credential-config',
     '/issuance-config',
     '/status-lists',

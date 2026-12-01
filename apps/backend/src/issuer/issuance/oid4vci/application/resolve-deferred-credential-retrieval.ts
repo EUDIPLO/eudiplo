@@ -13,6 +13,8 @@ export type DeferredCredentialRetrieval =
     | { kind: "expire" }
     | { kind: "pending"; interval: number }
     | { kind: "failed"; message: string }
+    /** An approver rejected the transaction. */
+    | { kind: "rejected"; message: string }
     | { kind: "expired"; message: string }
     | { kind: "retrieved"; message: string }
     /** Ready without a stored credential, or an unknown status. */
@@ -37,6 +39,13 @@ export class ResolveDeferredCredentialRetrieval {
                     message:
                         input.errorMessage ||
                         "The credential issuance has failed",
+                };
+            case DeferredTransactionStatus.Rejected:
+                return {
+                    kind: "rejected",
+                    message:
+                        input.errorMessage ||
+                        "The credential request was denied",
                 };
             case DeferredTransactionStatus.Expired:
                 return {

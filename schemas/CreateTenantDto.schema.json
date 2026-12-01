@@ -27,6 +27,7 @@
           "tenants:manage",
           "tenant:admin",
           "issuance:offer",
+          "issuance:approve",
           "issuance:manage",
           "issuance:read",
           "presentation:request",

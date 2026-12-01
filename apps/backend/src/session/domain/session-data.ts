@@ -105,6 +105,8 @@ export interface SessionData {
     tenant?: SessionTenant;
     /** Caller reference of the offer; plaintext, never personal data. */
     reference?: string | null;
+    /** Who created the offer: `user:<subject>` or `client:<client ID>`. */
+    createdBy?: string | null;
     status: SessionStatus;
     /** SHA-256 hash of the authorization or pre-authorized code. */
     authorization_code?: string;

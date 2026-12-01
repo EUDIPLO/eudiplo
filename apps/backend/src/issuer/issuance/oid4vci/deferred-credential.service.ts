@@ -25,6 +25,8 @@ import { ResolveDeferredCredentialRetrieval } from "./application/resolve-deferr
 import { resolveWalletAttestationPolicy } from "./authorization/domain/wallet-attestation-policy.js";
 import { CredentialAccessTokenVerifier } from "./credential-access-token.verifier.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
+import { datasetDigest } from "./domain/deferred-approval.js";
+import { deferredChecks } from "./domain/deferred-checks.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
 import {
     assertKeyAttestationRequirements,
@@ -76,6 +78,15 @@ export interface CreateDeferredTransactionParams {
     keyAttestationsRequired?: KeyAttestationRequirements;
     /** Whether the credential follows its wallet unit and its maintenance period */
     revokeWithWalletUnit?: boolean;
+    /**
+     * Deferred for approval: the dataset to issue once approved and the
+     * number of approvals it needs. Without it, the transaction waits for
+     * claims from `complete`.
+     */
+    approval?: {
+        claims: Record<string, unknown>;
+        approvalsRequired: number;
+    };
 }
 
 /**
@@ -122,6 +133,7 @@ export class DeferredCredentialService {
             issuanceSetId,
             keyAttestationsRequired,
             revokeWithWalletUnit,
+            approval,
         } = params;
 
         this.traceService.getSpan()?.setAttributes({
@@ -133,14 +145,15 @@ export class DeferredCredentialService {
         });
 
         // Without proofs, the credential is bound to no key and no wallet unit.
-        const { holderCnf, walletUnit } = parsedCredentialRequest.proofs
-            ? await this.verifyDeferredProof(
-                  tenantId,
-                  parsedCredentialRequest.proofs,
-                  keyAttestationsRequired,
-                  { revokeWithWalletUnit, session },
-              )
-            : { holderCnf: null, walletUnit: null };
+        const { holderCnf, walletUnit, keyAttested } =
+            parsedCredentialRequest.proofs
+                ? await this.verifyDeferredProof(
+                      tenantId,
+                      parsedCredentialRequest.proofs,
+                      keyAttestationsRequired,
+                      { revokeWithWalletUnit, session },
+                  )
+                : { holderCnf: null, walletUnit: null, keyAttested: false };
 
         const transactionId = v4();
         const expiresAt = new Date();
@@ -148,9 +161,33 @@ export class DeferredCredentialService {
             expiresAt.getHours() + DEFERRED_TRANSACTION_TTL_HOURS,
         );
 
+        const checks = deferredChecks({
+            holderKeyProven: holderCnf !== null,
+            keyAttestationVerified: keyAttested,
+            walletAttestationAccepted: !!session.client_key_jkt,
+            presentedCredentials: session.credentials?.length ?? 0,
+        });
+        const credentialConfigurationId =
+            parsedCredentialRequest.credentialConfigurationId;
         await this.transactions.create({
             transactionId,
             tenantId,
+            checks,
+            ...(approval
+                ? {
+                      claims: approval.claims,
+                      approvalsRequired: approval.approvalsRequired,
+                      datasetDigest: datasetDigest({
+                          credentialConfigurationId,
+                          claims: approval.claims,
+                          holderCnf: holderCnf as Record<
+                              string,
+                              unknown
+                          > | null,
+                      }),
+                      approvals: [],
+                  }
+                : {}),
             sessionId: session.id,
             credentialConfigurationId:
                 parsedCredentialRequest.credentialConfigurationId,
@@ -180,7 +217,12 @@ export class DeferredCredentialService {
             CreateDeferredTransactionParams,
             "revokeWithWalletUnit" | "session"
         >,
-    ): Promise<{ holderCnf: Jwk; walletUnit: WalletUnitReference | null }> {
+    ): Promise<{
+        holderCnf: Jwk;
+        walletUnit: WalletUnitReference | null;
+        /** The proof carried a verified key attestation. */
+        keyAttested: boolean;
+    }> {
         if (proofs.values.length !== 1) {
             throw new CredentialRequestException(
                 "invalid_proof",
@@ -262,6 +304,7 @@ export class DeferredCredentialService {
         return {
             holderCnf: holderKeys[0] as Jwk,
             walletUnit: verified.keyAttestation?.walletUnit ?? null,
+            keyAttested: !!verified.keyAttestation,
         };
     }
 
@@ -395,6 +438,11 @@ export class DeferredCredentialService {
                     "issuance_pending",
                     "The credential issuance is still pending",
                     retrieval.interval,
+                );
+            case "rejected":
+                throw new DeferredCredentialException(
+                    "credential_request_denied",
+                    retrieval.message,
                 );
             case "failed":
             case "expired":

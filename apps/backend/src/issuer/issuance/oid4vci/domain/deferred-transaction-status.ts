@@ -22,4 +22,9 @@ export enum DeferredTransactionStatus {
      * Credential issuance failed.
      */
     Failed = "failed",
+    /**
+     * An approver rejected the transaction with a coded reason; the wallet
+     * receives `credential_request_denied`.
+     */
+    Rejected = "rejected",
 }

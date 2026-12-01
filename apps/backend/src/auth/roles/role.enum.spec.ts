@@ -23,6 +23,18 @@ describe("effectiveRoles", () => {
         );
     });
 
+    it("keeps issuance:approve apart from the roles that create offers", () => {
+        expect(effectiveRoles([Role.Issuances])).not.toContain(
+            Role.IssuanceApprove,
+        );
+        expect(effectiveRoles([Role.IssuanceOffer])).not.toContain(
+            Role.IssuanceApprove,
+        );
+        expect(effectiveRoles([Role.IssuanceApprove]).sort()).toEqual(
+            [Role.IssuanceApprove, Role.IssuanceRead].sort(),
+        );
+    });
+
     it("gives tenant:admin every role except tenants:manage", () => {
         expect(effectiveRoles([Role.TenantAdmin]).sort()).toEqual(
             allRoles.filter((role) => role !== Role.Tenants).sort(),

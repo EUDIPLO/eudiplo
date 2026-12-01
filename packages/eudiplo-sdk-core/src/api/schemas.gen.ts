@@ -225,6 +225,7 @@ export const RoleDtoSchema = {
                 'presentation:read',
                 'issuance:manage',
                 'issuance:offer',
+                'issuance:approve',
                 'issuance:read',
                 'clients:manage',
                 'users:manage',
@@ -562,6 +563,7 @@ export const ClientEntitySchema = {
                     'presentation:read',
                     'issuance:manage',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:read',
                     'clients:manage',
                     'users:manage',
@@ -710,6 +712,7 @@ export const CreateTenantDtoSchema = {
                     'tenants:manage',
                     'tenant:admin',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:manage',
                     'issuance:read',
                     'presentation:request',
@@ -1076,6 +1079,8 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
+                'deferred_transaction_approved',
+                'deferred_transaction_rejected',
                 'audit_log_pruned'
             ],
             type: 'string'
@@ -1213,6 +1218,7 @@ export const UpdateClientDtoSchema = {
                     'presentation:read',
                     'issuance:manage',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:read',
                     'clients:manage',
                     'users:manage',
@@ -1291,6 +1297,7 @@ export const CreateClientDtoSchema = {
                     'presentation:read',
                     'issuance:manage',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:read',
                     'clients:manage',
                     'users:manage',
@@ -1373,6 +1380,7 @@ export const ManagedUserDtoSchema = {
                     'presentation:read',
                     'issuance:manage',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:read',
                     'clients:manage',
                     'users:manage',
@@ -1425,6 +1433,7 @@ export const CreateUserDtoSchema = {
                     'tenants:manage',
                     'tenant:admin',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:manage',
                     'issuance:read',
                     'presentation:request',
@@ -1472,6 +1481,7 @@ export const UpdateUserDtoSchema = {
                     'tenants:manage',
                     'tenant:admin',
                     'issuance:offer',
+                    'issuance:approve',
                     'issuance:manage',
                     'issuance:read',
                     'presentation:request',
@@ -4871,6 +4881,18 @@ export const EmbeddedDisclosurePolicySchema = {
     additionalProperties: false
 } as const;
 
+export const DeferredApprovalRuleSchema = {
+    type: 'object',
+    properties: {
+        fourEyes: {
+            type: 'boolean',
+            description: 'Require two approvals by different people. The second approver may not be the person who created the offer.'
+        }
+    },
+    description: 'Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request.',
+    additionalProperties: false
+} as const;
+
 export const FieldDisplayDtoSchema = {
     type: 'object',
     properties: {
@@ -5484,6 +5506,17 @@ export const CredentialConfigSchema = {
                 }
             ]
         },
+        approval: {
+            description: 'Approval of every credential before it is issued: issuance is deferred\n(OID4VCI 1.0 Section 9) and the dataset waits until a person with\n`issuance:approve` approves it, or two different people with\n`fourEyes`. Null when credentials are issued without approval.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/DeferredApprovalRule'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
         id: {
             type: 'string'
         },
@@ -5654,6 +5687,17 @@ export const CredentialConfigCreateSchema = {
                 }
             ]
         },
+        approval: {
+            description: 'Approval of every credential before it is issued: issuance is deferred\n(OID4VCI 1.0 Section 9) and the dataset waits until a person with\n`issuance:approve` approves it, or two different people with\n`fourEyes`. Null when credentials are issued without approval.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/DeferredApprovalRule'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
         id: {
             type: 'string'
         },
@@ -5800,6 +5844,17 @@ export const CredentialConfigUpdateSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/EmbeddedDisclosurePolicy'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        approval: {
+            description: 'Approval of every credential before it is issued: issuance is deferred\n(OID4VCI 1.0 Section 9) and the dataset waits until a person with\n`issuance:approve` approves it, or two different people with\n`fourEyes`. Null when credentials are issued without approval.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/DeferredApprovalRule'
                 },
                 {
                     type: 'null'
@@ -9842,6 +9897,13 @@ export const SessionSchema = {
             type: 'string',
             description: 'Nonce from the Verifiable Presentation request.'
         },
+        createdBy: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Who created the credential offer: `user:<subject>` or\n`client:<client ID>`. The four-eyes rule of deferred issuance with\napproval keeps this person from giving the second approval.'
+        },
         clientId: {
             type: 'string',
             description: 'Client ID used in the OID4VP authorization request.'
@@ -10754,6 +10816,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -10871,6 +10934,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12308,6 +12372,378 @@ export const OfferResponseSchema = {
     ]
 } as const;
 
+export const DeferredApprovalDtoSchema = {
+    type: 'object',
+    properties: {
+        approver: {
+            type: 'string',
+            description: 'Who approved: `user:<subject>` or `client:<client ID>`'
+        },
+        approverDisplay: {
+            type: 'string',
+            description: 'Display name of the approver'
+        },
+        approvedAt: {
+            type: 'string',
+            description: 'When the approval was given (ISO 8601)'
+        },
+        datasetDigest: {
+            type: 'string',
+            description: 'The dataset digest that was approved'
+        }
+    },
+    required: [
+        'approver',
+        'approvedAt',
+        'datasetDigest'
+    ]
+} as const;
+
+export const DeferredChecksDtoSchema = {
+    type: 'object',
+    properties: {
+        keyProof: {
+            enum: [
+                'verified',
+                'not_required'
+            ],
+            type: 'string',
+            description: 'A key proof was verified, or the configuration needs none'
+        },
+        keyAttestation: {
+            enum: [
+                'verified',
+                'none'
+            ],
+            type: 'string',
+            description: 'The key proof carried a verified key attestation'
+        },
+        walletAttestation: {
+            enum: [
+                'verified',
+                'none'
+            ],
+            type: 'string',
+            description: 'The token request carried an accepted wallet attestation'
+        },
+        presentation: {
+            enum: [
+                'verified',
+                'none'
+            ],
+            type: 'string',
+            description: 'A presentation, for example of a PID, was verified during issuance'
+        }
+    },
+    required: [
+        'keyProof',
+        'keyAttestation',
+        'walletAttestation',
+        'presentation'
+    ]
+} as const;
+
+export const DeferredTransactionDtoSchema = {
+    type: 'object',
+    properties: {
+        transactionId: {
+            type: 'string',
+            description: 'The transaction ID the wallet polls with'
+        },
+        sessionId: {
+            type: 'string',
+            description: 'The issuance session of the transaction'
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'The requested credential configuration'
+        },
+        status: {
+            enum: [
+                'pending',
+                'ready',
+                'retrieved',
+                'expired',
+                'failed',
+                'rejected'
+            ],
+            type: 'string'
+        },
+        awaitingApproval: {
+            type: 'boolean',
+            description: 'Whether the transaction holds a dataset that still needs approvals'
+        },
+        datasetDigest: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.'
+        },
+        approvalsRequired: {
+            type: 'number',
+            description: 'Approvals needed: 0 (no approval), 1, or 2 (four eyes)'
+        },
+        approvals: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/DeferredApprovalDto'
+            }
+        },
+        checks: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/DeferredChecksDto'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        rejectionReason: {
+            enum: [
+                'identity_not_verified',
+                'attributes_not_verified',
+                'subject_mismatch',
+                'policy_violation',
+                'suspected_fraud',
+                'other',
+                null
+            ],
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        rejectionText: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Explanation recorded with the rejection'
+        },
+        decidedBy: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Who rejected: `user:<subject>` or `client:<client ID>`'
+        },
+        errorMessage: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Error sent to the wallet for a failed transaction'
+        },
+        createdAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        expiresAt: {
+            type: 'string',
+            format: 'date-time'
+        }
+    },
+    required: [
+        'transactionId',
+        'sessionId',
+        'credentialConfigurationId',
+        'status',
+        'awaitingApproval',
+        'approvalsRequired',
+        'approvals',
+        'createdAt',
+        'expiresAt'
+    ]
+} as const;
+
+export const DeferredTransactionPageDtoSchema = {
+    type: 'object',
+    properties: {
+        items: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/DeferredTransactionDto'
+            }
+        },
+        total: {
+            type: 'number',
+            description: 'Number of transactions matching the filters'
+        }
+    },
+    required: [
+        'items',
+        'total'
+    ]
+} as const;
+
+export const DeferredTransactionDetailDtoSchema = {
+    type: 'object',
+    properties: {
+        transactionId: {
+            type: 'string',
+            description: 'The transaction ID the wallet polls with'
+        },
+        sessionId: {
+            type: 'string',
+            description: 'The issuance session of the transaction'
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'The requested credential configuration'
+        },
+        status: {
+            enum: [
+                'pending',
+                'ready',
+                'retrieved',
+                'expired',
+                'failed',
+                'rejected'
+            ],
+            type: 'string'
+        },
+        awaitingApproval: {
+            type: 'boolean',
+            description: 'Whether the transaction holds a dataset that still needs approvals'
+        },
+        datasetDigest: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.'
+        },
+        approvalsRequired: {
+            type: 'number',
+            description: 'Approvals needed: 0 (no approval), 1, or 2 (four eyes)'
+        },
+        approvals: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/DeferredApprovalDto'
+            }
+        },
+        checks: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/DeferredChecksDto'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        rejectionReason: {
+            enum: [
+                'identity_not_verified',
+                'attributes_not_verified',
+                'subject_mismatch',
+                'policy_violation',
+                'suspected_fraud',
+                'other',
+                null
+            ],
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        rejectionText: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Explanation recorded with the rejection'
+        },
+        decidedBy: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Who rejected: `user:<subject>` or `client:<client ID>`'
+        },
+        errorMessage: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Error sent to the wallet for a failed transaction'
+        },
+        createdAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        expiresAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        claims: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: true,
+            description: 'The claims to be issued once approved; null while the transaction waits for claims or after it was decided'
+        }
+    },
+    required: [
+        'transactionId',
+        'sessionId',
+        'credentialConfigurationId',
+        'status',
+        'awaitingApproval',
+        'approvalsRequired',
+        'approvals',
+        'createdAt',
+        'expiresAt'
+    ]
+} as const;
+
+export const ApproveDeferredDtoSchema = {
+    type: 'object',
+    properties: {
+        datasetDigest: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 128,
+            description: 'The `datasetDigest` of the transaction the approver reviewed. The approval is refused with 409 when the dataset changed since.'
+        }
+    },
+    required: [
+        'datasetDigest'
+    ],
+    additionalProperties: false
+} as const;
+
+export const RejectDeferredDtoSchema = {
+    type: 'object',
+    properties: {
+        reason: {
+            type: 'string',
+            enum: [
+                'identity_not_verified',
+                'attributes_not_verified',
+                'subject_mismatch',
+                'policy_violation',
+                'suspected_fraud',
+                'other'
+            ],
+            description: 'Coded reason of the rejection. The wallet receives `credential_request_denied` with a fixed description of the reason.'
+        },
+        text: {
+            type: 'string',
+            maxLength: 2000,
+            description: 'Optional explanation, recorded with the decision in the audit log. Not sent to the wallet.'
+        }
+    },
+    required: [
+        'reason'
+    ],
+    additionalProperties: false
+} as const;
+
 export const CompleteDeferredDtoSchema = {
     type: 'object',
     properties: {
@@ -12345,7 +12781,8 @@ export const DeferredOperationResponseSchema = {
                 'ready',
                 'retrieved',
                 'expired',
-                'failed'
+                'failed',
+                'rejected'
             ],
             type: 'string'
         },
@@ -12870,6 +13307,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
+            maxItems: 6,
             type: 'array',
             items: {
                 type: 'string',
@@ -12972,6 +13410,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',

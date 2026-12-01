@@ -14,6 +14,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import { Response } from "express";
+import { resolveAuditActor } from "../../../audit-log/audit-log-context.util.js";
 import { configsOutsideAllowList } from "../../../auth/client/domain/config-allow-list.js";
 import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
@@ -24,6 +25,7 @@ import {
 } from "../../../platform/secrets/application/secret-references.js";
 import { ResponseType } from "../../../verifier/oid4vp/dto/presentation-request.dto.js";
 import { assertNoRequestWebhookReference } from "../../../webhook/stored-webhook-secret.js";
+import { actorKey } from "../oid4vci/domain/deferred-approval.js";
 import {
     FlowType,
     OfferRequestDto,
@@ -103,6 +105,7 @@ export class CredentialOfferController {
         const values = await this.oid4vciService.createOffer(
             user.entity!.id,
             body,
+            actorKey(resolveAuditActor(user)) ?? undefined,
         );
 
         res.send(values);

@@ -53,6 +53,8 @@ export const ACTION_TYPES = everyActionType([
   'config_resource_reattached',
   'config_resource_exported',
   'session_cancelled',
+  'deferred_transaction_approved',
+  'deferred_transaction_rejected',
   'audit_log_pruned',
 ]);
 
@@ -89,6 +91,8 @@ const verbs: Record<string, { tone: ActionDescription['tone']; icon: string }> =
   pruned: { tone: 'tone-neutral', icon: 'auto_delete' },
   deleted: { tone: 'tone-danger', icon: 'delete' },
   cancelled: { tone: 'tone-danger', icon: 'block' },
+  approved: { tone: 'tone-success', icon: 'check' },
+  rejected: { tone: 'tone-danger', icon: 'block' },
 };
 
 /** Words of object types that are not simply capitalised. */

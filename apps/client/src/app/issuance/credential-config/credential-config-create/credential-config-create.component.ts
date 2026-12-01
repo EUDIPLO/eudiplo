@@ -426,6 +426,9 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       // Key attestation requirements (per-credential, HAIP compliance)
       keyAttestationEnabled: new FormControl(false),
       revokeWithWalletUnit: new FormControl(false),
+      // Deferred issuance with approval: every credential waits for an approver
+      approvalRequired: new FormControl(false),
+      approvalFourEyes: new FormControl(false),
       keyStorageTypes: new FormControl<string[]>([]),
       userAuthenticationTypes: new FormControl<string[]>([]),
       proofTypesSupported: new FormControl<('attestation' | 'jwt')[]>(
@@ -887,6 +890,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       statusManagement: normalizedConfig.statusManagement ?? true,
       activeCredentialsEnabled: normalizedConfig.activeCredentials?.enabled ?? false,
       revokeWithWalletUnit: normalizedConfig.revokeWithWalletUnit ?? false,
+      approvalRequired: !!normalizedConfig.approval,
+      approvalFourEyes: !!normalizedConfig.approval?.fourEyes,
       attributeProviderId: normalizedConfig.attributeProviderId || '',
       webhookEndpointId: normalizedConfig.webhookEndpointId || '',
       // SD-JWT specific
@@ -1580,6 +1585,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     // Single Active Credential or Revoke with Wallet Unit is on, which require it.
     formValue.statusManagement = !!this.form.get('statusManagement')?.value;
     formValue.revokeWithWalletUnit = !!formValue.revokeWithWalletUnit;
+    // null clears the rule on update
+    formValue.approval = formValue.approvalRequired
+      ? { fourEyes: !!formValue.approvalFourEyes }
+      : null;
 
     formValue.fields = this.buildFieldsPayload(formValue.fields || []);
     // Optional, as in the API; null clears a description on update.
@@ -1655,6 +1664,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     delete formValue.credentialReusePolicyReissueTriggerUnused;
     delete formValue.credentialReusePolicyReissueTriggerLifetimeLeft;
     delete formValue.activeCredentialsEnabled;
+    delete formValue.approvalRequired;
+    delete formValue.approvalFourEyes;
 
     return formValue;
   }

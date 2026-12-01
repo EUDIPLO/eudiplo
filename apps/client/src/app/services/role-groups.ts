@@ -10,7 +10,13 @@ const roleAreas: { title: string; icon: string; roles: string[] }[] = [
   {
     title: 'Issuance',
     icon: 'card_giftcard',
-    roles: ['issuance:manage', 'issuance:offer', 'issuance:read', 'credentials:status'],
+    roles: [
+      'issuance:manage',
+      'issuance:offer',
+      'issuance:approve',
+      'issuance:read',
+      'credentials:status',
+    ],
   },
   {
     title: 'Presentation',

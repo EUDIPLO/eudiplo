@@ -310,6 +310,31 @@ describe('CredentialConfigCreateComponent', () => {
     expect(payload.config).not.toHaveProperty('keyAttestationsRequired');
   });
 
+  it('saves the approval rule from its toggles and loads it back', () => {
+    basics();
+    const payload = () => (component as any).buildConfigurationPayload();
+    // Off clears a stored rule on update.
+    expect(payload().approval).toBeNull();
+    expect(payload()).not.toHaveProperty('approvalRequired');
+    expect(payload()).not.toHaveProperty('approvalFourEyes');
+
+    component.form.get('approvalRequired')!.setValue(true);
+    expect(payload().approval).toEqual({ fourEyes: false });
+    component.form.get('approvalFourEyes')!.setValue(true);
+    expect(payload().approval).toEqual({ fourEyes: true });
+
+    (component as any).patchFormFromConfig({
+      id: 'pid',
+      description: 'PID',
+      vct: 'urn:pid',
+      approval: { fourEyes: true },
+      config: { format: 'dc+sd-jwt', display: [{ name: 'PID', locale: 'en' }] },
+      fields: [],
+    });
+    expect(component.form.get('approvalRequired')!.value).toBe(true);
+    expect(component.form.get('approvalFourEyes')!.value).toBe(true);
+  });
+
   it('loads Revoke with Wallet Unit with its key attestation requirements', () => {
     (component as any).patchFormFromConfig({
       id: 'pid',

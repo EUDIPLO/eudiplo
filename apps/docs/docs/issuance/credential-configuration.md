@@ -125,6 +125,10 @@ How the fingerprints and the revocation sequence work is described in [Issuance 
 
 `revokeWithWalletUnit: true` revokes a credential when the wallet provider revokes a wallet unit attestation it was issued under: the key attestation of the proof, or the wallet attestation presented at the token endpoint of the built-in authorization server. It requires `statusManagement: true` and `config.keyAttestationsRequired`. See [Revoke credentials with their wallet unit](../trust/attestation.md#revoke-credentials-with-their-wallet-unit).
 
+### Require approval before issuance
+
+`approval: {}` defers every credential of the configuration until a person with the `issuance:approve` role approves the data to be issued; `approval: { "fourEyes": true }` needs two different people, and the creator of the offer cannot give the second approval. The wallet receives a `transaction_id` and polls the deferred credential endpoint. See [Approve before issuance](deferred-issuance.md#approve-before-issuance).
+
 ## 7. Publish EUDI policies (optional)
 
 ### Publish a reuse policy

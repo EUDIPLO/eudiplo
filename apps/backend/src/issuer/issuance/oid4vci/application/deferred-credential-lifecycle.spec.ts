@@ -10,6 +10,28 @@ import type {
 } from "../ports/deferred-transaction.repository.js";
 import { CompleteDeferredCredential } from "./complete-deferred-credential.js";
 import { FailDeferredCredential } from "./fail-deferred-credential.js";
+import { IssueDeferredCredential } from "./issue-deferred-credential.js";
+
+/** Completion of a configuration without approval, as before #1748. */
+function completeWith(
+    repository: Pick<DeferredTransactionRepository, "findPending"> &
+        Partial<DeferredTransactionRepository>,
+    sessions: { getForTenant: (...args: never[]) => unknown },
+    issuer: DeferredCredentialIssuer,
+): CompleteDeferredCredential {
+    return new CompleteDeferredCredential(
+        repository as DeferredTransactionRepository,
+        {
+            approvalFor: async () => null,
+            assertClaimsValid: async () => undefined,
+        },
+        new IssueDeferredCredential(
+            repository as DeferredTransactionRepository,
+            sessions as never,
+            issuer,
+        ),
+    );
+}
 
 const transaction: DeferredTransactionData = {
     transactionId: "transaction-1",
@@ -51,15 +73,13 @@ describe("deferred credential lifecycle", () => {
         };
         const sessions = { getForTenant: vi.fn(async () => session) };
 
-        const result = await new CompleteDeferredCredential(
-            repository,
-            sessions,
-            issuer,
-        ).execute({
-            tenantId: "tenant-1",
-            transactionId: "transaction-1",
-            claims: { given_name: "Ada" },
-        });
+        const result = await completeWith(repository, sessions, issuer).execute(
+            {
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: { given_name: "Ada" },
+            },
+        );
 
         expect(result?.status).toBe(DeferredTransactionStatus.Ready);
         expect(issuer.issue).toHaveBeenCalledWith(
@@ -74,6 +94,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             "credential-jwt",
+            0,
         );
     });
 
@@ -92,7 +113,7 @@ describe("deferred credential lifecycle", () => {
             issue: vi.fn(async () => "unbound-jwt"),
         };
 
-        await new CompleteDeferredCredential(
+        await completeWith(
             { findPending: vi.fn(async () => unbound), markReady },
             { getForTenant: vi.fn(async () => session) },
             issuer,
@@ -114,6 +135,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             "unbound-jwt",
+            0,
         );
     });
 
@@ -129,7 +151,7 @@ describe("deferred credential lifecycle", () => {
             markReady: vi.fn(),
             markFailed: vi.fn(),
         };
-        const result = await new CompleteDeferredCredential(
+        const result = await completeWith(
             repository,
             { getForTenant: vi.fn() },
             issuer,
@@ -162,7 +184,7 @@ describe("deferred credential lifecycle", () => {
             }),
         };
 
-        const result = await new CompleteDeferredCredential(
+        const result = await completeWith(
             repository,
             { getForTenant: vi.fn(async () => ({}) as SessionData) },
             issuer,
@@ -177,6 +199,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             expect.stringContaining("key_storage_status.exp"),
+            0,
         );
         expect(repository.markReady).not.toHaveBeenCalled();
     });
@@ -202,7 +225,7 @@ describe("deferred credential lifecycle", () => {
         };
 
         await expect(
-            new CompleteDeferredCredential(
+            completeWith(
                 repository,
                 { getForTenant: vi.fn(async () => ({}) as SessionData) },
                 issuer,
@@ -265,7 +288,7 @@ describe("deferred credential lifecycle", () => {
             };
 
             await expect(
-                new CompleteDeferredCredential(
+                completeWith(
                     repository,
                     { getForTenant: vi.fn() },
                     issuer,

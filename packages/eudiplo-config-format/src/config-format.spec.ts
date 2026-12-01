@@ -517,7 +517,26 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("upgrades a v1 credential configuration to v5 unchanged", () => {
+    it("accepts approval only from CredentialConfig v6 on", () => {
+        const spec = {
+            id: "pid",
+            config: { format: "dc+sd-jwt", display: [] },
+            fields: [],
+            approval: { fourEyes: true },
+        };
+        const v6 = { $schema: schemaUrl("CredentialConfig", 6), spec };
+        expect(
+            validateConfigDocument({ ...v6, metadata: { generation: 1 } }),
+        ).toEqual([]);
+        const v5 = { $schema: schemaUrl("CredentialConfig", 5), spec };
+        expect(
+            validateConfigDocument({ ...v5, metadata: { generation: 1 } }).length,
+        ).toBeGreaterThan(0);
+        // A bare file with approval reads as v6.
+        expect(bareFileVersion("CredentialConfig", spec)).toBe(6);
+    });
+
+    it("upgrades a v1 credential configuration to v6 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -534,8 +553,9 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v3-claim-constraint-keywords",
             "credential-config-v4-display-colors-locales",
             "credential-config-v5-claim-date-format",
+            "credential-config-v6-approval",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 5));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 6));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -590,9 +610,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v3-claim-constraint-keywords",
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+            "credential-config-v6-approval",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -753,9 +774,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v5-claim-date-format",
+            "credential-config-v6-approval",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -822,6 +844,7 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+            "credential-config-v6-approval",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -843,7 +866,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -895,7 +918,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
         });
 

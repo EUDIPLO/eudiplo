@@ -4,6 +4,8 @@ import { ConfigService } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { MetricService, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { AuditLogModule } from "../../audit-log/audit-log.module.js";
+import { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
@@ -47,6 +49,7 @@ import {
     type EntityConfigurationSources,
 } from "./federation-entity/ports/entity-configuration-sources.js";
 import { CredentialOfferController } from "./offer/credential-offer.controller.js";
+import { AuditLogDeferredDecisionLog } from "./oid4vci/adapters/audit-log-deferred-decision-log.js";
 import { ConfiguredCredentialAuthorizationSources } from "./oid4vci/adapters/configured-credential-authorization-sources.js";
 import { ConfiguredIssuerMetadataSources } from "./oid4vci/adapters/configured-issuer-metadata-sources.js";
 import { ConfiguredIssuerRegistrationCertificateProvider } from "./oid4vci/adapters/configured-issuer-registration-certificate-provider.js";
@@ -63,10 +66,19 @@ import { BuildIssuerMetadata } from "./oid4vci/application/build-issuer-metadata
 import { CompleteDeferredCredential } from "./oid4vci/application/complete-deferred-credential.js";
 import { CorrelateCredentialTokenSession } from "./oid4vci/application/correlate-credential-token-session.js";
 import { CreateCredentialOffer } from "./oid4vci/application/create-credential-offer.js";
+import {
+    ApproveDeferredCredential,
+    RejectDeferredCredential,
+} from "./oid4vci/application/decide-deferred-credential.js";
 import { FailDeferredCredential } from "./oid4vci/application/fail-deferred-credential.js";
 import { HandleCredentialNotification } from "./oid4vci/application/handle-credential-notification.js";
 import { IssueCredentialsForKeys } from "./oid4vci/application/issue-credentials-for-keys.js";
 import { IssueCredentialsFromProofs } from "./oid4vci/application/issue-credentials-from-proofs.js";
+import { IssueDeferredCredential } from "./oid4vci/application/issue-deferred-credential.js";
+import {
+    GetDeferredTransaction,
+    ListDeferredTransactions,
+} from "./oid4vci/application/list-deferred-transactions.js";
 import { RecordCredentialNotification } from "./oid4vci/application/record-credential-notification.js";
 import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/resolve-authorized-credential-configuration.js";
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
@@ -116,6 +128,12 @@ import {
     type CredentialProofVerifier,
 } from "./oid4vci/ports/credential-proof-verifier.js";
 import {
+    DEFERRED_APPROVAL_SETTINGS,
+    DEFERRED_DECISION_LOG,
+    type DeferredApprovalSettings,
+    type DeferredDecisionLog,
+} from "./oid4vci/ports/deferred-approval.ports.js";
+import {
     DEFERRED_TRANSACTION_REPOSITORY,
     type DeferredTransactionRepository,
 } from "./oid4vci/ports/deferred-transaction.repository.js";
@@ -141,6 +159,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
  */
 @Module({
     imports: [
+        AuditLogModule,
         SecretsModule,
         CryptoModule,
         ConfigurationModule,
@@ -389,7 +408,29 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 new CredentialsServiceDeferredCredentialIssuer(credentials),
         },
         {
-            provide: CompleteDeferredCredential,
+            provide: DEFERRED_APPROVAL_SETTINGS,
+            inject: [CredentialsService],
+            useFactory: (
+                credentials: CredentialsService,
+            ): DeferredApprovalSettings => ({
+                approvalFor: (tenantId, id) =>
+                    credentials.approvalFor(tenantId, id),
+                assertClaimsValid: (tenantId, id, claims) =>
+                    credentials.validateClaimsForCredential(
+                        id,
+                        claims,
+                        tenantId,
+                    ),
+            }),
+        },
+        {
+            provide: DEFERRED_DECISION_LOG,
+            inject: [AuditLogService],
+            useFactory: (auditLog: AuditLogService) =>
+                new AuditLogDeferredDecisionLog(auditLog),
+        },
+        {
+            provide: IssueDeferredCredential,
             inject: [
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
@@ -399,7 +440,61 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
-            ) => new CompleteDeferredCredential(transactions, sessions, issuer),
+            ) => new IssueDeferredCredential(transactions, sessions, issuer),
+        },
+        {
+            provide: CompleteDeferredCredential,
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                DEFERRED_APPROVAL_SETTINGS,
+                IssueDeferredCredential,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                settings: DeferredApprovalSettings,
+                issue: IssueDeferredCredential,
+            ) => new CompleteDeferredCredential(transactions, settings, issue),
+        },
+        {
+            provide: ApproveDeferredCredential,
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                SessionStore,
+                IssueDeferredCredential,
+                DEFERRED_DECISION_LOG,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                sessions: SessionStore,
+                issue: IssueDeferredCredential,
+                decisions: DeferredDecisionLog,
+            ) =>
+                new ApproveDeferredCredential(
+                    transactions,
+                    sessions,
+                    issue,
+                    decisions,
+                ),
+        },
+        {
+            provide: RejectDeferredCredential,
+            inject: [DEFERRED_TRANSACTION_REPOSITORY, DEFERRED_DECISION_LOG],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                decisions: DeferredDecisionLog,
+            ) => new RejectDeferredCredential(transactions, decisions),
+        },
+        {
+            provide: ListDeferredTransactions,
+            inject: [DEFERRED_TRANSACTION_REPOSITORY],
+            useFactory: (transactions: DeferredTransactionRepository) =>
+                new ListDeferredTransactions(transactions),
+        },
+        {
+            provide: GetDeferredTransaction,
+            inject: [DEFERRED_TRANSACTION_REPOSITORY],
+            useFactory: (transactions: DeferredTransactionRepository) =>
+                new GetDeferredTransaction(transactions),
         },
         {
             provide: FailDeferredCredential,

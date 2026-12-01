@@ -1,15 +1,18 @@
-import type { Jwk } from "@owf/jose";
 import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
-import type { SessionStore } from "../../../../session/application/session-store.js";
-import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
+import {
+    approvalsRequired,
+    DeferredTransactionChanged,
+    datasetDigest,
+} from "../domain/deferred-approval.js";
+import type { DeferredApprovalSettings } from "../ports/deferred-approval.ports.js";
 import type {
-    DeferredCredentialIssuer,
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import type { IssueDeferredCredential } from "./issue-deferred-credential.js";
 
 export interface CompleteDeferredCredentialInput {
     tenantId: string;
@@ -23,14 +26,20 @@ export interface CompleteDeferredCredentialInput {
     allowedCredentialConfigurationIds?: ConfigAllowList;
 }
 
+/**
+ * Completes a pending transaction with its claims. When the credential
+ * configuration requires approval, the claims are stored as the dataset to
+ * approve and the transaction stays pending; any approvals given for an
+ * earlier dataset are dropped. Otherwise the credential is issued.
+ */
 export class CompleteDeferredCredential {
     constructor(
         private readonly transactions: Pick<
             DeferredTransactionRepository,
-            "findPending" | "markReady" | "markFailed"
+            "findPending" | "storeDataset"
         >,
-        private readonly sessions: Pick<SessionStore, "getForTenant">,
-        private readonly issuer: DeferredCredentialIssuer,
+        private readonly approvalSettings: DeferredApprovalSettings,
+        private readonly issue: Pick<IssueDeferredCredential, "execute">,
     ) {}
 
     async execute(
@@ -49,38 +58,48 @@ export class CompleteDeferredCredential {
         )
             return null;
 
-        const session = await this.sessions.getForTenant(
+        const rule = await this.approvalSettings.approvalFor(
             transaction.tenantId,
-            transaction.sessionId,
+            transaction.credentialConfigurationId,
         );
-        let credential: string;
-        try {
-            credential = await this.issuer.issue(
-                transaction.credentialConfigurationId,
-                (transaction.holderCnf as Jwk | null) ?? undefined,
-                session,
-                input.claims,
-                transaction.issuanceSetId ?? undefined,
-                transaction.walletUnit ?? undefined,
-            );
-        } catch (error) {
-            // The status maintenance period of the attestations ended while
-            // the transaction was pending: the credential can no longer be
-            // issued, so the wallet is told (OID4VCI 1.0 Section 9.3).
-            if (error instanceof CredentialLifetimeExhausted) {
-                return this.transactions.markFailed(
-                    input.tenantId,
-                    input.transactionId,
-                    error.message,
-                );
-            }
-            throw error;
-        }
+        // A transaction deferred for approval keeps needing it, even if the
+        // configuration dropped the rule in between.
+        const required = Math.max(
+            rule ? approvalsRequired(rule) : 0,
+            transaction.approvalsRequired ?? 0,
+        );
+        if (required === 0)
+            return this.issue.execute(transaction, input.claims);
 
-        return this.transactions.markReady(
+        // Checked now rather than at the last approval, so approvers only
+        // review data that can be issued.
+        await this.approvalSettings.assertClaimsValid(
+            transaction.tenantId,
+            transaction.credentialConfigurationId,
+            input.claims,
+        );
+        const digest = datasetDigest({
+            credentialConfigurationId: transaction.credentialConfigurationId,
+            claims: input.claims,
+            holderCnf: transaction.holderCnf,
+        });
+        const stored = await this.transactions.storeDataset(
             input.tenantId,
             input.transactionId,
-            credential,
+            transaction.revision ?? 0,
+            {
+                claims: input.claims,
+                datasetDigest: digest,
+                approvalsRequired: required,
+            },
         );
+        if (!stored) throw new DeferredTransactionChanged();
+        const updated = await this.transactions.findPending(
+            input.tenantId,
+            input.transactionId,
+        );
+        // Decided or expired right after the dataset was stored.
+        if (!updated) throw new DeferredTransactionChanged();
+        return updated;
     }
 }
