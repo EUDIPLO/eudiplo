@@ -1,4 +1,4 @@
-import { createHmac, hkdfSync, randomUUID } from "node:crypto";
+import { createHmac, hkdfSync, randomInt, randomUUID } from "node:crypto";
 import {
     canonicalJson,
     computeEventHash,
@@ -169,7 +169,7 @@ export class EventRegisterService implements EventRecorder {
                 if (!isUniqueViolation(error) || attempt >= MAX_APPEND_ATTEMPTS)
                     throw error;
                 await new Promise((resolve) =>
-                    setTimeout(resolve, Math.random() * 10 * attempt),
+                    setTimeout(resolve, randomInt(10 * attempt + 1)),
                 );
             }
         }
