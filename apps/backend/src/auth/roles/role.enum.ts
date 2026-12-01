@@ -30,7 +30,7 @@ export enum Role {
     TenantAdmin = "tenant:admin",
     // to request certificates from a registrar such as the EUDI Hub: list the organizations of a portal token and request access certificates for access key chains; registration certificates also need presentation:manage or issuance:manage
     Registrar = "registrar:manage",
-    // to read the tenant's audit log
+    // to read the tenant's audit log and its event register of issuance steps, verify the register's hash chain and export it
     AuditRead = "audit:read",
     // to read the tenant's issuance and presentation sessions, their logs, events and statistics and the status of issued credentials, without creating, cancelling or deleting them
     SessionsRead = "sessions:read",

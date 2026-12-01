@@ -6,9 +6,15 @@ import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../../../../crypto/key/types/key-usage-type.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
+import { signWithEvidence } from "../../application/sign-with-evidence.js";
 import {
     CREDENTIAL_SETTINGS,
     type CredentialSettings,
@@ -48,6 +54,8 @@ export class SdjwtvcIssuerService {
         private readonly settings: CredentialSettings,
         private readonly statusListService: StatusListService,
         private readonly keyChainService: KeyChainService,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     /**
@@ -194,20 +202,32 @@ export class SdjwtvcIssuerService {
             header.x5c = this.certService.getCertChain(certificate);
         }
 
-        return sdjwt.issue(
+        const payload = {
+            iss: issuer,
+            iat,
+            exp,
+            vct,
+            cnf,
+            ...claims,
+            ...status,
+        };
+        const statusList = status?.status.status_list;
+        return signWithEvidence(
+            this.events,
             {
-                iss: issuer,
-                iat,
-                exp,
-                vct,
-                cnf,
-                ...claims,
-                ...status,
+                session,
+                credentialConfigurationId: credentialConfiguration.id,
+                format: "dc+sd-jwt",
+                configuration: credentialConfiguration,
+                payload,
+                statusList: statusList
+                    ? { uri: statusList.uri, index: statusList.idx }
+                    : undefined,
+                keyChainId: certificate.keyId,
+                kmsProvider: certificate.keyChain?.kmsProvider,
+                algorithm: signAlg,
             },
-            disclosureFrame,
-            {
-                header,
-            },
+            () => sdjwt.issue(payload, disclosureFrame, { header }),
         );
     }
 }

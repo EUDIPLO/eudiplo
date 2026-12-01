@@ -53,7 +53,8 @@ tenant, with its name and all roles the admin client needs, gives that client
 Keycloak only those mapped directly to it, see
 [Keycloak SSO](keycloak.md#4-give-people-access)); with the built-in server it
 also returns a new secret.
-`DELETE /api/tenant/:id` removes the tenant with its data and files. Tenants can
+`DELETE /api/tenant/:id` removes the tenant with its data and files, except its
+[event register](../concepts/event-register.md#retention), which stays. Tenants can
 also be created from a config folder with an `info.json`
 ([configuration as code](configuration-as-code.md)).
 

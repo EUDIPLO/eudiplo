@@ -6,6 +6,10 @@ import type { Repository } from "typeorm";
 import { CryptoModule } from "../../../../crypto/crypto.module.js";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../../../event-register/ports/event-recorder.js";
 import { SecretsModule } from "../../../../platform/secrets/secrets.module.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
 import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
@@ -153,6 +157,7 @@ export const builtInAuthorizationServerProviders = [
             ACCESS_TOKEN_SIGNING_KEYS,
             OID4VCI_SETTINGS,
             DPOP_PROOF_REPLAY_REGISTRY,
+            EVENT_RECORDER,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -164,6 +169,7 @@ export const builtInAuthorizationServerProviders = [
             signingKeys: AccessTokenSigningKeys,
             settings: Oid4vciSettings,
             dpopProofs: DpopProofReplayRegistry,
+            events: EventRecorder,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -175,6 +181,7 @@ export const builtInAuthorizationServerProviders = [
                 signingKeys,
                 settings,
                 dpopProofs,
+                events,
             ),
     },
     {
@@ -209,9 +216,12 @@ export const builtInAuthorizationServerProviders = [
     },
     {
         provide: AuthorizePushedRequest,
-        inject: [SessionStore, OID4VCI_SETTINGS],
-        useFactory: (sessions: SessionStore, settings: Oid4vciSettings) =>
-            new AuthorizePushedRequest(sessions, settings),
+        inject: [SessionStore, OID4VCI_SETTINGS, EVENT_RECORDER],
+        useFactory: (
+            sessions: SessionStore,
+            settings: Oid4vciSettings,
+            events: EventRecorder,
+        ) => new AuthorizePushedRequest(sessions, settings, events),
     },
 ];
 

@@ -5,11 +5,13 @@ import { MulterModule } from "@nestjs/platform-express";
 import { ScheduleModule } from "@nestjs/schedule";
 import { memoryStorage } from "multer";
 import { LoggerModule } from "nestjs-pino";
+import { AuditLogModule } from "./audit-log/audit-log.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { CoreModule } from "./core/core.module.js";
 import { CryptoModule } from "./crypto/crypto.module.js";
 import { KeyModule } from "./crypto/key/key.module.js";
 import { DatabaseModule } from "./database/database.module.js";
+import { EventRegisterModule } from "./event-register/event-register.module.js";
 import { IssuerModule } from "./issuer/issuer.module.js";
 import { VALIDATION_SCHEMA } from "./platform/config/combined.schema.js";
 import { ConfigImportModule } from "./platform/config-import/config-import.module.js";
@@ -42,8 +44,10 @@ import { CredentialStatusWebhookModule } from "./webhook/credential-status-webho
         // before TypeORM entities are loaded
         DataEncryptionModule,
         CoreModule,
+        EventRegisterModule,
         ConfigResourceCoreModule,
         AuthModule,
+        AuditLogModule,
         KeyModule.forRoot(),
         MulterModule.register({
             storage: memoryStorage(),

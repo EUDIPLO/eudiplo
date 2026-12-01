@@ -1,3 +1,7 @@
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { CreateSession } from "../../../../session/application/create-session.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
@@ -21,6 +25,7 @@ export class CreateCredentialOffer {
             IssuanceConfigRepository,
             "getForTenant"
         >,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
     async execute(
         tenantId: string,
@@ -88,6 +93,18 @@ export class CreateCredentialOffer {
         await this.update.updateForTenant(tenantId, id, {
             offer: offer.object,
             offerUrl: offer.uri,
+        });
+        await this.events.record({
+            tenantId,
+            type: "offer.created",
+            sessionId: session.id,
+            reference: request.reference ?? null,
+            details: {
+                credentialConfigurationIds: request.credentialConfigurationIds,
+                flow: request.flow,
+                txCode: Boolean(request.tx_code),
+                authorizationServer: selection.issuer ?? null,
+            },
         });
         return { session: session.id, uri: offer.uri };
     }

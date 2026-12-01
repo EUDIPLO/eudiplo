@@ -30,6 +30,28 @@ describe('describeAction', () => {
     expect(describeAction('audit_log_pruned')).toEqual(
       expect.objectContaining({ object: 'audit_log', label: 'Audit Log Pruned' })
     );
+    // Security events: reads, refused requests and failed authentication
+    expect(describeAction('session_logs_read')).toEqual(
+      expect.objectContaining({ object: 'session_logs', label: 'Session Logs Read' })
+    );
+    expect(describeAction('access_denied')).toEqual(
+      expect.objectContaining({ object: 'access', tone: 'tone-danger' })
+    );
+    expect(describeAction('client_authentication_failed').label).toBe(
+      'Client Authentication Failed'
+    );
+    expect(describeAction('key_chain_retired_key_withdrawn').object).toBe('key_chain_retired_key');
+    // Each new verb has its own colour and icon, not the fallback.
+    for (const action of [
+      'session_listed',
+      'session_read',
+      'key_chain_rotated',
+      'key_chain_retired_key_withdrawn',
+      'client_authentication_failed',
+      'access_denied',
+    ]) {
+      expect(describeAction(action).icon, action).not.toBe('history');
+    }
   });
 
   it('keeps an action without a known verb readable', () => {
@@ -206,6 +228,57 @@ describe('AdminActivityLogsComponent', () => {
       expect(meta[1]).toContain('User ID user-sub-1');
       // The label already is the id: no second line.
       expect(meta[0]).not.toContain('ID acme-admin');
+    });
+
+    it('shows the object of an API change and the names of the fields it set', async () => {
+      await render();
+      const apiChange: AuditLogResponseDto = {
+        ...logs[0],
+        actionType: 'key_chain_updated',
+        changedFields: ['description', 'rotationPolicy'],
+        before: undefined,
+        after: { id: 'chain-1' },
+      };
+      expect(component.fieldChanges(apiChange)).toEqual([
+        { field: 'id', after: 'chain-1' },
+        { field: 'description', after: 'set (value not recorded)' },
+        { field: 'rotationPolicy', after: 'set (value not recorded)' },
+      ]);
+    });
+
+    it('summarises a refused request and the identical ones left out', async () => {
+      await render();
+      const denied: AuditLogResponseDto = {
+        ...logs[0],
+        actionType: 'access_denied',
+        changedFields: undefined,
+        before: undefined,
+        after: { status: 403, method: 'GET', route: '/api/session/:id', suppressed: 2 },
+      };
+      expect(component.rowSummary(denied)).toBe('403 GET /api/session/:id (+2 similar)');
+      expect(component.rowSummary(logs[0])).toBeUndefined();
+      expect(
+        component.rowSummary({
+          ...denied,
+          actionType: 'session_read',
+          after: { sessionId: 's-1', outcome: 'not_found', status: 404 },
+        })
+      ).toBe('Session s-1 not_found (404)');
+    });
+
+    it('marks fields without a recorded value even when the body named the id', async () => {
+      await render();
+      const created: AuditLogResponseDto = {
+        ...logs[0],
+        actionType: 'trust_list_created',
+        changedFields: ['description', 'id'],
+        before: undefined,
+        after: { id: 'list-1' },
+      };
+      expect(component.fieldChanges(created)).toEqual([
+        { field: 'description', after: 'set (value not recorded)' },
+        { field: 'id', after: 'list-1' },
+      ]);
     });
 
     it('shows values before the change for an entry that only has them', async () => {

@@ -40,6 +40,11 @@ import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../event-register/ports/event-recorder.js";
 import { ConfigImportService } from "../../platform/config-import/config-import.service.js";
 import {
     ConfigImportOrchestratorService,
@@ -188,6 +193,8 @@ export class StatusListService implements OnApplicationBootstrap {
         @Optional()
         @Inject(CREDENTIAL_STATUS_CHANGE_SINK)
         private readonly statusChangeSink?: CredentialStatusChangeSink,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {
         configImportOrchestrator.register(
             "status-lists",
@@ -1565,6 +1572,7 @@ export class StatusListService implements OnApplicationBootstrap {
     ): Promise<number | undefined> {
         const queryRunner = this.dataSource.createQueryRunner();
         let previousStatus: number | undefined;
+        let changes: StatusChangeEvidence[] = [];
 
         try {
             await queryRunner.connect();
@@ -1621,6 +1629,14 @@ export class StatusListService implements OnApplicationBootstrap {
                     { tenantId, statusListId: listId, index },
                     statusChangeColumns(context, new Date()),
                 );
+                changes = await this.statusChangeEvidence(
+                    manager,
+                    tenantId,
+                    listId,
+                    [index],
+                    () => entry.elements[index] ?? 0,
+                    value,
+                );
             }
 
             await queryRunner.commitTransaction();
@@ -1631,6 +1647,7 @@ export class StatusListService implements OnApplicationBootstrap {
             await queryRunner.release();
         }
 
+        await this.recordStatusChanges(tenantId, changes, context);
         return previousStatus;
     }
 
@@ -2018,6 +2035,7 @@ export class StatusListService implements OnApplicationBootstrap {
         context: StatusChangeContext,
         updatedAt: Date,
     ): Promise<AppliedChange[]> {
+        let committed: StatusChangeEvidence[] = [];
         const queryRunner = this.dataSource.createQueryRunner();
         try {
             await queryRunner.connect();
@@ -2075,7 +2093,16 @@ export class StatusListService implements OnApplicationBootstrap {
                     statusChangeColumns(context, updatedAt),
                 );
             }
+            const changes = await this.statusChangeEvidence(
+                manager,
+                tenantId,
+                listId,
+                changed,
+                (index) => entry.elements[index] ?? 0,
+                STATUS_REVOKED,
+            );
             await queryRunner.commitTransaction();
+            committed = changes;
             return changed.map((index) => ({
                 statusListId: listId,
                 index,
@@ -2086,6 +2113,89 @@ export class StatusListService implements OnApplicationBootstrap {
             throw error;
         } finally {
             await queryRunner.release();
+            await this.recordStatusChanges(tenantId, committed, context);
+        }
+    }
+
+    /**
+     * What the event register records about changed entries, read in the
+     * transaction that changes them: the session of each entry's credential.
+     */
+    private async statusChangeEvidence(
+        manager: EntityManager,
+        tenantId: string,
+        listId: string,
+        indexes: readonly number[],
+        previous: (index: number) => number,
+        status: number,
+    ): Promise<StatusChangeEvidence[]> {
+        const sessions = new Map<number, StatusMapping>();
+        for (
+            let start = 0;
+            start < indexes.length;
+            start += MAPPING_LOOKUP_CHUNK_SIZE
+        ) {
+            const mappings = await manager.find(StatusMapping, {
+                select: {
+                    index: true,
+                    sessionId: true,
+                    credentialConfigurationId: true,
+                    reference: true,
+                },
+                where: {
+                    tenantId,
+                    statusListId: listId,
+                    index: In(
+                        indexes.slice(start, start + MAPPING_LOOKUP_CHUNK_SIZE),
+                    ),
+                },
+            });
+            for (const mapping of mappings)
+                sessions.set(mapping.index, mapping);
+        }
+        return indexes.map((index) => ({
+            statusListId: listId,
+            index,
+            previousStatus: previous(index),
+            status,
+            sessionId: sessions.get(index)?.sessionId ?? null,
+            reference: sessions.get(index)?.reference ?? null,
+            credentialConfigurationId:
+                sessions.get(index)?.credentialConfigurationId ?? null,
+        }));
+    }
+
+    /**
+     * Record committed status changes in the event register. The change is
+     * already stored, so a failure to record is logged, not thrown: the
+     * caller would otherwise retry a change that took effect.
+     */
+    private async recordStatusChanges(
+        tenantId: string,
+        changes: readonly StatusChangeEvidence[],
+        context: StatusChangeContext,
+    ): Promise<void> {
+        for (const change of changes) {
+            await this.events.recordQuietly({
+                tenantId,
+                sessionId: change.sessionId,
+                reference: change.reference,
+                type: "credential.status_changed",
+                details: {
+                    statusListId: change.statusListId,
+                    uri: this.buildStatusListUri(tenantId, change.statusListId),
+                    index: change.index,
+                    credentialConfigurationId: change.credentialConfigurationId,
+                    previousStatus: change.previousStatus,
+                    status: change.status,
+                    // Why, not who or the comment: those are in the audit log.
+                    cause: context.cause,
+                    ...(context.reason && { reason: context.reason }),
+                    ...(context.bulkRevocationId && {
+                        bulkRevocationId: context.bulkRevocationId,
+                    }),
+                },
+            });
         }
     }
 
@@ -2599,4 +2709,15 @@ function statusChangeOf(
             bulkRevocationId: entry.bulkRevocationId,
         }),
     };
+}
+
+/** A committed change of one status entry, for the event register. */
+interface StatusChangeEvidence {
+    statusListId: string;
+    index: number;
+    previousStatus: number;
+    status: number;
+    sessionId: string | null;
+    reference: string | null;
+    credentialConfigurationId: string | null;
 }

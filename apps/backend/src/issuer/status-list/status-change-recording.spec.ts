@@ -29,6 +29,7 @@ describe("StatusListService status change recording", () => {
     let dataSource: DataSource;
     let service: StatusListService;
     const sink = { changed: vi.fn() };
+    const register = { recordQuietly: vi.fn() };
     const regenerateListTokens = vi.fn();
     let immediateUpdate: boolean;
 
@@ -59,6 +60,7 @@ describe("StatusListService status change recording", () => {
 
     beforeEach(async () => {
         sink.changed.mockReset().mockResolvedValue(undefined);
+        register.recordQuietly.mockReset().mockResolvedValue(undefined);
         regenerateListTokens.mockReset().mockResolvedValue(undefined);
         immediateUpdate = false;
         dataSource = new DataSource({
@@ -96,6 +98,7 @@ describe("StatusListService status change recording", () => {
             {} as never,
             {} as never,
             sink,
+            register as never,
         );
         Object.assign(service as object, { regenerateListTokens });
         await dataSource.getRepository(TenantEntity).save({
@@ -219,6 +222,42 @@ describe("StatusListService status change recording", () => {
 
         expect(regenerateListTokens).toHaveBeenCalledWith("tenant-1", "list-1");
         expect(events()[0]?.publishedAt).toBeInstanceOf(Date);
+    });
+
+    test("records every changed entry once in the event register, with cause and reason", async () => {
+        await dataSource
+            .getRepository(StatusMapping)
+            .insert([
+                mapping("x", "list-1", 0, { reference: "order-1" }),
+                mapping("x", "list-1", 1, { reference: "order-1" }),
+            ]);
+
+        await service.updateStatus(
+            { sessionId: "x", status: 1 },
+            "tenant-1",
+            undefined,
+            API_CHANGE,
+        );
+
+        expect(register.recordQuietly).toHaveBeenCalledTimes(2);
+        expect(register.recordQuietly).toHaveBeenCalledWith({
+            tenantId: "tenant-1",
+            sessionId: "x",
+            reference: "order-1",
+            type: "credential.status_changed",
+            details: expect.objectContaining({
+                statusListId: "list-1",
+                index: 0,
+                previousStatus: 0,
+                status: 1,
+                cause: "api",
+                reason: "fraud",
+            }),
+        });
+        // The comment and the requester stay in the audit log.
+        expect(JSON.stringify(register.recordQuietly.mock.calls)).not.toContain(
+            "Reported by the bank",
+        );
     });
 
     test("reports nothing for entries that had the requested status already", async () => {

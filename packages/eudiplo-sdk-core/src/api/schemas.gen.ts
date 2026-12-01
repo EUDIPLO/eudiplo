@@ -215,6 +215,171 @@ export const TerminusHealthCheckResultSchema = {
     ]
 } as const;
 
+export const RegisterEventResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        eventId: {
+            type: 'string',
+            description: 'Unique ID of the event (UUID)'
+        },
+        tenantId: {
+            type: 'string'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Position in the tenant\'s register, 1, 2, 3, ... without gaps'
+        },
+        timestamp: {
+            type: 'string',
+            description: 'When the event was recorded, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)'
+        },
+        sessionId: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        reference: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The caller\'s reference of the session (`reference` of the offer request), if any'
+        },
+        type: {
+            type: 'string',
+            description: 'Event type, such as `credential.signed`'
+        },
+        outcome: {
+            enum: [
+                'success',
+                'failure'
+            ],
+            type: 'string'
+        },
+        reason: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        details: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: true,
+            description: 'Identifiers, outcomes and digests of the event type'
+        },
+        prevHash: {
+            type: 'string',
+            description: 'Hash of the tenant\'s previous event (hex)'
+        },
+        hash: {
+            type: 'string',
+            description: 'SHA-256 (hex) of the RFC 8785 JSON of all other members of the event'
+        }
+    },
+    required: [
+        'eventId',
+        'tenantId',
+        'sequence',
+        'timestamp',
+        'sessionId',
+        'reference',
+        'type',
+        'outcome',
+        'reason',
+        'details',
+        'prevHash',
+        'hash'
+    ]
+} as const;
+
+export const EventChainProblemDtoSchema = {
+    type: 'object',
+    properties: {
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the event that failed, or the one expected there'
+        },
+        problem: {
+            enum: [
+                'hash_mismatch',
+                'prev_hash_mismatch',
+                'sequence_gap',
+                'tenant_mismatch',
+                'malformed'
+            ],
+            type: 'string'
+        },
+        message: {
+            type: 'string'
+        }
+    },
+    required: [
+        'sequence',
+        'problem',
+        'message'
+    ]
+} as const;
+
+export const EventChainVerificationDtoSchema = {
+    type: 'object',
+    properties: {
+        valid: {
+            type: 'boolean',
+            description: 'Whether every checked event is intact and linked'
+        },
+        count: {
+            type: 'number',
+            description: 'Number of events checked'
+        },
+        firstSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        lastSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        firstPrevHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`prevHash` of the first checked event'
+        },
+        headHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`hash` of the last checked event'
+        },
+        error: {
+            description: 'The first problem found; checking stops there',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/EventChainProblemDto'
+                }
+            ]
+        }
+    },
+    required: [
+        'valid',
+        'count',
+        'firstSequence',
+        'lastSequence',
+        'firstPrevHash',
+        'headHash'
+    ]
+} as const;
+
 export const RoleDtoSchema = {
     type: 'object',
     properties: {
@@ -1078,7 +1243,32 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
-                'audit_log_pruned'
+                'audit_log_pruned',
+                'session_listed',
+                'session_read',
+                'session_logs_read',
+                'session_events_read',
+                'session_credential_status_read',
+                'access_denied',
+                'client_authentication_failed',
+                'key_chain_created',
+                'key_chain_imported',
+                'key_chain_updated',
+                'key_chain_deleted',
+                'key_chain_rotated',
+                'key_chain_retired_key_withdrawn',
+                'trust_list_created',
+                'trust_list_updated',
+                'trust_list_deleted',
+                'client_created',
+                'client_updated',
+                'client_deleted',
+                'client_secret_rotated',
+                'user_created',
+                'user_updated',
+                'user_deleted',
+                'session_config_updated',
+                'session_config_reset'
             ],
             type: 'string'
         },
@@ -14744,9 +14934,9 @@ export const ConfigImportRunEntitySchema = {
         },
         status: {
             enum: [
+                'failed',
                 'running',
                 'completed',
-                'failed',
                 'interrupted'
             ],
             type: 'string'

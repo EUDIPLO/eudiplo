@@ -10,6 +10,12 @@ import { TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
+import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import {
@@ -123,6 +129,8 @@ export class AuthorizationServersService {
         private readonly cryptoService: CryptoService,
         @Inject(DPOP_PROOF_REPLAY_REGISTRY)
         private readonly dpopProofs: DpopProofReplayRegistry,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     getAuthorizationServerBaseUrl(
@@ -532,6 +540,23 @@ export class AuthorizationServersService {
         );
         session.vpResponseCode = responseCode;
         await this.sessionRepository.save(session);
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "presentation.verified",
+            details: {
+                step: "openid4vp_authorization_server",
+                presentationSessionId: verifierSession.id,
+                // The verifier completes a session only when every check passed.
+                checks: ALL_PRESENTATION_CHECKS_PASSED,
+            },
+        });
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "authorization.completed",
+            details: { method: "presentation", authorizationServerId },
+        });
 
         return buildAuthorizationCodeRedirect(
             session.redirectUri,
@@ -651,6 +676,17 @@ export class AuthorizationServersService {
         );
 
         await this.sessionRepository.save(session);
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "token.issued",
+            details: {
+                grantType: request.grant_type,
+                dpopBound: Boolean(dpopJkt),
+                refreshToken: Boolean(refreshToken),
+                authorizationServer: "presentation",
+            },
+        });
 
         return {
             access_token: accessToken,

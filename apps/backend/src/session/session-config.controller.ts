@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Put } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
@@ -42,6 +43,7 @@ export class SessionConfigController {
      * Update the session storage configuration for the authenticated tenant.
      */
     @Put()
+    @Audited("session_config_updated", { bodyFields: true })
     @ApiOperation({
         summary: "Update session storage configuration",
         description:
@@ -63,6 +65,7 @@ export class SessionConfigController {
      * Reset the session storage configuration to defaults.
      */
     @Delete()
+    @Audited("session_config_reset")
     @ApiOperation({
         summary: "Reset session storage configuration",
         description:
