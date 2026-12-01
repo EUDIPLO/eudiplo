@@ -71,3 +71,10 @@ table {
     color: var(--mat-sys-on-surface-variant);
   }
 }
+
+// The delivery state the page reads, above the table
+.filter-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16px;
+}

@@ -296,6 +296,11 @@ describe('WebhookEndpointListComponent', () => {
     // The icon is hidden from screen readers; the chip says it in words.
     expect(chips[0].querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true');
     expect(chips[0].textContent?.trim()).toMatch(/Paused$/);
+    // A row whose state could not be read says so instead of looking like it delivers.
+    expect(element.querySelector('.unknown-chip')?.closest('tr')?.textContent).toContain(
+      'Delivery state unknown'
+    );
+    expect(element.querySelectorAll('.unknown-chip')).toHaveLength(1);
     // In the paused endpoint's row only.
     expect(chips[0].closest('tr')?.textContent).toContain('Order events');
   });

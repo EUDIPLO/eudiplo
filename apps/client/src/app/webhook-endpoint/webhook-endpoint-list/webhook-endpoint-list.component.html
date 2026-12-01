@@ -79,9 +79,14 @@
                   }}</a>
                   <small>{{ endpoint.id }}</small>
                   @if (paused.has(endpoint.id)) {
-                    <span class="badge status-warning paused-chip">
+                    <span class="badge status-warning delivery-chip paused-chip">
                       <mat-icon aria-hidden="true">pause_circle</mat-icon>
                       Paused
+                    </span>
+                  } @else if (deliveryUnknown.has(endpoint.id)) {
+                    <span class="badge delivery-chip unknown-chip">
+                      <mat-icon aria-hidden="true">help_outline</mat-icon>
+                      Delivery state unknown
                     </span>
                   }
                 </span>

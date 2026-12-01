@@ -78,6 +78,8 @@ export class WebhookEndpointShowComponent implements OnInit {
   deliveryError = '';
   /** While the delivery state loads; its Retry waits for it. */
   loadingDelivery = false;
+  /** Counts the delivery-state loads, so an earlier answer does not replace a newer one. */
+  private deliveryGeneration = 0;
   /** While the resume runs; Resume waits for it. */
   resuming = false;
   /** While a signing secret is generated; the action waits for it. */
@@ -126,21 +128,25 @@ export class WebhookEndpointShowComponent implements OnInit {
   /** Loads the delivery state; a failure leaves the endpoint's own details on the page. */
   loadDelivery(id = this.endpoint?.id): Promise<void> {
     if (!id) return Promise.resolve();
+    const generation = ++this.deliveryGeneration;
     this.loadingDelivery = true;
     this.deliveryError = '';
     return this.webhookEndpointService
       .getDelivery(id)
       .then(
         (delivery) => {
-          this.delivery = delivery;
+          if (generation === this.deliveryGeneration) this.delivery = delivery;
         },
         (error) => {
+          if (generation !== this.deliveryGeneration) return;
           console.error('Delivery load error:', error);
           this.delivery = undefined;
           this.deliveryError = getApiErrorMessage(error, 'Failed to load the delivery state');
         }
       )
-      .finally(() => (this.loadingDelivery = false));
+      .finally(() => {
+        if (generation === this.deliveryGeneration) this.loadingDelivery = false;
+      });
   }
 
   /** Retry of the delivery state; the focused Retry button goes once it loads. */

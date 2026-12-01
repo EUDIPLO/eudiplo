@@ -323,7 +323,7 @@ In the Web Client, the **Authentication** card of the endpoint (**Integrations â
 
 `GET /api/issuer/webhook-endpoints/{id}/delivery` (`issuance:read` or `presentation:read`) answers whether the endpoint is paused (`pausedAt`, `pauseReason`) and how many of its stored events are `pending`, `delivered` and `failed`. `POST /api/issuer/webhook-endpoints/{id}/resume` (`issuance:manage` or `presentation:manage`) ends the pause and makes the endpoint's failed and waiting events pending again with a new retry window; they are sent in sequence order. It also requeues failed events of an endpoint that is not paused. The new retry window still ends at the event's retention, counted from when it was stored: an event older than `WEBHOOK_EVENT_RETENTION` is already deleted. The audit log records both the new signing secret and the resume.
 
-In the Web Client, the list of webhook endpoints marks a paused endpoint with **Paused**. Its page shows since when and why in a banner, with the event counts and **Resume deliveries**. The **Delivery** card shows the counts at all times and offers **Retry failed events** when failed events are stored for an endpoint that is not paused.
+In the Web Client, the list of webhook endpoints marks a paused endpoint with **Paused**. Its page shows since when and why in a banner, with the event counts and **Resume deliveries**. While the endpoint is not paused, the **Delivery** card shows the counts and offers **Retry failed events** when failed events are stored.
 
 ### Event API
 
@@ -360,7 +360,7 @@ In the Web Client, the list of webhook endpoints marks a paused endpoint with **
 
 `POST /api/webhook-events/{event_id}/redeliver` sends a stored event again, with the same `event_id` and `sequence`, ahead of the later waiting events of its webhook. It needs the roles that cancel sessions of the event's type and is recorded in the audit log. As for resume, the event is still deleted at the end of its retention. An event of a paused endpoint waits until the endpoint is resumed.
 
-In the Web Client, **View events** on the endpoint's page lists the events stored for that endpoint, oldest first, with their session, delivery state, attempts and last error, and a **Redeliver** button per event. The page reads the tenant's events with this API from the oldest on and shows only the endpoint's own; **Load more** reads on, and a status filter narrows the events read so far.
+In the Web Client, **View events** on the endpoint's page lists the events stored for that endpoint, oldest first, with their session, delivery state, attempts and last error, and a **Redeliver** button per event. It reads them with `webhookEndpointId`, and with `status` when a delivery state is chosen; **Load more** reads the next page. As with the API, it lists only events of sessions the caller may read, so the counts on the endpoint's page can be higher.
 
 ### Redirect and limits
 

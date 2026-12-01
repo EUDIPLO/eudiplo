@@ -12,7 +12,7 @@ import { renderDownloadButton } from '../../config-portability/config-document.t
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { WebhookEndpointShowComponent } from './webhook-endpoint-show.component';
 import { WebhookSigningSecretDialogComponent } from '../webhook-signing-secret-dialog/webhook-signing-secret-dialog.component';
-import { grantEveryRole } from '../../common/role-lock.testing';
+import { grantEveryRole, grantRoles } from '../../common/role-lock.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
 beforeEach(() => grantEveryRole());
@@ -492,6 +492,28 @@ describe('WebhookEndpointShowComponent', () => {
     await loaded(fixture);
 
     expect(element.textContent).not.toContain('Retry failed events');
+  });
+
+  it('locks the delivery actions for a caller that only reads the endpoint', async () => {
+    grantRoles(['issuance:read']);
+    const { fixture, element } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({
+        ...active,
+        pausedAt: '2026-11-30T10:00:00.000Z',
+        pauseReason: 'event 3 could not be delivered within the retry window: HTTP 503',
+      }),
+    });
+    await loaded(fixture);
+
+    const control = (text: string) =>
+      [...element.querySelectorAll<HTMLElement>('button, a')].find((b) =>
+        b.textContent?.includes(text)
+      )!;
+    expect(control('Resume deliveries').getAttribute('aria-disabled')).toBe('true');
+    expect(control('Generate signing secret').getAttribute('aria-disabled')).toBe('true');
+    // Reading the events needs a role that reads their sessions.
+    expect(control('View events').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('downloads the configuration document', async () => {

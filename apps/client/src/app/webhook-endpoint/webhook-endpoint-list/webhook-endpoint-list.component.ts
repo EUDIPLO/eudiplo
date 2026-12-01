@@ -60,6 +60,8 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
   readonly deleting = new Set<string>();
   /** IDs of the endpoints whose deliveries are paused, from their delivery state. */
   paused = new Set<string>();
+  /** IDs of the endpoints whose delivery state could not be read; they say so instead of nothing. */
+  deliveryUnknown = new Set<string>();
   /** Counts the list loads, so the delivery states of an earlier load change nothing. */
   private pausedGeneration = 0;
   /** Whether the caller may change webhook endpoints; read once instead of per row. */
@@ -99,14 +101,17 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
     );
     if (generation !== this.pausedGeneration) return;
     const paused = new Set<string>();
+    const unknown = new Set<string>();
     results.forEach((result, index) => {
       if (result.status === 'fulfilled' && result.value.pausedAt) {
         paused.add(endpoints[index].id);
       } else if (result.status === 'rejected') {
+        unknown.add(endpoints[index].id);
         console.warn('Could not load the delivery state of a webhook endpoint:', result.reason);
       }
     });
     this.paused = paused;
+    this.deliveryUnknown = unknown;
   }
 
   protected override searchTexts(endpoint: WebhookEndpointEntity): string[] {

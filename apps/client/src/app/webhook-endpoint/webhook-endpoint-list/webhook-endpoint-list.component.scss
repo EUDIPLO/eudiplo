@@ -121,8 +121,8 @@ table {
   }
 }
 
-// Deliveries to the endpoint wait until someone resumes them on its page
-.paused-chip {
+// Deliveries to the endpoint wait until someone resumes them on its page, or its state is unknown
+.delivery-chip {
   display: inline-flex;
   align-self: flex-start;
   align-items: center;

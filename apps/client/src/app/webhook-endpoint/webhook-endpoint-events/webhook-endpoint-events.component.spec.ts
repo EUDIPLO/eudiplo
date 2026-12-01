@@ -8,8 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { grantEveryRole, grantRoles } from '../../common/role-lock.testing';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import {
-  EVENTS_PER_LOAD,
-  MAX_REQUESTS_PER_LOAD,
+  EVENTS_PER_PAGE,
   WebhookEndpointEventsComponent,
 } from './webhook-endpoint-events.component';
 
@@ -83,26 +82,22 @@ describe('WebhookEndpointEventsComponent', () => {
     );
   }
 
-  it('lists only the endpoint’s events with their state in words and their last error', async () => {
+  it('lists the endpoint’s events with their session, state in words and last error', async () => {
     const listEvents = vi
       .fn()
       .mockResolvedValue(
-        page(
-          [
-            event(1, 'delivered'),
-            event(2, 'failed', 'other'),
-            event(3, 'failed', 'hook', 'HTTP 503'),
-            event(4, 'pending', null),
-          ],
-          4,
-          false
-        )
+        page([event(1, 'delivered'), event(3, 'failed', 'hook', 'HTTP 503')], 3, false)
       );
     const { fixture, element } = render({ listEvents });
     await loaded(fixture);
 
     expect(element.querySelector('h1')?.textContent?.trim()).toBe('Events of Order events');
-    expect(listEvents).toHaveBeenCalledWith(0);
+    // The API filters by the endpoint, one page per request.
+    expect(listEvents).toHaveBeenCalledWith(0, {
+      webhookEndpointId: 'hook',
+      status: undefined,
+      limit: EVENTS_PER_PAGE,
+    });
     const shown = rows(element);
     expect(shown.map((row) => row[0])).toEqual(['1', '3']);
     expect(shown[0][2]).toBe('s1');
@@ -112,23 +107,22 @@ describe('WebhookEndpointEventsComponent', () => {
     expect(shown[1][4]).toContain('3 attempts');
     expect(shown[1][5]).toBe('HTTP 503');
     expect(shown[0][5]).toBe('None');
-    expect(element.querySelector('.table-title output')?.textContent?.trim()).toBe('2 events read');
+    expect(element.querySelector('.table-title output')?.textContent?.trim()).toBe('2 events');
     // At the end of the events, the button checks for new ones.
     expect(element.querySelector('.paging button')?.textContent).toContain('Check for new events');
   });
 
-  it('reads on with the cursor until it has a page of the endpoint’s events', async () => {
-    const own = Array.from({ length: EVENTS_PER_LOAD }, (_, i) => event(101 + i, 'delivered'));
+  it('reads the next page from the cursor with Load more', async () => {
     const listEvents = vi
       .fn()
-      .mockResolvedValueOnce(page([event(1, 'delivered', 'other')], 100, true))
-      .mockResolvedValueOnce(page(own, 150, true))
-      .mockResolvedValueOnce(page([event(151, 'failed')], 151, false));
+      .mockResolvedValueOnce(page([event(1, 'delivered')], 1, true))
+      .mockResolvedValueOnce(page([event(9, 'failed')], 9, false));
     const { fixture, element } = render({ listEvents });
     await loaded(fixture);
 
-    expect(listEvents.mock.calls).toEqual([[0], [100]]);
-    expect(rows(element)).toHaveLength(EVENTS_PER_LOAD);
+    expect(element.querySelector('.table-title output')?.textContent?.trim()).toBe(
+      '1 event so far'
+    );
     const more = element.querySelector<HTMLButtonElement>('.paging button')!;
     expect(more.textContent).toContain('Load more');
 
@@ -136,8 +130,11 @@ describe('WebhookEndpointEventsComponent', () => {
     await vi.waitFor(() => expect(fixture.componentInstance.loadingMore).toBe(false));
     fixture.detectChanges();
 
-    expect(listEvents).toHaveBeenLastCalledWith(150);
-    expect(rows(element)).toHaveLength(EVENTS_PER_LOAD + 1);
+    expect(listEvents).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({ webhookEndpointId: 'hook' })
+    );
+    expect(rows(element).map((row) => row[0])).toEqual(['1', '9']);
     expect(element.querySelector('.paging button')?.textContent).toContain('Check for new events');
   });
 
@@ -202,8 +199,9 @@ describe('WebhookEndpointEventsComponent', () => {
             { ...event(1, 'failed'), type: 'credential.notification' },
             { ...event(2, 'failed'), type: 'presentation.result' },
             event(3, 'failed'),
+            { ...event(4, 'failed'), type: 'credentials.revoked' },
           ],
-          3,
+          4,
           false
         )
       );
@@ -215,15 +213,18 @@ describe('WebhookEndpointEventsComponent', () => {
         .querySelector(`[aria-label="Redeliver event ${sequence}"]`)
         ?.getAttribute('aria-disabled');
     expect(locked(1)).toBe('true');
+    expect(locked(4)).toBe('true');
     expect(locked(2)).not.toBe('true');
     // A session event can belong to either side; the backend decides.
     expect(locked(3)).not.toBe('true');
   });
 
-  it('filters the events read so far by their delivery state', async () => {
+  it('reads the events of one delivery state when filtered', async () => {
     const listEvents = vi
       .fn()
-      .mockResolvedValue(page([event(1, 'delivered'), event(2, 'failed')], 2, false));
+      .mockResolvedValueOnce(page([event(1, 'delivered'), event(2, 'failed')], 2, false))
+      .mockResolvedValueOnce(page([event(2, 'failed')], 2, false))
+      .mockResolvedValueOnce(page([], 0, false));
     const { fixture, element } = render({ listEvents });
     await loaded(fixture);
 
@@ -232,33 +233,19 @@ describe('WebhookEndpointEventsComponent', () => {
         (b) => b.textContent?.trim() === name
       )!;
     toggle('Failed').click();
-    fixture.detectChanges();
+    await loaded(fixture);
+    expect(listEvents).toHaveBeenLastCalledWith(0, expect.objectContaining({ status: 'failed' }));
     expect(rows(element).map((row) => row[0])).toEqual(['2']);
-    expect(element.querySelector('.table-title output')?.textContent?.trim()).toBe(
-      '1 of 2 events read'
-    );
 
     toggle('Pending').click();
-    fixture.detectChanges();
-    expect(element.querySelector('.no-match')?.textContent).toContain(
-      'No pending events among those read so far.'
-    );
-  });
-
-  it('stops after a few requests and offers to read on when other webhooks fill the pages', async () => {
-    let sequence = 0;
-    const listEvents = vi.fn(async () => {
-      sequence += 1;
-      return page([event(sequence, 'delivered', 'other')], sequence, true);
-    });
-    const { fixture, element } = render({ listEvents });
     await loaded(fixture);
-
-    expect(listEvents).toHaveBeenCalledTimes(MAX_REQUESTS_PER_LOAD);
     expect(element.querySelector('.empty-state')?.textContent).toContain(
-      'No events for this endpoint so far.'
+      'No pending events for this endpoint.'
     );
-    expect(element.querySelector('.paging button')?.textContent).toContain('Load more');
+    [...element.querySelectorAll<HTMLButtonElement>('.empty-state button')]
+      .find((b) => b.textContent?.includes('Show all events'))!
+      .click();
+    expect(fixture.componentInstance.statusFilter).toBe('all');
   });
 
   it('keeps the events read when Load more fails', async () => {
@@ -300,15 +287,14 @@ describe('WebhookEndpointEventsComponent', () => {
     expect(fixture.componentInstance.loadingMore).toBe(false);
   });
 
-  it('says when the endpoint does not exist', async () => {
+  it('says when the endpoint does not exist, and looks it up again on Retry', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const listEvents = vi.fn().mockResolvedValue(page([], 0, false));
-    const { fixture, element } = render({
-      getById: async () => {
-        throw { statusCode: 404, message: 'Webhook endpoint not found' };
-      },
-      listEvents,
-    });
+    const getById = vi
+      .fn()
+      .mockRejectedValueOnce({ statusCode: 404, message: 'Webhook endpoint not found' })
+      .mockResolvedValue({ id: 'hook', name: 'Order events' });
+    const { fixture, element } = render({ getById, listEvents });
     await vi.waitFor(() => expect(fixture.componentInstance.endpointMissing).toBe(true));
     await loaded(fixture);
 
@@ -316,6 +302,34 @@ describe('WebhookEndpointEventsComponent', () => {
       'Failed to load webhook endpoint: Webhook endpoint not found'
     );
     expect(element.querySelector('.empty-state')).toBeNull();
+    expect(element.querySelector('mat-button-toggle-group')).toBeNull();
+
+    [...element.querySelectorAll<HTMLButtonElement>('app-load-error button')]
+      .find((b) => b.textContent?.includes('Retry'))!
+      .click();
+    await vi.waitFor(() => expect(fixture.componentInstance.endpointName).toBe('Order events'));
+    await loaded(fixture);
+
+    expect(element.querySelector('h1')?.textContent?.trim()).toBe('Events of Order events');
+    expect(element.querySelector('[role="alert"]')).toBeNull();
+    expect(getById).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the events under the endpoint ID when its name cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { fixture, element } = render({
+      getById: async () => {
+        throw { statusCode: 500, message: 'Boom' };
+      },
+      listEvents: vi.fn().mockResolvedValue(page([event(1, 'delivered')], 1, false)),
+    });
+    await loaded(fixture);
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+
+    expect(element.querySelector('h1')?.textContent?.trim()).toBe('Events of hook');
+    expect(rows(element)).toHaveLength(1);
+    expect(element.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('locks Redeliver for a caller that only reads sessions', async () => {

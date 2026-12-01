@@ -12,7 +12,7 @@ export const WEBHOOK_EVENT_READ_ROLES: Role[] = SESSION_READER_ROLES;
  * Sending an event again needs the roles that cancel sessions of its type
  * (`POST /api/webhook-events/{id}/redeliver`).
  */
-export const WEBHOOK_EVENT_REDELIVER_ROLES: Role[] = SESSION_CHANGER_ROLES;
+const WEBHOOK_EVENT_REDELIVER_ROLES: Role[] = SESSION_CHANGER_ROLES;
 
 /**
  * The roles that may send this event again: those of its session type where

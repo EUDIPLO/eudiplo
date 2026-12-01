@@ -33,13 +33,8 @@ import {
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { webhookEventLabel } from '../webhook-events';
 
-/**
- * The event API lists the events of every webhook of the tenant, so the page
- * reads on until it has this many of the endpoint's own, or the end.
- */
-export const EVENTS_PER_LOAD = 50;
-/** Requests one load makes at most before it offers to read on. */
-export const MAX_REQUESTS_PER_LOAD = 10;
+/** Events per page: one request of the event API, filtered to the endpoint. */
+export const EVENTS_PER_PAGE = 50;
 
 /**
  * The events stored for one webhook endpoint, oldest first, with their
@@ -84,7 +79,7 @@ export class WebhookEndpointEventsComponent implements OnInit {
   /** Name of the endpoint for the heading; its ID until it is loaded. */
   endpointName = '';
 
-  /** The endpoint's events read so far, oldest first. */
+  /** The endpoint's events read so far, oldest first, with the status filter applied. */
   events: WebhookEventDto[] = [];
   /** Cursor of the next request: the `next` of the last page. */
   private after = 0;
@@ -98,7 +93,7 @@ export class WebhookEndpointEventsComponent implements OnInit {
   loadError = '';
   /** Set when the endpoint does not exist; Retry then looks it up again. */
   endpointMissing = false;
-  /** Shows only the events read so far with this delivery state; 'all' shows every one. */
+  /** Reads only the events with this delivery state; 'all' reads every one. */
   statusFilter: WebhookDeliveryStatus | 'all' = 'all';
   /** Counts the reads, so a read that a Reload replaced changes nothing. */
   private generation = 0;
@@ -131,12 +126,10 @@ export class WebhookEndpointEventsComponent implements OnInit {
     void this.reload();
   }
 
-  /** The events read so far that the status filter shows. */
-  get shownEvents(): WebhookEventDto[] {
-    const filter = this.statusFilter;
-    return filter === 'all'
-      ? this.events
-      : this.events.filter((event) => event.delivery.status === filter);
+  /** Reads the events again from the start with the chosen delivery state. */
+  filterByStatus(status: WebhookDeliveryStatus | 'all'): void {
+    this.statusFilter = status;
+    void this.reload();
   }
 
   /** Retry of the load error: looks up a missing endpoint again, otherwise reads the events. */
@@ -195,25 +188,17 @@ export class WebhookEndpointEventsComponent implements OnInit {
     }
   }
 
-  /**
-   * Reads pages after the cursor until `EVENTS_PER_LOAD` more events of this
-   * endpoint are listed, the end is reached or `MAX_REQUESTS_PER_LOAD`
-   * requests were made. Stops without a change once a Reload started a newer read.
-   */
+  /** Reads the next page of the endpoint's events after the cursor. Changes nothing once a Reload started a newer read. */
   private async readOn(generation: number): Promise<void> {
-    let found = 0;
-    for (let request = 0; request < MAX_REQUESTS_PER_LOAD; request++) {
-      const page = await this.webhookEndpointService.listEvents(this.after);
-      if (generation !== this.generation) return;
-      const own = page.events.filter(
-        (event) => event.delivery.webhookEndpointId === this.endpointId
-      );
-      this.events = [...this.events, ...own];
-      found += own.length;
-      this.after = page.next;
-      this.hasMore = page.hasMore;
-      if (!page.hasMore || found >= EVENTS_PER_LOAD) return;
-    }
+    const page = await this.webhookEndpointService.listEvents(this.after, {
+      webhookEndpointId: this.endpointId,
+      status: this.statusFilter === 'all' ? undefined : this.statusFilter,
+      limit: EVENTS_PER_PAGE,
+    });
+    if (generation !== this.generation) return;
+    this.events = [...this.events, ...page.events];
+    this.after = page.next;
+    this.hasMore = page.hasMore;
   }
 
   /** Sends the event again, before the endpoint's later pending events. */

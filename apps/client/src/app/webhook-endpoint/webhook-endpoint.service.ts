@@ -5,6 +5,7 @@ import {
   UpdateWebhookEndpointDto,
   type WebhookEndpointDeliveryDto,
   type WebhookEndpointResumeDto,
+  type WebhookEventControllerListData,
   type WebhookEventDto,
   type WebhookEventPageDto,
   webhookEndpointControllerGetAll,
@@ -18,9 +19,6 @@ import {
   webhookEventControllerList,
   webhookEventControllerRedeliver,
 } from '@eudiplo/sdk-core';
-
-/** Most events one request of the event API returns. */
-const WEBHOOK_EVENT_PAGE_LIMIT = 500;
 
 @Injectable({
   providedIn: 'root',
@@ -66,9 +64,15 @@ export class WebhookEndpointService {
     return response.data!.signingSecret;
   }
 
-  /** The tenant's webhook events with a sequence greater than `after`, oldest first. */
-  async listEvents(after: number, limit = WEBHOOK_EVENT_PAGE_LIMIT): Promise<WebhookEventPageDto> {
-    const response = await webhookEventControllerList({ query: { after, limit } });
+  /**
+   * The tenant's webhook events with a sequence greater than `after`, oldest
+   * first, of one endpoint or delivery status when the filter names them.
+   */
+  async listEvents(
+    after: number,
+    filter: NonNullable<WebhookEventControllerListData['query']> = {}
+  ): Promise<WebhookEventPageDto> {
+    const response = await webhookEventControllerList({ query: { ...filter, after } });
     return response.data as WebhookEventPageDto;
   }
 

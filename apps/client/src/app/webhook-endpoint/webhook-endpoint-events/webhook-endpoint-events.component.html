@@ -14,9 +14,9 @@
       <h1 #pageHeading tabindex="-1">Events of {{ endpointName }}</h1>
       <p>
         The events stored for this endpoint, oldest first, with their delivery state. EUDIPLO keeps
-        them for the event retention of the instance, delivered or not. The page reads the events of
-        all webhooks of the tenant from the oldest on and shows this endpoint's: to find recent
-        failures, load more and filter by state.
+        them for the event retention of the instance, delivered or not. Filter by state to find the
+        failed ones. Only events of sessions you may read are listed, so the counts on the
+        endpoint's page can be higher.
       </p>
     </div>
     <button
@@ -33,6 +33,22 @@
     </button>
   </header>
 
+  @if (!endpointMissing) {
+    <div class="filter-bar">
+      <mat-button-toggle-group
+        [value]="statusFilter"
+        (change)="filterByStatus($event.value)"
+        aria-label="Show events by delivery state"
+        hideSingleSelectionIndicator
+      >
+        <mat-button-toggle value="all">All</mat-button-toggle>
+        <mat-button-toggle value="failed">Failed</mat-button-toggle>
+        <mat-button-toggle value="pending">Pending</mat-button-toggle>
+        <mat-button-toggle value="delivered">Delivered</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+  }
+
   @if (loading) {
     <div class="loading-state">
       <mat-spinner diameter="40" aria-label="Loading webhook events"></mat-spinner>
@@ -45,41 +61,26 @@
     @if (events.length === 0) {
       <div class="empty-state">
         <span class="empty-icon"><mat-icon>outbox</mat-icon></span>
-        <strong>No events for this endpoint{{ hasMore ? ' so far' : '' }}.</strong>
-        <p>
-          @if (hasMore) {
-            The events read so far went to other webhooks. Load more to read on.
-          } @else {
-            Events appear here once a session sends one to this endpoint.
-          }
-        </p>
+        @if (statusFilter === 'all') {
+          <strong>No events for this endpoint.</strong>
+          <p>Events appear here once a session sends one to this endpoint.</p>
+        } @else {
+          <strong>No {{ statusFilter }} events for this endpoint.</strong>
+          <p>
+            <button matButton type="button" (click)="filterByStatus('all')">Show all events</button>
+          </p>
+        }
       </div>
     } @else {
       <mat-card appearance="outlined" class="table-card">
         <div class="table-header">
           <div class="table-title">
             <h2>Events</h2>
-            <output>
-              @if (statusFilter === 'all') {
-                {{ countEvents(events.length) }} read
-              } @else {
-                {{ shownEvents.length }} of {{ countEvents(events.length) }} read
-              }
-            </output>
+            <output>{{ countEvents(events.length) }} {{ hasMore ? 'so far' : '' }}</output>
           </div>
-          <mat-button-toggle-group
-            [(value)]="statusFilter"
-            aria-label="Show events by delivery state"
-            hideSingleSelectionIndicator
-          >
-            <mat-button-toggle value="all">All</mat-button-toggle>
-            <mat-button-toggle value="failed">Failed</mat-button-toggle>
-            <mat-button-toggle value="pending">Pending</mat-button-toggle>
-            <mat-button-toggle value="delivered">Delivered</mat-button-toggle>
-          </mat-button-toggle-group>
         </div>
         <div class="table-scroll">
-          <table mat-table [dataSource]="shownEvents">
+          <table mat-table [dataSource]="events">
             <ng-container matColumnDef="sequence">
               <th mat-header-cell *matHeaderCellDef>Sequence</th>
               <td mat-cell *matCellDef="let event">{{ event.sequence }}</td>
@@ -165,12 +166,6 @@
 
             <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
             <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
-            <tr class="mat-mdc-row no-match" *matNoDataRow>
-              <td class="mat-mdc-cell" [attr.colspan]="displayedColumns.length">
-                <span>No {{ statusFilter }} events among those read so far.</span>
-                <button matButton type="button" (click)="statusFilter = 'all'">Show all</button>
-              </td>
-            </tr>
           </table>
         </div>
       </mat-card>
