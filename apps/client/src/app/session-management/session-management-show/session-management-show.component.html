@@ -412,6 +412,24 @@
             </div>
           }
 
+          @for (policy of issuancePolicies(); track policy.credentialConfigurationId) {
+            <div class="info-item">
+              <dt>Issuance policy of {{ policy.credentialConfigurationId }}</dt>
+              <dd>
+                @if (canReadIssuancePolicies()) {
+                  <a
+                    [routerLink]="['/issuance-policies', policy.policyId]"
+                    [queryParams]="{ version: policy.version }"
+                    >{{ policy.policyId }}</a
+                  >
+                } @else {
+                  <span>{{ policy.policyId }}</span>
+                }
+                · version {{ policy.version }} · OID <span class="mono">{{ policy.oid }}</span>
+              </dd>
+            </div>
+          }
+
           @if (session.reference) {
             <div class="info-item">
               <dt>Reference</dt>

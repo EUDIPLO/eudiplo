@@ -517,7 +517,7 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("upgrades a v1 credential configuration to v5 unchanged", () => {
+    it("upgrades a v1 credential configuration to v6 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -534,14 +534,89 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v3-claim-constraint-keywords",
             "credential-config-v4-display-colors-locales",
             "credential-config-v5-claim-date-format",
+"credential-config-v6-issuance-policy",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 5));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 6));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    describe("CredentialConfig v6 issuance policy", () => {
+        const v5 = {
+            $schema: schemaUrl("CredentialConfig", 5),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+            },
+        };
+
+        it("upgrades a v5 file unchanged, and again as a no-op", () => {
+            const result = migrateDocument(v5, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v6-issuance-policy",
+            ]);
+            expect(result.document.spec).toEqual(v5.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("reads a bare file with policyId as v6", () => {
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v5.spec,
+                    policyId: "qeaa",
+                }),
+            ).toBe(6);
+            expect(bareFileVersion("CredentialConfig", v5.spec)).toBe(1);
+        });
+
+        it("accepts policyId only from v6 on", () => {
+            const spec = { ...v5.spec, policyId: "qeaa" };
+            const issues = (version: number) =>
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("CredentialConfig", version),
+                        spec,
+                    }),
+                ).map(({ code }) => code);
+            expect(issues(5)).toEqual(["CONFIG_SCHEMA_VALIDATION_FAILED"]);
+            expect(issues(6)).toEqual([]);
+        });
+    });
+
+    it("validates an IssuancePolicy v1 document", () => {
+        const issues = (spec: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuancePolicy", 1),
+                    spec,
+                }),
+            ).map(({ path }) => path);
+        expect(
+            issues({
+                id: "qeaa",
+                oid: "1.3.6.1.4.1.99999.1",
+                rules: {
+                    maxCredentialLifetimeSeconds: 31536000,
+                    statusManagementRequired: true,
+                    issuanceMode: "immediate",
+                },
+            }),
+        ).toEqual([]);
+        expect(issues({ id: "qeaa", oid: "not-an-oid", rules: {} })).toEqual([
+            "/spec/oid",
+        ]);
+        expect(
+            issues({ id: "qeaa", oid: "1.2", rules: { unknown: true } }),
+        ).toHaveLength(1);
     });
 
     describe("CredentialConfig v3 claim constraints", () => {
@@ -590,9 +665,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v3-claim-constraint-keywords",
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+"credential-config-v6-issuance-policy",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -753,9 +829,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v5-claim-date-format",
+"credential-config-v6-issuance-policy",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -822,6 +899,7 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+"credential-config-v6-issuance-policy",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -843,7 +921,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -895,7 +973,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
         });
 

@@ -14,6 +14,7 @@ const KIND_BY_SCHEMA_FILE: Record<string, string> = {
   WebhookEndpointConfigFile: 'WebhookEndpoint',
   TrustListConfigFile: 'TrustList',
   FederationTrustAnchorConfigFile: 'FederationTrustAnchor',
+  IssuancePolicyConfigFile: 'IssuancePolicy',
   StatusListConfigFile: 'StatusList',
 };
 

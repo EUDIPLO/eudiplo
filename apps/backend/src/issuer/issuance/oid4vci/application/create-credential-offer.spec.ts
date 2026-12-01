@@ -55,6 +55,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             protocol,
             ids,
             issuanceConfigs,
+            { execute: vi.fn().mockResolvedValue([]) },
         ),
     };
 }
@@ -184,6 +185,37 @@ describe("CreateCredentialOffer", () => {
             expect.objectContaining({
                 expiresAt: new Date("2026-01-01T12:00:30Z"),
             }),
+        );
+    });
+    it("records the issuance policies of the offered configurations on the session", async () => {
+        const f = fixture();
+        const policies = [
+            {
+                credentialConfigurationId: "pid",
+                policyId: "qeaa",
+                version: 1,
+                oid: "1.2.3",
+            },
+        ];
+        const execute = vi.fn().mockResolvedValue(policies);
+        const useCase = new CreateCredentialOffer(
+            { execute: f.execute },
+            { updateForTenant: f.update },
+            {
+                execute: vi.fn().mockResolvedValue({
+                    issuer: "https://as.example",
+                    sessionServerId: "selected",
+                }),
+            },
+            f.protocol,
+            f.ids,
+            f.issuanceConfigs,
+            { execute },
+        );
+        await useCase.execute("tenant", request);
+        expect(execute).toHaveBeenCalledWith("tenant", ["pid"], true);
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({ issuancePolicies: policies }),
         );
     });
 });

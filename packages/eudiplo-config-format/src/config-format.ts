@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 5,
+        version: 6,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -76,6 +76,11 @@ export const CONFIG_FORMATS = {
     FederationTrustAnchor: {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
+        version: 1,
+    },
+    IssuancePolicy: {
+        slug: "issuance-policy",
+        file: "IssuancePolicyConfigFile",
         version: 1,
     },
     StatusList: {
@@ -203,7 +208,10 @@ export function bareFileVersion(
         if ("scheme" in spec || "profile" in spec) return 3;
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
-    if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    if (kind === "CredentialConfig") {
+        if ("policyId" in spec) return 6;
+        return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    }
     if (kind === "PresentationConfig") {
         if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
             return 6;
@@ -1203,6 +1211,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v5 only adds the optional `format` (`date`, `date-time`) on string
         // claim fields: a v4 spec is a valid v5 spec, and fields without it
         // issue as before (mDOC dates as text strings).
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v6-issuance-policy",
+        kind: "CredentialConfig",
+        from: 5,
+        to: 6,
+        // v6 only adds the optional `policyId`, a reference to an
+        // IssuancePolicy: a v5 spec is a valid v6 spec, and a configuration
+        // without it is issued as before.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

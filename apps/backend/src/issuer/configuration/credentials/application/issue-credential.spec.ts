@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import { InvalidCredentialClaims } from "../domain/credential-claims-validation.js";
 import { CredentialIssuerFormatRegistry } from "./credential-issuer-format-registry.js";
-import { IssueCredential } from "./issue-credential.js";
+import { IssueCredential, MissingIssuancePolicy } from "./issue-credential.js";
 
 function fixture(source?: unknown) {
     const session = {
@@ -33,6 +33,7 @@ function fixture(source?: unknown) {
         configs,
         federation,
         new CredentialIssuerFormatRegistry([{ format: "test", issue }]),
+        { current: vi.fn().mockResolvedValue(null) },
     );
     const command = {
         credentialConfigurationId: "pid",
@@ -110,5 +111,83 @@ describe("IssueCredential", () => {
             }),
         ).rejects.toBeInstanceOf(InvalidCredentialClaims);
         expect(f.issue).not.toHaveBeenCalled();
+    });
+
+    describe("issuance policy", () => {
+        function withPolicy(policy: { oid: string } | null) {
+            const f = fixture();
+            Object.assign(f.configuration, { policyId: "qeaa" });
+            const policies = {
+                current: vi
+                    .fn()
+                    .mockResolvedValue(
+                        policy && { id: "qeaa", version: 3, ...policy },
+                    ),
+            };
+            const useCase = new IssueCredential(
+                f.configs,
+                f.federation,
+                new CredentialIssuerFormatRegistry([
+                    { format: "test", issue: f.issue },
+                ]),
+                policies,
+            );
+            return { ...f, useCase, policies };
+        }
+
+        it("hands the policy OID to the format after the claims were validated", async () => {
+            const f = withPolicy({ oid: "1.2.3.4" });
+            await f.useCase.execute({
+                ...f.command,
+                preloadedClaims: { name: "resolved" },
+            });
+            expect(f.policies.current).toHaveBeenCalledWith("tenant", "qeaa");
+            // The claims stay as validated; the format adds the OID.
+            expect(f.issue.mock.calls[0][0].claims).toEqual({
+                name: "resolved",
+            });
+            expect(f.issue.mock.calls[0][0].policyOid).toBe("1.2.3.4");
+        });
+
+        it("uses the version the session recorded, also when the policy changed since", async () => {
+            const f = withPolicy({ oid: "9.9.9" });
+            f.session.issuancePolicies = [
+                {
+                    credentialConfigurationId: "pid",
+                    policyId: "qeaa",
+                    version: 2,
+                    oid: "1.2.3.4",
+                },
+            ];
+            await f.useCase.execute(f.command);
+            expect(f.issue.mock.calls[0][0].policyOid).toBe("1.2.3.4");
+        });
+
+        it("refuses to issue when the referenced policy is gone, also when the session recorded it", async () => {
+            const f = withPolicy(null);
+            f.session.issuancePolicies = [
+                {
+                    credentialConfigurationId: "pid",
+                    policyId: "qeaa",
+                    version: 1,
+                    oid: "1.2.3.4",
+                },
+            ];
+            await expect(f.useCase.execute(f.command)).rejects.toBeInstanceOf(
+                MissingIssuancePolicy,
+            );
+            expect(f.issue).not.toHaveBeenCalled();
+        });
+
+        it("adds no claim to a configuration without a policy", async () => {
+            const f = fixture();
+            await f.useCase.execute({
+                ...f.command,
+                preloadedClaims: { name: "resolved" },
+            });
+            expect(f.issue.mock.calls[0][0].claims).toEqual({
+                name: "resolved",
+            });
+        });
     });
 });

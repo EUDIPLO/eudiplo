@@ -11,6 +11,7 @@ import {
   credentialConfigRoutes,
   attributeProviderRoutes,
 } from './issuance/issuance.routes';
+import { issuancePolicyRoutes } from './issuance/issuance-policy/issuance-policy.routes';
 import { webhookEndpointRoutes } from './webhook-endpoint/webhook-endpoint.routes';
 import {
   ISSUANCE_READ_ROLES,
@@ -129,6 +130,12 @@ export const routes: Routes = [
     canActivate: [AuthGuard, RoleGuard],
     data: { role: ISSUANCE_READ_ROLES },
     children: credentialConfigRoutes,
+  },
+  {
+    path: 'issuance-policies',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: ISSUANCE_READ_ROLES },
+    children: issuancePolicyRoutes,
   },
   {
     path: 'attribute-providers',

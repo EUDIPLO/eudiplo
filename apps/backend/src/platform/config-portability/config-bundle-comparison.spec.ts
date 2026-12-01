@@ -267,6 +267,7 @@ describe("configuration comparisons", () => {
                 webhookEndpoints: none,
                 trustLists: none,
                 federationTrustAnchors: none,
+                issuancePolicies: none,
                 statusLists: none,
             });
             result.kmsTenantConfigService = { getTenantConfig: () => null };

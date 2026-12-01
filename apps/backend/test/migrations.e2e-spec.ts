@@ -39,6 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
+import { AddIssuancePolicy1787600000000 } from "../src/database/migrations/1787600000000-AddIssuancePolicy.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1340,6 +1341,102 @@ describe("Migration tests", () => {
                 `INSERT INTO "webhook_endpoint_entity" ("id", "tenantId", "name", "url", "auth") VALUES ('orders', 't', 'Orders', 'https://orders.example/hook', '{"type":"none"}')`,
             ],
             row: `"id" = 'orders'`,
+        },
+    );
+
+    const sessionEntities = async () => {
+        const [
+            { Session },
+            { SessionLogEntry },
+            { TenantEntity },
+            { ClientEntity },
+        ] = await Promise.all([
+            import("../src/session/entities/session.entity.js"),
+            import("../src/session/entities/session-log-entry.entity.js"),
+            import("../src/auth/tenant/entities/tenant.entity.js"),
+            import("../src/auth/client/entities/client.entity.js"),
+        ]);
+        return [Session, SessionLogEntry, TenantEntity, ClientEntity];
+    };
+    const sessionSeed = [
+        `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+        `INSERT INTO "session" ("id", "tenantId", "notifications") VALUES ('00000000-0000-4000-8000-000000000001', 't', '[]')`,
+    ];
+    for (const column of [
+        "issuancePolicies",
+        "completedPresentationConfigIds",
+    ]) {
+        describeNullableColumn(
+            `AddIssuancePolicy1787600000000 (session.${column})`,
+            new AddIssuancePolicy1787600000000(),
+            {
+                table: "session",
+                column,
+                entities: sessionEntities,
+                seed: sessionSeed,
+                row: `"id" = '00000000-0000-4000-8000-000000000001'`,
+            },
+        );
+    }
+
+    describeNullableColumn(
+        "AddIssuancePolicy1787600000000 (credential_config.policyId)",
+        new AddIssuancePolicy1787600000000(),
+        {
+            table: "credential_config",
+            column: "policyId",
+            entities: async () =>
+                Promise.all([
+                    import("../src/auth/tenant/entities/tenant.entity.js").then(
+                        (m) => m.TenantEntity,
+                    ),
+                    import("../src/auth/client/entities/client.entity.js").then(
+                        (m) => m.ClientEntity,
+                    ),
+                    import(
+                        "../src/crypto/key/entities/key-chain.entity.js"
+                    ).then((m) => m.KeyChainEntity),
+                    import(
+                        "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
+                    ).then((m) => m.AttributeProviderEntity),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ).then((m) => m.WebhookEndpointEntity),
+                    import(
+                        "../src/issuer/configuration/credentials/entities/credential.entity.js"
+                    ).then((m) => m.CredentialConfig),
+                    import(
+                        "../src/issuer/configuration/issuance-policy/entities/issuance-policy.entity.js"
+                    ).then((m) => m.IssuancePolicyEntity),
+                    import(
+                        "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
+                    ).then((m) => m.IssuancePolicyVersionEntity),
+                ]),
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+            // The tables come with the same migration: they match the
+            // entities and are removed again.
+            afterUp: async (dataSource) => {
+                await dataSource.query(
+                    `INSERT INTO "issuance_policy_entity" ("id", "tenantId", "oid", "rules", "version") VALUES ('qeaa', 't', '1.2.3', '{}', 1)`,
+                );
+                await dataSource.query(
+                    `INSERT INTO "issuance_policy_version_entity" ("tenantId", "policyId", "version", "oid", "rules") VALUES ('t', 'qeaa', 1, '1.2.3', '{}')`,
+                );
+                // One row per policy ID and version.
+                await expect(
+                    dataSource.query(
+                        `INSERT INTO "issuance_policy_version_entity" ("tenantId", "policyId", "version", "oid", "rules") VALUES ('t', 'qeaa', 1, '1.2.4', '{}')`,
+                    ),
+                ).rejects.toThrow();
+                const [version] = await dataSource.query(
+                    `SELECT "createdAt" FROM "issuance_policy_version_entity"`,
+                );
+                expect(version.createdAt).toBeTruthy();
+            },
         },
     );
 

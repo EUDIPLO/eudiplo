@@ -69,6 +69,7 @@ export class ConfigResourceRouteService {
         const itemRoutes: Array<[RegExp, ConfigResourceKind]> = [
             [/\/client\/([^/]+)\/?$/, "Client"],
             [/\/issuer\/credentials\/([^/]+)\/?$/, "CredentialConfig"],
+            [/\/issuer\/policies\/([^/]+)\/?$/, "IssuancePolicy"],
             [/\/verifier\/config\/([^/]+)\/?$/, "PresentationConfig"],
             [/\/issuer\/attribute-providers\/([^/]+)\/?$/, "AttributeProvider"],
             [/\/issuer\/webhook-endpoints\/([^/]+)\/?$/, "WebhookEndpoint"],
@@ -87,6 +88,7 @@ export class ConfigResourceRouteService {
         > = [
             [/\/client\/?$/, "Client", "clientId"],
             [/\/issuer\/credentials\/?$/, "CredentialConfig", "id"],
+            [/\/issuer\/policies\/?$/, "IssuancePolicy", "id"],
             [/\/verifier\/config\/?$/, "PresentationConfig", "id"],
             [/\/issuer\/attribute-providers\/?$/, "AttributeProvider", "id"],
             [/\/issuer\/webhook-endpoints\/?$/, "WebhookEndpoint", "id"],

@@ -18,6 +18,11 @@ export interface CredentialIssuanceContext {
     issuanceSetId?: string;
     /** Wallet unit attestation that attested `holderKey`, if any. */
     walletUnit?: WalletUnitReference;
+    /**
+     * OID of the configuration's issuance policy, which the format adds to
+     * the credential (`credential_policy_oid`), if any.
+     */
+    policyOid?: string;
 }
 
 export interface CredentialIssuerFormat {

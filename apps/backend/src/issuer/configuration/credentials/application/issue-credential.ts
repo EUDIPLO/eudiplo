@@ -4,6 +4,7 @@ import type { WalletUnitReference } from "../../../status-list/domain/wallet-uni
 import { assertClaimsMatchConfiguration } from "../domain/credential-claims-validation.js";
 import type { CredentialConfigurationRepository } from "../ports/credential-configuration.repository.js";
 import type { IssuerFederationContext } from "../ports/credential-generation-context.js";
+import type { IssuancePolicyLookup } from "../ports/issuance-policy-lookup.js";
 import { buildClaims } from "../utils/derive.js";
 import type { ClaimFieldDefinition } from "../utils/types.js";
 import type { CredentialIssuerFormatRegistry } from "./credential-issuer-format-registry.js";
@@ -16,6 +17,7 @@ export class IssueCredential {
         >,
         private readonly federation: IssuerFederationContext,
         private readonly formats: CredentialIssuerFormatRegistry,
+        private readonly policies: IssuancePolicyLookup,
     ) {}
 
     /**
@@ -43,6 +45,11 @@ export class IssueCredential {
             ) as Record<string, unknown>);
         // Final claims from every source must match the configuration before signing.
         assertClaimsMatchConfiguration(configuration, claims);
+        const policyOid = await this.policyOid(
+            session,
+            credentialConfigurationId,
+            configuration.policyId,
+        );
         // Existing direct-generation behavior tolerates unavailable issuance settings.
         const federationEntityId = await this.federation
             .entityIdForTenant(session.tenantId)
@@ -57,6 +64,44 @@ export class IssueCredential {
                 this.federation.trustChainForTenant(session.tenantId),
             issuanceSetId: command.issuanceSetId,
             walletUnit: command.walletUnit,
+            // Added by the format after the claims were validated: no claim
+            // source can set it, since a configuration may not define it.
+            ...(policyOid ? { policyOid } : {}),
         });
+    }
+
+    /**
+     * The OID of the configuration's issuance policy: the one the session
+     * recorded for it, so that the credential carries the version the
+     * session names also when it is issued later (deferred), else the
+     * current one. A configuration whose policy is gone is not issued, also
+     * when the session recorded it.
+     */
+    private async policyOid(
+        session: SessionData,
+        credentialConfigurationId: string,
+        policyId: string | null | undefined,
+    ): Promise<string | undefined> {
+        if (!policyId) return undefined;
+        const policy = await this.policies.current(session.tenantId, policyId);
+        if (!policy) {
+            throw new MissingIssuancePolicy(policyId);
+        }
+        const recorded = session.issuancePolicies?.find(
+            (entry) =>
+                entry.credentialConfigurationId === credentialConfigurationId &&
+                entry.policyId === policyId,
+        );
+        return recorded?.oid ?? policy.oid;
+    }
+}
+
+/** The issuance policy a credential configuration references does not exist. */
+export class MissingIssuancePolicy extends Error {
+    constructor(readonly policyId: string) {
+        super(
+            `Issuance policy '${policyId}' of the credential configuration does not exist`,
+        );
+        this.name = "MissingIssuancePolicy";
     }
 }

@@ -12,6 +12,7 @@ import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { CreateAttributeProviderSchema } from "../../issuer/configuration/attribute-provider/schemas/attribute-provider.schema.js";
 import { CredentialConfigCreateSchema } from "../../issuer/configuration/credentials/schemas/credential-config.schema.js";
 import { IssuanceConfigSchema } from "../../issuer/configuration/issuance/schemas/issuance.schema.js";
+import { CreateIssuancePolicySchema } from "../../issuer/configuration/issuance-policy/schemas/issuance-policy.schema.js";
 import { CreateWebhookEndpointSchema } from "../../issuer/configuration/webhook-endpoint/schemas/webhook-endpoint.schema.js";
 import { StatusListImportSchema } from "../../issuer/status-list/dto/status-list.schema.js";
 import { TrustListCreateSchema } from "../../issuer/trust-list/schemas/trust-list.schema.js";
@@ -382,6 +383,8 @@ export class ConfigDocumentValidationService {
                 return TrustListCreateSchema;
             case "FederationTrustAnchor":
                 return CreateFederationTrustAnchorSchema;
+            case "IssuancePolicy":
+                return CreateIssuancePolicySchema;
             case "StatusList":
                 return StatusListImportSchema;
         }

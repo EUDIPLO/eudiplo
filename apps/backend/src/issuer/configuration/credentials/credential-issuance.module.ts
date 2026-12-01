@@ -12,6 +12,9 @@ import {
 } from "../attribute-provider/ports/attribute-provider.repository.js";
 import { IssuanceService } from "../issuance/issuance.service.js";
 import { IssuanceConfigModule } from "../issuance/issuance-config.module.js";
+import { ServiceIssuancePolicyLookup } from "../issuance-policy/adapters/service-issuance-policy-lookup.js";
+import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
+import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
 import { ConfiguredIssuerFederationContext } from "./adapters/issuer-federation-context.js";
 import { MdocCredentialIssuerFormat } from "./adapters/mdoc-credential-issuer-format.js";
 import { SdjwtvcCredentialIssuerFormat } from "./adapters/sdjwtvc-credential-issuer-format.js";
@@ -34,6 +37,10 @@ import {
     type IssuerFederationContext,
 } from "./ports/credential-generation-context.js";
 import {
+    ISSUANCE_POLICY_LOOKUP,
+    type IssuancePolicyLookup,
+} from "./ports/issuance-policy-lookup.js";
+import {
     REMOTE_CREDENTIAL_CLAIMS,
     type RemoteCredentialClaims,
 } from "./ports/remote-credential-claims.js";
@@ -43,6 +50,7 @@ import {
         AttributeProviderModule,
         CredentialConfigModule,
         IssuanceConfigModule,
+        IssuancePolicyModule,
         StatusListModule,
         TrustModule,
         WebhookModule,
@@ -58,17 +66,25 @@ import {
             ) => new ConfiguredIssuerFederationContext(issuance, federation),
         },
         {
+            provide: ISSUANCE_POLICY_LOOKUP,
+            inject: [IssuancePolicyService],
+            useFactory: (policies: IssuancePolicyService) =>
+                new ServiceIssuancePolicyLookup(policies),
+        },
+        {
             provide: IssueCredential,
             inject: [
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
                 ISSUER_FEDERATION_CONTEXT,
                 CredentialIssuerFormatRegistry,
+                ISSUANCE_POLICY_LOOKUP,
             ],
             useFactory: (
                 configs: CredentialConfigurationRepository,
                 federation: IssuerFederationContext,
                 formats: CredentialIssuerFormatRegistry,
-            ) => new IssueCredential(configs, federation, formats),
+                policies: IssuancePolicyLookup,
+            ) => new IssueCredential(configs, federation, formats, policies),
         },
         {
             provide: CREDENTIAL_SETTINGS,
@@ -118,6 +134,10 @@ import {
             useExisting: ConfiguredCredentialClaimsProvider,
         },
     ],
-    exports: [CredentialsService, CREDENTIAL_CLAIMS_PROVIDER],
+    exports: [
+        CredentialsService,
+        CREDENTIAL_CLAIMS_PROVIDER,
+        ISSUANCE_POLICY_LOOKUP,
+    ],
 })
 export class CredentialIssuanceModule {}

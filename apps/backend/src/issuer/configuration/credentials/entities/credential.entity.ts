@@ -189,6 +189,14 @@ export class CredentialConfig {
     @Column("varchar", { nullable: true })
     attributeProviderId?: string | null;
 
+    /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    @Column("varchar", { nullable: true })
+    policyId?: string | null;
+
     @ManyToOne(() => AttributeProviderEntity, {
         createForeignKeyConstraints: false,
     })

@@ -78,6 +78,13 @@
     },
     {
       "fileMatch": [
+        "/assets/config/*/issuance/policies/*.json",
+        "/apps/backend/test/fixtures/*/issuance/policies/*.json"
+      ],
+      "url": "./schemas/IssuancePolicyConfigFile.schema.json"
+    },
+    {
+      "fileMatch": [
         "/assets/config/*/federation-trust-anchors/*.json",
         "/apps/backend/test/fixtures/*/federation-trust-anchors/*.json"
       ],

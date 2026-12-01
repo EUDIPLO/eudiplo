@@ -5,6 +5,7 @@ import type { IssuanceConfigRepository } from "../../../configuration/issuance/p
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
+import type { ResolveSessionIssuancePolicies } from "./resolve-session-issuance-policies.js";
 import type { SelectAuthorizationServer } from "./select-authorization-server.js";
 
 export class CreateCredentialOffer {
@@ -20,6 +21,10 @@ export class CreateCredentialOffer {
         private readonly issuanceConfigs: Pick<
             IssuanceConfigRepository,
             "getForTenant"
+        >,
+        private readonly issuancePolicies: Pick<
+            ResolveSessionIssuancePolicies,
+            "execute"
         >,
     ) {}
     async execute(
@@ -62,12 +67,18 @@ export class CreateCredentialOffer {
             request.offerLifetimeSeconds ??
             (await this.issuanceConfigs.getForTenant(tenantId))
                 .offerLifetimeSeconds;
+        const issuancePolicies = await this.issuancePolicies.execute(
+            tenantId,
+            request.credentialConfigurationIds,
+            request.flow === "pre_authorized_code",
+        );
         const session = await this.sessions.execute({
             id,
             walletNonce,
             tenantId,
             credentialPayload: request,
             credentialConfigurationIds: request.credentialConfigurationIds,
+            ...(issuancePolicies?.length ? { issuancePolicies } : {}),
             reference: request.reference,
             // The offer carries the code; the lookup column only its hash.
             authorization_code:
