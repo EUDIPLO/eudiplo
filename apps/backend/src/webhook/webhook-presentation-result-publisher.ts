@@ -1,17 +1,17 @@
 import { Injectable } from "@nestjs/common";
 import { SessionStatus } from "../session/domain/session-state.js";
+import { WebhookEventsService } from "./application/webhook-events.service.js";
 import type {
     PresentationResult,
     PresentationResultPublication,
     PresentationResultPublisher,
 } from "./ports/presentation-result-publisher.js";
-import { WebhookService } from "./webhook.service.js";
 
 @Injectable()
 export class WebhookPresentationResultPublisher
     implements PresentationResultPublisher
 {
-    constructor(private readonly webhooks: WebhookService) {}
+    constructor(private readonly webhooks: WebhookEventsService) {}
 
     async publish(
         values: PresentationResultPublication,

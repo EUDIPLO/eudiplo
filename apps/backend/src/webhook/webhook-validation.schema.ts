@@ -23,4 +23,28 @@ export const WEBHOOK_VALIDATION_SCHEMA = Joi.object({
             "Comma-separated hostname allowlist for outbound calls (webhooks, attribute providers, metadata imports, trust lists, status lists, federation entities and the federation trust engine, CRLs, the EUDI Hub and the issuing CA of its access certificates, external and upstream authorization servers, the KMS providers of a tenant kms.json; supports exact host and subdomains). When set, other hosts are rejected. Listed hosts still need HTTPS and public addresses unless OUTBOUND_URL_ALLOW_HTTP or OUTBOUND_URL_ALLOW_PRIVATE_NETWORK is set.",
         )
         .meta({ group: "webhook", order: 30 }),
+    WEBHOOK_RETRY_WINDOW: Joi.number()
+        .integer()
+        .min(60)
+        .default(72 * 60 * 60)
+        .description(
+            "How long, in seconds, EUDIPLO retries a webhook event that the receiver did not answer with 2xx, with exponential backoff from 10 seconds up to one hour between attempts. When the window of an event of a webhook endpoint ends, the event fails and the endpoint is paused until it is resumed (POST /api/issuer/webhook-endpoints/{id}/resume).",
+        )
+        .meta({ group: "webhook", order: 40 }),
+    WEBHOOK_EVENT_RETENTION: Joi.number()
+        .integer()
+        .min(Joi.ref("WEBHOOK_RETRY_WINDOW"))
+        .default(7 * 24 * 60 * 60)
+        .description(
+            "How long, in seconds, webhook events are kept for the event API (GET /api/webhook-events), delivered or not, independent of the session retention. At least WEBHOOK_RETRY_WINDOW. An event of a paused endpoint that is older is deleted without being delivered. Events hold the webhook body, including the presented credentials of a presentation result, encrypted at rest.",
+        )
+        .meta({ group: "webhook", order: 50 }),
+    WEBHOOK_DELIVERY_INTERVAL: Joi.number()
+        .integer()
+        .min(1)
+        .default(5)
+        .description(
+            "How often, in seconds, each instance looks for webhook events whose next attempt is due. A new event is sent right away; this interval is for retries and for events another instance stored.",
+        )
+        .meta({ group: "webhook", order: 60 }),
 });

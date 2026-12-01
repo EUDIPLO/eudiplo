@@ -26,7 +26,7 @@ export function extractRawTokenFromSubmission(
         }
 
         // Path is an index like "$[1]" (Crucial for Multi-Credential-Flows!)
-        const indexMatch = path.match(/^\$\[(\d+)\]$/);
+        const indexMatch = /^\$\[(\d+)\]$/.exec(path);
         if (indexMatch) {
             const index = Number.parseInt(indexMatch[1], 10);
             return typeof vpToken[index] === "string"
@@ -38,7 +38,7 @@ export function extractRawTokenFromSubmission(
     // 2. FALLBACK STRATEGY: ID-Mapping
     if (typeof vpToken === "object" && !Array.isArray(vpToken)) {
         const mapping = vpToken as Record<string, unknown>;
-        if (Object.prototype.hasOwnProperty.call(mapping, id)) {
+        if (Object.hasOwn(mapping, id)) {
             const tokenForId = mapping[id];
             if (Array.isArray(tokenForId))
                 return typeof tokenForId[0] === "string"

@@ -213,6 +213,7 @@ export class MdocIssuerService {
                 issuanceSetId,
                 walletUnit,
                 validUntil,
+                certificate.keyId,
             );
             const statusList = statusPayload.status?.status_list;
             if (statusList) {

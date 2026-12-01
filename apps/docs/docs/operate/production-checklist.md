@@ -117,9 +117,11 @@ again after major upgrades. Each item links to the guide that explains it.
 
 - [ ] PostgreSQL is used for anything beyond a single small instance, with
       `DB_SSL=true` when it is not on the same host ([Database](database.md)).
-- [ ] Session retention (`SESSION_TTL`, `SESSION_CLEANUP_MODE`) and audit log
+- [ ] Session retention (`SESSION_TTL`, `SESSION_CLEANUP_MODE`), webhook event
+      retention (`WEBHOOK_EVENT_RETENTION`) and audit log
       retention (`AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT`)
       match your data protection rules ([Database](database.md#session-retention),
+      [Webhook delivery](../reference/webhooks.md#delivery),
       [Logging](logging.md#audit-log)).
 - [ ] `AUDIT_LOG_READS=true` where reads of sessions and evidence must be
       traceable, and `AUDIT_LOG_DENIALS` is not `false`

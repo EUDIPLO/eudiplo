@@ -430,6 +430,8 @@ describe("Presentation - SD-JWT Credential", () => {
             await statusListService.updateStatus(
                 { sessionId: credentialSessionId, status: 1 },
                 "root",
+                undefined,
+                { cause: "api", actor: { type: "system" } },
             );
             // The other tests present credentials from the same list; drop
             // the copy they left in the verifier's cache.
@@ -527,6 +529,8 @@ describe("Presentation - SD-JWT Credential", () => {
             await statusListService.updateStatus(
                 { sessionId: credentialSessionId, status: 1 },
                 "root",
+                undefined,
+                { cause: "api", actor: { type: "system" } },
             );
             app.get(StatusListVerifierService).clearCache();
 

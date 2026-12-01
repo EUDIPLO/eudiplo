@@ -18,7 +18,18 @@ export interface CredentialStatusGroup {
   /** Number of entries per status value, in ascending order of the value. */
   counts: { status: number; count: number }[];
   /** The most recent recorded change of an entry; absent while none recorded one. */
-  lastChange?: { at: string; status: number; statusListId: string; index: number };
+  lastChange?: {
+    at: string;
+    status: number;
+    statusListId: string;
+    index: number;
+    reason?: string;
+    comment?: string;
+    /** Why the change was made, for every cause but a direct API call. */
+    cause?: string;
+    /** Who made the change, as the activity log names actors. */
+    by?: string;
+  };
   /** Some entry is not revoked yet. */
   canRevoke: boolean;
   /** No entry is revoked, every list has at least 2 bits and some entry is not suspended. */
@@ -75,10 +86,63 @@ export function groupCredentialStatus(entries: CredentialStatusDto[]): Credentia
 
 function latestChange(entries: CredentialStatusDto[]): CredentialStatusGroup['lastChange'] {
   let latest: CredentialStatusGroup['lastChange'];
-  for (const { statusUpdatedAt, status, statusListId, index } of entries) {
+  for (const entry of entries) {
+    const { statusUpdatedAt, status, statusListId, index, reason, comment, cause } = entry;
     if (statusUpdatedAt && (!latest || Date.parse(statusUpdatedAt) > Date.parse(latest.at))) {
-      latest = { at: statusUpdatedAt, status, statusListId, index };
+      latest = {
+        at: statusUpdatedAt,
+        status,
+        statusListId,
+        index,
+        ...(reason && { reason }),
+        ...(comment && { comment }),
+        ...(cause && cause !== 'api' && { cause: CAUSE_LABELS[cause] ?? cause }),
+        ...(changedByLabel(entry) && { by: changedByLabel(entry) }),
+      };
     }
   }
   return latest;
+}
+
+/**
+ * The reason codes the backend accepts by default (`STATUS_CHANGE_REASONS`),
+ * with labels. An operator may configure other codes; the backend then
+ * refuses the ones it does not know with a message naming the allowed ones.
+ */
+export const STATUS_CHANGE_REASONS: readonly { value: string; label: string }[] = [
+  { value: 'subject_request', label: 'Requested by the holder' },
+  { value: 'subscriber_request', label: 'Requested by the subscriber' },
+  { value: 'attribute_invalid', label: 'Attribute no longer valid' },
+  { value: 'source_changed', label: 'Authentic source changed' },
+  { value: 'fraud', label: 'Fraud' },
+  { value: 'security_compromise', label: 'Security compromise' },
+  { value: 'policy_non_compliance', label: 'Policy non-compliance' },
+  { value: 'wallet_revoked', label: 'Wallet revoked' },
+  { value: 'legal_requirement', label: 'Legal requirement' },
+  { value: 'other', label: 'Other' },
+];
+
+/** The label of a reason code; the code itself when it is not a default one. */
+export function reasonLabel(reason: string): string {
+  return STATUS_CHANGE_REASONS.find((r) => r.value === reason)?.label ?? reason;
+}
+
+/** What caused a change other than a direct API call. */
+const CAUSE_LABELS: Record<string, string> = {
+  active_credentials: 'Replaced by a newer credential',
+  wallet_unit_revoked: 'Wallet unit revoked',
+  disclosure_policy_changed: 'Disclosure policy changed',
+  bulk_revocation: 'Bulk revocation',
+};
+
+/** "User alice via web-client", "API Client ops" or "System", like the activity log. */
+function changedByLabel(entry: CredentialStatusDto): string | undefined {
+  const by = entry.changedBy;
+  if (!by) return undefined;
+  if (by.type === 'system') return 'System';
+  if (by.type === 'user') {
+    const user = `User ${by.id ?? ''}`.trim();
+    return by.display ? `${user} via ${by.display}` : user;
+  }
+  return `API Client ${by.id ?? ''}`.trim();
 }

@@ -1,15 +1,24 @@
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { AuditLogModule } from "../../audit-log/audit-log.module.js";
+import { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
+import { AuditLogStatusChangeSink } from "./adapters/audit-log-status-change-sink.js";
+import { BulkRevocationJob } from "./adapters/bulk-revocation.job.js";
 import { TypeOrmStatusListKeyChainReferences } from "./adapters/typeorm-status-list-key-chain-references.js";
+import { BulkRevocationController } from "./bulk-revocation.controller.js";
+import { BulkRevocationService } from "./bulk-revocation.service.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
+import { BulkRevocationEntity } from "./entities/bulk-revocation.entity.js";
 import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
+import { CREDENTIAL_STATUS_CHANGE_SINK } from "./ports/credential-status-change-sink.js";
+import { StatusChangeReasonsController } from "./status-change-reasons.controller.js";
 import { StatusListController } from "./status-list.controller.js";
 import { StatusListService } from "./status-list.service.js";
 import { StatusListConfigController } from "./status-list-config.controller.js";
@@ -28,15 +37,26 @@ import { SubjectKeyService } from "./subject-key.service.js";
             TenantEntity,
             ActiveCredentialSlot,
             CredentialWalletUnit,
+            BulkRevocationEntity,
         ]),
     ],
     controllers: [
         StatusListController,
         StatusListConfigController,
         StatusListManagementController,
+        BulkRevocationController,
+        StatusChangeReasonsController,
     ],
     providers: [
         StatusListService,
+        BulkRevocationService,
+        BulkRevocationJob,
+        {
+            provide: CREDENTIAL_STATUS_CHANGE_SINK,
+            inject: [AuditLogService, EventEmitter2],
+            useFactory: (auditLog: AuditLogService, events: EventEmitter2) =>
+                new AuditLogStatusChangeSink(auditLog, events),
+        },
         StatusListConfigService,
         SubjectKeyService,
         provideKeyChainReferenceSource(
@@ -50,6 +70,9 @@ import { SubjectKeyService } from "./subject-key.service.js";
                 publicUrl: config.getOrThrow<string>("PUBLIC_URL"),
                 statusCapacity: config.getOrThrow<number>("STATUS_CAPACITY"),
                 statusBits: config.getOrThrow("STATUS_BITS"),
+                statusChangeReasons: config
+                    .getOrThrow<string>("STATUS_CHANGE_REASONS")
+                    .split(","),
             }),
         },
     ],

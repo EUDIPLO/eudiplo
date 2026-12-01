@@ -96,13 +96,15 @@ status-list configurations, webhook endpoints, attribute providers,
 federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
-and ID), detach and reattach actions, generated client secrets and cancelled sessions (with the
-reason). Secrets are not recorded: the API keys of webhook endpoints and
+and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
+reason), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
+is recorded as `credential_status_changed` and every bulk revocation as
+`bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and
 attribute providers and the upstream client secrets of chained authorization
 servers appear as `[REDACTED]`, and a changed secret is still listed among the
 changed fields. A [secret reference](secret-references.md#what-eudiplo-shows)
-in their place is no secret and is recorded as written. Not audited yet:
-changing the status of issued credentials (`POST /api/session/revoke`).
+in their place is no secret and is recorded as written.
 
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the

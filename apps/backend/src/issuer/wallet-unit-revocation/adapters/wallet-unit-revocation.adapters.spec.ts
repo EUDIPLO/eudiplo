@@ -9,10 +9,10 @@ const event = {
 };
 
 /** The webhook of a stored endpoint of the event's tenant. */
-const stored = (url: string) => ({
-    url,
+const stored = (id: string) => ({
+    url: `https://hooks.example/${id}`,
     auth: undefined,
-    storedAs: { kind: "WebhookEndpoint", tenantId: "tenant-1" },
+    storedAs: { kind: "WebhookEndpoint", tenantId: "tenant-1", id },
 });
 
 function setup(options: {
@@ -31,6 +31,7 @@ function setup(options: {
             options.missingEndpoints?.includes(id)
                 ? null
                 : {
+                      id,
                       tenantId: "tenant-1",
                       url: `https://hooks.example/${id}`,
                       auth: undefined,
@@ -67,7 +68,8 @@ describe("WebhookWalletUnitRevocationNotifier", () => {
         await notifier.credentialsRevoked(event);
 
         expect(webhooks.sendCredentialsRevokedWebhook).toHaveBeenCalledWith(
-            stored("https://hooks.example/lifecycle"),
+            "tenant-1",
+            stored("lifecycle"),
             {
                 session: "session-1",
                 reference: "order-4711",
@@ -85,7 +87,8 @@ describe("WebhookWalletUnitRevocationNotifier", () => {
         await notifier.credentialsRevoked(event);
 
         expect(webhooks.sendCredentialsRevokedWebhook).toHaveBeenCalledWith(
-            stored("https://hooks.example/offer"),
+            "tenant-1",
+            stored("offer"),
             expect.not.objectContaining({ reference: expect.anything() }),
         );
     });
@@ -119,7 +122,8 @@ describe("WebhookWalletUnitRevocationNotifier", () => {
         await notifier.credentialsRevoked(event);
 
         expect(webhooks.sendCredentialsRevokedWebhook).toHaveBeenCalledWith(
-            stored("https://hooks.example/offer"),
+            "tenant-1",
+            stored("offer"),
             expect.anything(),
         );
     });

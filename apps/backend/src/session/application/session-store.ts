@@ -32,6 +32,7 @@ type SessionStoreRepository = Pick<
     | "findByIdForInternalFlow"
     | "findForWalletRequest"
     | "findIssuanceForWalletReference"
+    | "findIssuanceIdsByReference"
     | "findIso18013Session"
     | "findByAuthorizationCode"
     | "findByRefreshToken"
@@ -151,6 +152,23 @@ export class SessionStore {
     ): Promise<SessionData> {
         return this.lookup(reference, (value) =>
             this.sessions.findIssuanceForWalletReference(tenantId, value),
+        );
+    }
+
+    /**
+     * IDs of the tenant's issuance sessions whose offer carried `reference`,
+     * at most `limit`; empty for an empty reference.
+     */
+    issuanceIdsByReference(
+        tenantId: string,
+        reference: string,
+        limit: number,
+    ): Promise<string[]> {
+        if (!reference) return Promise.resolve([]);
+        return this.sessions.findIssuanceIdsByReference(
+            tenantId,
+            reference,
+            limit,
         );
     }
 

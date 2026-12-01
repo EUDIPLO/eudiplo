@@ -16,6 +16,11 @@ export const WEBHOOK_EVENT_OPTIONS: readonly {
   { value: 'credentials.revoked', label: 'Credentials revoked', byDefault: true },
   { value: 'session.fetched', label: 'Session fetched by the wallet', byDefault: false },
   { value: 'session.expired', label: 'Session expired', byDefault: false },
+  {
+    value: 'credentials.status_changed',
+    label: 'Credential status changed (any change, with reason)',
+    byDefault: false,
+  },
 ];
 
 /** The labels of the default events, for hints. */
