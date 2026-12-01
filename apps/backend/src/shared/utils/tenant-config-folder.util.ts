@@ -1,7 +1,7 @@
 import { resolve, sep } from "node:path";
 
 /** Files in the configuration folder itself, which are no tenant folder. */
-const RESERVED_NAMES = new Set(["kms.json"]);
+const RESERVED_NAMES = new Set(["kms.json", "secret-policy.json"]);
 
 /**
  * Absolute path of the tenant's folder `<configFolder>/<tenantId>`.

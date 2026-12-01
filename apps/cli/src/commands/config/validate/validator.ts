@@ -465,8 +465,9 @@ export function readTenantTemplates(text: string): string[] {
  * tenant folder, its `kms.json` included, as far as the CLI can tell:
  *
  * - `PUBLIC_URL` is always allowed.
- * - With the instance's `templates.tenant` (`--secret-policy`), every other
- *   variable it does not list is refused, with the backend's reason.
+ * - With the instance's `templates.tenant` (`--secret-policy`, or the
+ *   default policy file), every other variable it does not list is refused,
+ *   with the backend's reason; `--no-secret-policy` gives an empty list.
  * - Without it, the cloud credentials of the instance are refused, as the
  *   backend does unless the operator lists one by its exact name, and every
  *   other variable gets a warning that the instance must list it.
@@ -488,6 +489,6 @@ function checkFolderVariable(
         return { refused: true, message: tenantVariableRefusal(variable) };
     return {
         refused: false,
-        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
+        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy, or with secret-policy.json in the configuration folder); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
     };
 }

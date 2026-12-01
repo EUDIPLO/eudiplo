@@ -93,7 +93,7 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
 The tenant comes from the access token, not from the folder name.
 
 Planning a freshly exported folder against the same instance, whose backend
-has `SECRET_POLICY_FILE` with the `<TENANT>__*` grant and the exported
+has a secret policy with the `<TENANT>__*` grant and the exported
 variables set, shows every resource as `unchanged`: a client compares the
 value of its reference with the stored hash, and stays `unchanged` only while
 the variable holds the secret the client already has; with another value it
@@ -140,3 +140,6 @@ writes: switching between them gives `!generate` clients a new secret, applies
 unchanged key chains again (a `regenerate` key source gets new keys), and a
 `replace` of one does not delete resources last written by the other. Manage a
 tenant with one of the two.
+
+When the repository is the backend's `CONFIG_FOLDER`, keep the
+[secret policy](secret-references.md#the-policy-file) out of it.

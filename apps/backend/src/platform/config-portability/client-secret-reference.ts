@@ -50,7 +50,7 @@ export function referenceWithoutPolicy(
 ): string | undefined {
     const parsed = parseSecretReference(value);
     if (!parsed || secrets.enabled) return undefined;
-    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only while SECRET_POLICY_FILE is set. Set a secret policy that grants it, or replace it with the value.`;
+    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.`;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { readStringFlag } from "../../../options.js";
 import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
@@ -48,7 +48,7 @@ export async function validateTenantConfig(
     const pathArg = parsed.positionals[1];
     if (!pathArg) {
         throw new Error(
-            `Usage: eudiplo config validate ${scope} <path> [--format text|json] [--secret-policy <file>]`,
+            `Usage: eudiplo config validate ${scope} <path> [--format text|json] [--secret-policy <file>] [--no-secret-policy]`,
         );
     }
 
@@ -59,11 +59,25 @@ export async function validateTenantConfig(
 
     const rootPath = isAbsolute(pathArg) ? pathArg : join(context.cwd, pathArg);
     const policyArg = readStringFlag(parsed.flags, "secret-policy");
-    const tenantTemplates = policyArg
-        ? await readPolicyTemplates(
-              isAbsolute(policyArg) ? policyArg : join(context.cwd, policyArg),
-          )
-        : undefined;
+    // --no-secret-policy matches the backend with an empty SECRET_POLICY_FILE;
+    // no flag matches it with SECRET_POLICY_FILE unset, which reads
+    // secret-policy.json of the configuration folder if it exists.
+    const tenantTemplates =
+        parsed.flags["no-secret-policy"] === true
+            ? []
+            : policyArg
+              ? await readPolicyTemplates(
+                    isAbsolute(policyArg)
+                        ? policyArg
+                        : join(context.cwd, policyArg),
+                )
+              : await readPolicyTemplates(
+                    join(
+                        scope === "tenants" ? rootPath : dirname(rootPath),
+                        "secret-policy.json",
+                    ),
+                    context,
+                );
     const schemas = await loadTenantConfigSchemas();
     const results =
         scope === "tenant"
@@ -90,19 +104,38 @@ export async function validateTenantConfig(
     return results.some((result) => !result.valid) ? 1 : 0;
 }
 
-/** `templates.tenant` of the secret policy file at `path`. */
-async function readPolicyTemplates(path: string): Promise<string[]> {
+/**
+ * `templates.tenant` of the secret policy file at `path`. With `context`,
+ * the file is the default one: a missing file gives undefined, and the
+ * command says which file it used, because the check then depends on a
+ * file in the checked tree.
+ */
+async function readPolicyTemplates(path: string): Promise<string[]>;
+async function readPolicyTemplates(
+    path: string,
+    defaultFor: CommandContext,
+): Promise<string[] | undefined>;
+async function readPolicyTemplates(
+    path: string,
+    defaultFor?: CommandContext,
+): Promise<string[] | undefined> {
+    const label = defaultFor ? "Secret policy file" : "--secret-policy";
     let text: string;
     try {
         text = await readFile(path, "utf8");
     } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (defaultFor && code === "ENOENT") return undefined;
         throw new Error(
-            `--secret-policy ${path} cannot be read: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`,
+            `${label} ${path} cannot be read: ${code ?? (error as Error).message}`,
         );
     }
+    defaultFor?.stderr.write(
+        `Checking placeholders against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
+    );
     try {
         return readTenantTemplates(text);
     } catch (error) {
-        throw new Error(`--secret-policy ${path}: ${(error as Error).message}`);
+        throw new Error(`${label} ${path}: ${(error as Error).message}`);
     }
 }
