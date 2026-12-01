@@ -66,6 +66,11 @@ function setup(
     const tokenSessions = {
         belongsToSession: vi.fn(async () => options.belongsToSession ?? true),
     };
+    const events = {
+        record: vi.fn(async () => undefined),
+        recordQuietly: vi.fn(async () => undefined),
+        keyedDigest: vi.fn(async () => ""),
+    };
     const service = new DeferredCredentialService(
         {
             getIssuanceConfiguration: vi.fn(async () => ({
@@ -81,9 +86,11 @@ function setup(
         new ResolveDeferredCredentialRetrieval(),
         new ResolveAuthorizedCredentialConfiguration(),
         tokenSessions as never,
+        events,
     );
     return {
         service,
+        events,
         transactions,
         prepare,
         verify,

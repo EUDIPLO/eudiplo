@@ -7,6 +7,7 @@ import {
 import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
 import { errors as joseErrors } from "jose";
 import { describe, expect, it, vi } from "vitest";
+import { NO_EVENTS } from "../../../event-register/ports/event-recorder.js";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
@@ -50,6 +51,7 @@ function service(overrides: Record<string, unknown>): Oid4vciService {
             buildIssuerMetadata: {
                 execute: vi.fn().mockResolvedValue(issuerMetadata),
             },
+            events: NO_EVENTS,
             ...overrides,
         },
     );
@@ -129,6 +131,7 @@ describe("Oid4vciService credential request error mapping", () => {
         onIssuer?: (decryptJwe: unknown) => void;
         metadata?: unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
+        events?: unknown;
     }) {
         const session = {
             id: "session",
@@ -221,8 +224,92 @@ describe("Oid4vciService credential request error mapping", () => {
             sessionStore: {
                 updateForTenant: overrides.updateForTenant ?? vi.fn(),
             },
+            ...(overrides.events !== undefined && { events: overrides.events }),
         });
     }
+
+    function recorder() {
+        return {
+            record: vi.fn(async () => undefined),
+            recordQuietly: vi.fn(async () => undefined),
+            keyedDigest: vi.fn(async () => ""),
+        };
+    }
+
+    it("records the request and the delivered credentials", async () => {
+        const events = recorder();
+        await setup({ events }).getCredential(request, "tenant");
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.requested",
+                sessionId: "session",
+                details: expect.objectContaining({
+                    credentialConfigurationId: "pid",
+                    proofType: "jwt",
+                    proofCount: 1,
+                }),
+            }),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.delivered",
+                details: expect.objectContaining({
+                    credentialDigests: [expect.stringMatching(/^sha-256:/)],
+                }),
+            }),
+        );
+    });
+
+    it("records a refused request with the error the wallet receives", async () => {
+        const events = recorder();
+        await rejection(
+            setup({
+                events,
+                issue: vi
+                    .fn()
+                    .mockRejectedValue(
+                        new InvalidCredentialProof("Proof signature invalid"),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                outcome: "failure",
+                reason: "Proof signature invalid",
+                details: {
+                    endpoint: "credential",
+                    credentialConfigurationId: "pid",
+                    error: "invalid_proof",
+                },
+            }),
+        );
+    });
+
+    it("keeps the message of an internal error out of the register", async () => {
+        const events = recorder();
+        await rejection(
+            setup({
+                events,
+                issue: vi
+                    .fn()
+                    .mockRejectedValue(
+                        new (class QueryFailedError extends Error {})(
+                            "db password=secret",
+                        ),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        const rejected = events.recordQuietly.mock.calls
+            .map(([input]) => input as Record<string, unknown>)
+            .find((input) => input.type === "issuance.rejected");
+        expect(JSON.stringify(rejected)).not.toContain("secret");
+        expect(rejected).toMatchObject({
+            outcome: "failure",
+            reason: "Internal error",
+            details: { error: "credential_request_denied" },
+        });
+    });
 
     it("issues a credential when every step succeeds", async () => {
         await expect(

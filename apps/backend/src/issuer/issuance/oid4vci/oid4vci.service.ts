@@ -2,6 +2,8 @@ import { UnsupportedClaimPattern } from "@eudiplo/config-format/claim-patterns.j
 import {
     BadRequestException,
     ConflictException,
+    HttpException,
+    Inject,
     Injectable,
     Logger,
     NotFoundException,
@@ -23,6 +25,11 @@ import { errors as joseErrors } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
 import { EncryptionService } from "../../../crypto/encryption/encryption.service.js";
+import { digestOf } from "../../../event-register/domain/digest.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../../event-register/ports/event-recorder.js";
 import { ChangeSessionState } from "../../../session/application/change-session-state.js";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
@@ -109,6 +116,7 @@ export class Oid4vciService {
         private readonly subjectKeyService: SubjectKeyService,
         private readonly changeSessionState: ChangeSessionState,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
+        @Inject(EVENT_RECORDER) private readonly events: EventRecorder,
     ) {}
 
     /**
@@ -654,6 +662,21 @@ export class Oid4vciService {
             isExternalAs: isExternalAsToken,
             isChainedAs: isChainedAsToken,
         });
+        const eventSubject = {
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+        };
+        await this.events.record({
+            ...eventSubject,
+            type: "credential.requested",
+            details: {
+                credentialConfigurationId,
+                proofType,
+                proofCount,
+                deferred: Boolean(claimsResult?.deferred),
+            },
+        });
 
         try {
             // Check if the webhook indicated deferred issuance
@@ -745,6 +768,17 @@ export class Oid4vciService {
                 credentialsIssued: credentials.length,
                 notificationId,
             });
+            await this.events.recordQuietly({
+                ...eventSubject,
+                type: "credential.delivered",
+                details: {
+                    credentialConfigurationId,
+                    notificationId,
+                    credentialDigests: credentials.map(({ credential }) =>
+                        digestOf(credential),
+                    ),
+                },
+            });
 
             return issuer.createCredentialResponse({
                 credentials,
@@ -761,7 +795,23 @@ export class Oid4vciService {
             this.auditLogger.logFlowError(logContext, error as Error, {
                 credentialConfigurationId,
             });
-            this.mapToCredentialRequestException(error);
+            try {
+                this.mapToCredentialRequestException(error);
+            } catch (mapped) {
+                const rejection = rejectionOf(mapped, error);
+                await this.events.recordQuietly({
+                    ...eventSubject,
+                    type: "issuance.rejected",
+                    outcome: "failure",
+                    reason: rejection.reason,
+                    details: {
+                        endpoint: "credential",
+                        credentialConfigurationId,
+                        ...rejection.details,
+                    },
+                });
+                throw mapped;
+            }
         }
     }
 
@@ -857,6 +907,16 @@ export class Oid4vciService {
                 );
                 throw error;
             });
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            type: "notification.received",
+            details: {
+                notificationId: body.notification_id,
+                event: body.event,
+            },
+        });
         // The event is recorded and the status changed; like presentation
         // results, a failed webhook delivery does not fail the request.
         if (outcome.publicationFailed) {
@@ -1079,3 +1139,50 @@ function toHttpError(error: unknown): unknown {
         ? new BadRequestException(error.message)
         : error;
 }
+
+/**
+ * The reason and error code of a rejected wallet request for the event
+ * register: the error and description the wallet receives. The description
+ * is kept only when the error is one the issuer raises on purpose (an
+ * HTTP or OID4VCI error, or a domain error with a reviewed message); for
+ * any other error, such as one from a database driver or SDK, it is
+ * recorded as "Internal error", since its message may describe internals
+ * the register keeps for years.
+ */
+function rejectionOf(
+    mapped: unknown,
+    original: unknown,
+): {
+    reason: string;
+    details: { error: string };
+} {
+    if (!(mapped instanceof HttpException))
+        return { reason: "Internal error", details: { error: "server_error" } };
+    const response = mapped.getResponse();
+    const body =
+        typeof response === "object" && response !== null
+            ? (response as { error?: unknown; error_description?: unknown })
+            : {};
+    const error =
+        typeof body.error === "string"
+            ? body.error
+            : `http_${mapped.getStatus()}`;
+    if (!EXPECTED_ERRORS.some((type) => original instanceof type))
+        return { reason: "Internal error", details: { error } };
+    const description =
+        typeof body.error_description === "string"
+            ? body.error_description
+            : undefined;
+    return { reason: description ?? error, details: { error } };
+}
+
+/** Errors whose message the wallet is meant to receive. */
+const EXPECTED_ERRORS: (abstract new (...args: never[]) => Error)[] = [
+    HttpException,
+    InvalidClaimsException,
+    InvalidCredentialClaims,
+    UnsupportedClaimPattern,
+    InvalidCredentialProof,
+    CredentialLifetimeExhausted,
+    CredentialOutlivesSigningCertificate,
+];

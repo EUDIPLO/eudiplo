@@ -1,4 +1,8 @@
 import type { Jwk } from "@owf/jose";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type {
     RevocationCheckMode,
@@ -13,6 +17,7 @@ import { InvalidCredentialProof } from "../domain/credential-proof-errors.js";
 import {
     assertKeyAttestationRequirements,
     type KeyAttestationRequirements,
+    type VerifiedCredentialProof,
 } from "../domain/key-attestation-requirements.js";
 import type { CredentialProofVerifier } from "../ports/credential-proof-verifier.js";
 import type { IssueCredentialsForKeys } from "./issue-credentials-for-keys.js";
@@ -53,6 +58,7 @@ export class IssueCredentialsFromProofs {
     constructor(
         private readonly verifier: CredentialProofVerifier,
         private readonly issue: Pick<IssueCredentialsForKeys, "execute">,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
     async execute(
         command: IssueCredentialsFromProofsCommand,
@@ -83,10 +89,7 @@ export class IssueCredentialsFromProofs {
                         "Attestation proof contains more attested keys than the supported batch size",
                     );
             }
-            assertKeyAttestationRequirements(
-                command.keyAttestationsRequired,
-                verified,
-            );
+            await this.checkKeyAttestation(command, verified);
             this.assertMaintenancePeriodOpen(
                 command,
                 verified.keyAttestation?.walletUnit,
@@ -97,6 +100,45 @@ export class IssueCredentialsFromProofs {
             });
         }
         return this.issueAll(command, verifiedProofs);
+    }
+
+    /**
+     * Apply the configuration's key attestation requirements and record the
+     * outcome when the proof carried a key attestation or one was required.
+     */
+    private async checkKeyAttestation(
+        command: IssueCredentialsFromProofsCommand,
+        verified: VerifiedCredentialProof,
+    ): Promise<void> {
+        const attestation = verified.keyAttestation;
+        const event = {
+            tenantId: command.session.tenantId,
+            sessionId: command.session.id,
+            reference: command.session.reference ?? null,
+            type: "key_attestation.checked" as const,
+        };
+        const details = {
+            credentialConfigurationId: command.credentialConfigurationId,
+            present: Boolean(attestation),
+            keyStorage: attestation?.keyStorage ?? null,
+            userAuthentication: attestation?.userAuthentication ?? null,
+            attestedKeys: attestation?.attestedKeys.length ?? 0,
+        };
+        try {
+            assertKeyAttestationRequirements(
+                command.keyAttestationsRequired,
+                verified,
+            );
+        } catch (error) {
+            await this.events.recordQuietly({
+                ...event,
+                outcome: "failure",
+                reason: (error as Error).message,
+                details,
+            });
+            throw error;
+        }
+        if (attestation) await this.events.record({ ...event, details });
     }
 
     /**

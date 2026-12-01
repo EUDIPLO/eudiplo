@@ -7,6 +7,10 @@ import { v4 } from "uuid";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../event-register/ports/event-recorder.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
 import { ChangeSessionState } from "../../session/application/change-session-state.js";
 import { CreateSession } from "../../session/application/create-session.js";
@@ -345,6 +349,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
+                EVENT_RECORDER,
             ],
             useFactory: (
                 sessions: CreateSession,
@@ -352,6 +357,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
+                events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
                     sessions,
@@ -363,6 +369,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                         getForTenant: (tenantId) =>
                             issuance.getIssuanceConfiguration(tenantId),
                     },
+                    events,
                 ),
         },
         {
@@ -394,18 +401,28 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
+                EVENT_RECORDER,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
-            ) => new CompleteDeferredCredential(transactions, sessions, issuer),
+                events: EventRecorder,
+            ) =>
+                new CompleteDeferredCredential(
+                    transactions,
+                    sessions,
+                    issuer,
+                    events,
+                ),
         },
         {
             provide: FailDeferredCredential,
-            inject: [DEFERRED_TRANSACTION_REPOSITORY],
-            useFactory: (transactions: DeferredTransactionRepository) =>
-                new FailDeferredCredential(transactions),
+            inject: [DEFERRED_TRANSACTION_REPOSITORY, EVENT_RECORDER],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                events: EventRecorder,
+            ) => new FailDeferredCredential(transactions, events),
         },
         ResolveDeferredCredentialRetrieval,
         ResolveAuthorizedCredentialConfiguration,
@@ -443,11 +460,16 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
         },
         {
             provide: IssueCredentialsFromProofs,
-            inject: [CREDENTIAL_PROOF_VERIFIER, IssueCredentialsForKeys],
+            inject: [
+                CREDENTIAL_PROOF_VERIFIER,
+                IssueCredentialsForKeys,
+                EVENT_RECORDER,
+            ],
             useFactory: (
                 verifier: CredentialProofVerifier,
                 issuer: IssueCredentialsForKeys,
-            ) => new IssueCredentialsFromProofs(verifier, issuer),
+                events: EventRecorder,
+            ) => new IssueCredentialsFromProofs(verifier, issuer, events),
         },
         {
             provide: HandleCredentialNotification,

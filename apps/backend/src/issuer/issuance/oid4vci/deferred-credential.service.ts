@@ -7,6 +7,11 @@ import type { Jwk } from "@owf/jose";
 import { decodeJwt } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { digestOf } from "../../../event-register/domain/digest.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../../event-register/ports/event-recorder.js";
 import type { SessionData as Session } from "../../../session/domain/session-data.js";
 import {
     assertMaintenancePeriodOpen,
@@ -99,6 +104,7 @@ export class DeferredCredentialService {
         private readonly resolveDeferredCredentialRetrieval: ResolveDeferredCredentialRetrieval,
         private readonly resolveAuthorizedCredentialConfiguration: ResolveAuthorizedCredentialConfiguration,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
+        @Inject(EVENT_RECORDER) private readonly events: EventRecorder,
     ) {}
 
     /**
@@ -160,6 +166,17 @@ export class DeferredCredentialService {
             status: DeferredTransactionStatus.Pending,
             interval,
             expiresAt,
+        });
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            type: "deferred.pending",
+            details: {
+                transactionId,
+                credentialConfigurationId:
+                    parsedCredentialRequest.credentialConfigurationId,
+            },
         });
 
         return {
@@ -417,6 +434,17 @@ export class DeferredCredentialService {
                         "The credential has already been retrieved",
                     );
                 }
+                await this.events.recordQuietly({
+                    tenantId,
+                    sessionId: transaction.sessionId,
+                    type: "deferred.delivered",
+                    details: {
+                        transactionId,
+                        credentialConfigurationId:
+                            transaction.credentialConfigurationId,
+                        credentialDigests: [digestOf(retrieval.credential)],
+                    },
+                });
                 return response;
             }
         }

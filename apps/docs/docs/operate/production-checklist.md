@@ -121,6 +121,9 @@ again after major upgrades. Each item links to the guide that explains it.
       retention (`AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT`)
       match your data protection rules ([Database](database.md#session-retention),
       [Logging](logging.md#audit-log)).
+- [ ] The [event register](../concepts/event-register.md#retention), which is
+      not pruned, has room to grow, and its exports are kept where the
+      database administrators cannot change them.
 - [ ] Logs do not capture personal data: `LOG_REDACT_SENSITIVE_DATA=true`,
       `LOG_HTTP_RESPONSE_BODY=false`, `LOG_OID4VP_DECRYPTED_RESPONSE=false`
       ([Logging](logging.md)).
