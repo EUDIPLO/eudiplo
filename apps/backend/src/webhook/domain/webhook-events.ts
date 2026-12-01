@@ -18,6 +18,12 @@ export const WebhookEvent = {
     SessionFetched: "session.fetched",
     /** The session cleanup marked an unfinished session as expired. */
     SessionExpired: "session.expired",
+    /**
+     * The status of issued credentials changed: through the API, a bulk
+     * revocation or automatically (replaced, wallet unit revoked, disclosure
+     * policy changed).
+     */
+    CredentialsStatusChanged: "credentials.status_changed",
 } as const;
 export type WebhookEvent = (typeof WebhookEvent)[keyof typeof WebhookEvent];
 

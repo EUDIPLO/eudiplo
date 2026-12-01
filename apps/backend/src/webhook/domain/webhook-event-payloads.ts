@@ -115,6 +115,32 @@ export function credentialsRevokedPayload(values: {
     };
 }
 
+/** The fields of a `credentials.status_changed` event. */
+export interface CredentialStatusChange {
+    session: string;
+    reference?: string;
+    credentialConfigurationId: string;
+    status: number;
+    previousStatus: number[];
+    reason?: string;
+    cause: string;
+    statusEntries: { uri: string; idx: number }[];
+    changedAt: string;
+    publishedAt?: string;
+    bulkRevocationId?: string;
+}
+
+/**
+ * `credentials.status_changed`: the status of issued credentials changed.
+ * The issuance session may already be gone, so the fields come from the
+ * caller.
+ */
+export function credentialStatusChangedPayload(
+    change: CredentialStatusChange,
+): WebhookEventPayload {
+    return { type: WebhookEvent.CredentialsStatusChanged, ...change };
+}
+
 /** `session.fetched` or `session.expired`, with the new status and time. */
 export function sessionStatusPayload(
     session: Pick<SessionData, "id" | "reference">,

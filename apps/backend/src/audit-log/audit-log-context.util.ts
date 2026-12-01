@@ -35,16 +35,31 @@ export function resolveAuditActor(token: TokenPayload): AuditLogActor {
     return { type: "system" };
 }
 
+/** The parts of an HTTP request the audit log reads. */
+export interface AuditedRequest {
+    method: string;
+    route?: { path?: unknown };
+    params?: Record<string, string | undefined>;
+    query?: Record<string, unknown>;
+    body?: unknown;
+    headers?: Record<string, string | string[] | undefined>;
+    /** Set by the access token guard; absent on public routes. */
+    user?: TokenPayload;
+}
+
 export function extractRequestMeta(
-    req?: Request,
+    req?: Pick<AuditedRequest, "headers"> | Request,
 ): AuditLogRequestMeta | undefined {
     if (!req) return undefined;
+    const header = req.headers?.["x-request-id"];
+    const requestId = Array.isArray(header) ? header[0] : header;
+    return { requestId: requestId ? String(requestId) : undefined };
+}
 
-    return {
-        requestId: req.headers["x-request-id"]
-            ? String(req.headers["x-request-id"])
-            : undefined,
-    };
+/** The registered route, such as `/api/session/:id`, never the called URL. */
+export function routeOf(request: Pick<AuditedRequest, "route">): string {
+    const path = request.route?.path;
+    return typeof path === "string" ? path : "unknown";
 }
 
 /**

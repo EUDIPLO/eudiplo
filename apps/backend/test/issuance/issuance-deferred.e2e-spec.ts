@@ -209,15 +209,19 @@ describe("Issuance - Deferred Credential Flow", () => {
         const transactionId =
             credentialResponse.credentialResponse.transaction_id!;
 
-        // First poll should return issuance_pending error
+        // OID4VCI 1.0 Section 9.2: a pending transaction is answered with
+        // HTTP 202, its transaction_id and the interval.
         const deferredResult1 = await retrieveDeferredCredential(
             app,
             issuerMetadata,
             accessTokenResponse.access_token,
             transactionId,
         );
-        expect(deferredResult1.statusCode).toBe(400);
-        expect(deferredResult1.body.error).toBe("issuance_pending");
+        expect(deferredResult1.statusCode).toBe(202);
+        expect(deferredResult1.body).toEqual({
+            transaction_id: transactionId,
+            interval: pollingInterval,
+        });
 
         // A lifetime the signing certificate cannot cover is refused with
         // 409, and the transaction stays pending so that it can be completed
@@ -246,7 +250,8 @@ describe("Issuance - Deferred Credential Flow", () => {
                 accessTokenResponse.access_token,
                 transactionId,
             );
-            expect(stillPending.body.error).toBe("issuance_pending");
+            expect(stillPending.statusCode).toBe(202);
+            expect(stillPending.body.transaction_id).toBe(transactionId);
         } finally {
             // The configuration is shared by the tests of this file.
             await credentialConfigs.update(
@@ -523,8 +528,8 @@ describe("Issuance - Deferred Credential Flow", () => {
                 accessTokenResponse.access_token,
                 transactionId,
             );
-            expect(deferredResult1.statusCode).toBe(400);
-            expect(deferredResult1.body.error).toBe("issuance_pending");
+            expect(deferredResult1.statusCode).toBe(202);
+            expect(deferredResult1.body.transaction_id).toBe(transactionId);
 
             const town = "Hamburg";
             await request(app.getHttpServer())
@@ -727,8 +732,8 @@ describe("Issuance - Deferred Credential Flow", () => {
             sessionA.accessToken,
             transactionId,
         );
-        expect(own.statusCode).toBe(400);
-        expect(own.body.error).toBe("issuance_pending");
+        expect(own.statusCode).toBe(202);
+        expect(own.body.transaction_id).toBe(transactionId);
         expect(nock.isDone()).toBe(true);
     });
 
@@ -950,7 +955,8 @@ describe("Issuance - Deferred Credential Flow", () => {
             })
             .expect(200);
 
-        // Poll should return invalid_transaction_id with error message
+        // OID4VCI 1.0 Section 9.3: the issuer can no longer issue the
+        // credential, so the poll is denied with the error message.
         const result = await retrieveDeferredCredential(
             app,
             issuerMetadata,
@@ -958,7 +964,10 @@ describe("Issuance - Deferred Credential Flow", () => {
             transactionId,
         );
         expect(result.statusCode).toBe(400);
-        expect(result.body.error).toBe("invalid_transaction_id");
+        expect(result.body).toEqual({
+            error: "credential_request_denied",
+            error_description: errorMessage,
+        });
     });
 
     test("deferred: a client limited to other credential configurations, or to none, neither completes nor fails the transaction", async () => {

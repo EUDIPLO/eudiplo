@@ -11,6 +11,7 @@ import {
     Post,
 } from "@nestjs/common";
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited } from "../../audit-log/audited.decorator.js";
 import { Role } from "../roles/role.enum.js";
 import {
     assertMayChangeRoles,
@@ -65,6 +66,10 @@ export class UserController {
     @ApiResponse({ status: 403, description: GRANT_DENIED_DESCRIPTION })
     @Secured([Role.Users])
     @Post()
+    @Audited("user_created", {
+        objectId: ({ result }) => (result as { id?: string } | undefined)?.id,
+        bodyFields: true,
+    })
     createUser(
         @Body() createUserDto: CreateUserDto,
         @Token() user: TokenPayload,
@@ -84,6 +89,7 @@ export class UserController {
     @ApiResponse({ status: 404, description: "User not found" })
     @Secured([Role.Users])
     @Patch(":id")
+    @Audited("user_updated", { bodyFields: true })
     async updateUser(
         @Param("id") id: string,
         @Body() updateUserDto: UpdateUserDto,
@@ -108,6 +114,7 @@ export class UserController {
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
     @Secured([Role.Users])
     @Delete(":id")
+    @Audited("user_deleted")
     @HttpCode(204)
     async deleteUser(@Param("id") id: string, @Token() user: TokenPayload) {
         const tenantId = requireTenantContext(user);

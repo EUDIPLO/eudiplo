@@ -13,6 +13,26 @@ import { ConflictError } from "./shared/domain/conflict-error.js";
 import { NotFoundError } from "./shared/domain/not-found-error.js";
 import { NotSupportedError } from "./shared/domain/not-supported-error.js";
 
+/** The HTTP status an exception is answered with. */
+export function httpStatusOf(exception: unknown): number {
+    if (exception instanceof HttpException) {
+        return exception.getStatus();
+    }
+    if (
+        exception instanceof EntityNotFoundError ||
+        exception instanceof NotFoundError
+    ) {
+        return HttpStatus.NOT_FOUND;
+    }
+    if (exception instanceof ConflictError) {
+        return HttpStatus.CONFLICT;
+    }
+    if (exception instanceof NotSupportedError) {
+        return HttpStatus.NOT_IMPLEMENTED;
+    }
+    return HttpStatus.INTERNAL_SERVER_ERROR;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
     private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -24,7 +44,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const request = ctx.getRequest<Request>();
         const requestPath = request.path || request.url.split("?")[0] || "/";
 
-        const status = AllExceptionsFilter.statusOf(exception);
+        const status = httpStatusOf(exception);
         const { message, responseBody } = AllExceptionsFilter.contentOf(
             exception,
             isProduction,
@@ -48,25 +68,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
             ...(responseBody ?? {}),
             message,
         });
-    }
-
-    private static statusOf(exception: unknown): number {
-        if (exception instanceof HttpException) {
-            return exception.getStatus();
-        }
-        if (
-            exception instanceof EntityNotFoundError ||
-            exception instanceof NotFoundError
-        ) {
-            return HttpStatus.NOT_FOUND;
-        }
-        if (exception instanceof ConflictError) {
-            return HttpStatus.CONFLICT;
-        }
-        if (exception instanceof NotSupportedError) {
-            return HttpStatus.NOT_IMPLEMENTED;
-        }
-        return HttpStatus.INTERNAL_SERVER_ERROR;
     }
 
     /** The message, and the fields of an HTTP exception's own body. */

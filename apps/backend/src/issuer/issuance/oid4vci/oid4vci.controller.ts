@@ -190,7 +190,8 @@ export class Oid4vciController {
      *
      * @param req The request
      * @param tenantId The tenant ID
-     * @returns The credential response if ready, or issuance_pending error
+     * @returns The credential response if ready (HTTP 200), or the
+     * `transaction_id` and `interval` of a pending transaction (HTTP 202)
      */
     @Post("deferred_credential")
     @HttpCode(HttpStatus.OK)
@@ -210,9 +211,18 @@ export class Oid4vciController {
         },
     })
     @ApiResponse({
+        status: 202,
+        description:
+            "The credential is not ready yet: `transaction_id` and `interval` (seconds to wait before the next request), as JSON or as a JWE (`application/jwt`) when the encrypted request carries `credential_response_encryption`.",
+        content: {
+            "application/json": {},
+            "application/jwt": { schema: { type: "string" } },
+        },
+    })
+    @ApiResponse({
         status: 400,
         description:
-            "OAuth error: `issuance_pending` (with `interval`), `invalid_transaction_id`, `invalid_credential_request` or `invalid_encryption_parameters`.",
+            "OAuth error: `invalid_transaction_id` (unknown, expired or already used), `credential_request_denied` (the issuer can no longer issue the credential; stop polling), `invalid_credential_request` or `invalid_encryption_parameters`.",
     })
     async deferredCredential(
         @Req() req: Request,
@@ -224,6 +234,7 @@ export class Oid4vciController {
             .getDeferredCredential(requestContext, tenantId)
             .then(
                 (result) => {
+                    if (result.pending) res.status(HttpStatus.ACCEPTED);
                     if (result.deferredCredentialResponseJwt) {
                         res.setHeader("Content-Type", "application/jwt");
                         return result.deferredCredentialResponseJwt;

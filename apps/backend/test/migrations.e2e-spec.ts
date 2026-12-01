@@ -39,6 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
+import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1637,6 +1638,70 @@ describe("Migration tests", () => {
             });
         });
     });
+
+    describeNullableColumn(
+        "AddCredentialStatusChanges1787560000000",
+        new AddCredentialStatusChanges1787560000000(),
+        {
+            table: "status_mapping",
+            column: "reference",
+            entities: async () => {
+                const [
+                    { StatusMapping },
+                    { StatusListEntity },
+                    { BulkRevocationEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/status-list/entities/status-mapping.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/status-list/entities/status-list.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/status-list/entities/bulk-revocation.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    StatusMapping,
+                    StatusListEntity,
+                    BulkRevocationEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "status_list_entity" ("id", "tenantId", "elements", "stack", "bits", "version") VALUES ('list-1', 't', '[1]', '[]', 1, 1)`,
+                `INSERT INTO "status_mapping" ("tenantId", "sessionId", "statusListId", "list", "index", "credentialConfigurationId") VALUES ('t', 's', 'list-1', 'https://issuer.example/list-1', 0, 'c')`,
+            ],
+            row: `"sessionId" = 's'`,
+            afterUp: async (dataSource) => {
+                const mappings = dataSource.getRepository("StatusMapping");
+                const issuedAt = new Date("2026-03-01T10:15:30.250Z");
+                await mappings.update(
+                    { sessionId: "s" },
+                    { issuedAt, statusReason: "fraud", keyChainId: "k" },
+                );
+                expect(
+                    await mappings.findOneByOrFail({ sessionId: "s" }),
+                ).toMatchObject({
+                    issuedAt,
+                    statusReason: "fraud",
+                    keyChainId: "k",
+                    statusComment: null,
+                });
+                expect(
+                    await dataSource
+                        .createQueryRunner()
+                        .hasTable("bulk_revocation"),
+                ).toBe(true);
+            },
+        },
+    );
 
     describeNullableSessionColumn(
         "AddAccessKeyChainIdToSession1784900000000",

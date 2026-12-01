@@ -11,6 +11,11 @@ import {
     type VerifyAccessTokenRequestReturn,
 } from "@openid4vc/oauth2";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
+import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
@@ -129,9 +134,38 @@ export class ExchangeAccessToken {
         private readonly signingKeys: AccessTokenSigningKeys,
         private readonly settings: Oid4vciSettings,
         private readonly dpopProofs: DpopProofReplayRegistry,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
-    async execute({ tenantId, body, request }: AccessTokenRequest) {
+    /**
+     * Exchange a grant for an access token. Once the session is known, the
+     * outcome is recorded in the event register: `token.issued`, or
+     * `issuance.rejected` with the OAuth error.
+     */
+    async execute(input: AccessTokenRequest) {
+        const found: { session?: SessionData } = {};
+        try {
+            return await this.exchange(input, found);
+        } catch (error) {
+            if (found.session && error instanceof OAuthError) {
+                await this.events.recordQuietly({
+                    tenantId: input.tenantId,
+                    sessionId: found.session.id,
+                    reference: found.session.reference ?? null,
+                    type: "issuance.rejected",
+                    outcome: "failure",
+                    reason: error.description ?? error.code,
+                    details: { endpoint: "token", error: error.code },
+                });
+            }
+            throw error;
+        }
+    }
+
+    private async exchange(
+        { tenantId, body, request }: AccessTokenRequest,
+        found: { session?: SessionData },
+    ) {
         let parsed: ParsedAccessTokenRequest;
         try {
             parsed = this.servers.forTenant(tenantId).parseAccessTokenRequest({
@@ -158,6 +192,11 @@ export class ExchangeAccessToken {
         const isRefreshGrant = grantType === refreshTokenGrantIdentifier;
 
         const session = await this.findSession(tenantId, parsed);
+        const eventSubject = {
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+        };
 
         // Single use: sessions consumed by the token or credential endpoint
         // cannot be redeemed again. Refresh tokens remain usable.
@@ -176,6 +215,9 @@ export class ExchangeAccessToken {
                 session.credentialPayload?.flow,
             );
         }
+        // Rejections are recorded only from here: a spent or expired offer
+        // can be replayed without limit and has nothing left to record.
+        found.session = session;
 
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
@@ -203,7 +245,22 @@ export class ExchangeAccessToken {
                 walletAttestationPolicy.walletProviderTrustLists,
                 walletAttestationPolicy.walletAttestationStatusCheckMode,
             )
-            .catch((err) => {
+            .catch(async (err) => {
+                await this.events.recordQuietly({
+                    ...eventSubject,
+                    type: "wallet_attestation.checked",
+                    outcome: "failure",
+                    reason:
+                        err instanceof Error
+                            ? err.message
+                            : "Client attestation validation failed",
+                    details: {
+                        endpoint: "token",
+                        walletProvider: unverifiedJwtIssuer(
+                            parsed.clientAttestation?.clientAttestationJwt,
+                        ),
+                    },
+                });
                 // The message may reach the wallet, see the port.
                 throw new OAuthError(
                     "invalid_client",
@@ -222,6 +279,17 @@ export class ExchangeAccessToken {
 
         const clientAttestationJwt =
             parsed.clientAttestation?.clientAttestationJwt;
+        if (clientAttestationJwt) {
+            await this.events.record({
+                ...eventSubject,
+                type: "wallet_attestation.checked",
+                details: {
+                    endpoint: "token",
+                    walletProvider: unverifiedJwtIssuer(clientAttestationJwt),
+                    walletInstanceStatus: Boolean(walletInstanceStatus),
+                },
+            });
+        }
         const clientKeyJkt =
             await clientInstanceKeyThumbprint(clientAttestationJwt);
         if (
@@ -490,6 +558,15 @@ export class ExchangeAccessToken {
             });
         }
 
+        await this.events.recordQuietly({
+            ...eventSubject,
+            type: "token.issued",
+            details: {
+                grantType,
+                dpopBound: Boolean(dpop?.jwkThumbprint ?? session.dpop_jkt),
+                refreshToken: Boolean(tokenResponse.refresh_token),
+            },
+        });
         return tokenResponse;
     }
 

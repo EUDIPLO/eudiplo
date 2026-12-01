@@ -1,0 +1,336 @@
+import "reflect-metadata";
+import { verifyEventExport } from "@eudiplo/config-format/event-register.js";
+import { INestApplication } from "@nestjs/common";
+import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
+import { Openid4vciClient } from "@openid4vc/openid4vci";
+import type { Jwk, JwsSignerJwk } from "@owf/jose";
+import { exportJWK, generateKeyPair } from "jose";
+import request from "supertest";
+import { App } from "supertest/types";
+import { DataSource } from "typeorm";
+import { Agent, setGlobalDispatcher } from "undici";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
+import { RegisterEventEntity } from "../../src/event-register/entities/register-event.entity.js";
+import {
+    callbacks,
+    clientToken,
+    getSignJwsCallback,
+    IssuanceTestContext,
+    setupIssuanceTestApp,
+} from "../utils.js";
+
+setGlobalDispatcher(
+    new Agent({
+        connect: {
+            rejectUnauthorized: false,
+        },
+    }),
+);
+
+const CONFIGURATION = "pid-no-key";
+
+describe("Event register", () => {
+    let app: INestApplication<App>;
+    let authToken: string;
+    let clientId: string;
+    let ctx: IssuanceTestContext;
+
+    beforeAll(async () => {
+        ctx = await setupIssuanceTestApp({
+            extraRoles: [Role.AuditRead, Role.Clients],
+        });
+        app = ctx.app;
+        authToken = ctx.authToken;
+        clientId = ctx.clientId;
+    });
+
+    afterAll(async () => {
+        await app?.close();
+    });
+
+    const api = () => request(app.getHttpServer());
+    const authed = (path: string) =>
+        api()
+            .get(path)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`);
+
+    async function eventsOf(sessionId: string) {
+        const response = await authed(`/events?sessionId=${sessionId}`).expect(
+            200,
+        );
+        return response.body as {
+            sequence: number;
+            type: string;
+            outcome: string;
+            reason: string | null;
+            reference: string | null;
+            details: Record<string, unknown> | null;
+        }[];
+    }
+
+    /**
+     * Run the pre-authorized code flow up to the credential request. With
+     * `badNonce`, the proof carries a nonce the issuer never issued.
+     */
+    async function issue({ badNonce = false } = {}) {
+        const offer = await api()
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: [CONFIGURATION],
+                flow: "pre_authorized_code",
+                reference: "case-42",
+            })
+            .expect(201);
+        const keyPair = await generateKeyPair("ES256", { extractable: true });
+        const privateJwk = await exportJWK(keyPair.privateKey);
+        const publicJwk = await exportJWK(keyPair.publicKey);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+                signJws: getSignJwsCallback([privateJwk as Jwk]),
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(
+            offer.body.uri,
+        );
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const { accessTokenResponse } =
+            await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+                credentialOffer,
+                issuerMetadata,
+            });
+        const { c_nonce } = await client.requestNonce({ issuerMetadata });
+        const { jwt } = await client.createCredentialRequestJwtProof({
+            issuerMetadata,
+            signer: {
+                method: "jwk",
+                alg: "ES256",
+                publicJwk,
+            } as JwsSignerJwk,
+            clientId,
+            issuedAt: new Date(),
+            credentialConfigurationId: CONFIGURATION,
+            nonce: badNonce ? "never-issued" : c_nonce,
+        });
+        const retrieve = client.retrieveCredentials({
+            accessToken: accessTokenResponse.access_token,
+            credentialConfigurationId: CONFIGURATION,
+            issuerMetadata,
+            proofs: { jwt: [jwt] },
+        });
+        if (badNonce) {
+            await expect(retrieve).rejects.toThrow();
+            return { session: offer.body.session as string };
+        }
+        const credentials = await retrieve;
+        await client.sendNotification({
+            issuerMetadata,
+            notification: {
+                notificationId: credentials.credentialResponse.notification_id!,
+                event: "credential_accepted",
+            },
+            accessToken: accessTokenResponse.access_token,
+        });
+        return { session: offer.body.session as string };
+    }
+
+    let completed: string;
+
+    test("a completed issuance records its steps in order, without gaps", async () => {
+        completed = (await issue()).session;
+        const events = await eventsOf(completed);
+        expect(events.map((event) => event.type)).toEqual([
+            "offer.created",
+            "token.issued",
+            "credential.requested",
+            "credential.prepared",
+            "credential.signed",
+            "credential.delivered",
+            "notification.received",
+        ]);
+        // Consecutive: no other session issued meanwhile.
+        const sequences = events.map((event) => event.sequence);
+        expect(sequences).toEqual(
+            sequences.map((_, index) => sequences[0] + index),
+        );
+        expect(events.every((event) => event.outcome === "success")).toBe(true);
+        expect(events.every((event) => event.reference === "case-42")).toBe(
+            true,
+        );
+        const prepared = events[3].details!;
+        // Keyed: claims cannot be guessed from the register.
+        expect(prepared.payloadDigest).toMatch(/^hmac-sha-256:[0-9a-f]{64}$/);
+        expect(prepared.configurationDigest).toMatch(/^sha-256:[0-9a-f]{64}$/);
+        const signed = events[4].details!;
+        expect(signed).toMatchObject({
+            credentialConfigurationId: CONFIGURATION,
+            format: "dc+sd-jwt",
+            algorithm: "ES256",
+        });
+        expect(events[5].details!.credentialDigests).toEqual([
+            signed.credentialDigest,
+        ]);
+        expect(prepared.statusList).toMatchObject({
+            uri: expect.stringContaining("/status-management/"),
+            index: expect.any(Number),
+        });
+        // Claim values (defaults of the configuration) stay out of the register.
+        expect(JSON.stringify(events)).not.toContain("KÖLN");
+    });
+
+    test("a rejected issuance records the rejection with its reason", async () => {
+        const { session } = await issue({ badNonce: true });
+        const events = await eventsOf(session);
+        expect(events.map((event) => event.type)).toEqual([
+            "offer.created",
+            "token.issued",
+            "credential.requested",
+            "issuance.rejected",
+        ]);
+        const rejected = events[3];
+        expect(rejected.outcome).toBe("failure");
+        expect(rejected.reason).toBeTruthy();
+        expect(rejected.details).toMatchObject({
+            endpoint: "credential",
+            error: "invalid_nonce",
+        });
+    });
+
+    test("revoking the credential records the status change", async () => {
+        const [prepared] = (await eventsOf(completed)).filter(
+            (event) => event.type === "credential.prepared",
+        );
+        const statusList = prepared.details!.statusList as {
+            uri: string;
+            index: number;
+        };
+        const revoke = () =>
+            api()
+                .post("/session/revoke")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ sessionId: completed, status: 1 });
+        await revoke().expect((response) =>
+            expect(response.status).toBeLessThan(300),
+        );
+        const changes = (await eventsOf(completed)).filter(
+            (event) => event.type === "credential.status_changed",
+        );
+        expect(changes).toHaveLength(1);
+        expect(changes[0].details).toMatchObject({
+            uri: statusList.uri,
+            index: statusList.index,
+            previousStatus: 0,
+            status: 1,
+        });
+        // Revoked is final; a repeated revocation changes and records nothing.
+        await revoke();
+        expect(
+            (await eventsOf(completed)).filter(
+                (event) => event.type === "credential.status_changed",
+            ),
+        ).toHaveLength(1);
+    });
+
+    test("deleting the session leaves its events and the chain intact", async () => {
+        const before = await eventsOf(completed);
+        await api()
+            .delete(`/session/${completed}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect((response) => {
+                expect([200, 204]).toContain(response.status);
+            });
+        expect(await eventsOf(completed)).toEqual(before);
+        const verification = await authed("/events/verify").expect(200);
+        expect(verification.body).toMatchObject({ valid: true });
+    });
+
+    test("the export verifies without EUDIPLO", async () => {
+        const response = await authed("/events/export")
+            .buffer(true)
+            .parse((res, done) => {
+                let text = "";
+                res.setEncoding("utf8");
+                res.on("data", (chunk: string) => {
+                    text += chunk;
+                });
+                res.on("end", () => done(null, text));
+            })
+            .expect(200);
+        expect(response.headers["content-type"]).toContain("application/jsonl");
+        const lines = (response.body as string).trim().split("\n");
+        const result = await verifyEventExport(lines);
+        expect(result.valid).toBe(true);
+        expect(result.manifest?.count).toBe(lines.length - 1);
+        const verification = await authed("/events/verify").expect(200);
+        expect(result.manifest?.headHash).toBe(verification.body.headHash);
+    });
+
+    test("the API offers no way to change or delete events", async () => {
+        const [event] = (await authed("/events?limit=1").expect(200)).body;
+        for (const path of ["/events", `/events/${event.eventId}`]) {
+            for (const method of ["delete", "put", "patch", "post"] as const)
+                await api()
+                    [method](path)
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send({ reason: "changed" })
+                    .expect(404);
+        }
+    });
+
+    test("rejects invalid queries", async () => {
+        for (const query of [
+            "from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z",
+            "limit=1001",
+            "type=unknown.type",
+            "foo=1",
+            "afterSequence=-1",
+        ])
+            await authed(`/events?${query}`).expect(400);
+        await authed("/events/export?from=yesterday").expect(400);
+    });
+
+    test("needs audit:read", async () => {
+        const token = await clientToken(app, authToken, "event-reader", [
+            Role.IssuanceRead,
+        ]);
+        for (const path of ["/events", "/events/verify", "/events/export"])
+            await api()
+                .get(path)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${token}`)
+                .expect(403);
+    });
+
+    test("changing a stored event breaks the chain verification", async () => {
+        const repository = app
+            .get(DataSource)
+            .getRepository(RegisterEventEntity);
+        const [{ tenantId }] = (await authed("/events?limit=1").expect(200))
+            .body;
+        const [first] = await repository.find({
+            where: { tenantId },
+            order: { sequence: "ASC" },
+            take: 1,
+        });
+        await repository.update(
+            { eventId: first.eventId },
+            { reason: "tampered" },
+        );
+        const verification = await authed("/events/verify").expect(200);
+        expect(verification.body).toMatchObject({
+            valid: false,
+            error: { sequence: first.sequence, problem: "hash_mismatch" },
+        });
+    });
+});
