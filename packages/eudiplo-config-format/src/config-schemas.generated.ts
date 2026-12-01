@@ -20045,6 +20045,148 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v5/TenantConfigFile.schema.json",
+    "title": "TenantConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v5/TenantConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "default": "EUDIPLO",
+            "description": "Display name of the tenant.",
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "description": "Optional tenant description.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionConfig": {
+            "description": "Optional tenant-specific session storage configuration.",
+            "type": "object",
+            "properties": {
+              "ttlSeconds": {
+                "description": "Retention of session claims in seconds.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "cleanupMode": {
+                "description": "Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.",
+                "type": "string",
+                "enum": [
+                  "full",
+                  "anonymize"
+                ]
+              },
+              "evidenceRetentionSeconds": {
+                "description": "Retention in seconds of presented credentials and their verification results; unset follows the TTL.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "logRetentionSeconds": {
+                "description": "Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "keepIssuanceRecords": {
+                "description": "Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "statusListConfig": {
+            "description": "Optional tenant-specific status list defaults.",
+            "type": "object",
+            "properties": {
+              "capacity": {
+                "description": "Default status list capacity.",
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 9007199254740991
+              },
+              "bits": {
+                "description": "Bits-per-status setting (1, 2, 4, or 8).",
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "const": 1
+                  },
+                  {
+                    "type": "number",
+                    "const": 2
+                  },
+                  {
+                    "type": "number",
+                    "const": 4
+                  },
+                  {
+                    "type": "number",
+                    "const": 8
+                  }
+                ]
+              },
+              "ttl": {
+                "description": "JWT TTL for status list tokens in seconds.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 9007199254740991
+              },
+              "immediateUpdate": {
+                "description": "Regenerate status list JWTs immediately after status updates.",
+                "type": "boolean"
+              },
+              "enableAggregation": {
+                "description": "Include aggregation_uri in generated status list JWTs.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "description": "Payload used when importing tenant metadata from config files."
+      }
+    },
+    "required": [
+      "$schema",
+      "metadata",
+      "spec"
+    ],
+    "additionalProperties": false
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v6/IssuanceConfigFile.schema.json",
     "title": "IssuanceConfigFile",
     "type": "object",

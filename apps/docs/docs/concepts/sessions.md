@@ -141,9 +141,9 @@ Once a wallet request has resolved its session (by offer ID, `walletNonce`, `iss
 - `failureCodes`, the [failure codes](../reference/session-outcome.md#failure-codes) of the failed sessions, most frequent first, at most 10 and cut to 255 characters; failed sessions without a code are not listed; issuance sessions record `credential_failure` and `credential_deleted` from [wallet notifications](../reference/session-outcome.md#issuance-notifications),
 - `lastCompletedAt`, the last update of the most recently updated completed session (`null` when none completed).
 
-Only stored sessions count: in the default `full` [cleanup](#session-cleanup) mode, sessions older than the TTL are deleted and drop out. `retention` reports the tenant's effective `ttlSeconds` and `cleanupMode`, so a client can tell how far back the counts reach.
+Only stored sessions count: in the default `full` [cleanup](#session-cleanup) mode, sessions are deleted and drop out once their retention ends ([Data Retention](../operate/data-retention.md)); kept issuance records and sessions under legal hold are still counted. `retention` reports the tenant's effective `ttlSeconds`, `cleanupMode`, `evidenceRetentionSeconds`, `logRetentionSeconds` and `keepIssuanceRecords`, so a client can tell how far back the counts reach.
 
-The web client's dashboard shows these numbers for all stored sessions and for an activity window that retention allows: the last seven days by day when sessions are kept for a week or anonymized, fewer days when they are kept for two to six days, and otherwise the last hours by hour, for example the last 24 hours with the default TTL.
+The web client's dashboard shows these numbers for all stored sessions and for an activity window that retention allows: the last seven days by day when the TTL is a week or longer or sessions are anonymized, fewer days when the TTL is two to six days, and otherwise the last hours by hour, for example the last 24 hours with the default TTL.
 
 ```http
 GET /api/session/stats?createdFrom=2026-10-04T00:00:00%2B02:00&createdTo=2026-10-10T23:59:59%2B02:00
@@ -157,16 +157,18 @@ GET /api/session/stats?createdFrom=2026-10-04T00:00:00%2B02:00&createdTo=2026-10
     "failureCodes": [{ "code": "trust_chain_not_trusted", "count": 1 }],
     "lastCompletedAt": "2026-10-10T08:12:44.000Z"
   },
-  "retention": { "ttlSeconds": 86400, "cleanupMode": "full" }
+  "retention": {
+    "ttlSeconds": 86400,
+    "cleanupMode": "full",
+    "evidenceRetentionSeconds": 86400,
+    "logRetentionSeconds": null,
+    "keepIssuanceRecords": true
+  }
 }
 ```
 
 ## Session cleanup
 
-Sessions contain personal data: claims, offers, authorization requests and presented credentials. Sensitive fields are encrypted at rest ([Security model](security-model.md#encryption-at-rest)), and sessions are kept only for a retention period:
+Sessions contain personal data: claims, offers, authorization requests and presented credentials. Sensitive fields are encrypted at rest ([Security model](security-model.md#encryption-at-rest)). A maintenance job runs every `SESSION_TIDY_UP_INTERVAL` seconds (default one hour): it marks overdue sessions as `expired`, then clears or deletes session data by category, each with its own period: claims after the TTL, counted from creation (default `SESSION_TTL`, 24 hours), presented credentials (evidence) after their own period, and each session log entry after the log period, counted from the entry. Issuance sessions whose credentials carry a status are kept by default, so their credentials stay revocable, and sessions under legal hold are left untouched. `deletionProtection` in the session list and detail tells why a session cannot be deleted. The cleared fields, the `full` and `anonymize` modes, the settings and legal holds are described in [Data Retention](../operate/data-retention.md).
 
-- A maintenance job runs every `SESSION_TIDY_UP_INTERVAL` seconds (default one hour). It marks overdue sessions as `expired`, then processes every session older than the tenant's TTL, counted from creation (default `SESSION_TTL`, 24 hours).
-- In `full` mode (default) the session is deleted.
-- In `anonymize` mode the session keeps its status, timestamps and protocol metadata, but `credentials`, `credentialPayload`, `auth_queries`, `offer`, `requestObject` and `responseEncryptionPrivateJwk` are cleared. The plaintext `reference`, `cancelReason` and `credentialConfigurationIds` are kept.
-
-The TTL also limits how long a pre-authorized code is valid. The global defaults are `SESSION_TTL` and `SESSION_CLEANUP_MODE` ([environment variables](../reference/environment-variables.md#session)); a tenant can override both through `/api/session-config`. Session log entries are stored separately and controlled by `LOG_SESSION_STORE` ([Logging](../operate/logging.md)).
+The TTL also limits how long a pre-authorized code is valid. The global defaults and the tenant settings (`/api/session-config`), session log retention and legal holds are described in [Data Retention](../operate/data-retention.md); which session log entries are stored is controlled by `LOG_SESSION_STORE` ([Logging](../operate/logging.md)).

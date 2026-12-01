@@ -70,7 +70,8 @@ LOG_SESSION_STORE=errors
 Read the entries with `GET /api/session/:id/logs` (role `issuance:offer` for
 issuance sessions, `presentation:request` for presentation sessions,
 `sessions:read` for both) or in the **Logs** tab of a session in the web client.
-They are deleted with their session ([session retention](database.md#session-retention)).
+They are deleted with their session, or earlier after `SESSION_LOG_RETENTION`
+seconds; entries of sessions under legal hold are kept ([Data Retention](data-retention.md)).
 `verbose` exposes internal file paths of the server to everyone who can read
 the session logs; use it for debugging only. The web client shows a stored
 stack trace collapsed under **Stack trace**.
@@ -91,14 +92,15 @@ status-list configurations, webhook endpoints, attribute providers,
 federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
-and ID), detach and reattach actions, generated client secrets and cancelled sessions (with the
-reason). Secrets are not recorded: the API keys of webhook endpoints and
+and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
+reason), changes to the session settings (`session_config_updated`,
+`session_config_reset`) and legal holds set and lifted (`legal_hold_set`,
+`legal_hold_lifted`, with the reason). Secrets are not recorded: the API keys of webhook endpoints and
 attribute providers and the upstream client secrets of chained authorization
 servers appear as `[REDACTED]`, and a changed secret is still listed among the
 changed fields. A [secret reference](secret-references.md#what-eudiplo-shows)
 in their place is no secret and is recorded as written. Not audited: key chains, trust lists, API clients and users (including
-role changes and secret rotation), KMS provider configuration,
-and session retention settings.
+role changes and secret rotation) and KMS provider configuration.
 
 Read the audit log under **Administration → Activity Logs** in the web client,
 or with role `audit:read` through the API:

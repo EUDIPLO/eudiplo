@@ -64,7 +64,7 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 4               | yes       |
+| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
 | `Client`             | `ClientConfigFile`            | 3               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
@@ -276,6 +276,11 @@ access tokens of authorization servers without `token.signingKeyId`
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
+
+**Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
+fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
+`keepIssuanceRecords` ([Data Retention](../operate/data-retention.md)). A v4
+document is migrated unchanged; 10.x cannot read v5 files.
 
 **Tenant v4** came with EUDIPLO 10.0 as well. Tenant v2 and v3, which only
 development builds of 10.0 wrote, kept the default key chains in `info.json`

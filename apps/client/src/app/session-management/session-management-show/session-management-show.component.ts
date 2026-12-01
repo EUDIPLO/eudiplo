@@ -67,6 +67,7 @@ import {
   type SessionResultSummary,
 } from '../session-outcome';
 import { presentedCredentials, type PresentedCredential } from '../presented-claims';
+import { deletionProtectionLabel } from '../session-delete-question';
 
 @Component({
   selector: 'app-session-management-show',
@@ -456,6 +457,8 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
   }
 
   readonly statusClass = sessionStatusClass;
+  /** "Legal hold" or "Issuance record kept" when the backend refuses to delete the session. */
+  readonly protectionLabel = deletionProtectionLabel;
 
   formatDate(dateString: string): string {
     if (!dateString) return 'N/A';

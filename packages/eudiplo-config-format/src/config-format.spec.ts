@@ -67,7 +67,7 @@ describe("portable schema identity and migrations", () => {
         },
         { ...file, $schema: `${schemaUrl("Tenant")}?version=1` },
         { ...file, $schema: schemaUrl("Tenant", 99) },
-        { ...file, $schema: schemaUrl("Tenant", 5) },
+        { ...file, $schema: schemaUrl("Tenant", 6) },
         { ...file, metadata: { generation: 0 } },
         { ...file, metadata: { id: "tenant" } },
         { ...file, spec: [] },
@@ -1188,7 +1188,7 @@ describe("portable schema identity and migrations", () => {
         ).toEqual([]);
     });
 
-    it("upgrades a v1 tenant to v4 unchanged", () => {
+    it("upgrades a v1 tenant to v5 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("Tenant", 1),
             metadata: { generation: 4 },
@@ -1200,13 +1200,46 @@ describe("portable schema identity and migrations", () => {
             "tenant-v2-default-access-key-chain",
             "tenant-v3-default-key-chains",
             "tenant-v4-key-chain-defaults",
+            "tenant-v5-retention",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 4));
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 4 });
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    it("upgrades a v4 tenant with session settings to v5 unchanged, and v5 accepts the retention fields", () => {
+        const v4 = {
+            $schema: schemaUrl("Tenant", 4),
+            metadata: { generation: 1 },
+            spec: {
+                name: "Demo Tenant",
+                sessionConfig: { ttlSeconds: 3600, cleanupMode: "anonymize" },
+            },
+        };
+        const result = migrateDocument(v4, validateConfigDocument);
+        expect(result.issues).toEqual([]);
+        expect(result.migrations).toEqual(["tenant-v5-retention"]);
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
+        expect(result.document.spec).toEqual(v4.spec);
+        expect(
+            migrateDocument(result.document, validateConfigDocument).migrations,
+        ).toEqual([]);
+        const v5 = {
+            ...result.document,
+            spec: {
+                name: "Demo Tenant",
+                sessionConfig: {
+                    ttlSeconds: 3600,
+                    evidenceRetentionSeconds: 31536000,
+                    logRetentionSeconds: 2592000,
+                    keepIssuanceRecords: true,
+                },
+            },
+        };
+        expect(migrateDocument(v5, validateConfigDocument).issues).toEqual([]);
     });
 
     it("moves the v2 default access key chain into defaultKeyChains", () => {
@@ -1239,7 +1272,7 @@ describe("portable schema identity and migrations", () => {
                 },
                 validateConfigDocument,
             );
-            expect(result.document.$schema).toBe(schemaUrl("Tenant", 4));
+            expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
             expect(result.document.spec).toEqual({ name: "Demo Tenant" });
             expect(result.document.metadata).toEqual({ generation: 2 });
             expect(result.issues).toEqual([

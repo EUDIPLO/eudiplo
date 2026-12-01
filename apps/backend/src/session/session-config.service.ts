@@ -9,7 +9,11 @@ import {
     type SessionRetentionSettings,
 } from "./domain/session-retention.js";
 import { UpdateSessionConfigDto } from "./dto/update-session-config.dto.js";
-import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
+import {
+    retentionDefaults,
+    SESSION_SETTINGS,
+    type SessionSettings,
+} from "./session-settings.js";
 
 /**
  * Service for managing session storage configuration per tenant.
@@ -58,14 +62,13 @@ export class SessionConfigService {
     async getEffectiveConfig(
         tenantId: string,
     ): Promise<SessionRetentionSettings> {
-        const config = await this.getConfig(tenantId);
+        // A tenant without a row follows the defaults, as the cleanup job
+        // treats sessions of unknown tenants.
+        const tenant = await this.tenantRepository.findOneBy({ id: tenantId });
         // The rule of the cleanup job, so callers see what it will do.
         return retentionForTenant(
-            { tenantId, ...config },
-            {
-                ttlSeconds: this.getDefaultTtlSeconds(),
-                cleanupMode: this.getDefaultCleanupMode(),
-            },
+            { tenantId, ...tenant?.sessionConfig },
+            retentionDefaults(this.settings),
         );
     }
 
@@ -107,6 +110,20 @@ export class SessionConfigService {
         // Handle cleanupMode
         if (config.cleanupMode !== undefined) {
             updatedConfig.cleanupMode = config.cleanupMode;
+        }
+
+        // null resets to the default, a value sets it.
+        for (const field of [
+            "evidenceRetentionSeconds",
+            "logRetentionSeconds",
+            "keepIssuanceRecords",
+        ] as const) {
+            const value = config[field];
+            if (value === null) {
+                delete updatedConfig[field];
+            } else if (value !== undefined) {
+                (updatedConfig as Record<typeof field, unknown>)[field] = value;
+            }
         }
 
         await this.tenantRepository.update(

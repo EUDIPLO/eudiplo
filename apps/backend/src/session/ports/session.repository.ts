@@ -12,6 +12,10 @@ import type {
     SessionType,
 } from "../domain/session-list.js";
 import type {
+    SessionDeletionProtection,
+    SessionRetentionProtection,
+} from "../domain/session-retention.js";
+import type {
     SessionLifecycleContext,
     SessionStateUpdate,
     SessionStatus,
@@ -31,6 +35,13 @@ export interface SessionCredentialOffer {
     offer: CredentialOfferObject | null;
     status: SessionStatus;
     expiresAt?: Date;
+}
+
+/** What decides whether a session may be deleted. */
+export interface SessionProtectionSubject {
+    id: string;
+    reference?: string | null;
+    requestId?: string | null;
 }
 
 /** Number of sessions of a tenant per kind and status. */
@@ -151,14 +162,24 @@ export interface SessionRepository {
         },
     ): Promise<Date | null>;
     /**
-     * Missing sessions, sessions owned by another tenant and, with `type`,
-     * sessions of the other type are all no-ops.
+     * Delete the session unless a legal hold names it or, with
+     * `keepIssuanceRecords`, it is an issuance session with status entries,
+     * in one statement. Returns whether it was deleted: missing sessions,
+     * sessions owned by another tenant, with `type` sessions of the other
+     * type, and protected sessions are all left untouched.
      */
     deleteForTenant(
         tenantId: string,
         sessionId: string,
-        type?: SessionType,
-    ): Promise<void>;
+        type: SessionType | undefined,
+        protection: SessionRetentionProtection,
+    ): Promise<boolean>;
+    /** Why each of the tenant's sessions may not be deleted; an empty list when it may. */
+    deletionProtectionFor(
+        tenantId: string,
+        sessions: readonly SessionProtectionSubject[],
+        protection: SessionRetentionProtection,
+    ): Promise<Map<string, SessionDeletionProtection[]>>;
 
     /**
      * Privileged cross-tenant selection of sessions overdue before `before`:
@@ -170,14 +191,34 @@ export interface SessionRepository {
     ): Promise<SessionLifecycleContext[]>;
     /** Privileged cross-tenant counts; tenants without sessions are omitted. */
     countSessionsByStatus(): Promise<SessionCount[]>;
+    /**
+     * Delete the tenant's sessions created before `cutoff`, except those a
+     * legal hold names and, with `keepIssuanceRecords`, issuance sessions
+     * with status entries.
+     */
     deleteSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,
+        protection: SessionRetentionProtection,
     ): Promise<number>;
-    anonymizeSessionsCreatedBefore(
+    /**
+     * Clear claims, offers, authorization requests and keys of the tenant's
+     * sessions created before `cutoff` that no legal hold names.
+     */
+    removeClaimsOfSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,
     ): Promise<number>;
+    /**
+     * Clear presented credentials and their verification results of the
+     * tenant's sessions created before `cutoff` that no legal hold names.
+     */
+    removeEvidenceOfSessionsCreatedBefore(
+        tenantId: string,
+        cutoff: Date,
+    ): Promise<number>;
+    /** Delete log entries older than `cutoff` of the tenant's sessions that no legal hold names. */
+    deleteSessionLogsBefore(tenantId: string, cutoff: Date): Promise<number>;
     /** An empty known-tenant list must be a no-op, never a global delete. */
     deleteOrphanedSessionsCreatedBefore(
         knownTenantIds: string[],
