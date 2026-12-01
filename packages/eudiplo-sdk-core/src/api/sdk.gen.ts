@@ -1256,7 +1256,7 @@ export const deferredControllerCompleteDeferred = <ThrowOnError extends boolean 
 /**
  * Fail a deferred credential transaction
  *
- * Marks a deferred credential transaction as failed. The wallet will receive an invalid_transaction_id error when attempting retrieval.
+ * Marks a deferred credential transaction as failed. The wallet will receive a credential_request_denied error, with this message as error_description, when attempting retrieval.
  */
 export const deferredControllerFailDeferred = <ThrowOnError extends boolean = true>(options: Options<DeferredControllerFailDeferredData, ThrowOnError>): RequestResult<DeferredControllerFailDeferredResponses, DeferredControllerFailDeferredErrors, ThrowOnError> => (options.client ?? client).post<DeferredControllerFailDeferredResponses, DeferredControllerFailDeferredErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

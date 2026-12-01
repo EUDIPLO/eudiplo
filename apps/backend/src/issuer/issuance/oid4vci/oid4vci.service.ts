@@ -954,7 +954,7 @@ export class Oid4vciService {
      * the response is encrypted when the request asks for it.
      * @param req The request
      * @param tenantId The tenant ID
-     * @returns Credential response or issuance_pending error
+     * @returns The credential response, or the pending transaction
      */
     @Span("oid4vci.getDeferredCredential")
     async getDeferredCredential(
@@ -1056,14 +1056,30 @@ export class Oid4vciService {
             deferredCredentialRequest.transaction_id,
             tenantId,
             issuerMetadata,
-            async (credential) => {
+            async (content) => {
+                // Section 9.2: the response is encrypted when the request asks
+                // for it, whether it carries the credential or the pending
+                // transaction.
                 const credentialResponseEncryption =
                     deferredCredentialRequest.credential_response_encryption;
                 try {
-                    return await issuer.createDeferredCredentialResponse({
-                        credentials: [{ credential }],
-                        credentialResponseEncryption,
-                    });
+                    const payload =
+                        content.kind === "ready"
+                            ? {
+                                  credentials: [
+                                      { credential: content.credential },
+                                  ],
+                              }
+                            : {
+                                  transactionId: content.transactionId,
+                                  interval: content.interval,
+                              };
+                    const response =
+                        await issuer.createDeferredCredentialResponse({
+                            ...payload,
+                            credentialResponseEncryption,
+                        });
+                    return { ...response, pending: content.kind === "pending" };
                 } catch (error) {
                     // The parser checked alg and enc but not the key itself;
                     // the only key used here is the wallet's.
@@ -1080,10 +1096,14 @@ export class Oid4vciService {
     }
 }
 
-/** The deferred credential response, with its JWE when it is encrypted. */
+/**
+ * The deferred credential response, with its JWE when it is encrypted.
+ * `pending` is true when it carries a pending transaction instead of the
+ * credential, which Section 9.2 answers with HTTP 202.
+ */
 export type DeferredCredentialResult = Awaited<
     ReturnType<Openid4vciIssuer["createDeferredCredentialResponse"]>
->;
+> & { pending: boolean };
 
 /**
  * A failure to decrypt a credential request that is not the wallet's (key

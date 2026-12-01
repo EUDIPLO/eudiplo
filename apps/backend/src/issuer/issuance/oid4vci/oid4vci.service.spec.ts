@@ -32,6 +32,7 @@ import {
 } from "./domain/authorization-server-errors.js";
 import { InvalidCredentialOffer } from "./domain/credential-offer-errors.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
+import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
 import { CredentialRequestException } from "./exceptions/index.js";
 import { Oid4vciService } from "./oid4vci.service.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
@@ -1308,6 +1309,7 @@ describe("Oid4vciService.getDeferredCredential", () => {
         parse?: (options: Record<string, unknown>) => unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
         metadata?: unknown;
+        content?: DeferredResponseContent;
     }) {
         let decryptJwe:
             | ((
@@ -1321,10 +1323,17 @@ describe("Oid4vciService.getDeferredCredential", () => {
             | undefined;
         const parseOptions: Record<string, unknown>[] = [];
         const createDeferredCredentialResponse = vi.fn(
-            async (options: { credentials: unknown }) => ({
-                deferredCredentialResponse: {
-                    credentials: options.credentials,
-                },
+            async (options: {
+                credentials?: unknown;
+                transactionId?: string;
+                interval?: number;
+            }) => ({
+                deferredCredentialResponse: options.credentials
+                    ? { credentials: options.credentials }
+                    : {
+                          transaction_id: options.transactionId,
+                          interval: options.interval,
+                      },
             }),
         );
         const getDeferredCredential = vi.fn(
@@ -1333,8 +1342,16 @@ describe("Oid4vciService.getDeferredCredential", () => {
                 _transactionId: string,
                 _tenantId: string,
                 _metadata: unknown,
-                buildResponse: (credential: string) => Promise<unknown>,
-            ) => buildResponse("credential-jwt"),
+                buildResponse: (
+                    content: DeferredResponseContent,
+                ) => Promise<unknown>,
+            ) =>
+                buildResponse(
+                    overrides.content ?? {
+                        kind: "ready",
+                        credential: "credential-jwt",
+                    },
+                ),
         );
         const instance = service({
             ...(overrides.metadata !== undefined && {
@@ -1388,6 +1405,7 @@ describe("Oid4vciService.getDeferredCredential", () => {
             deferredCredentialResponse: {
                 credentials: [{ credential: "credential-jwt" }],
             },
+            pending: false,
         });
         expect(parseOptions[0]).toMatchObject({
             contentType: "application/json",
@@ -1422,6 +1440,37 @@ describe("Oid4vciService.getDeferredCredential", () => {
         );
         expect(createDeferredCredentialResponse).toHaveBeenCalledWith({
             credentials: [{ credential: "credential-jwt" }],
+            credentialResponseEncryption,
+        });
+    });
+
+    it("builds the pending response from its transaction_id and interval with the requested encryption parameters", async () => {
+        const credentialResponseEncryption = {
+            jwk: { kty: "EC", alg: "ECDH-ES" },
+            enc: "A128GCM",
+        };
+        const { instance, createDeferredCredentialResponse } = setup({
+            content: { kind: "pending", transactionId: "tx", interval: 30 },
+            parse: () => ({
+                deferredCredentialRequest: {
+                    transaction_id: "tx",
+                    credential_response_encryption:
+                        credentialResponseEncryption,
+                },
+            }),
+        });
+        await expect(
+            instance.getDeferredCredential(
+                { ...plain, contentType: "application/jwt", body: "a.b.c.d.e" },
+                "tenant",
+            ),
+        ).resolves.toEqual({
+            deferredCredentialResponse: { transaction_id: "tx", interval: 30 },
+            pending: true,
+        });
+        expect(createDeferredCredentialResponse).toHaveBeenCalledWith({
+            transactionId: "tx",
+            interval: 30,
             credentialResponseEncryption,
         });
     });
