@@ -80,6 +80,13 @@ export function datasetDigest(dataset: DeferredDataset): string {
         .digest("base64url");
 }
 
+/** Orders keys by UTF-16 code units, independent of locale. */
+function compareCodeUnits(a: string, b: string): number {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+}
+
 function canonicalJson(value: unknown): string {
     if (value === null || typeof value !== "object") {
         // undefined in an array becomes null, as in JSON.stringify
@@ -90,7 +97,7 @@ function canonicalJson(value: unknown): string {
     }
     const entries = Object.entries(value as Record<string, unknown>)
         .filter(([, item]) => item !== undefined)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        .sort(([a], [b]) => compareCodeUnits(a, b));
     return `{${entries
         .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
         .join(",")}}`;

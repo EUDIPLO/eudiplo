@@ -62,6 +62,15 @@ export function deciderLabel(key: string | null | undefined, display?: string | 
   return key;
 }
 
+/** The query parameters that select the transactions of a filter. */
+function listQuery(
+  filter: DeferredFilter
+): { awaitingApproval: true } | { status: DeferredStatus } | Record<string, never> {
+  if (filter === 'awaiting') return { awaitingApproval: true };
+  if (filter === 'all') return {};
+  return { status: filter };
+}
+
 /** Deferred issuance transactions and their approval (`/api/issuer/deferred`). */
 @Injectable({ providedIn: 'root' })
 export class DeferredIssuanceService {
@@ -70,13 +79,9 @@ export class DeferredIssuanceService {
 
   /** One page (from 1) of the transactions the filter selects, newest first. */
   async list(filter: DeferredFilter, page = 1, pageSize = 25): Promise<DeferredTransactionPageDto> {
-    const query =
-      filter === 'awaiting'
-        ? { awaitingApproval: true }
-        : filter === 'all'
-          ? {}
-          : { status: filter };
-    const response = await deferredControllerList({ query: { ...query, page, pageSize } });
+    const response = await deferredControllerList({
+      query: { ...listQuery(filter), page, pageSize },
+    });
     return response.data as DeferredTransactionPageDto;
   }
 

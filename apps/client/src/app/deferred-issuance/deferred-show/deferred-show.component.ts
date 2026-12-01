@@ -19,7 +19,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, RouterModule } from '@angular/router';
-import type { DeferredTransactionDetailDto } from '@eudiplo/sdk-core';
+import type { DeferredTransactionDetailDto, DeferredTransactionDto } from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
@@ -35,6 +35,13 @@ import {
   type RejectionReason,
   rejectionReasonLabel,
 } from '../deferred-issuance.service';
+
+/** What an approval led to, for the snackbar. */
+function approvedMessage(result: DeferredTransactionDto): string {
+  if (result.status === 'ready') return 'Approved: the credential was issued';
+  if (result.status === 'pending') return 'Approved: waiting for the second approval';
+  return `Approved; the transaction is now ${deferredStatusLabel(result).toLowerCase()}`;
+}
 
 /** Outcomes of the checks before deferral, in words. */
 const CHECK_LABELS: {
@@ -187,11 +194,8 @@ export class DeferredShowComponent implements OnInit {
       return 'You approved already; a second person has to approve';
     }
     if (!this.deciding) return '';
-    return this.deciding === action
-      ? action === 'approve'
-        ? 'Approving…'
-        : 'Rejecting…'
-      : 'Wait until the other decision has been sent';
+    if (this.deciding !== action) return 'Wait until the other decision has been sent';
+    return action === 'approve' ? 'Approving…' : 'Rejecting…';
   }
 
   async approve(): Promise<void> {
@@ -220,15 +224,7 @@ export class DeferredShowComponent implements OnInit {
         transaction.transactionId,
         transaction.datasetDigest
       );
-      this.snackBar.open(
-        result.status === 'ready'
-          ? 'Approved: the credential was issued'
-          : result.status === 'pending'
-            ? 'Approved: waiting for the second approval'
-            : `Approved; the transaction is now ${deferredStatusLabel(result).toLowerCase()}`,
-        'Close',
-        { duration: 4000 }
-      );
+      this.snackBar.open(approvedMessage(result), 'Close', { duration: 4000 });
       await this.load();
       // Approve is gone once the transaction no longer waits: keep the focus on the page.
       focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement);

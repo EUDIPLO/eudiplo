@@ -11,10 +11,14 @@ const MAX_TEXT_LENGTH = 2000;
 /** Transactions live 24 hours; a year bounds the age filters generously. */
 const MAX_AGE = 366 * 24 * 3600;
 
-const booleanQuery = z.preprocess(
-    (value) => (value === "true" ? true : value === "false" ? false : value),
-    z.boolean(),
-);
+/** "true" and "false" as booleans; anything else is left for z.boolean() to refuse. */
+function parseBooleanText(value: unknown): unknown {
+    if (value === "true") return true;
+    if (value === "false") return false;
+    return value;
+}
+
+const booleanQuery = z.preprocess(parseBooleanText, z.boolean());
 
 const DeferredTransactionQuerySchema = z
     .object({
