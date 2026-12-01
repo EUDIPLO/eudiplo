@@ -208,7 +208,7 @@ export class WebhookOutbox {
      */
     async publishAndAwaitAnswer(
         input: PublishWebhookEvent,
-    ): Promise<unknown | undefined> {
+    ): Promise<unknown> {
         const event = await this.record(input);
         if (!event) return undefined;
         const head = await this.store.head(event.tenantId, event.targetKey);
