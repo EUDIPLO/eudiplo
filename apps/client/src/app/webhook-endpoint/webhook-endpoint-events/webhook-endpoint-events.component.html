@@ -1,0 +1,189 @@
+<div class="page">
+  <a
+    class="back-link"
+    matButton
+    routerLink="../"
+    [attr.aria-label]="'Back to webhook endpoint ' + endpointName"
+  >
+    <mat-icon>arrow_back</mat-icon>
+    {{ endpointName }}
+  </a>
+
+  <header class="page-header">
+    <div>
+      <h1 #pageHeading tabindex="-1">Events of {{ endpointName }}</h1>
+      <p>
+        The events stored for this endpoint, oldest first, with their delivery state. EUDIPLO keeps
+        them for the event retention of the instance, delivered or not. Filter by state to find the
+        failed ones. Only events of sessions you may read are listed, so the counts on the
+        endpoint's page can be higher.
+      </p>
+    </div>
+    <button
+      matButton="outlined"
+      type="button"
+      (click)="reload()"
+      [disabled]="loading || endpointMissing"
+      disabledInteractive
+      [attr.aria-busy]="loading"
+      [matTooltip]="loading ? 'Loading webhook events…' : ''"
+    >
+      <mat-icon>refresh</mat-icon>
+      Reload
+    </button>
+  </header>
+
+  @if (!endpointMissing) {
+    <div class="filter-bar">
+      <mat-button-toggle-group
+        [value]="statusFilter"
+        (change)="filterByStatus($event.value)"
+        aria-label="Show events by delivery state"
+        hideSingleSelectionIndicator
+      >
+        <mat-button-toggle value="all">All</mat-button-toggle>
+        <mat-button-toggle value="failed">Failed</mat-button-toggle>
+        <mat-button-toggle value="pending">Pending</mat-button-toggle>
+        <mat-button-toggle value="delivered">Delivered</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+  }
+
+  @if (loading) {
+    <div class="loading-state">
+      <mat-spinner diameter="40" aria-label="Loading webhook events"></mat-spinner>
+    </div>
+  } @else if (loadError) {
+    <app-load-error [message]="loadError" (retry)="retry()">
+      <a matButton routerLink="../../">Back to the list</a>
+    </app-load-error>
+  } @else {
+    @if (events.length === 0) {
+      <div class="empty-state">
+        <span class="empty-icon"><mat-icon>outbox</mat-icon></span>
+        @if (statusFilter === 'all') {
+          <strong>No events for this endpoint.</strong>
+          <p>Events appear here once a session sends one to this endpoint.</p>
+        } @else {
+          <strong>No {{ statusFilter }} events for this endpoint.</strong>
+          <p>
+            <button matButton type="button" (click)="filterByStatus('all')">Show all events</button>
+          </p>
+        }
+      </div>
+    } @else {
+      <mat-card appearance="outlined" class="table-card">
+        <div class="table-header">
+          <div class="table-title">
+            <h2>Events</h2>
+            <output>{{ countEvents(events.length) }} {{ hasMore ? 'so far' : '' }}</output>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table mat-table [dataSource]="events">
+            <ng-container matColumnDef="sequence">
+              <th mat-header-cell *matHeaderCellDef>Sequence</th>
+              <td mat-cell *matCellDef="let event">{{ event.sequence }}</td>
+            </ng-container>
+
+            <ng-container matColumnDef="type">
+              <th mat-header-cell *matHeaderCellDef>Event</th>
+              <td mat-cell *matCellDef="let event">
+                <span class="event-type">
+                  {{ eventLabel(event.type) }}
+                  <code>{{ event.type }}</code>
+                </span>
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="session">
+              <th mat-header-cell *matHeaderCellDef>Session</th>
+              <td mat-cell *matCellDef="let event" class="session">
+                @if (event.session) {
+                  <a [routerLink]="['/session-management', event.session]">{{ event.session }}</a>
+                } @else {
+                  <span class="muted">None</span>
+                }
+                @if (event.reference) {
+                  <small>Reference: {{ event.reference }}</small>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="occurredAt">
+              <th mat-header-cell *matHeaderCellDef>Occurred</th>
+              <td mat-cell *matCellDef="let event" class="nowrap">
+                {{ event.occurredAt | date: 'medium' }}
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="status">
+              <th mat-header-cell *matHeaderCellDef>Delivery</th>
+              <td mat-cell *matCellDef="let event">
+                <span class="badge" [class]="statusClass(event.delivery.status)">{{
+                  statusLabel(event.delivery.status)
+                }}</span>
+                <small class="attempts"
+                  >{{ event.delivery.attempts }}
+                  {{ event.delivery.attempts === 1 ? 'attempt' : 'attempts' }}</small
+                >
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="lastError">
+              <th mat-header-cell *matHeaderCellDef>Last error</th>
+              <td mat-cell *matCellDef="let event" class="last-error">
+                @if (event.delivery.lastError) {
+                  {{ event.delivery.lastError }}
+                } @else {
+                  <span class="muted">None</span>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="actions">
+              <th mat-header-cell *matHeaderCellDef>
+                <span class="visually-hidden">Actions</span>
+              </th>
+              <td mat-cell *matCellDef="let event">
+                <button
+                  matIconButton
+                  type="button"
+                  (click)="redeliver(event)"
+                  [disabled]="redelivering.has(event.event_id)"
+                  disabledInteractive
+                  [attr.aria-busy]="redelivering.has(event.event_id)"
+                  [appRequiresRole]="redeliverRolesFor(event.type)"
+                  [matTooltip]="
+                    redelivering.has(event.event_id) ? 'Sending the event again…' : 'Redeliver'
+                  "
+                  [attr.aria-label]="'Redeliver event ' + event.sequence"
+                >
+                  <mat-icon>replay</mat-icon>
+                </button>
+              </td>
+            </ng-container>
+
+            <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+          </table>
+        </div>
+      </mat-card>
+    }
+
+    <div class="paging">
+      <button
+        matButton="tonal"
+        type="button"
+        (click)="loadMore()"
+        [disabled]="loadingMore"
+        disabledInteractive
+        [attr.aria-busy]="loadingMore"
+        [matTooltip]="loadingMore ? 'Loading events…' : ''"
+      >
+        <mat-icon>{{ hasMore ? 'expand_more' : 'sync' }}</mat-icon>
+        {{ hasMore ? 'Load more' : 'Check for new events' }}
+      </button>
+    </div>
+  }
+</div>

@@ -318,9 +318,13 @@ Check the signature over the raw body as received, before parsing it. Standard W
 
 Generate the secret with `POST /api/issuer/webhook-endpoints/{id}/signing-secret` (`issuance:manage` or `presentation:manage`). The answer holds it once as `signingSecret`; EUDIPLO stores it encrypted and never shows it again. Calling it again replaces the secret at once, so update your receiver right after. The secret is no part of the endpoint's configuration: exports and imports leave it out, and an endpoint without one, such as every endpoint created before this feature, sends unsigned deliveries. `GET /api/issuer/webhook-endpoints/{id}/delivery` shows whether deliveries are signed. The webhook of a presentation request has no secret and is never signed.
 
+In the Web Client, the **Authentication** card of the endpoint (**Integrations → Webhook Endpoints**) says whether deliveries are signed. **Generate signing secret** (or **Rotate signing secret**) asks for confirmation and then shows the new secret once, with a copy button.
+
 ### Pause and resume
 
 `GET /api/issuer/webhook-endpoints/{id}/delivery` (`issuance:read` or `presentation:read`) answers whether the endpoint is paused (`pausedAt`, `pauseReason`) and how many of its stored events are `pending`, `delivered` and `failed`. `POST /api/issuer/webhook-endpoints/{id}/resume` (`issuance:manage` or `presentation:manage`) ends the pause and makes the endpoint's failed and waiting events pending again with a new retry window; they are sent in sequence order. It also requeues failed events of an endpoint that is not paused. The new retry window still ends at the event's retention, counted from when it was stored: an event older than `WEBHOOK_EVENT_RETENTION` is already deleted. The audit log records both the new signing secret and the resume.
+
+In the Web Client, the list of webhook endpoints marks a paused endpoint with **Paused**. Its page shows since when and why in a banner, with the event counts and **Resume deliveries**. While the endpoint is not paused, the **Delivery** card shows the counts and offers **Retry failed events** when failed events are stored.
 
 ### Event API
 
@@ -356,6 +360,8 @@ Generate the secret with `POST /api/issuer/webhook-endpoints/{id}/signing-secret
 `body` is what the webhook receives and what its signature covers, except that the raw tokens of `includeRawTokensFor` are left out: only the receiver that asked for them gets them. Store the last `sequence` you processed and pass it as `after`; pass `next` to read the following page. `next` can be ahead of the last listed event when events you may not read were skipped. The API reads events as the session API reads sessions: `issuance:offer`, `presentation:request` or `sessions:read`, limited to the session types and configurations the client may read; a client that reads a session type only through `sessions:read` does not get its `session.fetched` events. Add `webhookEndpointId=<id>` for the events of one webhook endpoint and `status=pending|delivered|failed` for one delivery status, for example `?webhookEndpointId=membership-results&status=failed`; `next` then moves over the matching events only. `GET /api/webhook-events/{event_id}` returns one event.
 
 `POST /api/webhook-events/{event_id}/redeliver` sends a stored event again, with the same `event_id` and `sequence`, ahead of the later waiting events of its webhook. It needs the roles that cancel sessions of the event's type and is recorded in the audit log. As for resume, the event is still deleted at the end of its retention. An event of a paused endpoint waits until the endpoint is resumed.
+
+In the Web Client, **View events** on the endpoint's page lists the events stored for that endpoint, oldest first, with their session, delivery state, attempts and last error, and a **Redeliver** button per event. It reads them with `webhookEndpointId`, and with `status` when a delivery state is chosen; **Load more** reads the next page. As with the API, it lists only events of sessions the caller may read, so the counts on the endpoint's page can be higher.
 
 ### Redirect and limits
 

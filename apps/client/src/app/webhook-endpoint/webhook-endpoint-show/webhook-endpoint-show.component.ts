@@ -9,12 +9,14 @@ import {
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import { WebhookEndpointEntity } from '@eudiplo/sdk-core';
+import { DatePipe } from '@angular/common';
+import type { WebhookEndpointDeliveryDto, WebhookEndpointEntity } from '@eudiplo/sdk-core';
 import { getApiKeyAuthType, getApiKeyHeaderName } from '../../common/auth-display.util';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
@@ -33,6 +35,11 @@ import {
 } from '../webhook-events';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { countEvents, WEBHOOK_EVENT_READ_ROLES } from '../webhook-delivery';
+import {
+  WebhookSigningSecretDialogComponent,
+  type WebhookSigningSecretDialogData,
+} from '../webhook-signing-secret-dialog/webhook-signing-secret-dialog.component';
 
 @Component({
   selector: 'app-webhook-endpoint-show',
@@ -47,6 +54,7 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DatePipe,
   ],
   templateUrl: './webhook-endpoint-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -55,6 +63,8 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
 export class WebhookEndpointShowComponent implements OnInit {
   /** Creating, changing and deleting it needs issuance:manage or presentation:manage; reading needs less. */
   readonly writeRoles = SHARED_WRITE_ROLES;
+  /** Reading the endpoint's events needs the roles that read their sessions. */
+  readonly eventReadRoles = WEBHOOK_EVENT_READ_ROLES;
 
   endpoint: WebhookEndpointEntity | undefined;
   /** Set when the page's data could not be loaded, so the page is not left blank. */
@@ -62,9 +72,25 @@ export class WebhookEndpointShowComponent implements OnInit {
   /** While the delete runs; Delete waits for it. */
   deleting = false;
 
+  /** Whether deliveries are signed, whether they are paused and the event counts. */
+  delivery: WebhookEndpointDeliveryDto | undefined;
+  /** Set when the delivery state could not be loaded; the rest of the page still shows. */
+  deliveryError = '';
+  /** While the delivery state loads; its Retry waits for it. */
+  loadingDelivery = false;
+  /** Counts the delivery-state loads, so an earlier answer does not replace a newer one. */
+  private deliveryGeneration = 0;
+  /** While the resume runs; Resume waits for it. */
+  resuming = false;
+  /** While a signing secret is generated; the action waits for it. */
+  rotatingSecret = false;
+
   /** Takes the focus after a successful Retry, which removed the focused Retry button. */
   @ViewChild('pageHeading') private readonly pageHeading?: ElementRef<HTMLElement>;
+  /** Takes the focus after a resume removed the paused banner with its focused button. */
+  @ViewChild('deliveryHeading') private readonly deliveryHeading?: ElementRef<HTMLElement>;
   private readonly injector = inject(Injector);
+  private readonly dialog = inject(MatDialog);
 
   constructor(
     private readonly webhookEndpointService: WebhookEndpointService,
@@ -95,7 +121,106 @@ export class WebhookEndpointShowComponent implements OnInit {
           this.loadError = getApiErrorMessage(error, 'Failed to load webhook endpoint');
         }
       );
+      void this.loadDelivery(id);
     }
+  }
+
+  /** Loads the delivery state; a failure leaves the endpoint's own details on the page. */
+  loadDelivery(id = this.endpoint?.id): Promise<void> {
+    if (!id) return Promise.resolve();
+    const generation = ++this.deliveryGeneration;
+    this.loadingDelivery = true;
+    this.deliveryError = '';
+    return this.webhookEndpointService
+      .getDelivery(id)
+      .then(
+        (delivery) => {
+          if (generation === this.deliveryGeneration) this.delivery = delivery;
+        },
+        (error) => {
+          if (generation !== this.deliveryGeneration) return;
+          console.error('Delivery load error:', error);
+          this.delivery = undefined;
+          this.deliveryError = getApiErrorMessage(error, 'Failed to load the delivery state');
+        }
+      )
+      .finally(() => {
+        if (generation === this.deliveryGeneration) this.loadingDelivery = false;
+      });
+  }
+
+  /** Retry of the delivery state; the focused Retry button goes once it loads. */
+  async retryDelivery(): Promise<void> {
+    // Retry stays focusable while the load runs (disabledInteractive).
+    if (this.loadingDelivery) return;
+    await this.loadDelivery();
+    if (this.delivery) {
+      focusAfterRenderIfLost(this.injector, () => this.deliveryHeading?.nativeElement);
+    }
+  }
+
+  /** Whether deliveries to the endpoint are paused. */
+  get paused(): boolean {
+    return !!this.delivery?.pausedAt;
+  }
+
+  /**
+   * Makes the endpoint's failed and waiting events pending again: resumes a
+   * paused endpoint, or retries the failed events of one that is not paused.
+   */
+  resume(): void {
+    // Resume stays focusable while it runs (disabledInteractive).
+    const endpoint = this.endpoint;
+    if (!endpoint || this.resuming) return;
+    this.resuming = true;
+    this.webhookEndpointService
+      .resume(endpoint.id)
+      .then(async ({ resumed, pending }) => {
+        const again = `${countEvents(pending)} ${pending === 1 ? 'is' : 'are'} pending again.`;
+        this.snackBar.open(resumed ? `Deliveries resumed. ${again}` : again, 'Close', {
+          duration: 5000,
+        });
+        await this.loadDelivery(endpoint.id);
+        // The banner with the focused Resume button is gone.
+        focusAfterRenderIfLost(this.injector, () => this.deliveryHeading?.nativeElement);
+      })
+      .catch((error) => {
+        console.error('Resume error:', error);
+        openErrorSnackBar(this.snackBar, getApiErrorMessage(error, 'Failed to resume deliveries'));
+      })
+      .finally(() => (this.resuming = false));
+  }
+
+  /**
+   * Generates a signing secret after the user confirmed that a previous one
+   * stops working at once, and shows it once.
+   */
+  rotateSigningSecret(): void {
+    // The action stays focusable while it runs (disabledInteractive).
+    // It also waits for the delivery state, which says whether a secret would be replaced.
+    const endpoint = this.endpoint;
+    if (!endpoint || this.rotatingSecret || !this.delivery) return;
+    const name = endpoint.name || endpoint.id;
+    const question = this.delivery.signed
+      ? `Rotate the signing secret of "${name}"?\n\nThe current secret stops working at once: from now on deliveries are signed with the new one, and a receiver that still checks the old secret rejects them. Save the new secret: you cannot see it again.`
+      : `Generate a signing secret for "${name}"?\n\nFrom now on every delivery carries a webhook-signature header made with it. Save the secret: you cannot see it again.`;
+    if (!confirm(question)) return;
+    this.rotatingSecret = true;
+    this.webhookEndpointService
+      .rotateSigningSecret(endpoint.id)
+      .then((signingSecret) => {
+        if (this.delivery) this.delivery = { ...this.delivery, signed: true };
+        const data: WebhookSigningSecretDialogData = { endpoint: name, signingSecret };
+        this.dialog.open(WebhookSigningSecretDialogComponent, { data, disableClose: true });
+      })
+      .catch((error) => {
+        console.error('Signing secret error:', error);
+        openErrorSnackBar(
+          this.snackBar,
+          getApiErrorMessage(error, 'Failed to generate a signing secret')
+        );
+      })
+      .finally(() => (this.rotatingSecret = false));
   }
 
   /** How EUDIPLO authenticates to the endpoint, as the list's badge says it. */
