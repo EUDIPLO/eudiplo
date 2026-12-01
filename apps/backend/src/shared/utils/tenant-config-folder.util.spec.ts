@@ -41,6 +41,7 @@ describe("tenantConfigFolder", () => {
         "tenant\0a",
         "kms.json",
         "KMS.json",
+        "secret-policy.json",
     ])("refuses the tenant ID %j", (tenantId) => {
         expect(tenantConfigFolder("/config", tenantId)).toBeNull();
     });

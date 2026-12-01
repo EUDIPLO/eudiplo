@@ -488,6 +488,6 @@ function checkFolderVariable(
         return { refused: true, message: tenantVariableRefusal(variable) };
     return {
         refused: false,
-        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
+        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy, or with secret-policy.json in the configuration folder); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
     };
 }

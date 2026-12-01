@@ -322,14 +322,18 @@ same message, as there is no current version to upgrade it to.
 
 Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
-name contains `\` or is `kms.json`, which is skipped with a warning; a tenant
+name contains `\` or is `kms.json` or `secret-policy.json`, which is skipped with a warning
+(while `SECRET_POLICY_FILE` is unset, a `secret-policy.json` directory stops
+the startup instead); a tenant
 that does not exist yet is created only if its folder contains `info.json`.
 Each file is a [document](#document-envelope); only `kms.json` may hold the
-bare `spec`.
+bare `spec`. `secret-policy.json` is no tenant configuration but the
+[secret policy](../operate/secret-references.md#the-policy-file) of the instance.
 
 ```text
 <CONFIG_FOLDER>/
 ├── kms.json                    global KMS providers
+├── secret-policy.json          secret policy, while SECRET_POLICY_FILE is unset
 └── <tenant-id>/
     ├── info.json               Tenant (name, description, session and status-list defaults)
     ├── kms.json                tenant KMS providers, merged over the global file

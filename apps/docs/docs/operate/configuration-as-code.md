@@ -200,8 +200,8 @@ each; the real secrets stay on the instance. Of the rules on
 the validator checks those it can know. Given the instance's
 [secret policy](secret-references.md#placeholders-in-tenant-folders) with
 `--secret-policy <file>`, it fails on every variable other than `PUBLIC_URL`
-that `templates.tenant` does not list, with the backend's reason. Without it,
-it fails on the AWS and Azure credential variables of the instance (although
+that `templates.tenant` does not list, with the backend's reason. Without it
+and without a `secret-policy.json` in the configuration folder, it fails on the AWS and Azure credential variables of the instance (although
 the backend resolves one the policy lists by its exact name) and warns for
 every other variable but `PUBLIC_URL`, because the backend resolves it only
 if the policy lists it. It does not know the variables that configure
@@ -229,8 +229,13 @@ jobs:
 ```
 
 `--secret-policy` takes a copy of the instance's secret policy file
-(`SECRET_POLICY_FILE`), so that the job refuses the variables the backend
-refuses; it holds no secret. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
+(`SECRET_POLICY_FILE`); without it, the CLI reads `secret-policy.json` of the
+configuration folder that holds the tenant folders (the folder given to
+`validate tenants`, the parent of the one given to `validate tenant`) if it
+exists, and says so; that matches the backend only while the instance runs
+without `SECRET_POLICY_FILE`. Otherwise pass the instance's policy with
+`--secret-policy`, so that the job refuses the variables the backend refuses;
+the file holds no secret. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
 in `config plan` and `config import` differently
 ([Escaped placeholder text](../upgrade/10.x-to-11.0.md#operators-and-integrators-exports-write-placeholder-text-in-an-escaped-form)). For completion and inline
 validation in VS Code, run `eudiplo config editor setup` in the repository; it

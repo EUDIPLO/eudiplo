@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -651,6 +651,94 @@ describe("eudiplo config validate tenant(s)", () => {
         );
     });
 
+    it("reads secret-policy.json of the configuration folder without --secret-policy", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL}",
+            roles: ["issuance:manage"],
+        });
+        const policy = join(cwd, "secret-policy.json");
+        const runs = [
+            ["config", "validate", "tenant", tenantDir],
+            ["config", "validate", "tenants", cwd],
+            ["config", "tenant", "validate", "--config-directory", cwd],
+        ];
+
+        await writeFile(policy, JSON.stringify({ templates: { tenant: [] } }));
+        for (const args of runs) {
+            output.stdout = "";
+            expect(await runCli(args, context), args.join(" ")).toBe(1);
+            expect(output.stdout).toContain(
+                "${SHOP_URL} is not available to tenants",
+            );
+        }
+
+        await writeFile(
+            policy,
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+        for (const args of runs) {
+            output.stdout = "";
+            expect(await runCli(args, context), args.join(" ")).toBe(0);
+            expect(output.stdout).not.toContain("SHOP_URL");
+        }
+
+        expect(output.stderr).toContain(
+            `Checking placeholders against the secret policy ${policy}`,
+        );
+
+        await writeFile(policy, "[]");
+        output.stderr = "";
+        expect(await runCli(runs[0], context)).not.toBe(0);
+        expect(output.stderr).toContain(`Secret policy file ${policy}:`);
+
+        await rm(policy);
+        await mkdir(policy);
+        output.stderr = "";
+        expect(await runCli(runs[1], context)).not.toBe(0);
+        expect(output.stderr).toContain(
+            `Secret policy file ${policy} cannot be read: EISDIR`,
+        );
+    });
+
+    it("prefers --secret-policy over secret-policy.json of the configuration folder", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SHOP_URL = "https://shop.example";
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${SHOP_URL}",
+            roles: ["issuance:manage"],
+        });
+        await writeFile(
+            join(cwd, "secret-policy.json"),
+            JSON.stringify({ templates: { tenant: [] } }),
+        );
+        const policyDir = await mkdtemp(join(tmpdir(), "eudiplo-cli-policy-"));
+        const policy = join(policyDir, "other.json");
+        await writeFile(
+            policy,
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd, "--secret-policy", policy],
+            context,
+        );
+
+        expect(code).toBe(0);
+        expect(output.stderr).not.toContain(
+            "Checking placeholders against the secret policy",
+        );
+    });
+
     it("checks every tenant under a root against --secret-policy, also through config tenant validate", async () => {
         const { context, output, cwd } = await createContext();
         context.env.SHOP_URL = "https://shop.example";
@@ -734,7 +822,7 @@ describe("eudiplo config validate tenant(s)", () => {
             // A warning: without --secret-policy the CLI cannot tell.
             expect(code).toBe(0);
             expect(output.stdout).toContain(
-                `warning ${file}: \${SHOP_VAULT_TOKEN} is resolved only if templates.tenant of the instance's secret policy lists SHOP_VAULT_TOKEN (check with --secret-policy)`,
+                `warning ${file}: \${SHOP_VAULT_TOKEN} is resolved only if templates.tenant of the instance's secret policy lists SHOP_VAULT_TOKEN (check with --secret-policy, or with secret-policy.json in the configuration folder)`,
             );
             expect(output.stdout).toContain("${env:SHOP_VAULT_TOKEN}");
             expect(output.stdout).not.toContain("vault-token-value");
