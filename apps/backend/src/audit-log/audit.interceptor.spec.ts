@@ -11,7 +11,7 @@ import type { AccessAuditService } from "./access-audit.service.js";
 import { AuditInterceptor } from "./audit.interceptor.js";
 import type { AuditLogService } from "./audit-log.service.js";
 import type { AuditedRequest } from "./audit-log-context.util.js";
-import { Audited } from "./audited.decorator.js";
+import { Audited, NOT_CHANGED } from "./audited.decorator.js";
 
 class SessionNotFoundForTest extends NotFoundError {}
 
@@ -29,6 +29,9 @@ class ExampleController {
         details: ({ params }) => ({ kid: params.kid }),
     })
     withdraw() {}
+
+    @Audited("client_deleted")
+    remove() {}
 
     unmarked() {}
 }
@@ -194,6 +197,22 @@ describe("AuditInterceptor", () => {
             id: "chain-1",
             kid: "old",
         });
+    });
+
+    it("records nothing for a change that changed nothing, and answers empty", async () => {
+        const { auditLog, run } = setup();
+        const answer = await run(
+            "remove",
+            { user, method: "DELETE", params: { id: "missing" } },
+            () => of(NOT_CHANGED),
+        );
+        expect(answer).toBeUndefined();
+        expect(auditLog.recordSafely).not.toHaveBeenCalled();
+    });
+
+    it("never hands NOT_CHANGED to a caller without a tenant", async () => {
+        const { run } = setup();
+        expect(await run("remove", {}, () => of(NOT_CHANGED))).toBeUndefined();
     });
 
     it("does not record a change that failed", async () => {

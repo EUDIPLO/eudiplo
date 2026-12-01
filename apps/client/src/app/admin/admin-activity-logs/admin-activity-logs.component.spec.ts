@@ -41,6 +41,7 @@ describe('describeAction', () => {
       'Client Authentication Failed'
     );
     expect(describeAction('key_chain_retired_key_withdrawn').object).toBe('key_chain_retired_key');
+    expect(describeAction('kms_config_reset').label).toBe('KMS Config Reset');
     // Each new verb has its own colour and icon, not the fallback.
     for (const action of [
       'session_listed',
@@ -49,6 +50,8 @@ describe('describeAction', () => {
       'key_chain_retired_key_withdrawn',
       'client_authentication_failed',
       'access_denied',
+      'cache_cleared',
+      'file_uploaded',
     ]) {
       expect(describeAction(action).icon, action).not.toBe('history');
     }
@@ -264,6 +267,13 @@ describe('AdminActivityLogsComponent', () => {
           after: { sessionId: 's-1', outcome: 'not_found', status: 404 },
         })
       ).toBe('Session s-1 not_found (404)');
+      expect(
+        component.rowSummary({
+          ...denied,
+          actionType: 'cache_cleared',
+          after: { cache: 'trust_list_sequence_numbers' },
+        })
+      ).toBe('Trust list sequence numbers (replay protection reset)');
     });
 
     it('marks fields without a recorded value even when the body named the id', async () => {

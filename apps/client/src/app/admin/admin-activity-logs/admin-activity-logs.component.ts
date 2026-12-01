@@ -79,6 +79,14 @@ const actorIcons: Record<AuditLogResponseDto['actorType'], string> = {
   system: 'settings',
 };
 
+/** The caches a `cache_cleared` entry names, as the row shows them. */
+const CACHE_NAMES: Record<string, string> = {
+  all: 'All caches',
+  trust_list: 'Trust lists and OpenID Federation trust results',
+  trust_list_sequence_numbers: 'Trust list sequence numbers (replay protection reset)',
+  status_list: 'Status lists',
+};
+
 /** The value of a field whose new value the entry does not record. */
 const NOT_RECORDED = 'set (value not recorded)';
 
@@ -433,6 +441,9 @@ export class AdminActivityLogsComponent implements OnInit {
     const suppressed = after['suppressed'];
     const similar =
       typeof suppressed === 'number' && suppressed > 0 ? ` (+${suppressed} similar)` : '';
+    if (log.actionType === 'cache_cleared') {
+      return CACHE_NAMES[String(after['cache'])] ?? String(after['cache']);
+    }
     // Reads of sessions: which session, and whether the read succeeded.
     if (typeof after['outcome'] === 'string') {
       const outcome =

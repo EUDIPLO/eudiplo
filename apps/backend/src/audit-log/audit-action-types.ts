@@ -67,6 +67,14 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     user_deleted: "user",
     session_config_updated: "session_config",
     session_config_reset: "session_config",
+    session_deleted: "session",
+    status_list_created: "status_list",
+    status_list_updated: "status_list",
+    status_list_deleted: "status_list",
+    kms_config_updated: "kms_config",
+    kms_config_reset: "kms_config",
+    cache_cleared: "cache",
+    file_uploaded: "file",
 } as const;
 
 export type AuditActionType = keyof typeof AUDIT_ACTION_OBJECT_TYPES;

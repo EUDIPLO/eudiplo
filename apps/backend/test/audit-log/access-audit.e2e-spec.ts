@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { App } from "supertest/types";
@@ -417,5 +418,103 @@ describe("Audit log of reads, refused requests and management objects", () => {
             trustList.find((entry) => entry.actionType === "trust_list_created")
                 ?.changedFields,
         ).toEqual(["description", "entities", "id", "keyChainId", "scheme"]);
+    });
+
+    test("records status list changes", async () => {
+        const listId = (
+            await server()
+                .post("/status-lists")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({})
+                .expect(201)
+        ).body.id;
+        const statusListKeyChain = (
+            await server()
+                .post("/key-chain")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({
+                    type: "standalone",
+                    usageType: "statusList",
+                    kmsProvider: "db",
+                })
+                .expect(201)
+        ).body.id;
+        await server()
+            .patch(`/status-lists/${listId}`)
+            .set("Authorization", `Bearer ${adminToken}`)
+            .send({ keyChainId: statusListKeyChain })
+            .expect(200);
+        await server()
+            .delete(`/status-lists/${listId}`)
+            .set("Authorization", `Bearer ${adminToken}`)
+            .expect(204);
+
+        expect(
+            (await entries("objectType=status_list")).map((entry) => [
+                entry.actionType,
+                entry.after,
+            ]),
+        ).toEqual(
+            expect.arrayContaining([
+                ["status_list_created", { id: listId }],
+                ["status_list_updated", { id: listId }],
+                ["status_list_deleted", { id: listId }],
+            ]),
+        );
+        expect(
+            (await entries("actionType=status_list_updated"))[0]?.changedFields,
+        ).toEqual(["keyChainId"]);
+    });
+
+    test("records a deleted session, and no delete that found nothing", async () => {
+        const doomed = (
+            await server()
+                .post("/verifier/offer")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ response_type: ResponseType.URI, requestId: "pid" })
+                .expect(201)
+        ).body.session;
+        await server()
+            .delete(`/session/${doomed}`)
+            .set("Authorization", `Bearer ${adminToken}`)
+            .expect(204);
+        await server()
+            .delete("/session/no-such-session")
+            .set("Authorization", `Bearer ${adminToken}`)
+            .expect(204);
+        await server()
+            .delete("/client/no-such-client")
+            .set("Authorization", `Bearer ${adminToken}`)
+            .expect(204);
+
+        expect(await entries("actionType=session_deleted")).toEqual([
+            expect.objectContaining({ after: { id: doomed } }),
+        ]);
+        expect(
+            (await entries("actionType=client_deleted")).map((e) => e.after),
+        ).not.toContainEqual({ id: "no-such-client" });
+    });
+
+    test("records cache clears and uploads", async () => {
+        await server()
+            .delete("/cache/trust-list")
+            .set("Authorization", `Bearer ${adminToken}`)
+            .expect(204);
+        const upload = await server()
+            .post("/storage")
+            .set("Authorization", `Bearer ${adminToken}`)
+            .attach(
+                "file",
+                resolve(__dirname, "../fixtures/haip/images/company.png"),
+            )
+            .expect(201);
+
+        expect(await entries("actionType=cache_cleared")).toEqual([
+            expect.objectContaining({ after: { cache: "trust_list" } }),
+        ]);
+        // The test setup uploads an image too.
+        expect(
+            (await entries("actionType=file_uploaded")).map((e) => e.after),
+        ).toContainEqual({ id: upload.body.key });
     });
 });

@@ -21,7 +21,7 @@ import {
     AuditMeta,
     resolveAuditActor,
 } from "../audit-log/audit-log-context.util.js";
-import { Audited } from "../audit-log/audited.decorator.js";
+import { Audited, NOT_CHANGED } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
@@ -188,16 +188,18 @@ export class SessionController {
             "Session deleted. A missing session, a session of another type than the client's roles cover and a session of a configuration outside the client's limits are left untouched and answer 204 as well.",
     })
     @HttpCode(204)
-    deleteSession(
+    @Audited("session_deleted")
+    async deleteSession(
         @Param("id") id: string,
         @Token() user: TokenPayload,
-    ): Promise<void> {
-        return this.sessions.deleteForTenant(
+    ): Promise<void | typeof NOT_CHANGED> {
+        const deleted = await this.sessions.deleteForTenant(
             user.entity!.id,
             id,
             sessionChangeScope(user),
             sessionConfigLimits(user),
         );
+        return deleted ? undefined : NOT_CHANGED;
     }
 
     /**
