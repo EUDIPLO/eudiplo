@@ -2,6 +2,7 @@ import { ConflictException, RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA } from "@nestjs/common/constants.js";
 import { describe, expect, it, vi } from "vitest";
 import { rolesAllow } from "../../test/roles-guard.js";
+import { NOT_CHANGED } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import type { TokenPayload } from "../auth/token.decorator.js";
 import type { StatusListService } from "../issuer/status-list/status-list.service.js";
@@ -33,7 +34,8 @@ function createController() {
         listForTenant: vi.fn().mockResolvedValue({ items: [] }),
         statsForTenant: vi.fn().mockResolvedValue({}),
         getForReader: vi.fn().mockResolvedValue({ id: "session-1" }),
-        deleteForTenant: vi.fn().mockResolvedValue(undefined),
+        deleteForTenant: vi.fn().mockResolvedValue(true),
+        issuanceIdsByReference: vi.fn().mockResolvedValue([]),
         withDeletionProtection: vi.fn(async (_tenant, items: unknown[]) =>
             items.map((item) => ({
                 ...(item as object),
@@ -46,6 +48,11 @@ function createController() {
     const statusList = {
         getSessionStatus: vi.fn().mockResolvedValue([]),
         updateStatus: vi.fn().mockResolvedValue(undefined),
+        updateStatusByReference: vi.fn().mockResolvedValue({
+            entries: 3,
+            changed: 2,
+            sessionIds: ["session-1", "session-2"],
+        }),
     };
     const sessionConfig = {
         getEffectiveConfig: vi.fn().mockResolvedValue(RETENTION),
@@ -142,7 +149,12 @@ describe("SessionController", () => {
             ) as (keyof SessionController & string)[];
 
             expect(writes.sort()).toEqual(
-                ["cancel", "deleteSession", "revokeAll"].sort(),
+                [
+                    "cancel",
+                    "deleteSession",
+                    "revokeAll",
+                    "revokeByReference",
+                ].sort(),
             );
             for (const handler of writes) {
                 expect(
@@ -364,13 +376,94 @@ describe("SessionController", () => {
                 },
             } as unknown as TokenPayload;
 
-            await controller.revokeAll(update, token([Role.CredentialStatus]));
-            await controller.revokeAll(update, limited);
+            await controller.revokeAll(
+                update,
+                token([Role.CredentialStatus]),
+                undefined as never,
+            );
+            await controller.revokeAll(update, limited, undefined as never);
 
-            expect(statusList.updateStatus.mock.calls).toEqual([
+            expect(
+                statusList.updateStatus.mock.calls.map((call) =>
+                    call.slice(0, 3),
+                ),
+            ).toEqual([
                 [update, "tenant-1", undefined],
                 [update, "tenant-1", ["pid"]],
             ]);
+        });
+    });
+
+    describe("status change reason and requester", () => {
+        const user = {
+            ...token([Role.CredentialStatus]),
+            subject: "alice",
+            client: { clientId: "web-client" },
+        } as unknown as TokenPayload;
+
+        it("passes reason, comment, requester and request ID as the change context", async () => {
+            const { controller, statusList } = createController();
+
+            await controller.revokeAll(
+                {
+                    sessionId: "session-1",
+                    status: 1,
+                    reason: "fraud",
+                    comment: "Reported by the bank",
+                },
+                user,
+                { requestId: "req-1" },
+            );
+
+            expect(statusList.updateStatus).toHaveBeenCalledWith(
+                { sessionId: "session-1", status: 1 },
+                "tenant-1",
+                undefined,
+                {
+                    cause: "api",
+                    actor: { type: "user", id: "alice", display: "web-client" },
+                    reason: "fraud",
+                    comment: "Reported by the bank",
+                    requestId: "req-1",
+                },
+            );
+        });
+
+        it("revokes by reference over the sessions with it and reports the scope", async () => {
+            const { controller, sessions, statusList } = createController();
+            sessions.issuanceIdsByReference.mockResolvedValue(["session-1"]);
+            const limited = {
+                ...user,
+                client: {
+                    clientId: "web-client",
+                    allowedIssuanceConfigs: ["pid"],
+                },
+            } as unknown as TokenPayload;
+
+            const result = await controller.revokeByReference(
+                { reference: "order-4711", status: 1, reason: "fraud" },
+                limited,
+                undefined as never,
+            );
+
+            expect(sessions.issuanceIdsByReference).toHaveBeenCalledWith(
+                "tenant-1",
+                "order-4711",
+                1001,
+            );
+            expect(statusList.updateStatusByReference).toHaveBeenCalledWith(
+                { reference: "order-4711", status: 1 },
+                ["session-1"],
+                "tenant-1",
+                ["pid"],
+                expect.objectContaining({ cause: "api", reason: "fraud" }),
+            );
+            expect(result).toEqual({
+                sessions: 2,
+                credentials: 3,
+                changed: 2,
+                sessionIds: ["session-1", "session-2"],
+            });
         });
 
         it("returns no logs of a session outside the scope", async () => {
@@ -388,6 +481,40 @@ describe("SessionController", () => {
     });
 
     describe("credential status", () => {
+        it.each([
+            [[Role.CredentialStatus], true],
+            [[Role.Issuances], true],
+            [[Role.AuditRead, Role.SessionsRead], true],
+            [[Role.SessionsRead], false],
+            [[Role.IssuanceOffer], false],
+        ])(
+            "returns the comment and requester to %j: %s",
+            async (roles, shown) => {
+                const { controller, statusList } = createController();
+                const entry = {
+                    credentialConfigurationId: "pid",
+                    statusListId: "list-1",
+                    index: 3,
+                    status: 1,
+                    bits: 1,
+                    cause: "api",
+                    reason: "fraud",
+                    comment: "Reported by the bank",
+                    changedBy: { type: "client", id: "ops" },
+                };
+                statusList.getSessionStatus.mockResolvedValue([entry]);
+
+                const [read] = await controller.getCredentialStatus(
+                    "session-1",
+                    token(roles),
+                );
+
+                expect(read).toMatchObject({ cause: "api", reason: "fraud" });
+                expect("comment" in read).toBe(shown);
+                expect("changedBy" in read).toBe(shown);
+            },
+        );
+
         it("reads the status of a session in the caller's scope", async () => {
             const { controller, sessions, statusList } = createController();
             const entry = {
@@ -584,5 +711,20 @@ describe("SessionController", () => {
                 new SessionDeletionRefused(["issuance_record"]).message,
             ).toMatch(/issuance record is kept/);
         });
+    });
+});
+
+describe("SessionController.deleteSession audit", () => {
+    it("tells the audit log whether a session was deleted", async () => {
+        const { controller, sessions } = createController();
+        const caller = token([Role.PresentationRequest]);
+
+        await expect(
+            controller.deleteSession("session-1", caller),
+        ).resolves.toBeUndefined();
+        sessions.deleteForTenant.mockResolvedValue(false);
+        await expect(controller.deleteSession("missing", caller)).resolves.toBe(
+            NOT_CHANGED,
+        );
     });
 });

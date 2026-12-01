@@ -119,10 +119,19 @@ again after major upgrades. Each item links to the guide that explains it.
       `DB_SSL=true` when it is not on the same host ([Database](database.md)).
 - [ ] Session retention (`SESSION_TTL`, `SESSION_CLEANUP_MODE`,
       `SESSION_EVIDENCE_RETENTION`, `SESSION_LOG_RETENTION`,
-      `SESSION_KEEP_ISSUANCE_RECORDS`) and audit log retention
+      `SESSION_KEEP_ISSUANCE_RECORDS`), webhook event retention
+      (`WEBHOOK_EVENT_RETENTION`) and audit log retention
       (`AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT`) match
       your data protection and record-keeping rules
-      ([Data Retention](data-retention.md), [Logging](logging.md#audit-log)).
+      ([Data Retention](data-retention.md),
+      [Webhook delivery](../reference/webhooks.md#delivery),
+      [Logging](logging.md#audit-log)).
+- [ ] `AUDIT_LOG_READS=true` where reads of sessions and evidence must be
+      traceable, and `AUDIT_LOG_DENIALS` is not `false`
+      ([Logging](logging.md#reads-of-sessions-and-evidence)).
+- [ ] The [event register](../concepts/event-register.md#retention), which is
+      not pruned, has room to grow, and its exports are kept where the
+      database administrators cannot change them.
 - [ ] Logs do not capture personal data: `LOG_REDACT_SENSITIVE_DATA=true`,
       `LOG_HTTP_RESPONSE_BODY=false`, `LOG_OID4VP_DECRYPTED_RESPONSE=false`
       ([Logging](logging.md)).

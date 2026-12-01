@@ -3,7 +3,7 @@ import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import type { CredentialStatusDto } from '@eudiplo/sdk-core';
-import { of } from 'rxjs';
+import { from, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManagementService } from '../session-management.service';
 import { CredentialStatusCardComponent } from './credential-status-card.component';
@@ -14,6 +14,7 @@ describe('CredentialStatusCardComponent', () => {
   let sessions: {
     getCredentialStatus: ReturnType<typeof vi.fn>;
     updateCredentialStatus: ReturnType<typeof vi.fn>;
+    getStatusChangeReasons: ReturnType<typeof vi.fn>;
     formatDate: SessionManagementService['formatDate'];
   };
   let dialog: { open: ReturnType<typeof vi.fn> };
@@ -26,6 +27,22 @@ describe('CredentialStatusCardComponent', () => {
     status: 0,
     bits: 1,
   };
+
+  /**
+   * A dialog that is confirmed with `why`: it makes the change and closes
+   * with `true`, or stays open on a failure until the user goes back.
+   */
+  function confirmedWith(why: Record<string, string> = {}) {
+    return (_component: unknown, config: { data: { submit: (w: unknown) => Promise<void> } }) => ({
+      afterClosed: () =>
+        from(
+          config.data.submit(why).then(
+            () => true,
+            () => false
+          )
+        ),
+    });
+  }
 
   async function render(entries: CredentialStatusDto[], canChange = true): Promise<HTMLElement> {
     sessions.getCredentialStatus.mockResolvedValue(entries);
@@ -46,9 +63,10 @@ describe('CredentialStatusCardComponent', () => {
     sessions = {
       getCredentialStatus: vi.fn(),
       updateCredentialStatus: vi.fn().mockResolvedValue(undefined),
+      getStatusChangeReasons: vi.fn().mockResolvedValue(['fraud', 'custom_code']),
       formatDate: SessionManagementService.prototype.formatDate,
     };
-    dialog = { open: vi.fn().mockReturnValue({ afterClosed: () => of(true) }) };
+    dialog = { open: vi.fn(confirmedWith()) };
     snackBar = { open: vi.fn() };
     await TestBed.configureTestingModule({
       imports: [CredentialStatusCardComponent],
@@ -207,6 +225,7 @@ describe('CredentialStatusCardComponent', () => {
 
     revoke.click();
     fixture.detectChanges();
+    await vi.waitFor(() => expect(sessions.updateCredentialStatus).toHaveBeenCalled());
     revoke.click();
     fixture.detectChanges();
 
@@ -258,30 +277,92 @@ describe('CredentialStatusCardComponent', () => {
       status: 1,
       credentialConfigurationId: 'pid',
       count: 1,
+      reasons: ['fraud', 'custom_code'],
+      defaultReasons: false,
+      submit: expect.any(Function),
     });
-    expect(sessions.updateCredentialStatus).toHaveBeenCalledWith('session-1', 1, 'pid');
+    expect(sessions.updateCredentialStatus).toHaveBeenCalledWith('session-1', 1, 'pid', {});
     await vi.waitFor(() => expect(component.groups[0].canRevoke).toBe(false));
+  });
+
+  it('sends the reason and comment chosen in the dialog', async () => {
+    await render([valid]);
+    const why = { reason: 'fraud', comment: 'Reported by the bank' };
+    dialog.open.mockImplementation(confirmedWith(why));
+
+    fixture.componentInstance.change(fixture.componentInstance.groups[0], 1);
+    await vi.waitFor(() => expect(sessions.updateCredentialStatus).toHaveBeenCalled());
+
+    expect(sessions.updateCredentialStatus).toHaveBeenCalledWith('session-1', 1, 'pid', why);
+  });
+
+  it('shows the reason and requester of the last change', async () => {
+    const element = await render([
+      {
+        ...valid,
+        status: 1,
+        statusUpdatedAt: '2026-12-01T10:00:00Z',
+        cause: 'api',
+        reason: 'attribute_invalid',
+        comment: 'Wrong birth date',
+        changedBy: { type: 'user', id: 'alice', display: 'web-client' },
+      },
+    ]);
+
+    const text = element.querySelector('.last-changed')?.textContent ?? '';
+    expect(text).toContain('Reason: Attribute no longer valid');
+    expect(text).toContain('By: User alice via web-client');
+    expect(text).toContain('Wrong birth date');
+  });
+
+  it('says what caused an automatic change', async () => {
+    const element = await render([
+      {
+        ...valid,
+        status: 1,
+        statusUpdatedAt: '2026-12-01T10:00:00Z',
+        cause: 'active_credentials',
+        reason: 'other',
+        changedBy: { type: 'system' },
+      },
+    ]);
+
+    const text = element.querySelector('.last-changed')?.textContent ?? '';
+    expect(text).toContain('Replaced by a newer credential');
+    expect(text).toContain('By: System');
+  });
+
+  it('offers the default reason codes when the configured ones cannot be read', async () => {
+    sessions.getStatusChangeReasons.mockRejectedValue(new Error('offline'));
+    await render([valid]);
+
+    await fixture.componentInstance.change(fixture.componentInstance.groups[0], 1);
+
+    expect(dialog.open.mock.lastCall?.[1].data).toMatchObject({
+      reasons: expect.arrayContaining(['subject_request']),
+      defaultReasons: true,
+    });
   });
 
   it('changes nothing when the dialog is dismissed', async () => {
     await render([valid]);
     dialog.open.mockReturnValue({ afterClosed: () => of(false) });
 
-    fixture.componentInstance.change(fixture.componentInstance.groups[0], 1);
+    await fixture.componentInstance.change(fixture.componentInstance.groups[0], 1);
 
     expect(sessions.updateCredentialStatus).not.toHaveBeenCalled();
+    expect(sessions.getCredentialStatus).toHaveBeenCalledOnce();
+    expect(fixture.componentInstance.updating).toBe(false);
   });
 
-  it('shows why a change was rejected', async () => {
+  it('reads the status again after a failed attempt, without a success message', async () => {
     await render([valid]);
-    sessions.updateCredentialStatus.mockRejectedValue({
-      statusCode: 409,
-      message: 'A revoked credential cannot be reinstated: revocation is final.',
-    });
+    sessions.updateCredentialStatus.mockRejectedValue({ statusCode: 409, message: 'final' });
 
-    fixture.componentInstance.change(fixture.componentInstance.groups[0], 0);
-    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    await fixture.componentInstance.change(fixture.componentInstance.groups[0], 0);
+    await vi.waitFor(() => expect(sessions.getCredentialStatus).toHaveBeenCalledTimes(2));
 
-    expect(snackBar.open.mock.lastCall?.[0]).toContain('revocation is final');
+    expect(snackBar.open).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fixture.componentInstance.updating).toBe(false));
   });
 });

@@ -152,7 +152,7 @@ export class WebhookEndpointShowComponent implements OnInit {
       !this.endpoint ||
       this.deleting ||
       !confirm(
-        `Delete webhook endpoint "${this.endpoint.name || this.endpoint.id}"? This cannot be undone.`
+        `Delete webhook endpoint "${this.endpoint.name || this.endpoint.id}"? Its signing secret is discarded and its waiting events are not delivered; a new endpoint with this ID starts unsigned. This cannot be undone.`
       )
     ) {
       return;

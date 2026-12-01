@@ -21,6 +21,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import type * as x509 from "@peculiar/x509";
+import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { requireTenantContext } from "../../auth/tenant-context.util.js";
@@ -183,6 +184,8 @@ export class KeyChainController {
     }
 
     @Put("providers/config")
+    // Names of the configuration's fields only: it can hold credentials.
+    @Audited("kms_config_updated", { bodyFields: true })
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Create or replace tenant KMS provider configuration",
@@ -223,6 +226,9 @@ export class KeyChainController {
     }
 
     @Delete("providers/config")
+    // Recorded also when the tenant had no file: the request still
+    // confirms the global configuration applies from now on.
+    @Audited("kms_config_reset")
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Delete tenant KMS provider configuration",
@@ -372,6 +378,10 @@ export class KeyChainController {
      * Create a new key chain.
      */
     @Post()
+    @Audited("key_chain_created", {
+        objectId: resultField("id"),
+        bodyFields: true,
+    })
     @ApiOperation({ summary: "Create a new key chain" })
     @ApiResponse({
         status: 201,
@@ -390,6 +400,10 @@ export class KeyChainController {
      * Import an existing key chain with provided key material and optional certificate.
      */
     @Post("import")
+    @Audited("key_chain_imported", {
+        objectId: resultField("id"),
+        bodyFields: true,
+    })
     @ApiOperation({
         summary: "Import an existing key chain",
         description:
@@ -425,6 +439,7 @@ export class KeyChainController {
      * Update a key chain.
      */
     @Put(":id")
+    @Audited("key_chain_updated", { bodyFields: true })
     @ApiOperation({ summary: "Update key chain metadata and rotation policy" })
     @ApiResponse({ status: 204, description: "Key chain updated successfully" })
     @ApiResponse({
@@ -446,6 +461,7 @@ export class KeyChainController {
      * Delete a key chain that no configuration of the tenant names.
      */
     @Delete(":id")
+    @Audited("key_chain_deleted")
     @ApiOperation({
         summary: "Delete a key chain",
         description:
@@ -494,6 +510,11 @@ export class KeyChainController {
      * Manually trigger key rotation for a key chain.
      */
     @Post(":id/rotate")
+    @Audited("key_chain_rotated", {
+        details: ({ query }) => ({
+            withdrawReplacedKey: query.withdrawReplacedKey === "true",
+        }),
+    })
     @ApiOperation({
         summary: "Rotate the signing key in a key chain",
         description:
@@ -524,6 +545,9 @@ export class KeyChainController {
      * Stop publishing a retired key before its certificate chain expires.
      */
     @Delete(":id/retired-keys/:kid")
+    @Audited("key_chain_retired_key_withdrawn", {
+        details: ({ params }) => ({ kid: params.kid }),
+    })
     @ApiOperation({
         summary: "Withdraw a retired key of a key chain",
         description:

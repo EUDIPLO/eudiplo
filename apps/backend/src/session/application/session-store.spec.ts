@@ -216,26 +216,30 @@ describe("SessionStore", () => {
                 .mockResolvedValue({ ...session, requestId: "mdl" }),
         });
 
-        await store.deleteForTenant(
-            "tenant-1",
-            "session-1",
-            KEEP,
-            "presentation",
-            {
-                presentation: ["pid"],
-            },
-        );
+        await expect(
+            store.deleteForTenant(
+                "tenant-1",
+                "session-1",
+                KEEP,
+                "presentation",
+                {
+                    presentation: ["pid"],
+                },
+            ),
+        ).resolves.toBe(false);
         expect(repository.deleteForTenant).not.toHaveBeenCalled();
 
-        await store.deleteForTenant(
-            "tenant-1",
-            "session-1",
-            KEEP,
-            "presentation",
-            {
-                presentation: ["mdl"],
-            },
-        );
+        await expect(
+            store.deleteForTenant(
+                "tenant-1",
+                "session-1",
+                KEEP,
+                "presentation",
+                {
+                    presentation: ["mdl"],
+                },
+            ),
+        ).resolves.toBe(true);
         expect(repository.deleteForTenant).toHaveBeenCalledExactlyOnceWith(
             "tenant-1",
             "session-1",
@@ -323,7 +327,7 @@ describe("SessionStore", () => {
         });
         await expect(
             missing.store.deleteForTenant("tenant-1", "session-1", KEEP),
-        ).resolves.toBeUndefined();
+        ).resolves.toBe(false);
         expect(missing.repository.deletionProtectionFor).not.toHaveBeenCalled();
 
         const lifted = createStore({
@@ -334,7 +338,7 @@ describe("SessionStore", () => {
         });
         await expect(
             lifted.store.deleteForTenant("tenant-1", session.id, KEEP),
-        ).resolves.toBeUndefined();
+        ).resolves.toBe(true);
         expect(lifted.repository.deleteForTenant).toHaveBeenCalledTimes(2);
     });
 
@@ -344,7 +348,7 @@ describe("SessionStore", () => {
         });
         await expect(
             store.deleteForTenant("tenant-1", session.id, KEEP),
-        ).resolves.toBeUndefined();
+        ).resolves.toBe(false);
         expect(repository.deleteForTenant).toHaveBeenCalledTimes(2);
     });
 

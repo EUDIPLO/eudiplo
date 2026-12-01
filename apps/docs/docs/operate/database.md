@@ -90,3 +90,7 @@ evidence after `SESSION_EVIDENCE_RETENTION`, session logs after
 kept (`SESSION_KEEP_ISSUANCE_RECORDS`), and sessions under legal hold are left
 untouched. Tenants override the periods through `/api/session-config`. See
 [Data Retention](data-retention.md).
+
+Session retention does not apply to the
+[event register](../concepts/event-register.md#retention): its events are kept
+without limit, so plan database capacity for them.

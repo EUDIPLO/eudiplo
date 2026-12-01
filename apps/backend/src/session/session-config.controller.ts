@@ -8,12 +8,7 @@ import {
     Put,
 } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
-import type { AuditLogRequestMeta } from "../audit-log/audit-log.service.js";
-import { AuditLogService } from "../audit-log/audit-log.service.js";
-import {
-    AuditMeta,
-    resolveAuditActor,
-} from "../audit-log/audit-log-context.util.js";
+import { Audited } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { SessionStorageConfig } from "../auth/tenant/entities/session-storage-config.js";
@@ -29,10 +24,7 @@ import { SessionConfigService } from "./session-config.service.js";
 @Secured([Role.Issuances, Role.Presentations])
 @Controller("session-config")
 export class SessionConfigController {
-    constructor(
-        private readonly sessionConfigService: SessionConfigService,
-        private readonly auditLog: AuditLogService,
-    ) {}
+    constructor(private readonly sessionConfigService: SessionConfigService) {}
 
     /**
      * Get the current session storage configuration for the authenticated tenant.
@@ -59,10 +51,11 @@ export class SessionConfigController {
      * Update the session storage configuration for the authenticated tenant.
      */
     @Put()
+    @Audited("session_config_updated", { bodyFields: true })
     @ApiOperation({
         summary: "Update session storage configuration",
         description:
-            "Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted. Every change is recorded in the audit log as `session_config_updated`.",
+            "Updates the session storage configuration for the current tenant. Changing `keepIssuanceRecords` needs `tenant:admin`, since it decides whether issuance records can be deleted.",
     })
     @ApiResponse({
         status: 403,
@@ -77,30 +70,17 @@ export class SessionConfigController {
     async updateConfig(
         @Token() token: TokenPayload,
         @Body() config: UpdateSessionConfigDto,
-        @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<SessionStorageConfig> {
         const tenantId = token.entity!.id;
-        const before =
-            (await this.sessionConfigService.getConfig(tenantId)) ?? {};
-        if (
-            config.keepIssuanceRecords !== undefined &&
-            (config.keepIssuanceRecords ?? undefined) !==
-                before.keepIssuanceRecords
-        )
-            this.requireTenantAdmin(token);
-        const after = await this.sessionConfigService.updateConfig(
-            tenantId,
-            config,
-        );
-        await this.auditLog.record({
-            tenantId,
-            actionType: "session_config_updated",
-            actor: resolveAuditActor(token),
-            before: { ...before },
-            after: { ...after },
-            requestMeta,
-        });
-        return after;
+        if (config.keepIssuanceRecords !== undefined) {
+            const stored = await this.sessionConfigService.getConfig(tenantId);
+            if (
+                (config.keepIssuanceRecords ?? undefined) !==
+                stored?.keepIssuanceRecords
+            )
+                this.requireTenantAdmin(token);
+        }
+        return this.sessionConfigService.updateConfig(tenantId, config);
     }
 
     /** Whether issuance records are kept is the tenant administrator's decision. */
@@ -115,10 +95,11 @@ export class SessionConfigController {
      * Reset the session storage configuration to defaults.
      */
     @Delete()
+    @Audited("session_config_reset")
     @ApiOperation({
         summary: "Reset session storage configuration",
         description:
-            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored. Recorded in the audit log as `session_config_reset`.",
+            "Resets the session storage configuration to use global defaults. Needs `tenant:admin` while `keepIssuanceRecords` is stored.",
     })
     @ApiResponse({
         status: 403,
@@ -130,21 +111,11 @@ export class SessionConfigController {
         description: "Configuration reset successfully",
     })
     @HttpCode(204)
-    async resetConfig(
-        @Token() token: TokenPayload,
-        @AuditMeta() requestMeta: AuditLogRequestMeta,
-    ): Promise<void> {
+    async resetConfig(@Token() token: TokenPayload): Promise<void> {
         const tenantId = token.entity!.id;
-        const before = await this.sessionConfigService.getConfig(tenantId);
-        if (before?.keepIssuanceRecords !== undefined)
+        const stored = await this.sessionConfigService.getConfig(tenantId);
+        if (stored?.keepIssuanceRecords !== undefined)
             this.requireTenantAdmin(token);
         await this.sessionConfigService.resetConfig(tenantId);
-        await this.auditLog.record({
-            tenantId,
-            actionType: "session_config_reset",
-            actor: resolveAuditActor(token),
-            before: { ...before },
-            requestMeta,
-        });
     }
 }

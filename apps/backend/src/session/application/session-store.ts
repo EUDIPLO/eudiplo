@@ -37,6 +37,7 @@ type SessionStoreRepository = Pick<
     | "findByIdForInternalFlow"
     | "findForWalletRequest"
     | "findIssuanceForWalletReference"
+    | "findIssuanceIdsByReference"
     | "findIso18013Session"
     | "findByAuthorizationCode"
     | "findByRefreshToken"
@@ -157,6 +158,23 @@ export class SessionStore {
     ): Promise<SessionData> {
         return this.lookup(reference, (value) =>
             this.sessions.findIssuanceForWalletReference(tenantId, value),
+        );
+    }
+
+    /**
+     * IDs of the tenant's issuance sessions whose offer carried `reference`,
+     * at most `limit`; empty for an empty reference.
+     */
+    issuanceIdsByReference(
+        tenantId: string,
+        reference: string,
+        limit: number,
+    ): Promise<string[]> {
+        if (!reference) return Promise.resolve([]);
+        return this.sessions.findIssuanceIdsByReference(
+            tenantId,
+            reference,
+            limit,
         );
     }
 
@@ -295,7 +313,7 @@ export class SessionStore {
         protection: SessionRetentionProtection,
         scope?: SessionType,
         limits?: SessionConfigLimits,
-    ): Promise<void> {
+    ): Promise<boolean> {
         if (hasConfigLimits(limits)) {
             // The configurations of a session never change, so reading
             // before deleting cannot race.
@@ -304,7 +322,7 @@ export class SessionStore {
                 sessionId,
                 scope,
             );
-            if (!session || !withinConfigLimits(session, limits)) return;
+            if (!session || !withinConfigLimits(session, limits)) return false;
         }
         // A hold lifted between a refused delete and the check is retried
         // once; a protection that appears meanwhile is reported.
@@ -317,13 +335,13 @@ export class SessionStore {
                     protection,
                 )
             )
-                return;
+                return true;
             const session = await this.sessions.findForTenant(
                 tenantId,
                 sessionId,
                 scope,
             );
-            if (!session) return;
+            if (!session) return false;
             const reasons =
                 (
                     await this.sessions.deletionProtectionFor(
@@ -336,6 +354,7 @@ export class SessionStore {
         }
         // Still neither deleted nor protected after two attempts: leave it,
         // as for a session the caller cannot see; a later request retries.
+        return false;
     }
 
     /** The sessions with why each may not be deleted (`deletionProtection`, empty when it may). */

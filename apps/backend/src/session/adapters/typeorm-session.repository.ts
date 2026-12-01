@@ -217,6 +217,21 @@ export class TypeOrmSessionRepository implements SessionRepository {
             ...typeWhere("issuance"),
         });
     }
+    async findIssuanceIdsByReference(
+        tenantId: string,
+        reference: string,
+        limit: number,
+    ): Promise<string[]> {
+        // TypeORM reads `take: 0` as no limit.
+        if (limit <= 0) return [];
+        const sessions = await this.sessions.find({
+            select: { id: true },
+            where: { tenantId, reference, ...typeWhere("issuance") },
+            order: { id: "ASC" },
+            take: limit,
+        });
+        return sessions.map((session) => session.id);
+    }
     findIso18013Session(walletNonce: string) {
         return this.findSession({ walletNonce, dcApiProtocol: "iso-18013-7" });
     }

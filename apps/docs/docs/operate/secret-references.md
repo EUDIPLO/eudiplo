@@ -99,7 +99,7 @@ file outside it, or to an empty value.
 
 A tenant's own grants are namespaces: everything inside is the tenant's, and
 it may send those values to any URL the
-[outbound URL policy](../reference/webhooks.md#delivery) allows. Put
+[outbound URL policy](../reference/webhooks.md#redirect-and-limits) allows. Put
 only the tenant's own secrets there.
 
 Inside a tenant, every client that may write a secret field can name any
@@ -247,8 +247,9 @@ folders against the list
 
 A reference is no secret. Responses of the webhook endpoint, attribute
 provider, issuance configuration and tenant KMS configuration API show it as
-written, and so do the audit log entries of the first three (the KMS
-configuration is not audited); a literal API key stays
+written, and so do the audit log entries of the first three (the audit log
+records only the field names of a KMS configuration, see
+[Audit log](logging.md#audit-log)); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
 [configuration export](configuration-as-code.md#export-a-tenant) still replaces

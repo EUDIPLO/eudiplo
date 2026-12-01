@@ -16,9 +16,15 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     credential_config_deleted: "credential_config",
     status_list_config_updated: "status_list_config",
     status_list_config_reset: "status_list_config",
+    credential_status_changed: "credential_status",
+    bulk_revocation_created: "bulk_revocation",
     webhook_endpoint_created: "webhook_endpoint",
     webhook_endpoint_updated: "webhook_endpoint",
     webhook_endpoint_deleted: "webhook_endpoint",
+    webhook_endpoint_signing_secret_generated:
+        "webhook_endpoint_signing_secret",
+    webhook_endpoint_resumed: "webhook_endpoint",
+    webhook_event_redelivered: "webhook_event",
     oidc_client_created: "oidc_client",
     oidc_client_updated: "oidc_client",
     oidc_client_deleted: "oidc_client",
@@ -38,11 +44,45 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     config_resource_reattached: "config_resource",
     config_resource_exported: "config_resource",
     session_cancelled: "session",
-    session_config_updated: "session_config",
-    session_config_reset: "session_config",
     legal_hold_set: "legal_hold",
     legal_hold_lifted: "legal_hold",
     audit_log_pruned: "audit_log",
+    // Reads of sessions and their evidence, recorded with AUDIT_LOG_READS.
+    session_listed: "session",
+    session_read: "session",
+    session_logs_read: "session_logs",
+    session_events_read: "session_events",
+    session_credential_status_read: "session_credential_status",
+    // Refused management API requests and failed client authentication,
+    // recorded unless AUDIT_LOG_DENIALS is false.
+    access_denied: "access",
+    client_authentication_failed: "client_authentication",
+    key_chain_created: "key_chain",
+    key_chain_imported: "key_chain",
+    key_chain_updated: "key_chain",
+    key_chain_deleted: "key_chain",
+    key_chain_rotated: "key_chain",
+    key_chain_retired_key_withdrawn: "key_chain_retired_key",
+    trust_list_created: "trust_list",
+    trust_list_updated: "trust_list",
+    trust_list_deleted: "trust_list",
+    client_created: "client",
+    client_updated: "client",
+    client_deleted: "client",
+    client_secret_rotated: "client_secret",
+    user_created: "user",
+    user_updated: "user",
+    user_deleted: "user",
+    session_config_updated: "session_config",
+    session_config_reset: "session_config",
+    session_deleted: "session",
+    status_list_created: "status_list",
+    status_list_updated: "status_list",
+    status_list_deleted: "status_list",
+    kms_config_updated: "kms_config",
+    kms_config_reset: "kms_config",
+    cache_cleared: "cache",
+    file_uploaded: "file",
 } as const;
 
 export type AuditActionType = keyof typeof AUDIT_ACTION_OBJECT_TYPES;
@@ -56,6 +96,21 @@ export const AUDIT_ACTION_TYPES = Object.keys(
 export const AUDIT_OBJECT_TYPES = [
     ...new Set(Object.values(AUDIT_ACTION_OBJECT_TYPES)),
 ] as AuditObjectType[];
+
+/**
+ * Reads, refused requests and failed authentication. Count-based pruning
+ * keeps the newest N of these apart from the other entries, so a flood of
+ * them cannot push the record of a change out of the log.
+ */
+export const ACCESS_ACTION_TYPES: readonly AuditActionType[] = [
+    "session_listed",
+    "session_read",
+    "session_logs_read",
+    "session_events_read",
+    "session_credential_status_read",
+    "access_denied",
+    "client_authentication_failed",
+];
 
 export const AUDIT_ACTOR_TYPES = ["user", "client", "system"] as const;
 export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number];
