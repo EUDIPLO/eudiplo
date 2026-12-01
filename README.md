@@ -208,4 +208,4 @@ EUDIPLO is a project of [LF Decentralized Trust](https://www.lfdecentralizedtrus
 and follows the
 [LF Decentralized Trust Code of Conduct](https://lf-decentralized-trust.github.io/governance/governing-documents/code-of-conduct/).
 
-EUDIPLO is governed by its [technical charter](https://github.com/EUDIPLO/.github/blob/main/CHARTER.pdf). See [GOVERNANCE.md](https://github.com/EUDIPLO/.github/blob/main/GOVERNANCE.md) for how decisions are made.
+EUDIPLO is governed by its [technical charter](https://github.com/EUDIPLO/.github/blob/main/CHARTER.pdf). See the [organization's GOVERNANCE.md](https://github.com/EUDIPLO/.github/blob/main/GOVERNANCE.md) for how decisions are made. The roles in this repository (Triager, Committer, Maintainer) and how to take one on are in this repository's [GOVERNANCE.md](GOVERNANCE.md); who holds them is in [MAINTAINERS.md](MAINTAINERS.md).
