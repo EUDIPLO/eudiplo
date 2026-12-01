@@ -84,6 +84,14 @@ export const ACTION_TYPES = everyActionType([
   'user_deleted',
   'session_config_updated',
   'session_config_reset',
+  'session_deleted',
+  'status_list_created',
+  'status_list_updated',
+  'status_list_deleted',
+  'kms_config_updated',
+  'kms_config_reset',
+  'cache_cleared',
+  'file_uploaded',
 ]);
 
 export const ACTOR_LABELS: Record<AuditActorType, string> = {
@@ -110,6 +118,7 @@ const verbs: Record<string, { tone: ActionDescription['tone']; icon: string }> =
   created: { tone: 'tone-success', icon: 'add' },
   added: { tone: 'tone-success', icon: 'add' },
   imported: { tone: 'tone-success', icon: 'download' },
+  uploaded: { tone: 'tone-success', icon: 'upload_file' },
   generated: { tone: 'tone-success', icon: 'key' },
   updated: { tone: 'tone-info', icon: 'edit' },
   rotated: { tone: 'tone-info', icon: 'autorenew' },
@@ -123,6 +132,7 @@ const verbs: Record<string, { tone: ActionDescription['tone']; icon: string }> =
   exported: { tone: 'tone-neutral', icon: 'upload' },
   detached: { tone: 'tone-neutral', icon: 'link_off' },
   pruned: { tone: 'tone-neutral', icon: 'auto_delete' },
+  cleared: { tone: 'tone-neutral', icon: 'cleaning_services' },
   deleted: { tone: 'tone-danger', icon: 'delete' },
   cancelled: { tone: 'tone-danger', icon: 'block' },
   withdrawn: { tone: 'tone-danger', icon: 'key_off' },
@@ -133,6 +143,7 @@ const verbs: Record<string, { tone: ActionDescription['tone']; icon: string }> =
 /** Words of object types that are not simply capitalised. */
 const words: Record<string, string> = {
   oidc: 'OpenID Connect',
+  kms: 'KMS',
   config: 'Config',
 };
 

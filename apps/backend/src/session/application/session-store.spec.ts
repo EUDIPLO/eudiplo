@@ -27,7 +27,7 @@ function createStore(
         countForTenant: vi.fn().mockResolvedValue([]),
         topFailureCodesForTenant: vi.fn().mockResolvedValue([]),
         lastUpdatedForTenant: vi.fn().mockResolvedValue(null),
-        deleteForTenant: vi.fn().mockResolvedValue(undefined),
+        deleteForTenant: vi.fn().mockResolvedValue(true),
         findCredentialOffer: vi.fn(),
         consumeCredentialOffer: vi.fn(),
         ...overrides,
@@ -214,14 +214,18 @@ describe("SessionStore", () => {
                 .mockResolvedValue({ ...session, requestId: "mdl" }),
         });
 
-        await store.deleteForTenant("tenant-1", "session-1", "presentation", {
-            presentation: ["pid"],
-        });
+        await expect(
+            store.deleteForTenant("tenant-1", "session-1", "presentation", {
+                presentation: ["pid"],
+            }),
+        ).resolves.toBe(false);
         expect(repository.deleteForTenant).not.toHaveBeenCalled();
 
-        await store.deleteForTenant("tenant-1", "session-1", "presentation", {
-            presentation: ["mdl"],
-        });
+        await expect(
+            store.deleteForTenant("tenant-1", "session-1", "presentation", {
+                presentation: ["mdl"],
+            }),
+        ).resolves.toBe(true);
         expect(repository.deleteForTenant).toHaveBeenCalledExactlyOnceWith(
             "tenant-1",
             "session-1",

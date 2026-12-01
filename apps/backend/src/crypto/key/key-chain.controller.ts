@@ -21,7 +21,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import type * as x509 from "@peculiar/x509";
-import { Audited } from "../../audit-log/audited.decorator.js";
+import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { requireTenantContext } from "../../auth/tenant-context.util.js";
@@ -184,6 +184,8 @@ export class KeyChainController {
     }
 
     @Put("providers/config")
+    // Names of the configuration's fields only: it can hold credentials.
+    @Audited("kms_config_updated", { bodyFields: true })
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Create or replace tenant KMS provider configuration",
@@ -224,6 +226,9 @@ export class KeyChainController {
     }
 
     @Delete("providers/config")
+    // Recorded also when the tenant had no file: the request still
+    // confirms the global configuration applies from now on.
+    @Audited("kms_config_reset")
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Delete tenant KMS provider configuration",
@@ -374,7 +379,7 @@ export class KeyChainController {
      */
     @Post()
     @Audited("key_chain_created", {
-        objectId: ({ result }) => (result as { id?: string } | undefined)?.id,
+        objectId: resultField("id"),
         bodyFields: true,
     })
     @ApiOperation({ summary: "Create a new key chain" })
@@ -396,7 +401,7 @@ export class KeyChainController {
      */
     @Post("import")
     @Audited("key_chain_imported", {
-        objectId: ({ result }) => (result as { id?: string } | undefined)?.id,
+        objectId: resultField("id"),
         bodyFields: true,
     })
     @ApiOperation({

@@ -247,8 +247,9 @@ folders against the list
 
 A reference is no secret. Responses of the webhook endpoint, attribute
 provider, issuance configuration and tenant KMS configuration API show it as
-written, and so do the audit log entries of the first three (the KMS
-configuration is not audited); a literal API key stays
+written, and so do the audit log entries of the first three (the audit log
+records only the field names of a KMS configuration, see
+[Audit log](logging.md#audit-log)); a literal API key stays
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
 [configuration export](configuration-as-code.md#export-a-tenant) still replaces

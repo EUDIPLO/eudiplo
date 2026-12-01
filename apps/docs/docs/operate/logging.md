@@ -104,15 +104,12 @@ is recorded as `credential_status_changed` and every bulk revocation as
 attribute providers and the upstream client secrets of chained authorization
 servers appear as `[REDACTED]`, and a changed secret is still listed among the
 changed fields. A [secret reference](secret-references.md#what-eudiplo-shows)
-in their place is no secret and is recorded as written. Not audited yet: KMS
-provider configuration, status lists (`/api/status-lists`), deleting a session,
-changing the status of issued credentials (`POST /api/session/revoke`),
-registration certificates stored from the EUDI Hub, cache clears and file
-uploads.
+in their place is no secret and is recorded as written.
 
 Changes through the management API to these objects are recorded with the ID
-of the object in `after.id` and the names of the fields the request sent as
-changed fields, never their values (no key material, secrets or passwords):
+of the object in `after.id` (where it has one) and the names of the fields the
+request sent as changed fields, never their values (no key material, secrets or
+passwords):
 
 | Object | Actions |
 | --- | --- |
@@ -121,10 +118,22 @@ changed fields, never their values (no key material, secrets or passwords):
 | API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
 | Users | `user_created`, `user_updated`, `user_deleted` |
 | Session retention settings | `session_config_updated`, `session_config_reset` |
+| Sessions | `session_deleted` |
+| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted` |
+| KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
+| Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
+| Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |
 
-Deleting a client or user the tenant does not have answers `204` and is
-recorded as well. Changes made by a configuration import are recorded as the
-import (`config_bundle_imported`), not per object.
+A registration certificate stored from the EUDI Hub is recorded like any other
+change of its configuration, as `presentation_config_updated` or
+`issuance_config_updated`.
+
+Deleting a session, client or user the tenant does not have answers `204` and
+writes no entry, and neither does deleting a session the client may not change
+(of another type than its roles cover, or of a configuration outside its
+limits). A cache clear by the `tenants:manage` operator, who has no tenant, is
+in no tenant's audit log. Changes made by a configuration import are recorded
+as the import (`config_bundle_imported`), not per object.
 
 ### Access and authentication
 

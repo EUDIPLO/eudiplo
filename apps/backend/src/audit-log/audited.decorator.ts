@@ -3,6 +3,16 @@ import type { AuditActionType } from "./audit-action-types.js";
 
 export const AUDITED_KEY = "audited";
 
+/**
+ * What an `@Audited` handler returns when the request changed nothing, such
+ * as deleting an object the tenant does not have: no entry is recorded, and
+ * the caller gets an empty answer as for `undefined`.
+ */
+// Symbol.for: one value even when the module is loaded twice.
+export const NOT_CHANGED: unique symbol = Symbol.for(
+    "eudiplo.audit.not-changed",
+);
+
 /** What the handler received and answered, to name the object of an entry. */
 interface AuditedCall {
     params: Record<string, string | undefined>;
@@ -10,6 +20,14 @@ interface AuditedCall {
     body: unknown;
     result: unknown;
 }
+
+/** Reads the object ID from a field of the handler's answer, such as `id`. */
+export const resultField =
+    (field: string) =>
+    ({ result }: AuditedCall): string | undefined => {
+        const value = (result as Record<string, unknown> | undefined)?.[field];
+        return typeof value === "string" ? value : undefined;
+    };
 
 export interface AuditedOptions {
     /**

@@ -530,12 +530,13 @@ export class TypeOrmSessionRepository implements SessionRepository {
         tenantId: string,
         sessionId: string,
         type?: SessionType,
-    ): Promise<void> {
-        await this.sessions.delete({
+    ): Promise<boolean> {
+        const result = await this.sessions.delete({
             id: sessionId,
             tenantId,
             ...typeWhere(type),
         });
+        return (result.affected ?? 0) > 0;
     }
 
     async findExpiredSessionsForMaintenance(

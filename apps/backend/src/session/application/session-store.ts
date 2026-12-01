@@ -303,7 +303,7 @@ export class SessionStore {
         sessionId: string,
         scope?: SessionType,
         limits?: SessionConfigLimits,
-    ): Promise<void> {
+    ): Promise<boolean> {
         if (hasConfigLimits(limits)) {
             // The configurations of a session never change, so reading
             // before deleting cannot race.
@@ -312,7 +312,7 @@ export class SessionStore {
                 sessionId,
                 scope,
             );
-            if (!session || !withinConfigLimits(session, limits)) return;
+            if (!session || !withinConfigLimits(session, limits)) return false;
         }
         return this.sessions.deleteForTenant(tenantId, sessionId, scope);
     }

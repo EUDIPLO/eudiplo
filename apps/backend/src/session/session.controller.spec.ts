@@ -2,6 +2,7 @@ import { ConflictException, RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA } from "@nestjs/common/constants.js";
 import { describe, expect, it, vi } from "vitest";
 import { rolesAllow } from "../../test/roles-guard.js";
+import { NOT_CHANGED } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import type { TokenPayload } from "../auth/token.decorator.js";
 import type { StatusListService } from "../issuer/status-list/status-list.service.js";
@@ -21,7 +22,7 @@ function createController() {
         listForTenant: vi.fn().mockResolvedValue({ items: [] }),
         statsForTenant: vi.fn().mockResolvedValue({}),
         getForReader: vi.fn().mockResolvedValue({ id: "session-1" }),
-        deleteForTenant: vi.fn().mockResolvedValue(undefined),
+        deleteForTenant: vi.fn().mockResolvedValue(true),
         issuanceIdsByReference: vi.fn().mockResolvedValue([]),
     };
     const logs = { findBySessionId: vi.fn().mockResolvedValue([]) };
@@ -635,5 +636,20 @@ describe("SessionController", () => {
                 "tenant-1",
             );
         });
+    });
+});
+
+describe("SessionController.deleteSession audit", () => {
+    it("tells the audit log whether a session was deleted", async () => {
+        const { controller, sessions } = createController();
+        const caller = token([Role.PresentationRequest]);
+
+        await expect(
+            controller.deleteSession("session-1", caller),
+        ).resolves.toBeUndefined();
+        sessions.deleteForTenant.mockResolvedValue(false);
+        await expect(controller.deleteSession("missing", caller)).resolves.toBe(
+            NOT_CHANGED,
+        );
     });
 });

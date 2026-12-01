@@ -1361,13 +1361,18 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
 
         it("deletes only the requested tenant's session and tolerates repeated or missing deletes", async () => {
             const repository = getDataSource().getRepository(Session);
-            await adapter.deleteForTenant("tenant-b", sessionId);
+            expect(await adapter.deleteForTenant("tenant-b", sessionId)).toBe(
+                false,
+            );
             expect(await repository.existsBy({ id: sessionId })).toBe(true);
-            await adapter.deleteForTenant("tenant-a", sessionId);
+            expect(await adapter.deleteForTenant("tenant-a", sessionId)).toBe(
+                true,
+            );
             expect(await repository.existsBy({ id: sessionId })).toBe(false);
+            // A repeated delete finds nothing to delete.
             await expect(
                 adapter.deleteForTenant("tenant-a", sessionId),
-            ).resolves.toBeUndefined();
+            ).resolves.toBe(false);
         });
 
         it("reads and deletes a session only within the requested type", async () => {
@@ -1409,11 +1414,13 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 presentationId,
                 "issuance",
             );
-            await adapter.deleteForTenant(
-                "tenant-a",
-                sessionId,
-                "presentation",
-            );
+            expect(
+                await adapter.deleteForTenant(
+                    "tenant-a",
+                    sessionId,
+                    "presentation",
+                ),
+            ).toBe(false);
             expect(await repository.existsBy({ id: presentationId })).toBe(
                 true,
             );

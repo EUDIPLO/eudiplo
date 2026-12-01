@@ -18,7 +18,7 @@ import {
     AuditMeta,
     resolveAuditActor,
 } from "../../audit-log/audit-log-context.util.js";
-import { Audited } from "../../audit-log/audited.decorator.js";
+import { Audited, NOT_CHANGED } from "../../audit-log/audited.decorator.js";
 import { Role } from "../roles/role.enum.js";
 import {
     assertMayChangeRoles,
@@ -243,7 +243,7 @@ export class ClientController {
         );
         // Deleting an unknown client stays a no-op; it must not reach a
         // Keycloak client outside the tenant's mirror.
-        if (!roles) return;
+        if (!roles) return NOT_CHANGED;
         return this.clients.removeClient(tenantId, id);
     }
 

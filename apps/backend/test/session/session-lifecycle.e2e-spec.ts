@@ -10,6 +10,7 @@ import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
 import { lastValueFrom, timeout, toArray } from "rxjs";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { NOT_CHANGED } from "../../src/audit-log/audited.decorator.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 
 describe("session lifecycle module wiring", () => {
@@ -165,12 +166,15 @@ describe("session lifecycle module wiring", () => {
         expect(
             await controller.getAllSessions(otherTenant, query),
         ).toMatchObject({ items: [], total: 0, totalPages: 0 });
-        await controller.deleteSession(id, otherTenant);
+        // A delete that finds nothing tells the audit log it changed nothing.
+        expect(await controller.deleteSession(id, otherTenant)).toBe(
+            NOT_CHANGED,
+        );
         expect(await repository.existsBy({ id })).toBe(true);
         await controller.deleteSession(id, token);
-        await expect(
-            controller.deleteSession(id, token),
-        ).resolves.toBeUndefined();
+        await expect(controller.deleteSession(id, token)).resolves.toBe(
+            NOT_CHANGED,
+        );
         expect(await repository.existsBy({ id })).toBe(false);
     });
 

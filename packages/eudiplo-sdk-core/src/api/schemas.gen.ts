@@ -1271,7 +1271,15 @@ export const AuditLogResponseDtoSchema = {
                 'user_updated',
                 'user_deleted',
                 'session_config_updated',
-                'session_config_reset'
+                'session_config_reset',
+                'session_deleted',
+                'status_list_created',
+                'status_list_updated',
+                'status_list_deleted',
+                'kms_config_updated',
+                'kms_config_reset',
+                'cache_cleared',
+                'file_uploaded'
             ],
             type: 'string'
         },

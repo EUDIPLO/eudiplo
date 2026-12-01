@@ -10,7 +10,7 @@ import {
     Put,
 } from "@nestjs/common";
 import { ApiResponse, ApiTags } from "@nestjs/swagger";
-import { Audited } from "../../audit-log/audited.decorator.js";
+import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
@@ -87,7 +87,7 @@ export class TrustListController {
      */
     @Post()
     @Audited("trust_list_created", {
-        objectId: ({ result }) => (result as { id?: string } | undefined)?.id,
+        objectId: resultField("id"),
         bodyFields: true,
     })
     @ApiResponse({ status: 400, description: BAD_REQUEST })

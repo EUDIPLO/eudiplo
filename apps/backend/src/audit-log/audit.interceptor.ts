@@ -7,7 +7,7 @@ import {
     type NestInterceptor,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { concatMap, from, type Observable, throwError } from "rxjs";
+import { concatMap, from, map, type Observable, throwError } from "rxjs";
 import { catchError } from "rxjs/operators";
 import { httpStatusOf } from "../all-exceptions.filter.js";
 import type { TokenPayload } from "../auth/token.decorator.js";
@@ -19,7 +19,11 @@ import {
     resolveAuditActor,
     routeOf,
 } from "./audit-log-context.util.js";
-import { AUDITED_KEY, type AuditedSpec } from "./audited.decorator.js";
+import {
+    AUDITED_KEY,
+    type AuditedSpec,
+    NOT_CHANGED,
+} from "./audited.decorator.js";
 
 /**
  * Writes the audit entries of management API handlers:
@@ -43,10 +47,15 @@ export class AuditInterceptor implements NestInterceptor {
     ) {}
 
     intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
-        if (context.getType() !== "http") return next.handle();
+        // NOT_CHANGED never reaches the caller, whoever calls.
+        const source = next.handle();
+        const answer = source.pipe(
+            map((result) => (result === NOT_CHANGED ? undefined : result)),
+        );
+        if (context.getType() !== "http") return answer;
         const request = context.switchToHttp().getRequest<AuditedRequest>();
         const tenantId = request.user?.entity?.id;
-        if (!request.user || !tenantId) return next.handle();
+        if (!request.user || !tenantId) return answer;
         const user = request.user;
 
         const spec = this.reflector.get<AuditedSpec | undefined>(
@@ -54,9 +63,13 @@ export class AuditInterceptor implements NestInterceptor {
             context.getHandler(),
         );
         let answered = false;
-        return next.handle().pipe(
+        return source.pipe(
             // Once, also for a stream: its first event answers the request.
             concatMap(async (result: unknown) => {
+                if (result === NOT_CHANGED) {
+                    answered = true;
+                    return undefined;
+                }
                 if (!answered && spec) {
                     answered = true;
                     await this.recordSuccess(

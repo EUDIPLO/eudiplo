@@ -162,12 +162,13 @@ export interface SessionRepository {
     /**
      * Missing sessions, sessions owned by another tenant and, with `type`,
      * sessions of the other type are all no-ops.
+     * @returns Whether a session was deleted
      */
     deleteForTenant(
         tenantId: string,
         sessionId: string,
         type?: SessionType,
-    ): Promise<void>;
+    ): Promise<boolean>;
 
     /**
      * Privileged cross-tenant selection of sessions overdue before `before`:
