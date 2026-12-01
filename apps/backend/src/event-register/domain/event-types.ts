@@ -9,7 +9,7 @@
  * identifiers, outcomes and digests only: never secrets, tokens, keys or
  * claim values (record those with `digestOf`).
  */
-export const EVENT_TYPES = {
+const EVENT_TYPES = {
     "offer.created":
         "A credential offer was created. Details: `credentialConfigurationIds`, `flow`, `txCode` (whether a transaction code is required), `authorizationServer`.",
     "authorization.completed":
