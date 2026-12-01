@@ -4871,6 +4871,121 @@ export const EmbeddedDisclosurePolicySchema = {
     additionalProperties: false
 } as const;
 
+export const SubjectBindingSchema = {
+    type: 'object',
+    properties: {
+        credentialQueryId: {
+            type: 'string',
+            description: 'Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.',
+            minLength: 1,
+            maxLength: 256
+        },
+        fields: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 32,
+            items: {
+                type: 'object',
+                properties: {
+                    presented: {
+                        minItems: 1,
+                        maxItems: 16,
+                        type: 'array',
+                        items: {
+                            anyOf: [
+                                {
+                                    type: 'string',
+                                    minLength: 1,
+                                    maxLength: 256
+                                },
+                                {
+                                    type: 'integer',
+                                    minimum: 0,
+                                    maximum: 9007199254740991
+                                }
+                            ]
+                        },
+                        description: 'Path of the claim in the presented credential, for example ["family_name"]. For mDOC, the element identifier without its namespace.'
+                    },
+                    source: {
+                        minItems: 1,
+                        maxItems: 16,
+                        type: 'array',
+                        items: {
+                            anyOf: [
+                                {
+                                    type: 'string',
+                                    minLength: 1,
+                                    maxLength: 256
+                                },
+                                {
+                                    type: 'integer',
+                                    minimum: 0,
+                                    maximum: 9007199254740991
+                                }
+                            ]
+                        },
+                        description: 'Path of the claim in the claims the attribute provider returns or the deferred completion sends, for example ["surname"].'
+                    },
+                    normalize: {
+                        description: 'Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.',
+                        maxItems: 4,
+                        type: 'array',
+                        items: {
+                            type: 'string',
+                            enum: [
+                                'case',
+                                'diacritics',
+                                'whitespace',
+                                'date'
+                            ]
+                        }
+                    }
+                },
+                required: [
+                    'presented',
+                    'source'
+                ],
+                additionalProperties: false,
+                description: 'One pair of claims that must hold the same value.'
+            },
+            description: 'Claim pairs to compare (at most 32); all must match.'
+        },
+        onMatch: {
+            type: 'string',
+            description: 'Action when every pair matches: issue (default), defer or reject.',
+            enum: [
+                'issue',
+                'defer',
+                'reject'
+            ]
+        },
+        onMismatch: {
+            type: 'string',
+            description: 'Action when a pair differs: issue, defer or reject (default).',
+            enum: [
+                'issue',
+                'defer',
+                'reject'
+            ]
+        },
+        onIncomplete: {
+            type: 'string',
+            description: 'Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).',
+            enum: [
+                'issue',
+                'defer',
+                'reject'
+            ]
+        }
+    },
+    required: [
+        'fields'
+    ],
+    description: 'Checks that the claims from the attribute provider or a deferred completion belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.',
+    additionalProperties: false
+} as const;
+
 export const FieldDisplayDtoSchema = {
     type: 'object',
     properties: {
@@ -5484,6 +5599,17 @@ export const CredentialConfigSchema = {
                 }
             ]
         },
+        subjectBinding: {
+            description: 'Checks that the claims from the attribute provider or a deferred\ncompletion belong to the person whose credential (usually the PID) was\npresented before issuance: claim pairs to compare, normalisations, and\nthe action per outcome (`match`, `mismatch`, `incomplete`). With a rule,\nthe attribute provider response has to carry the session ID.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubjectBinding'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
         id: {
             type: 'string'
         },
@@ -5654,6 +5780,17 @@ export const CredentialConfigCreateSchema = {
                 }
             ]
         },
+        subjectBinding: {
+            description: 'Checks that the claims from the attribute provider or a deferred\ncompletion belong to the person whose credential (usually the PID) was\npresented before issuance: claim pairs to compare, normalisations, and\nthe action per outcome (`match`, `mismatch`, `incomplete`). With a rule,\nthe attribute provider response has to carry the session ID.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubjectBinding'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
         id: {
             type: 'string'
         },
@@ -5800,6 +5937,17 @@ export const CredentialConfigUpdateSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/EmbeddedDisclosurePolicy'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        subjectBinding: {
+            description: 'Checks that the claims from the attribute provider or a deferred\ncompletion belong to the person whose credential (usually the PID) was\npresented before issuance: claim pairs to compare, normalisations, and\nthe action per outcome (`match`, `mismatch`, `incomplete`). With a rule,\nthe attribute provider response has to carry the session ID.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubjectBinding'
                 },
                 {
                     type: 'null'
@@ -9176,6 +9324,121 @@ export const FederationTrustAnchorInUseDtoSchema = {
     ]
 } as const;
 
+export const SubjectBindingFieldRecordDtoSchema = {
+    type: 'object',
+    properties: {
+        presented: {
+            type: 'array',
+            description: 'Claim path in the presented credential.',
+            items: {
+                oneOf: [
+                    {
+                        type: 'string'
+                    },
+                    {
+                        type: 'integer'
+                    }
+                ]
+            }
+        },
+        source: {
+            type: 'array',
+            description: 'Claim path in the source claims.',
+            items: {
+                oneOf: [
+                    {
+                        type: 'string'
+                    },
+                    {
+                        type: 'integer'
+                    }
+                ]
+            }
+        },
+        result: {
+            enum: [
+                'match',
+                'mismatch',
+                'missing_presented',
+                'missing_source'
+            ],
+            type: 'string',
+            description: 'Comparison result of this claim pair.'
+        },
+        presentedDigest: {
+            type: 'string',
+            description: 'SHA-256 of the normalised presented value, salted with the session ID (base64url). Absent when the value is missing.'
+        },
+        sourceDigest: {
+            type: 'string',
+            description: 'SHA-256 of the normalised source value, salted with the session ID (base64url). Absent when the value is missing.'
+        }
+    },
+    required: [
+        'presented',
+        'source',
+        'result'
+    ]
+} as const;
+
+export const SubjectBindingRecordDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Checked credential configuration.'
+        },
+        stage: {
+            enum: [
+                'credential_request',
+                'deferred_completion'
+            ],
+            type: 'string',
+            description: 'Where the source claims came from: the attribute provider (or offer claims) at the credential request, or a deferred completion.'
+        },
+        outcome: {
+            enum: [
+                'match',
+                'mismatch',
+                'incomplete'
+            ],
+            type: 'string',
+            description: 'Outcome of the check.'
+        },
+        action: {
+            enum: [
+                'issue',
+                'defer',
+                'reject'
+            ],
+            type: 'string',
+            description: 'Action configured for the outcome, which was taken.'
+        },
+        credentialQueryId: {
+            type: 'string',
+            description: 'Credential query ID of the compared presented credential.'
+        },
+        checkedAt: {
+            type: 'string',
+            description: 'Time of the check (ISO 8601).'
+        },
+        fields: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/SubjectBindingFieldRecordDto'
+            }
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'stage',
+        'outcome',
+        'action',
+        'checkedAt',
+        'fields'
+    ]
+} as const;
+
 export const VerificationProvenanceDtoSchema = {
     type: 'object',
     properties: {
@@ -9680,6 +9943,16 @@ export const SessionSchema = {
                     type: 'null'
                 }
             ]
+        },
+        subjectBindings: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: {
+                $ref: '#/components/schemas/SubjectBindingRecordDto'
+            },
+            description: 'Latest subject-binding check per credential configuration ID, without claim values.'
         },
         id: {
             type: 'string',
@@ -10754,6 +11027,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -10871,6 +11145,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12323,6 +12598,12 @@ export const CompleteDeferredDtoSchema = {
                 family_name: 'Doe',
                 birthdate: '1990-01-15'
             }
+        },
+        session: {
+            type: 'string',
+            minLength: 1,
+            description: 'Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction\'s session; required when the credential configuration has a subjectBinding rule.',
+            example: 'a6318799-dff4-4b60-9d1d-58703611bd23'
         }
     },
     required: [
@@ -12870,6 +13151,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
+            maxItems: 6,
             type: 'array',
             items: {
                 type: 'string',
@@ -12972,6 +13254,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
+                    maxItems: 6,
                     type: 'array',
                     items: {
                         type: 'string',

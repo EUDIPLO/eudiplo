@@ -106,7 +106,11 @@ describe("session lifecycle module wiring", () => {
                     credentialConfigurationId: id,
                     session,
                 }),
-            ).resolves.toEqual({ deferred: false, claims: { name: "Alice" } });
+            ).resolves.toEqual({
+                deferred: false,
+                remote: true,
+                claims: { name: "Alice" },
+            });
             expect(delivery).toHaveBeenCalledWith(
                 expect.objectContaining({
                     webhook: {

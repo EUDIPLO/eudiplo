@@ -2458,6 +2458,9 @@ export class ConfigBundleService {
                     lifeTime: entity.lifeTime ?? undefined,
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
+                    // Only when set, so that exports of configurations
+                    // without it stay as they were (CredentialConfig v6)
+                    subjectBinding: entity.subjectBinding ?? undefined,
                 };
             case "PresentationConfig":
                 return {

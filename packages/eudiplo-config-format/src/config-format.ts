@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 5,
+        version: 6,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -180,7 +180,8 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
- * added, and a trust list with an entity whose `info` has `website` or
+ * added, or with `subjectBinding`, which CredentialConfig v6 added, and a
+ * trust list with an entity whose `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
  * v2 always stops on the missing web site), or with `scheme` or `profile`,
@@ -203,7 +204,10 @@ export function bareFileVersion(
         if ("scheme" in spec || "profile" in spec) return 3;
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
-    if (kind === "CredentialConfig") return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    if (kind === "CredentialConfig") {
+        if ("subjectBinding" in spec) return 6;
+        return hasClaimFieldFormat(spec.fields) ? 5 : 1;
+    }
     if (kind === "PresentationConfig") {
         if ("allowUntrustedIssuers" in spec || "allowOverasking" in spec)
             return 6;
@@ -1203,6 +1207,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v5 only adds the optional `format` (`date`, `date-time`) on string
         // claim fields: a v4 spec is a valid v5 spec, and fields without it
         // issue as before (mDOC dates as text strings).
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v6-subject-binding",
+        kind: "CredentialConfig",
+        from: 5,
+        to: 6,
+        // v6 only adds the optional `subjectBinding` rule: a v5 spec is a
+        // valid v6 spec, and configurations without it issue as before.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

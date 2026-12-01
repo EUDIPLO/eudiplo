@@ -6,6 +6,7 @@ import { DeferredTransactionStatus } from "../domain/deferred-transaction-status
 const CompleteDeferredSchema = z
     .object({
         claims: z.record(z.string(), z.unknown()),
+        session: z.string().min(1).optional(),
     })
     .strict();
 
@@ -33,6 +34,17 @@ export class CompleteDeferredDto extends createZodDto(CompleteDeferredSchema) {
         },
     })
     claims!: Record<string, unknown>;
+
+    /**
+     * Session ID of the transaction, as received by the attribute provider.
+     */
+    @ApiProperty({
+        description:
+            "Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction's session; required when the credential configuration has a subjectBinding rule.",
+        required: false,
+        example: "a6318799-dff4-4b60-9d1d-58703611bd23",
+    })
+    session?: string;
 }
 
 /**

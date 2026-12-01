@@ -2,14 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../../configuration/credentials/domain/signing-certificate-coverage.js";
+import { SubjectBindingRejected } from "../../../configuration/credentials/domain/subject-binding.js";
 import { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 import type {
     DeferredCredentialIssuer,
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
-import { CompleteDeferredCredential } from "./complete-deferred-credential.js";
+import {
+    CompleteDeferredCredential,
+    DeferredCompletionHeldForReview,
+} from "./complete-deferred-credential.js";
 import { FailDeferredCredential } from "./fail-deferred-credential.js";
+
+const noSubjectBinding = { execute: vi.fn(async () => undefined) };
 
 const transaction: DeferredTransactionData = {
     transactionId: "transaction-1",
@@ -55,6 +61,7 @@ describe("deferred credential lifecycle", () => {
             repository,
             sessions,
             issuer,
+            noSubjectBinding,
         ).execute({
             tenantId: "tenant-1",
             transactionId: "transaction-1",
@@ -96,6 +103,7 @@ describe("deferred credential lifecycle", () => {
             { findPending: vi.fn(async () => unbound), markReady },
             { getForTenant: vi.fn(async () => session) },
             issuer,
+            noSubjectBinding,
         ).execute({
             tenantId: "tenant-1",
             transactionId: "transaction-1",
@@ -133,6 +141,7 @@ describe("deferred credential lifecycle", () => {
             repository,
             { getForTenant: vi.fn() },
             issuer,
+            noSubjectBinding,
         ).execute({
             tenantId: "tenant-1",
             transactionId: "missing",
@@ -166,6 +175,7 @@ describe("deferred credential lifecycle", () => {
             repository,
             { getForTenant: vi.fn(async () => ({}) as SessionData) },
             issuer,
+            noSubjectBinding,
         ).execute({
             tenantId: "tenant-1",
             transactionId: "transaction-1",
@@ -206,6 +216,7 @@ describe("deferred credential lifecycle", () => {
                 repository,
                 { getForTenant: vi.fn(async () => ({}) as SessionData) },
                 issuer,
+                noSubjectBinding,
             ).execute({
                 tenantId: "tenant-1",
                 transactionId: "transaction-1",
@@ -269,6 +280,7 @@ describe("deferred credential lifecycle", () => {
                     repository,
                     { getForTenant: vi.fn() },
                     issuer,
+                    noSubjectBinding,
                 ).execute({
                     tenantId: "tenant-1",
                     transactionId: "transaction-1",
@@ -288,4 +300,134 @@ describe("deferred credential lifecycle", () => {
             expect(repository.markFailed).not.toHaveBeenCalled();
         },
     );
+});
+
+describe("deferred completion subject binding", () => {
+    const session = { id: "session-1", tenantId: "tenant-1" } as SessionData;
+    const record = {
+        credentialConfigurationId: "credential-1",
+        stage: "deferred_completion" as const,
+        checkedAt: "2026-12-01T00:00:00.000Z",
+        fields: [
+            {
+                presented: ["family_name"],
+                source: ["surname"],
+                result: "mismatch" as const,
+            },
+        ],
+    };
+    function fixture(binding: { execute: ReturnType<typeof vi.fn> }) {
+        const repository = {
+            findPending: vi.fn(async () => transaction),
+            markReady: vi.fn(async () => ({
+                ...transaction,
+                status: DeferredTransactionStatus.Ready,
+            })),
+            markFailed: vi.fn(async () => ({
+                ...transaction,
+                status: DeferredTransactionStatus.Failed,
+            })),
+        };
+        const issuer: DeferredCredentialIssuer = {
+            issue: vi.fn(async () => "credential-jwt"),
+        };
+        return {
+            repository,
+            issuer,
+            useCase: new CompleteDeferredCredential(
+                repository,
+                { getForTenant: vi.fn(async () => session) },
+                issuer,
+                binding,
+            ),
+        };
+    }
+
+    it("refuses claims for another session and keeps the transaction pending", async () => {
+        const binding = { execute: vi.fn() };
+        const f = fixture(binding);
+        await expect(
+            f.useCase.execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+                session: "session-2",
+            }),
+        ).rejects.toMatchObject({ name: "SubjectBindingSessionMismatch" });
+        expect(binding.execute).not.toHaveBeenCalled();
+        expect(f.repository.markFailed).not.toHaveBeenCalled();
+        expect(f.repository.markReady).not.toHaveBeenCalled();
+    });
+
+    it("checks the completed claims with the session the caller named", async () => {
+        const binding = {
+            execute: vi.fn(async () => ({
+                ...record,
+                outcome: "match",
+                action: "issue",
+            })),
+        };
+        const f = fixture(binding);
+        const result = await f.useCase.execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: { surname: "Doe" },
+            session: "session-1",
+        });
+        expect(result?.status).toBe(DeferredTransactionStatus.Ready);
+        expect(binding.execute).toHaveBeenCalledWith({
+            session,
+            credentialConfigurationId: "credential-1",
+            claims: { surname: "Doe" },
+            stage: "deferred_completion",
+            sourceAnswer: { session: "session-1" },
+        });
+    });
+
+    it("fails the transaction with the coded reason when the check rejects", async () => {
+        const binding = {
+            execute: vi.fn(async () => {
+                throw new SubjectBindingRejected({
+                    ...record,
+                    outcome: "mismatch",
+                    action: "reject",
+                });
+            }),
+        };
+        const f = fixture(binding);
+        const result = await f.useCase.execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: {},
+            session: "session-1",
+        });
+        expect(result?.status).toBe(DeferredTransactionStatus.Failed);
+        expect(f.repository.markFailed).toHaveBeenCalledWith(
+            "tenant-1",
+            "transaction-1",
+            "subject_binding_mismatch: Subject binding mismatch: surname",
+        );
+        expect(f.issuer.issue).not.toHaveBeenCalled();
+    });
+
+    it("keeps the transaction pending when the check defers", async () => {
+        const binding = {
+            execute: vi.fn(async () => ({
+                ...record,
+                outcome: "mismatch",
+                action: "defer",
+            })),
+        };
+        const f = fixture(binding);
+        await expect(
+            f.useCase.execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+                session: "session-1",
+            }),
+        ).rejects.toBeInstanceOf(DeferredCompletionHeldForReview);
+        expect(f.repository.markFailed).not.toHaveBeenCalled();
+        expect(f.issuer.issue).not.toHaveBeenCalled();
+    });
 });

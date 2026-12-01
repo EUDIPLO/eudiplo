@@ -550,3 +550,82 @@ describe("CredentialConfigCreateSchema claim field format", () => {
         ).toBe(false);
     });
 });
+
+describe("CredentialConfigCreateSchema subject binding", () => {
+    const subjectBinding = {
+        credentialQueryId: "pid",
+        fields: [
+            {
+                presented: ["address", "locality"],
+                source: ["town"],
+                normalize: ["case", "diacritics", "whitespace", "date"],
+            },
+        ],
+        onMatch: "issue",
+        onMismatch: "defer",
+        onIncomplete: "reject",
+    };
+    const parse = (value: unknown) =>
+        CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            subjectBinding: value,
+        });
+
+    test("accepts a rule, and null to clear it", () => {
+        expect(parse(subjectBinding).success).toBe(true);
+        expect(parse(null).success).toBe(true);
+    });
+
+    test.each([
+        ["no pairs", { ...subjectBinding, fields: [] }],
+        ["an unknown key", { ...subjectBinding, threshold: 1 }],
+        [
+            "an unknown key in a pair",
+            {
+                ...subjectBinding,
+                fields: [{ ...subjectBinding.fields[0], weight: 1 }],
+            },
+        ],
+        [
+            "more than 32 pairs",
+            {
+                ...subjectBinding,
+                fields: Array.from(
+                    { length: 33 },
+                    () => subjectBinding.fields[0],
+                ),
+            },
+        ],
+        [
+            "a path deeper than 16 segments",
+            {
+                ...subjectBinding,
+                fields: [
+                    {
+                        presented: Array.from({ length: 17 }, () => "a"),
+                        source: ["town"],
+                    },
+                ],
+            },
+        ],
+        [
+            "an empty path",
+            {
+                ...subjectBinding,
+                fields: [{ presented: [], source: ["town"] }],
+            },
+        ],
+        [
+            "an unknown normalisation",
+            {
+                ...subjectBinding,
+                fields: [
+                    { ...subjectBinding.fields[0], normalize: ["soundex"] },
+                ],
+            },
+        ],
+        ["an unknown action", { ...subjectBinding, onMismatch: "ignore" }],
+    ])("refuses %s", (_name, value) => {
+        expect(parse(value).success).toBe(false);
+    });
+});

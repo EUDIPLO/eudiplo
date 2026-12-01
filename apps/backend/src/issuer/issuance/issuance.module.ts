@@ -28,11 +28,16 @@ import { PresentationsModule } from "../../verifier/presentations/presentations.
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { WebhookModule } from "../../webhook/webhook.module.js";
 import { ConfigurationModule } from "../configuration/configuration.module.js";
+import { CheckSubjectBinding } from "../configuration/credentials/application/check-subject-binding.js";
 import { CredentialsService } from "../configuration/credentials/credentials.service.js";
 import {
     CREDENTIAL_CLAIMS_PROVIDER,
     type CredentialClaimsProvider,
 } from "../configuration/credentials/domain/credential-claims.js";
+import {
+    CREDENTIAL_CONFIGURATION_REPOSITORY,
+    type CredentialConfigurationRepository,
+} from "../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../configuration/issuance/issuance.service.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
@@ -389,17 +394,33 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 new CredentialsServiceDeferredCredentialIssuer(credentials),
         },
         {
+            provide: CheckSubjectBinding,
+            inject: [CREDENTIAL_CONFIGURATION_REPOSITORY, SessionStore],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                sessions: SessionStore,
+            ) => new CheckSubjectBinding(configurations, sessions),
+        },
+        {
             provide: CompleteDeferredCredential,
             inject: [
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
+                CheckSubjectBinding,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
-            ) => new CompleteDeferredCredential(transactions, sessions, issuer),
+                subjectBinding: CheckSubjectBinding,
+            ) =>
+                new CompleteDeferredCredential(
+                    transactions,
+                    sessions,
+                    issuer,
+                    subjectBinding,
+                ),
         },
         {
             provide: FailDeferredCredential,
@@ -510,6 +531,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SessionStore,
                 ResolveExternalAuthorizationSession,
                 CREDENTIAL_CLAIMS_PROVIDER,
+                CheckSubjectBinding,
             ],
             useFactory: (
                 correlation: CorrelateCredentialTokenSession,
@@ -517,6 +539,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 sessions: SessionStore,
                 externalSessions: ResolveExternalAuthorizationSession,
                 claims: CredentialClaimsProvider,
+                subjectBinding: CheckSubjectBinding,
             ) =>
                 new ResolveCredentialSession(
                     correlation,
@@ -524,6 +547,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                     sessions,
                     externalSessions,
                     claims,
+                    subjectBinding,
                 ),
         },
         WellKnownService,

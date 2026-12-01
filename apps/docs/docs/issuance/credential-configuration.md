@@ -59,6 +59,8 @@ Each entry of `fields[]` describes one claim: its `path`, `type`, whether it is 
 - For mDOC, set `namespace` on each top-level field, for example `eu.europa.ec.eudi.pid.1`; `children` inherit it unless they set their own. Without it, the first segment of a nested path or the document type's namespace (`org.iso.18013.5.1` for the mDL) is used; see the [reference](../reference/credential-configuration.md).
 - `defaultValue` provides a static value. Where claim values come from and how they are validated is described in [Claims](claims.md).
 
+To compare claims from an attribute provider with a PID presented before issuance, add a `subjectBinding` rule ([Check that the claims belong to the presented person](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person)).
+
 ## 3. Set the wallet display
 
 `config.display[]` controls how wallets render the credential, one entry per locale:

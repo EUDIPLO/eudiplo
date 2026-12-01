@@ -598,13 +598,15 @@ export class TypeOrmSessionRepository implements SessionRepository {
                 offer: () => "NULL",
                 requestObject: () => "NULL",
                 responseEncryptionPrivateJwk: () => "NULL",
+                // Digests of personal claims, guessable for short values.
+                subjectBindings: () => "NULL",
                 // Otherwise TypeORM sets it to now; anonymizing keeps the timestamps.
                 updatedAt: () => query.escape("updatedAt"),
             })
             .where("tenantId = :tenantId", { tenantId })
             .andWhere("createdAt < :cutoffDate", { cutoffDate: cutoff })
             .andWhere(
-                "(credentials IS NOT NULL OR credentialPayload IS NOT NULL OR auth_queries IS NOT NULL OR offer IS NOT NULL OR requestObject IS NOT NULL OR responseEncryptionPrivateJwk IS NOT NULL)",
+                "(credentials IS NOT NULL OR credentialPayload IS NOT NULL OR auth_queries IS NOT NULL OR offer IS NOT NULL OR requestObject IS NOT NULL OR responseEncryptionPrivateJwk IS NOT NULL OR subjectBindings IS NOT NULL)",
             )
             .execute();
         const affected = result.affected ?? 0;

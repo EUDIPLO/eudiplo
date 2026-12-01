@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     ConflictException,
     Controller,
@@ -13,7 +14,11 @@ import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
-import { CompleteDeferredCredential } from "./application/complete-deferred-credential.js";
+import { SubjectBindingSessionMismatch } from "../../configuration/credentials/domain/subject-binding.js";
+import {
+    CompleteDeferredCredential,
+    DeferredCompletionHeldForReview,
+} from "./application/complete-deferred-credential.js";
 import { FailDeferredCredential } from "./application/fail-deferred-credential.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
 import {
@@ -63,7 +68,8 @@ export class DeferredController {
     })
     @ApiResponse({
         status: 200,
-        description: "Transaction completed successfully",
+        description:
+            "Transaction completed, or marked as failed when the attestations' status maintenance period ended or the subjectBinding check rejected the claims",
         type: DeferredOperationResponse,
     })
     @ApiResponse({
@@ -72,9 +78,14 @@ export class DeferredController {
             "No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs",
     })
     @ApiResponse({
+        status: 400,
+        description:
+            "`session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.",
+    })
+    @ApiResponse({
         status: 409,
         description:
-            "The credential would be valid longer than its signing certificate chain. The transaction stays pending.",
+            "The credential would be valid longer than its signing certificate chain, or the subjectBinding check of the claims ended in the action defer. The transaction stays pending.",
     })
     @HttpCode(HttpStatus.OK)
     @Post(":transactionId/complete")
@@ -88,6 +99,7 @@ export class DeferredController {
                 tenantId: user.entity!.id,
                 transactionId,
                 claims: body.claims,
+                session: body.session,
                 allowedCredentialConfigurationIds:
                     user.client?.allowedIssuanceConfigs,
             })
@@ -98,6 +110,15 @@ export class DeferredController {
                 // transaction again afterwards.
                 if (error instanceof CredentialOutlivesSigningCertificate) {
                     throw new ConflictException(error.message);
+                }
+                // The subject-binding check held the claims for review.
+                if (error instanceof DeferredCompletionHeldForReview) {
+                    throw new ConflictException(error.message);
+                }
+                // The claims name another session, or none although the
+                // configuration checks the subject binding.
+                if (error instanceof SubjectBindingSessionMismatch) {
+                    throw new BadRequestException(error.message);
                 }
                 throw error;
             });

@@ -36,6 +36,10 @@ import { CredentialClaimsResolutionError } from "../../configuration/credentials
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
+import {
+    SubjectBindingRejected,
+    SubjectBindingSessionMismatch,
+} from "../../configuration/credentials/domain/subject-binding.js";
 import { CredentialProofType } from "../../configuration/credentials/entities/credential.entity.js";
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
@@ -157,10 +161,14 @@ export class Oid4vciService {
                 tokenPayload,
             );
         } catch (error) {
-            // Denied like claims that do not match the configuration.
+            // Denied like claims that do not match the configuration: no
+            // claims, an answer for another session, or claims of another
+            // person than the presented one. Messages name claim paths only.
             if (
-                error instanceof CredentialClaimsResolutionError &&
-                error.code === "claims_missing"
+                (error instanceof CredentialClaimsResolutionError &&
+                    error.code === "claims_missing") ||
+                error instanceof SubjectBindingSessionMismatch ||
+                error instanceof SubjectBindingRejected
             )
                 throw new CredentialRequestException(
                     "credential_request_denied",
@@ -657,6 +665,18 @@ export class Oid4vciService {
 
         try {
             // Check if the webhook indicated deferred issuance
+            // A deferred transaction holds one key: a batch request held
+            // for review by the subject-binding check is denied instead of
+            // reporting its valid proofs as invalid (OID4VCI 1.0 8.3.1.2).
+            if (
+                claimsResult?.heldForReview &&
+                (parsedProofs?.values.length ?? 0) > 1
+            ) {
+                throw new CredentialRequestException(
+                    "credential_request_denied",
+                    "The credential is held for review and can only be deferred for a single key proof",
+                );
+            }
             if (claimsResult?.deferred) {
                 // Deliberately not routed through the credential error mapper
                 // below; only authorization-server errors are translated.

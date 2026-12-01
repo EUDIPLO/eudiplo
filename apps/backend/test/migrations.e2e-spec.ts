@@ -39,6 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
+import { AddSubjectBinding1787500000000 } from "../src/database/migrations/1787500000000-AddSubjectBinding.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1341,6 +1342,57 @@ describe("Migration tests", () => {
             ],
             row: `"id" = 'orders'`,
         },
+    );
+
+    describeNullableColumn(
+        "AddSubjectBinding1787500000000 (credential_config)",
+        new AddSubjectBinding1787500000000(),
+        {
+            table: "credential_config",
+            column: "subjectBinding",
+            entities: async () => {
+                const [
+                    { CredentialConfig },
+                    { TenantEntity },
+                    { ClientEntity },
+                    { KeyChainEntity },
+                    { AttributeProviderEntity },
+                    { WebhookEndpointEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/configuration/credentials/entities/credential.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                    import("../src/crypto/key/entities/key-chain.entity.js"),
+                    import(
+                        "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                ]);
+                return [
+                    CredentialConfig,
+                    TenantEntity,
+                    ClientEntity,
+                    KeyChainEntity,
+                    AttributeProviderEntity,
+                    WebhookEndpointEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableSessionColumn(
+        "AddSubjectBinding1787500000000 (session)",
+        new AddSubjectBinding1787500000000(),
+        "subjectBindings",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

@@ -16,6 +16,7 @@ app.post("/claims", (req, res) => {
     const member = members.findBySubject(identity.iss, identity.sub);
     if (!member) return res.status(404).end(); // fails the credential request
     res.json({
+        session,
         [credential_configuration_id]: { name: member.name, member_id: member.id },
     });
 });
@@ -25,6 +26,7 @@ app.post("/claims", (req, res) => {
 - After a presentation (OID4VP authorization server or interactive authorization), `credentials` holds the verified presented claims, so you can derive the new credential from a PID.
 - Return every claim of the credential; the response replaces the static defaults and is validated against the configuration's `fields`.
 - To issue later, for example after a manual review, answer `{ "deferred": true }` and follow [Deferred issuance](deferred-issuance.md).
+- Return `session` from the request next to the claims. EUDIPLO refuses a response for another session, and requires `session` in answers with claims when the configuration checks the [subject binding](#check-that-the-claims-belong-to-the-presented-person).
 - Any error status fails the credential request. EUDIPLO does not retry.
 
 ## 2. Register the provider
@@ -72,6 +74,71 @@ An offer can also define a one-off `webhook` source with the same contract. Offe
 **Check:** issue a credential through an [offer](credential-offers.md) and inspect the request your endpoint received. A failing or unreachable endpoint makes the wallet's credential request fail with `invalid_credential_request`.
 
 Attribute providers only supply claims. To learn whether the wallet stored the credential, use [notifications](notifications.md).
+
+## Check that the claims belong to the presented person
+
+When the wallet presents a PID before issuance (an [OID4VP authorization server](authorization-servers.md#oid4vp) or an [interactive authorization](interactive-authorization.md) presentation step), EUDIPLO can compare claims of the presented credential with the claims your provider returns before it signs the credential. Set `subjectBinding` in the [credential configuration](credential-configuration.md):
+
+```json
+{
+    "id": "membership",
+    "attributeProviderId": "member-db",
+    "subjectBinding": {
+        "credentialQueryId": "pid",
+        "fields": [
+            { "presented": ["family_name"], "source": ["surname"], "normalize": ["case", "diacritics", "whitespace"] },
+            { "presented": ["given_name"], "source": ["given_name"], "normalize": ["case", "whitespace"] },
+            { "presented": ["birthdate"], "source": ["birth_date"], "normalize": ["date"] }
+        ],
+        "onMismatch": "defer",
+        "onIncomplete": "reject"
+    }
+}
+```
+
+- `credentialQueryId` names the DCQL credential query of the presented PID; it can be left out when the presentation had one query.
+- `fields[]` lists the claim pairs that must be equal: `presented` is the path in the presented credential (for mDOC the element identifier, without namespace), `source` the path in the claims your provider returns or a deferred completion sends.
+- `onMatch`, `onMismatch` and `onIncomplete` choose the action per outcome; they default to `issue`, `reject` and `reject`.
+
+Every field, with its limits, is listed in the [credential configuration reference](../reference/credential-configuration.md).
+
+Normalisations:
+
+| Value | Effect |
+| --- | --- |
+| `case` | Lower case (`MÜLLER` equals `müller`). |
+| `diacritics` | Removes accents and other combining marks (`Müller` equals `Muller`, `José` equals `Jose`). Letters without a decomposition, such as `ß`, `ø` or `ł`, stay as they are. |
+| `whitespace` | Trims and collapses inner runs of whitespace to one space. |
+| `date` | Compares calendar dates written as `YYYY-MM-DD`, `YYYYMMDD`, `DD.MM.YYYY` or an ISO 8601 date-time (its date part, without time zone conversion). Values that are not such a date are compared with the pair's other normalisations only; `MM/DD/YYYY` is not read as a date because it is ambiguous. |
+
+Numbers and booleans are compared by their text. A claim that is absent, `null` or empty after normalisation is missing. When the presented credential query matched several credentials, each must match.
+
+The outcome is `match`, `mismatch` (at least one pair differs) or `incomplete` (no pair differs, but a claim is missing). The configured action decides:
+
+- `issue`: the credential is issued with the provider's claims.
+- `defer`: the wallet gets a `transaction_id` as in [Deferred issuance](deferred-issuance.md). The provider's claims are dropped: complete the transaction with the claims after your review; the completion is checked again, so with `onMatch: "defer"` no completion can be issued. EUDIPLO does not send the `transaction_id` to your backend yet (see the caution in [Deferred issuance](deferred-issuance.md#3-complete-or-fail-the-transaction)). A deferred transaction holds one key, so a batch request with several key proofs is denied with `credential_request_denied` instead.
+- `reject`: the credential request fails with `credential_request_denied`; the description names the differing source claims, for example `Subject binding mismatch: surname, birth_date`, never their values.
+
+Claims set in the offer (`credentialClaims` of type `inline`) are compared the same way, without the `session` requirement below. When no source applies, the static defaults are not compared: there are no source claims, so the outcome is `incomplete`.
+
+A rule has at most 32 pairs, and each path at most 16 segments.
+
+### The response names the session
+
+With `subjectBinding`, your endpoint must return the `session` it received next to the claims (a `{ "deferred": true }` answer may leave it out; the deferred completion then carries it):
+
+```json
+{
+    "session": "a6318799-dff4-4b60-9d1d-58703611bd23",
+    "membership": { "name": "Max", "member_id": "M-001" }
+}
+```
+
+A response without it fails the credential request. A response whose `session` names another session always fails it, also without `subjectBinding`: a response meant for one person's transaction cannot be used in another's.
+
+### The outcome on the session
+
+`GET /api/session/{id}` returns the latest check per credential configuration in `subjectBindings`: outcome, action, stage (`credential_request` or `deferred_completion`), the compared paths and per pair the result (`match`, `mismatch`, `missing_presented`, `missing_source`). Values are kept only as digests: SHA-256 of the normalised value, salted with the session ID, base64url. Two equal digests show that the values were equal after normalisation; the values themselves are not stored. Short values such as birth dates can be found by trying candidates against a digest together with the session ID, so treat the digests as personal data.
 
 ## Delete an attribute provider
 

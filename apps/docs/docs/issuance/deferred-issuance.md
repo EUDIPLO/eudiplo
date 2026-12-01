@@ -56,6 +56,8 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/complete" \
 
 EUDIPLO signs the credential immediately and answers `200` with `{ "transactionId", "status": "ready", "message" }`. The claims are validated against the configuration's `fields` like every other [claim source](claims.md#validation); `claims` holds the claim values directly, not keyed by configuration ID.
 
+Optionally send `session`, the session ID your attribute provider received: a completion that names another session, or none while the credential configuration has a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule, answers `400` and leaves the transaction pending. With such a rule, the completed claims are compared with the presented credential before signing. With the action `issue` the credential is issued; with `reject` the transaction is marked failed and returned with status `failed` and a `message` that starts with the coded reason, for example `subject_binding_mismatch: Subject binding mismatch: surname`; with `defer` the request answers `409` and the transaction stays pending for your review. A completion is always checked against the rule, so claims that a reviewer accepts despite a mismatch cannot be issued through this endpoint yet.
+
 If the credential must not be issued:
 
 ```bash

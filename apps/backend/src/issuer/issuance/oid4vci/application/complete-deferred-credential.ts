@@ -4,7 +4,13 @@ import {
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
+import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
+import {
+    assertSourceSession,
+    SubjectBindingRejected,
+    subjectBindingReason,
+} from "../../../configuration/credentials/domain/subject-binding.js";
 import type {
     DeferredCredentialIssuer,
     DeferredTransactionData,
@@ -16,11 +22,28 @@ export interface CompleteDeferredCredentialInput {
     transactionId: string;
     claims: Record<string, unknown>;
     /**
+     * Session ID the caller names for the claims. Refused when it is not the
+     * transaction's session; required when the credential configuration has
+     * a subject-binding rule.
+     */
+    session?: string;
+    /**
      * The credential configurations the caller is limited to
      * (`allowedIssuanceConfigs`): a transaction of another one is treated as
      * missing. Null or absent is no limit; an empty list allows none.
      */
     allowedCredentialConfigurationIds?: ConfigAllowList;
+}
+
+/**
+ * The subject-binding check of the completed claims ended in `defer`: the
+ * transaction stays pending for a review.
+ */
+export class DeferredCompletionHeldForReview extends Error {
+    constructor(reason: string) {
+        super(`${reason}. The transaction stays pending for review.`);
+        this.name = "DeferredCompletionHeldForReview";
+    }
 }
 
 export class CompleteDeferredCredential {
@@ -31,6 +54,7 @@ export class CompleteDeferredCredential {
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly issuer: DeferredCredentialIssuer,
+        private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
     ) {}
 
     async execute(
@@ -53,6 +77,34 @@ export class CompleteDeferredCredential {
             transaction.tenantId,
             transaction.sessionId,
         );
+        // Claims for another session are refused before they are compared;
+        // the transaction stays pending.
+        assertSourceSession(session.id, input.session, false);
+        let record: Awaited<ReturnType<CheckSubjectBinding["execute"]>>;
+        try {
+            record = await this.subjectBinding.execute({
+                session,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+                claims: input.claims,
+                stage: "deferred_completion",
+                sourceAnswer: { session: input.session },
+            });
+        } catch (error) {
+            // The wallet learns that the credential will not be issued.
+            if (error instanceof SubjectBindingRejected) {
+                return this.transactions.markFailed(
+                    input.tenantId,
+                    input.transactionId,
+                    `${error.code}: ${error.message}`,
+                );
+            }
+            throw error;
+        }
+        if (record?.action === "defer")
+            throw new DeferredCompletionHeldForReview(
+                subjectBindingReason(record),
+            );
         let credential: string;
         try {
             credential = await this.issuer.issue(

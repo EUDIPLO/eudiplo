@@ -1,4 +1,10 @@
-import { ApiHideProperty, ApiProperty } from "@nestjs/swagger";
+import {
+    ApiExtraModels,
+    ApiHideProperty,
+    ApiProperty,
+    ApiPropertyOptional,
+    getSchemaPath,
+} from "@nestjs/swagger";
 import { CredentialOfferObject } from "@openid4vc/openid4vci";
 import { VerificationResult } from "@sd-jwt/sd-jwt-vc";
 import { JWK } from "jose";
@@ -26,13 +32,16 @@ import type {
 } from "../domain/session-data.js";
 import { SessionOutcome } from "../domain/session-outcome.js";
 import { SessionStatus } from "../domain/session-state.js";
+import type { SubjectBindingRecord } from "../domain/subject-binding-record.js";
 import { SessionOutcomeDto } from "../dto/session-outcome.dto.js";
+import { SubjectBindingRecordDto } from "../dto/subject-binding-record.dto.js";
 
 /**
  * Entity representing a user session in the application.
  * It includes various properties such as credentials, authorization code,
  * request URI, authorization queries, and more.
  */
+@ApiExtraModels(SubjectBindingRecordDto)
 @Entity()
 @Index("IDX_session_tenant_created_at", ["tenantId", "createdAt"])
 @Index("IDX_session_tenant_updated_at", ["tenantId", "updatedAt"])
@@ -373,6 +382,22 @@ export class Session {
     @ApiProperty({ type: SessionOutcomeDto, nullable: true, required: false })
     @Column("json", { nullable: true })
     outcome?: SessionOutcome | null;
+
+    /**
+     * Latest subject-binding check per credential configuration: whether the
+     * claims from the attribute provider or a deferred completion belong to
+     * the person whose credential was presented. Holds digests of the
+     * compared values, never the values.
+     */
+    @ApiPropertyOptional({
+        type: "object",
+        additionalProperties: { $ref: getSchemaPath(SubjectBindingRecordDto) },
+        nullable: true,
+        description:
+            "Latest subject-binding check per credential configuration ID, without claim values.",
+    })
+    @Column("json", { nullable: true })
+    subjectBindings?: Record<string, SubjectBindingRecord> | null;
 
     /**
      * Reason the operator gave when cancelling the session (status

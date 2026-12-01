@@ -517,7 +517,7 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("upgrades a v1 credential configuration to v5 unchanged", () => {
+    it("upgrades a v1 credential configuration to v6 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -534,8 +534,9 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v3-claim-constraint-keywords",
             "credential-config-v4-display-colors-locales",
             "credential-config-v5-claim-date-format",
+            "credential-config-v6-subject-binding",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 5));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 6));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -590,9 +591,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v3-claim-constraint-keywords",
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+                "credential-config-v6-subject-binding",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -753,9 +755,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v5-claim-date-format",
+                "credential-config-v6-subject-binding",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -796,6 +799,64 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
+    describe("CredentialConfig v6 subject binding", () => {
+        const subjectBinding = {
+            credentialQueryId: "pid",
+            fields: [
+                {
+                    presented: ["family_name"],
+                    source: ["surname"],
+                    normalize: ["case", "diacritics"],
+                },
+            ],
+            onMismatch: "defer",
+        };
+        const document = (version: number, spec: Record<string, unknown>) => ({
+            $schema: schemaUrl("CredentialConfig", version),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+                ...spec,
+            },
+        });
+
+        it("accepts subjectBinding on v6 files only", () => {
+            expect(
+                validateConfigDocument(document(6, { subjectBinding })),
+            ).toEqual([]);
+            expect(
+                JSON.stringify(
+                    validateConfigDocument(document(5, { subjectBinding })),
+                ),
+            ).toContain("subjectBinding");
+        });
+
+        it("upgrades a v5 file unchanged, and again as a no-op", () => {
+            const v5 = document(5, {});
+            const result = migrateDocument(v5, validateConfigDocument);
+
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v6-subject-binding",
+            ]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig", 6),
+            );
+            expect(result.document.spec).toEqual(v5.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("reads a bare file with subjectBinding as v6", () => {
+            expect(
+                bareFileVersion("CredentialConfig", { subjectBinding }),
+            ).toBe(6);
+        });
+    });
+
     describe("CredentialConfig v4 display entries", () => {
         const v3 = (display: unknown[]) => ({
             $schema: schemaUrl("CredentialConfig", 3),
@@ -822,6 +883,7 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
+                "credential-config-v6-subject-binding",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -843,7 +905,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -895,7 +957,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 5),
+                schemaUrl("CredentialConfig", 6),
             );
         });
 

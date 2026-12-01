@@ -25,6 +25,7 @@ import {
     SchemaMetaFrameworkType,
 } from "../dto/schema-meta-config.schema.js";
 import { ClaimConstraintsSchema } from "./claim-constraints.schema.js";
+import { SubjectBindingSchema } from "./subject-binding.schema.js";
 
 const FieldDisplaySchema = z
     .object({
@@ -576,6 +577,11 @@ export const CredentialConfigCreateSchema = z
         embeddedDisclosurePolicy: EmbeddedDisclosurePolicySchema.nullable()
             .optional()
             .describe("Optional embedded disclosure policy."),
+        subjectBinding: SubjectBindingSchema.nullable()
+            .optional()
+            .describe(
+                "Optional check that the claims from the attribute provider or a deferred completion belong to the person whose credential was presented before issuance.",
+            ),
     })
     .strict()
     .superRefine((value, context) => {

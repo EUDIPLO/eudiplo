@@ -2072,6 +2072,45 @@ export type EmbeddedDisclosurePolicy = {
     policy: string;
 };
 
+/**
+ * Checks that the claims from the attribute provider or a deferred completion belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.
+ */
+export type SubjectBinding = {
+    /**
+     * Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.
+     */
+    credentialQueryId?: string;
+    /**
+     * Claim pairs to compare (at most 32); all must match.
+     */
+    fields: Array<{
+        /**
+         * Path of the claim in the presented credential, for example ["family_name"]. For mDOC, the element identifier without its namespace.
+         */
+        presented: Array<string | number>;
+        /**
+         * Path of the claim in the claims the attribute provider returns or the deferred completion sends, for example ["surname"].
+         */
+        source: Array<string | number>;
+        /**
+         * Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.
+         */
+        normalize?: Array<'case' | 'diacritics' | 'whitespace' | 'date'>;
+    }>;
+    /**
+     * Action when every pair matches: issue (default), defer or reject.
+     */
+    onMatch?: 'issue' | 'defer' | 'reject';
+    /**
+     * Action when a pair differs: issue, defer or reject (default).
+     */
+    onMismatch?: 'issue' | 'defer' | 'reject';
+    /**
+     * Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).
+     */
+    onIncomplete?: 'issue' | 'defer' | 'reject';
+};
+
 export type FieldDisplayDto = {
     /**
      * Display name
@@ -2314,6 +2353,14 @@ export type CredentialConfig = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Checks that the claims from the attribute provider or a deferred
+     * completion belong to the person whose credential (usually the PID) was
+     * presented before issuance: claim pairs to compare, normalisations, and
+     * the action per outcome (`match`, `mismatch`, `incomplete`). With a rule,
+     * the attribute provider response has to carry the session ID.
+     */
+    subjectBinding?: SubjectBinding | null;
     id: string;
     description?: string | null;
     /**
@@ -2398,6 +2445,14 @@ export type CredentialConfigCreate = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Checks that the claims from the attribute provider or a deferred
+     * completion belong to the person whose credential (usually the PID) was
+     * presented before issuance: claim pairs to compare, normalisations, and
+     * the action per outcome (`match`, `mismatch`, `incomplete`). With a rule,
+     * the attribute provider response has to carry the session ID.
+     */
+    subjectBinding?: SubjectBinding | null;
     id: string;
     description?: string | null;
     fields: Array<ClaimFieldDefinitionDto>;
@@ -2475,6 +2530,14 @@ export type CredentialConfigUpdate = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Checks that the claims from the attribute provider or a deferred
+     * completion belong to the person whose credential (usually the PID) was
+     * presented before issuance: claim pairs to compare, normalisations, and
+     * the action per outcome (`match`, `mismatch`, `incomplete`). With a rule,
+     * the attribute provider response has to carry the session ID.
+     */
+    subjectBinding?: SubjectBinding | null;
     id?: string;
     description?: string | null;
     fields?: Array<ClaimFieldDefinitionDto>;
@@ -4143,6 +4206,57 @@ export type FederationTrustAnchorInUseDto = {
     references: Array<FederationTrustAnchorReferenceDto>;
 };
 
+export type SubjectBindingFieldRecordDto = {
+    /**
+     * Claim path in the presented credential.
+     */
+    presented: Array<string | number>;
+    /**
+     * Claim path in the source claims.
+     */
+    source: Array<string | number>;
+    /**
+     * Comparison result of this claim pair.
+     */
+    result: 'match' | 'mismatch' | 'missing_presented' | 'missing_source';
+    /**
+     * SHA-256 of the normalised presented value, salted with the session ID (base64url). Absent when the value is missing.
+     */
+    presentedDigest?: string;
+    /**
+     * SHA-256 of the normalised source value, salted with the session ID (base64url). Absent when the value is missing.
+     */
+    sourceDigest?: string;
+};
+
+export type SubjectBindingRecordDto = {
+    /**
+     * Checked credential configuration.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Where the source claims came from: the attribute provider (or offer claims) at the credential request, or a deferred completion.
+     */
+    stage: 'credential_request' | 'deferred_completion';
+    /**
+     * Outcome of the check.
+     */
+    outcome: 'match' | 'mismatch' | 'incomplete';
+    /**
+     * Action configured for the outcome, which was taken.
+     */
+    action: 'issue' | 'defer' | 'reject';
+    /**
+     * Credential query ID of the compared presented credential.
+     */
+    credentialQueryId?: string;
+    /**
+     * Time of the check (ISO 8601).
+     */
+    checkedAt: string;
+    fields: Array<SubjectBindingFieldRecordDto>;
+};
+
 export type VerificationProvenanceDto = {
     /**
      * Name of the matched trust list entry, else the issuance certificate subject; under OpenID Federation the issuer's entity ID.
@@ -4379,6 +4493,12 @@ export type Session = {
      * the session log only.
      */
     outcome?: SessionOutcomeDto | null;
+    /**
+     * Latest subject-binding check per credential configuration ID, without claim values.
+     */
+    subjectBindings?: {
+        [key: string]: SubjectBindingRecordDto;
+    } | null;
     /**
      * Unique identifier for the session.
      */
@@ -5698,6 +5818,10 @@ export type CompleteDeferredDto = {
     claims: {
         [key: string]: unknown;
     };
+    /**
+     * Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction's session; required when the credential configuration has a subjectBinding rule.
+     */
+    session?: string;
 };
 
 export type DeferredOperationResponse = {
@@ -9356,18 +9480,22 @@ export type DeferredControllerCompleteDeferredData = {
 
 export type DeferredControllerCompleteDeferredErrors = {
     /**
+     * `session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.
+     */
+    400: unknown;
+    /**
      * No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
      */
     404: unknown;
     /**
-     * The credential would be valid longer than its signing certificate chain. The transaction stays pending.
+     * The credential would be valid longer than its signing certificate chain, or the subjectBinding check of the claims ended in the action defer. The transaction stays pending.
      */
     409: unknown;
 };
 
 export type DeferredControllerCompleteDeferredResponses = {
     /**
-     * Transaction completed successfully
+     * Transaction completed, or marked as failed when the attestations' status maintenance period ended or the subjectBinding check rejected the claims
      */
     200: DeferredOperationResponse;
 };
