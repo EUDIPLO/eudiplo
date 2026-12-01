@@ -128,6 +128,7 @@ export class SdjwtvcIssuerService {
                 issuanceSetId,
                 walletUnit,
                 exp === undefined ? undefined : new Date(exp * 1000),
+                certificate.keyId,
             );
         }
 

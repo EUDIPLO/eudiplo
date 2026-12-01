@@ -1,0 +1,115 @@
+/**
+ * The reason codes a status change may carry when the operator configured
+ * none (`STATUS_CHANGE_REASONS`). Stored with the status entry, reported in
+ * the audit log and the `credentials.status_changed` event, never published
+ * in the status list.
+ */
+export const DEFAULT_STATUS_CHANGE_REASONS = [
+    "subject_request",
+    "subscriber_request",
+    "attribute_invalid",
+    "source_changed",
+    "fraud",
+    "security_compromise",
+    "policy_non_compliance",
+    "wallet_revoked",
+    "legal_requirement",
+    "other",
+] as const;
+
+/**
+ * What caused a status change:
+ * - `api`: a call of `POST /api/session/revoke` or `POST /api/session/revoke-by-reference`
+ * - `active_credentials`: a new issuance replaced the subject's previous credential (`activeCredentials`)
+ * - `wallet_unit_revoked`: the wallet unit the credential was bound to was revoked (`revokeWithWalletUnit`)
+ * - `disclosure_policy_changed`: the embedded disclosure policy of the credential configuration changed (`revokeOnDisclosurePolicyChange`)
+ * - `bulk_revocation`: a bulk revocation job
+ */
+export const STATUS_CHANGE_CAUSES = [
+    "api",
+    "active_credentials",
+    "wallet_unit_revoked",
+    "disclosure_policy_changed",
+    "bulk_revocation",
+] as const;
+export type StatusChangeCause = (typeof STATUS_CHANGE_CAUSES)[number];
+
+/** Who changed a status: a user, a client, or EUDIPLO itself (`system`). */
+interface StatusChangeActor {
+    type: "user" | "client" | "system";
+    id?: string;
+    display?: string;
+}
+
+/** Why and by whom a status is changed, stored with every entry it changes. */
+export interface StatusChangeContext {
+    cause: StatusChangeCause;
+    actor: StatusChangeActor;
+    /** A reason code; automatic changes set one matching their cause. */
+    reason?: string;
+    /** Free text of the requester, at most {@link STATUS_CHANGE_COMMENT_MAX_LENGTH} characters. */
+    comment?: string;
+    /** The bulk revocation job that made the change. */
+    bulkRevocationId?: string;
+    /** The request ID of the API call, for the audit log. */
+    requestId?: string;
+}
+
+export const STATUS_CHANGE_COMMENT_MAX_LENGTH = 500;
+
+/**
+ * The most credentials a revocation by reference changes in one request;
+ * more need a bulk revocation job, which works one list at a time.
+ */
+export const MAX_ENTRIES_PER_REQUEST = 1000;
+
+/** The system actor of an automatic change. */
+const SYSTEM_ACTOR: StatusChangeActor = { type: "system" };
+
+/** Context of the automatic changes, by cause. */
+export function automaticStatusChange(
+    cause: Exclude<StatusChangeCause, "api" | "bulk_revocation">,
+): StatusChangeContext {
+    const reason: Record<typeof cause, string> = {
+        // Replaced by a newer credential; the cause says so, no code fits.
+        active_credentials: "other",
+        wallet_unit_revoked: "wallet_revoked",
+        disclosure_policy_changed: "policy_non_compliance",
+    };
+    return { cause, actor: SYSTEM_ACTOR, reason: reason[cause] };
+}
+
+/** One entry whose value a change actually changed. */
+export interface ChangedStatusEntry {
+    statusListId: string;
+    index: number;
+    uri: string;
+    previousStatus: number;
+}
+
+/**
+ * The status of the credentials of one session and credential configuration
+ * changed. Published after the change was stored, one event per session and
+ * credential configuration.
+ */
+export interface CredentialStatusChangedEvent {
+    tenantId: string;
+    sessionId: string;
+    /** The `reference` of the offer, recorded with the entries at issuance. */
+    reference?: string;
+    credentialConfigurationId: string;
+    status: number;
+    entries: ChangedStatusEntry[];
+    context: StatusChangeContext;
+    changedAt: Date;
+    /**
+     * When the status list tokens holding the change were signed again.
+     * Absent when the tenant does not publish on every update
+     * (`immediateUpdate: false`): the tokens are then signed on the first
+     * fetch after their TTL.
+     */
+    publishedAt?: Date;
+}
+
+/** Name of the in-process event that carries a {@link CredentialStatusChangedEvent}. */
+export const CREDENTIAL_STATUS_CHANGED = "credential.status.changed";

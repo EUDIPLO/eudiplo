@@ -1054,6 +1054,8 @@ export const AuditLogResponseDtoSchema = {
                 'credential_config_deleted',
                 'status_list_config_updated',
                 'status_list_config_reset',
+                'credential_status_changed',
+                'bulk_revocation_created',
                 'webhook_endpoint_created',
                 'webhook_endpoint_updated',
                 'webhook_endpoint_deleted',
@@ -4433,10 +4435,11 @@ export const WebhookEndpointEntitySchema = {
                     'session.cancelled',
                     'credentials.revoked',
                     'session.fetched',
-                    'session.expired'
+                    'session.expired',
+                    'credentials.status_changed'
                 ]
             },
-            description: 'Events sent to this endpoint. When not set, all except session.fetched and session.expired.'
+            description: 'Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.'
         },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
@@ -10197,6 +10200,31 @@ export const SessionLogEntryResponseDtoSchema = {
     ]
 } as const;
 
+export const StatusChangedByDtoSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            enum: [
+                'user',
+                'client',
+                'system'
+            ],
+            type: 'string'
+        },
+        id: {
+            type: 'string',
+            description: 'The user or client ID.'
+        },
+        display: {
+            type: 'string',
+            description: 'The client a user made the change with.'
+        }
+    },
+    required: [
+        'type'
+    ]
+} as const;
+
 export const CredentialStatusDtoSchema = {
     type: 'object',
     properties: {
@@ -10230,6 +10258,37 @@ export const CredentialStatusDtoSchema = {
             type: 'string',
             description: 'When the status value last changed, through POST /api/session/revoke, when activeCredentials revokes a previous credential, when revokeWithWalletUnit revokes it, or when a change of the embedded disclosure policy revokes it (ISO 8601). Absent if it has not changed since issuance, or only changed before this field was recorded.',
             format: 'date-time'
+        },
+        cause: {
+            enum: [
+                'api',
+                'active_credentials',
+                'wallet_unit_revoked',
+                'disclosure_policy_changed',
+                'bulk_revocation'
+            ],
+            type: 'string',
+            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange) or `bulk_revocation`. Absent if the status has not changed since issuance, or only changed before this was recorded.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Reason code of the last status change, one of `STATUS_CHANGE_REASONS`. Automatic changes set `wallet_revoked` (wallet unit), `policy_non_compliance` (disclosure policy) or `other` (replaced by a newer credential). Never published in the status list.'
+        },
+        comment: {
+            type: 'string',
+            description: 'Comment the requester gave with the last status change.'
+        },
+        changedBy: {
+            description: 'Who made the last status change: a `user` (with the client in `display`), a `client`, or `system` for automatic changes.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/StatusChangedByDto'
+                }
+            ]
+        },
+        bulkRevocationId: {
+            type: 'string',
+            description: 'ID of the bulk revocation job that made the last status change.'
         }
     },
     required: [
@@ -10259,6 +10318,18 @@ export const StatusUpdateDtoSchema = {
             minimum: 0,
             maximum: 2,
             description: 'New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
         }
     },
     required: [
@@ -10266,6 +10337,77 @@ export const StatusUpdateDtoSchema = {
         'status'
     ],
     additionalProperties: false
+} as const;
+
+export const StatusUpdateByReferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        reference: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The `reference` given with the offers. Every credential issued for an offer with this reference is updated, also after its session was deleted; for credentials issued before EUDIPLO recorded the reference with the status entry, only the sessions that still exist are found.'
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Optional credential configuration id. If omitted, all credentials linked to the session are updated.',
+            minLength: 1
+        },
+        status: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2,
+            description: 'New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
+        }
+    },
+    required: [
+        'reference',
+        'status'
+    ],
+    additionalProperties: false
+} as const;
+
+export const StatusChangeResultDtoSchema = {
+    type: 'object',
+    properties: {
+        sessions: {
+            type: 'number',
+            description: 'Sessions the covered credentials were issued in, including deleted ones.'
+        },
+        credentials: {
+            type: 'number',
+            description: 'Credentials (status entries) covered.'
+        },
+        changed: {
+            type: 'number',
+            description: 'Credentials whose status changed; the others had the requested status already.'
+        },
+        sessionIds: {
+            description: 'IDs of the sessions the covered credentials were issued in.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    },
+    required: [
+        'sessions',
+        'credentials',
+        'changed',
+        'sessionIds'
+    ]
 } as const;
 
 export const UpdateSessionConfigDtoSchema = {
@@ -10666,6 +10808,172 @@ export const UpdateStatusListDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const CreateBulkRevocationDtoSchema = {
+    type: 'object',
+    properties: {
+        keyChainId: {
+            type: 'string',
+            description: 'Revoke the credentials signed with this key chain, for example after a key compromise. Credentials issued before EUDIPLO recorded the signing key chain with the status entry are not matched; revoke those by credentialConfigurationId.',
+            minLength: 1
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Revoke the credentials of this credential configuration.',
+            minLength: 1
+        },
+        issuedFrom: {
+            type: 'string',
+            description: 'Revoke only credentials issued at or after this time (ISO 8601). Credentials issued before EUDIPLO recorded the issuance time are not matched by a time range.',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+        },
+        issuedTo: {
+            type: 'string',
+            description: 'Revoke only credentials issued at or before this time (ISO 8601).',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+        },
+        references: {
+            type: 'array',
+            description: 'Revoke the credentials issued for offers with one of these `reference`s. Credentials issued before EUDIPLO recorded the reference with the status entry are not matched; revoke those with POST /api/session/revoke-by-reference.',
+            minItems: 1,
+            maxItems: 1000,
+            items: {
+                type: 'string',
+                minLength: 1,
+                maxLength: 255
+            }
+        },
+        reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
+        }
+    },
+    required: [
+        'reason'
+    ],
+    description: 'A bulk revocation: every credential of the tenant that matches all given filters and was issued before the job was created is revoked.',
+    additionalProperties: false
+} as const;
+
+export const BulkRevocationFilterDtoSchema = {
+    type: 'object',
+    properties: {
+        keyChainId: {
+            type: 'string'
+        },
+        credentialConfigurationId: {
+            type: 'string'
+        },
+        issuedFrom: {
+            type: 'string',
+            format: 'date-time'
+        },
+        issuedTo: {
+            type: 'string',
+            format: 'date-time'
+        },
+        references: {
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    }
+} as const;
+
+export const BulkRevocationDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string'
+        },
+        state: {
+            enum: [
+                'pending',
+                'running',
+                'completed',
+                'failed'
+            ],
+            type: 'string',
+            description: '`pending` until a worker picks the job up, `running`, then `completed` or `failed`. A job interrupted by a restart is continued by the next worker within a few minutes.'
+        },
+        filter: {
+            $ref: '#/components/schemas/BulkRevocationFilterDto'
+        },
+        reason: {
+            type: 'string'
+        },
+        comment: {
+            type: 'string'
+        },
+        requested: {
+            type: 'number',
+            description: 'Credentials that matched the filter when the job was created.'
+        },
+        processed: {
+            type: 'number',
+            description: 'Matching credentials handled so far. Equals `requested` once the job is completed.'
+        },
+        revoked: {
+            type: 'number',
+            description: 'Credentials this job revoked; the other processed credentials were revoked already.'
+        },
+        published: {
+            type: 'number',
+            description: 'Processed credentials whose status list tokens were signed again right away. Stays 0 when the tenant does not publish on every update (`immediateUpdate: false`); the lists are then signed on the first fetch after their TTL.'
+        },
+        error: {
+            type: 'string',
+            description: 'Why the job failed.'
+        },
+        createdByType: {
+            enum: [
+                'user',
+                'client',
+                'system'
+            ],
+            type: 'string',
+            description: 'Who created the job.'
+        },
+        createdById: {
+            type: 'string'
+        },
+        createdAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        updatedAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        completedAt: {
+            type: 'string',
+            format: 'date-time'
+        }
+    },
+    required: [
+        'id',
+        'state',
+        'filter',
+        'reason',
+        'requested',
+        'processed',
+        'revoked',
+        'published',
+        'createdByType',
+        'createdAt',
+        'updatedAt'
+    ]
+} as const;
+
 export const CreateWebhookEndpointDtoSchema = {
     type: 'object',
     properties: {
@@ -10754,6 +11062,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -10763,10 +11072,11 @@ export const CreateWebhookEndpointDtoSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -10871,6 +11181,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -10880,10 +11191,11 @@ export const UpdateWebhookEndpointDtoSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -12870,6 +13182,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
+            maxItems: 7,
             type: 'array',
             items: {
                 type: 'string',
@@ -12879,10 +13192,11 @@ export const SessionWebhookConfigSchema = {
                     'session.cancelled',
                     'credentials.revoked',
                     'session.fetched',
-                    'session.expired'
+                    'session.expired',
+                    'credentials.status_changed'
                 ]
             },
-            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
         },
         url: {
             type: 'string',
@@ -12972,6 +13286,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12981,10 +13296,11 @@ export const PresentationRequestSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 }
             },
             additionalProperties: false,

@@ -87,3 +87,4 @@ export { AddAllowOveraskingToPresentationConfig1787200000000 } from "./178720000
 export { AddTrustListProfile1787250000000 } from "./1787250000000-AddTrustListProfile.js";
 export { NullEmptyClientAllowLists1787300000000 } from "./1787300000000-NullEmptyClientAllowLists.js";
 export { AddEventsToWebhookEndpoint1787400000000 } from "./1787400000000-AddEventsToWebhookEndpoint.js";
+export { AddCredentialStatusChanges1787560000000 } from "./1787560000000-AddCredentialStatusChanges.js";

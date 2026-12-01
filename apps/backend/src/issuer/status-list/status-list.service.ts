@@ -7,6 +7,7 @@ import {
     Logger,
     NotFoundException,
     type OnApplicationBootstrap,
+    Optional,
     ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
@@ -33,6 +34,7 @@ import { v4 } from "uuid";
 import {
     type ConfigAllowList,
     configAllowListAllows,
+    isConfigAllowListLimited,
 } from "../../auth/client/domain/config-allow-list.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
@@ -47,6 +49,13 @@ import type { SessionData as Session } from "../../session/domain/session-data.j
 import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.js";
 import type { AttestationKind } from "../../trust/domain/attestation-status-claims.js";
 import type { CredentialConfiguration } from "../configuration/credentials/domain/credential-configuration.js";
+import {
+    automaticStatusChange,
+    type ChangedStatusEntry,
+    type CredentialStatusChangedEvent,
+    MAX_ENTRIES_PER_REQUEST,
+    type StatusChangeContext,
+} from "./domain/status-change.js";
 import {
     StatusListSigningCertificateExpired,
     statusListTokenExpiry,
@@ -69,6 +78,10 @@ import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.j
 import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
+import {
+    CREDENTIAL_STATUS_CHANGE_SINK,
+    type CredentialStatusChangeSink,
+} from "./ports/credential-status-change-sink.js";
 import { assertStatusListCapacity } from "./status-list-capacity.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
 import {
@@ -89,6 +102,27 @@ interface EntryAllocationOptions {
     credentialConfigurationId: string;
     count: number;
     issuanceSetId?: string;
+    /** Recorded with the entry for revocation by reference. */
+    reference?: string | null;
+    /** Recorded with the entry for bulk revocation by key chain. */
+    keyChainId?: string;
+}
+
+/** A status change applied to one entry, with the value it replaced. */
+interface AppliedChange {
+    statusListId: string;
+    index: number;
+    previousStatus: number;
+}
+
+/** What a status change did, for its caller. */
+export interface StatusChangeResult {
+    /** Entries the request covered. */
+    entries: number;
+    /** Entries whose value changed. */
+    changed: number;
+    /** Distinct sessions the covered entries belong to. */
+    sessionIds: string[];
 }
 
 interface AllocatedStatusEntry {
@@ -151,6 +185,9 @@ export class StatusListService implements OnApplicationBootstrap {
         private readonly subjectKeyService: SubjectKeyService,
         @InjectRepository(CredentialWalletUnit)
         private readonly credentialWalletUnitRepository: Repository<CredentialWalletUnit>,
+        @Optional()
+        @Inject(CREDENTIAL_STATUS_CHANGE_SINK)
+        private readonly statusChangeSink?: CredentialStatusChangeSink,
     ) {
         configImportOrchestrator.register(
             "status-lists",
@@ -732,6 +769,7 @@ export class StatusListService implements OnApplicationBootstrap {
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
         credentialExpiresAt?: Date,
+        keyChainId?: string,
     ): Promise<{ status: StatusClaim }> {
         // Resolve the pseudonymous subject key when the active-credential-limit
         // policy applies to this issuance; undefined means "policy off" and the
@@ -758,6 +796,8 @@ export class StatusListService implements OnApplicationBootstrap {
                     credentialConfigurationId,
                     issuanceSetId: activeIssuanceSetId,
                     subjectScopedKey,
+                    reference: session.reference,
+                    keyChainId,
                 }),
             "Could not allocate status entry after maximum retries",
         );
@@ -823,6 +863,8 @@ export class StatusListService implements OnApplicationBootstrap {
         credentialConfigurationId: string;
         issuanceSetId?: string;
         subjectScopedKey?: string;
+        reference?: string | null;
+        keyChainId?: string;
     }): Promise<AllocatedStatusEntry> {
         const entries = await this.allocateEntries({ ...params, count: 1 });
         const entry = entries[0];
@@ -1003,7 +1045,12 @@ export class StatusListService implements OnApplicationBootstrap {
             issuanceSetId,
         });
 
-        await this.setEntries(tenantId, entries, STATUS_REVOKED);
+        await this.setEntries(
+            tenantId,
+            entries,
+            STATUS_REVOKED,
+            automaticStatusChange("active_credentials"),
+        );
     }
 
     /**
@@ -1217,6 +1264,7 @@ export class StatusListService implements OnApplicationBootstrap {
         }
 
         const uri = this.buildStatusListUri(options.tenantId, list.id);
+        const issuedAt = new Date();
         await manager.insert(
             StatusMapping,
             allocatedIndices.map((index) => ({
@@ -1227,6 +1275,9 @@ export class StatusListService implements OnApplicationBootstrap {
                 list: uri,
                 credentialConfigurationId: options.credentialConfigurationId,
                 issuanceSetId: options.issuanceSetId ?? null,
+                reference: options.reference ?? null,
+                keyChainId: options.keyChainId ?? null,
+                issuedAt,
             })),
         );
         return allocatedIndices.map((index) => ({
@@ -1411,11 +1462,17 @@ export class StatusListService implements OnApplicationBootstrap {
         index: number,
         value: number,
         tenantId: string,
-    ): Promise<void> {
+        context: StatusChangeContext,
+    ): Promise<{ previousStatus?: number; publishedAt?: Date }> {
         for (let attempt = 0; attempt < this.maxRetries; attempt++) {
             try {
-                await this.setEntryWithRetry(listId, index, value, tenantId);
-                return;
+                return await this.setEntryWithRetry(
+                    listId,
+                    index,
+                    value,
+                    tenantId,
+                    context,
+                );
             } catch (error) {
                 if (this.isRetryableConcurrencyError(error)) {
                     if (attempt < this.maxRetries - 1) {
@@ -1443,18 +1500,21 @@ export class StatusListService implements OnApplicationBootstrap {
         index: number,
         value: number,
         tenantId: string,
-    ): Promise<void> {
-        const updateCommitted = await this.runSerialized(() =>
-            this.setEntryTransaction(listId, index, value, tenantId),
+        context: StatusChangeContext,
+    ): Promise<{ previousStatus?: number; publishedAt?: Date }> {
+        const previousStatus = await this.runSerialized(() =>
+            this.setEntryTransaction(listId, index, value, tenantId, context),
         );
 
-        if (updateCommitted) {
-            const effectiveConfig =
-                await this.statusListConfigService.getEffectiveConfig(tenantId);
-            if (effectiveConfig.immediateUpdate) {
-                await this.regenerateListTokensAfterUpdate(tenantId, listId);
-            }
-        }
+        const effectiveConfig =
+            await this.statusListConfigService.getEffectiveConfig(tenantId);
+        const published =
+            effectiveConfig.immediateUpdate &&
+            (await this.regenerateListTokensAfterUpdate(tenantId, listId));
+        return {
+            previousStatus,
+            publishedAt: published ? new Date() : undefined,
+        };
     }
 
     /**
@@ -1473,19 +1533,21 @@ export class StatusListService implements OnApplicationBootstrap {
     private async regenerateListTokensAfterUpdate(
         tenantId: string,
         listId: string,
-    ): Promise<void> {
+    ): Promise<boolean> {
         try {
             await this.regenerateListTokens(tenantId, listId);
+            return true;
         } catch (error) {
             if (error instanceof StatusListSigningCertificateExpired) {
                 this.logger.error(
                     `[${tenantId}] Status list ${listId} was updated but cannot be published: ${error.message}`,
                 );
-                return;
+                return false;
             }
             if (!(error instanceof StatusListValuesOutOfRange)) {
                 throw error;
             }
+            return false;
         }
     }
 
@@ -1499,9 +1561,10 @@ export class StatusListService implements OnApplicationBootstrap {
         index: number,
         value: number,
         tenantId: string,
-    ): Promise<boolean> {
+        context: StatusChangeContext,
+    ): Promise<number | undefined> {
         const queryRunner = this.dataSource.createQueryRunner();
-        let updateCommitted = false;
+        let previousStatus: number | undefined;
 
         try {
             await queryRunner.connect();
@@ -1552,15 +1615,15 @@ export class StatusListService implements OnApplicationBootstrap {
             }
 
             if ((entry.elements[index] ?? 0) !== value) {
+                previousStatus = entry.elements[index] ?? 0;
                 await manager.update(
                     StatusMapping,
                     { tenantId, statusListId: listId, index },
-                    { statusUpdatedAt: new Date() },
+                    statusChangeColumns(context, new Date()),
                 );
             }
 
             await queryRunner.commitTransaction();
-            updateCommitted = true;
         } catch (error) {
             await this.safeRollback(queryRunner);
             throw error;
@@ -1568,7 +1631,7 @@ export class StatusListService implements OnApplicationBootstrap {
             await queryRunner.release();
         }
 
-        return updateCommitted;
+        return previousStatus;
     }
 
     /**
@@ -1589,6 +1652,13 @@ export class StatusListService implements OnApplicationBootstrap {
                 index: true,
                 credentialConfigurationId: true,
                 statusUpdatedAt: true,
+                statusReason: true,
+                statusComment: true,
+                statusCause: true,
+                statusChangedByType: true,
+                statusChangedById: true,
+                statusChangedByDisplay: true,
+                bulkRevocationId: true,
             },
             where: { tenantId, sessionId },
             order: {
@@ -1623,9 +1693,25 @@ export class StatusListService implements OnApplicationBootstrap {
                     status: list.elements[entry.index] ?? 0,
                     bits: list.bits,
                     statusUpdatedAt: entry.statusUpdatedAt?.toISOString(),
+                    ...statusChangeOf(entry),
                 },
             ];
         });
+    }
+
+    /**
+     * @throws BadRequestException when `reason` is not one of
+     * `STATUS_CHANGE_REASONS`
+     */
+    assertStatusChangeReason(reason: string | undefined): void {
+        if (
+            reason !== undefined &&
+            !this.settings.statusChangeReasons.includes(reason)
+        ) {
+            throw new BadRequestException(
+                `Unknown reason "${reason}"; allowed are: ${this.settings.statusChangeReasons.join(", ")}`,
+            );
+        }
     }
 
     /**
@@ -1643,10 +1729,12 @@ export class StatusListService implements OnApplicationBootstrap {
      * configuration outside the limit; no entry is changed then.
      */
     async updateStatus(
-        value: StatusUpdateDto,
+        value: Omit<StatusUpdateDto, "reason" | "comment">,
         tenantId: string,
-        allowedCredentialConfigurationIds?: ConfigAllowList,
-    ): Promise<void> {
+        allowedCredentialConfigurationIds: ConfigAllowList | undefined,
+        context: StatusChangeContext,
+    ): Promise<StatusChangeResult> {
+        this.assertStatusChangeReason(context.reason);
         const entries = await this.statusMappingRepository.findBy({
             tenantId,
             sessionId: value.sessionId,
@@ -1669,7 +1757,112 @@ export class StatusListService implements OnApplicationBootstrap {
                 `No status mapping found for session ${value.sessionId} and credential configuration ${value.credentialConfigurationId}`,
             );
         }
-        await this.setEntries(tenantId, entries, value.status);
+        return this.setEntries(tenantId, entries, value.status, context);
+    }
+
+    /**
+     * Update the status of every credential issued for offers with the given
+     * `reference`, optionally only those of one credential configuration.
+     * Entries record the reference at issuance, so this also finds the
+     * credentials of deleted sessions; for entries issued before the
+     * reference was recorded, the sessions that still exist (`sessionIds`)
+     * are searched as well.
+     * @param sessionIds The existing sessions of the tenant with the
+     * reference, at most one more than {@link MAX_ENTRIES_PER_REQUEST}
+     * @throws ConflictException like {@link updateStatus}, and when the
+     * reference covers more than {@link MAX_ENTRIES_PER_REQUEST} sessions or
+     * credentials; no entry is changed then.
+     */
+    async updateStatusByReference(
+        value: {
+            reference: string;
+            credentialConfigurationId?: string;
+            status: number;
+        },
+        sessionIds: readonly string[],
+        tenantId: string,
+        allowedCredentialConfigurationIds: ConfigAllowList | undefined,
+        context: StatusChangeContext,
+    ): Promise<StatusChangeResult> {
+        this.assertStatusChangeReason(context.reason);
+        const configurationText =
+            value.credentialConfigurationId === undefined
+                ? ""
+                : ` and credential configuration ${value.credentialConfigurationId}`;
+        // A client limited to some configurations gets one answer for both
+        // refusals, so it cannot tell how many credentials of other
+        // configurations a reference covers.
+        const limited = isConfigAllowListLimited(
+            allowedCredentialConfigurationIds,
+        );
+        const notFound = new ConflictException(
+            limited
+                ? `No status mapping found for reference ${value.reference}${configurationText} within the client's configurations, or more than ${MAX_ENTRIES_PER_REQUEST} credentials, more than a single request changes`
+                : `No status mapping found for reference ${value.reference}${configurationText}`,
+        );
+        const tooMany = limited
+            ? notFound
+            : new ConflictException(
+                  `The reference ${value.reference} covers more than ${MAX_ENTRIES_PER_REQUEST} credentials, more than a single request changes; revoke them with a bulk revocation`,
+              );
+        // Every session holds at least one credential.
+        if (sessionIds.length > MAX_ENTRIES_PER_REQUEST) throw tooMany;
+        const configuration =
+            value.credentialConfigurationId !== undefined
+                ? { credentialConfigurationId: value.credentialConfigurationId }
+                : {};
+        // At most one entry more than a request changes is read, so a
+        // reference covering many credentials is refused without loading them.
+        const limit = MAX_ENTRIES_PER_REQUEST + 1;
+        const byReference = await this.statusMappingRepository.find({
+            where: {
+                tenantId,
+                reference: value.reference,
+                ...configuration,
+            },
+            take: limit,
+        });
+        const bySession: StatusMapping[] = [];
+        for (
+            let start = 0;
+            start < sessionIds.length &&
+            byReference.length + bySession.length < limit;
+            start += MAPPING_LOOKUP_CHUNK_SIZE
+        ) {
+            bySession.push(
+                ...(await this.statusMappingRepository.find({
+                    where: {
+                        tenantId,
+                        sessionId: In(
+                            sessionIds.slice(
+                                start,
+                                start + MAPPING_LOOKUP_CHUNK_SIZE,
+                            ),
+                        ),
+                        ...configuration,
+                    },
+                    take: limit,
+                })),
+            );
+        }
+        const entries = [
+            ...new Map(
+                [...byReference, ...bySession].map((entry) => [
+                    `${entry.statusListId}:${entry.index}`,
+                    entry,
+                ]),
+            ).values(),
+        ];
+        const outsideLimit = entries.some(
+            (entry) =>
+                !configAllowListAllows(
+                    allowedCredentialConfigurationIds,
+                    entry.credentialConfigurationId,
+                ),
+        );
+        if (entries.length === 0 || outsideLimit) throw notFound;
+        if (entries.length > MAX_ENTRIES_PER_REQUEST) throw tooMany;
+        return this.setEntries(tenantId, entries, value.status, context);
     }
 
     /**
@@ -1711,13 +1904,16 @@ export class StatusListService implements OnApplicationBootstrap {
     async revokeEntries(
         tenantId: string,
         entries: readonly StatusEntryRef[],
+        context: StatusChangeContext = automaticStatusChange(
+            "wallet_unit_revoked",
+        ),
     ): Promise<StatusEntryRef[]> {
         const values = await this.currentValues(tenantId, entries);
         const toRevoke = entries.filter((entry) => {
             const value = values.get(`${entry.statusListId}:${entry.index}`);
             return value !== undefined && value !== STATUS_REVOKED;
         });
-        await this.setEntries(tenantId, toRevoke, STATUS_REVOKED);
+        await this.setEntries(tenantId, toRevoke, STATUS_REVOKED, context);
         return toRevoke;
     }
 
@@ -1756,32 +1952,41 @@ export class StatusListService implements OnApplicationBootstrap {
                 select: { index: true },
                 where: { tenantId, credentialConfigurationId, statusListId },
             });
-            revoked += await this.revokeListIndexes(
+            const result = await this.revokeListEntries(
                 tenantId,
                 statusListId,
                 mappings.map((mapping) => mapping.index),
+                automaticStatusChange("disclosure_policy_changed"),
             );
+            revoked += result.revoked;
         }
         return revoked;
     }
 
     /**
-     * Revoke the given indexes of one list in a single versioned write,
-     * retried on concurrent changes of the list, then publish the list once.
+     * Revoke the given indexes of one of the tenant's lists in a single
+     * versioned write, retried on concurrent changes of the list, then
+     * publish the list once. Indexes already revoked are left as they are,
+     * so calling this again changes nothing. Used per list by the
+     * disclosure-policy revocation and by bulk revocation jobs.
      * @returns The number of indexes that were not revoked before
      */
-    private async revokeListIndexes(
+    async revokeListEntries(
         tenantId: string,
         listId: string,
         indexes: readonly number[],
-    ): Promise<number> {
-        const revoked = await this.retryOnConcurrency(
+        context: StatusChangeContext,
+    ): Promise<{ revoked: number; published: boolean }> {
+        const changedAt = new Date();
+        const changed = await this.retryOnConcurrency(
             () =>
                 this.runSerialized(() =>
                     this.revokeListIndexesTransaction(
                         tenantId,
                         listId,
                         indexes,
+                        context,
+                        changedAt,
                     ),
                 ),
             "Could not update status entries after maximum retries",
@@ -1791,10 +1996,18 @@ export class StatusListService implements OnApplicationBootstrap {
         // publish what the earlier call stored.
         const effectiveConfig =
             await this.statusListConfigService.getEffectiveConfig(tenantId);
-        if (effectiveConfig.immediateUpdate) {
-            await this.regenerateListTokensAfterUpdate(tenantId, listId);
-        }
-        return revoked;
+        const published =
+            effectiveConfig.immediateUpdate &&
+            (await this.regenerateListTokensAfterUpdate(tenantId, listId));
+        await this.reportChanges(
+            tenantId,
+            changed,
+            STATUS_REVOKED,
+            context,
+            changedAt,
+            new Map([[listId, published ? new Date() : undefined]]),
+        );
+        return { revoked: changed.length, published: published === true };
     }
 
     /** The transactional part of {@link revokeListIndexes}. */
@@ -1802,7 +2015,9 @@ export class StatusListService implements OnApplicationBootstrap {
         tenantId: string,
         listId: string,
         indexes: readonly number[],
-    ): Promise<number> {
+        context: StatusChangeContext,
+        updatedAt: Date,
+    ): Promise<AppliedChange[]> {
         const queryRunner = this.dataSource.createQueryRunner();
         try {
             await queryRunner.connect();
@@ -1821,7 +2036,7 @@ export class StatusListService implements OnApplicationBootstrap {
                 : [];
             if (!entry || changed.length === 0) {
                 await queryRunner.commitTransaction();
-                return 0;
+                return [];
             }
             const updatedElements = [...entry.elements];
             for (const index of changed) {
@@ -1840,7 +2055,6 @@ export class StatusListService implements OnApplicationBootstrap {
                     "Status list version changed concurrently",
                 );
             }
-            const updatedAt = new Date();
             for (
                 let start = 0;
                 start < changed.length;
@@ -1858,11 +2072,15 @@ export class StatusListService implements OnApplicationBootstrap {
                             ),
                         ),
                     },
-                    { statusUpdatedAt: updatedAt },
+                    statusChangeColumns(context, updatedAt),
                 );
             }
             await queryRunner.commitTransaction();
-            return changed.length;
+            return changed.map((index) => ({
+                statusListId: listId,
+                index,
+                previousStatus: entry.elements[index] ?? 0,
+            }));
         } catch (error) {
             await this.safeRollback(queryRunner);
             throw error;
@@ -1879,14 +2097,26 @@ export class StatusListService implements OnApplicationBootstrap {
      */
     private async setEntries(
         tenantId: string,
-        entries: readonly StatusEntryRef[],
+        entries: readonly (StatusEntryRef & { sessionId?: string })[],
         value: number,
-    ): Promise<void> {
+        context: StatusChangeContext,
+    ): Promise<StatusChangeResult> {
         const listIds = [
             ...new Set(entries.map((entry) => entry.statusListId)),
         ];
+        const result: StatusChangeResult = {
+            entries: entries.length,
+            changed: 0,
+            sessionIds: [
+                ...new Set(
+                    entries.flatMap((entry) =>
+                        entry.sessionId ? [entry.sessionId] : [],
+                    ),
+                ),
+            ],
+        };
         if (listIds.length === 0) {
-            return;
+            return result;
         }
         const lists = await this.statusListRepository.find({
             select: { id: true, tenantId: true, bits: true, elements: true },
@@ -1906,19 +2136,155 @@ export class StatusListService implements OnApplicationBootstrap {
                     value,
                 );
             }
-            for (const entry of entries) {
-                await this.setEntry(
-                    entry.statusListId,
-                    entry.index,
-                    value,
-                    tenantId,
-                );
-            }
+            await this.writeEntries(tenantId, entries, value, context, result);
         } catch (error) {
             if (error instanceof RevokedStatusIsFinal) {
                 throw new ConflictException(error.message);
             }
             throw error;
+        }
+        return result;
+    }
+
+    /**
+     * Write `value` on every entry, one versioned write each, and report the
+     * entries it changed, also those written before a later entry failed.
+     */
+    private async writeEntries(
+        tenantId: string,
+        entries: readonly StatusEntryRef[],
+        value: number,
+        context: StatusChangeContext,
+        result: StatusChangeResult,
+    ): Promise<void> {
+        const changedAt = new Date();
+        const changed: AppliedChange[] = [];
+        const publishedAt = new Map<string, Date | undefined>();
+        try {
+            for (const entry of entries) {
+                const applied = await this.setEntry(
+                    entry.statusListId,
+                    entry.index,
+                    value,
+                    tenantId,
+                    context,
+                );
+                if (applied.previousStatus !== undefined) {
+                    changed.push({
+                        statusListId: entry.statusListId,
+                        index: entry.index,
+                        previousStatus: applied.previousStatus,
+                    });
+                }
+                publishedAt.set(entry.statusListId, applied.publishedAt);
+            }
+        } finally {
+            result.changed = changed.length;
+            // Entries written before a failure stay changed, so they are
+            // reported even when a later entry fails.
+            await this.reportChanges(
+                tenantId,
+                changed,
+                value,
+                context,
+                changedAt,
+                publishedAt,
+            );
+        }
+    }
+
+    /**
+     * Hand the stored changes to the status change sink (audit log and
+     * `credentials.status_changed`), one event per session and credential
+     * configuration. Never throws: the changes are stored already.
+     */
+    private async reportChanges(
+        tenantId: string,
+        changed: readonly AppliedChange[],
+        status: number,
+        context: StatusChangeContext,
+        changedAt: Date,
+        publishedAt: ReadonlyMap<string, Date | undefined>,
+    ): Promise<void> {
+        if (!this.statusChangeSink || changed.length === 0) return;
+        try {
+            const events = new Map<string, CredentialStatusChangedEvent>();
+            for (const listId of new Set(changed.map((c) => c.statusListId))) {
+                const ofList = changed.filter((c) => c.statusListId === listId);
+                const previous = new Map(
+                    ofList.map((c) => [c.index, c.previousStatus]),
+                );
+                for (
+                    let start = 0;
+                    start < ofList.length;
+                    start += MAPPING_LOOKUP_CHUNK_SIZE
+                ) {
+                    const mappings = await this.statusMappingRepository.find({
+                        select: {
+                            sessionId: true,
+                            credentialConfigurationId: true,
+                            reference: true,
+                            index: true,
+                            list: true,
+                        },
+                        where: {
+                            tenantId,
+                            statusListId: listId,
+                            index: In(
+                                ofList
+                                    .slice(
+                                        start,
+                                        start + MAPPING_LOOKUP_CHUNK_SIZE,
+                                    )
+                                    .map((c) => c.index),
+                            ),
+                        },
+                    });
+                    for (const mapping of mappings) {
+                        const key = `${mapping.sessionId}\u0000${mapping.credentialConfigurationId}`;
+                        let event = events.get(key);
+                        if (!event) {
+                            event = {
+                                tenantId,
+                                sessionId: mapping.sessionId,
+                                ...(mapping.reference && {
+                                    reference: mapping.reference,
+                                }),
+                                credentialConfigurationId:
+                                    mapping.credentialConfigurationId,
+                                status,
+                                entries: [],
+                                context,
+                                changedAt,
+                            };
+                            events.set(key, event);
+                        }
+                        const entry: ChangedStatusEntry = {
+                            statusListId: listId,
+                            index: mapping.index,
+                            uri: mapping.list,
+                            previousStatus: previous.get(mapping.index) ?? 0,
+                        };
+                        event.entries.push(entry);
+                    }
+                }
+            }
+            for (const event of events.values()) {
+                // Published once every list holding one of its entries is.
+                const dates = event.entries.map((entry) =>
+                    publishedAt.get(entry.statusListId),
+                );
+                if (dates.every((date) => date !== undefined)) {
+                    event.publishedAt = new Date(
+                        Math.max(...dates.map((date) => date.getTime())),
+                    );
+                }
+            }
+            await this.statusChangeSink.changed([...events.values()]);
+        } catch (error) {
+            this.logger.error(
+                `[${tenantId}] Could not report ${changed.length} status change(s): ${error instanceof Error ? error.message : String(error)}`,
+            );
         }
     }
 
@@ -2217,4 +2583,50 @@ export class StatusListService implements OnApplicationBootstrap {
 
         await this.regenerateListTokens(tenantId, config.id);
     }
+}
+
+/** The status mapping columns a status change writes. */
+function statusChangeColumns(
+    context: StatusChangeContext,
+    updatedAt: Date,
+): Partial<StatusMapping> {
+    return {
+        statusUpdatedAt: updatedAt,
+        statusReason: context.reason ?? null,
+        statusComment: context.comment ?? null,
+        statusCause: context.cause,
+        statusChangedByType: context.actor.type,
+        statusChangedById: context.actor.id ?? null,
+        statusChangedByDisplay: context.actor.display ?? null,
+        bulkRevocationId: context.bulkRevocationId ?? null,
+    };
+}
+
+/** The last status change of an entry, as {@link CredentialStatusDto} reports it. */
+function statusChangeOf(
+    entry: StatusMapping,
+): Pick<
+    CredentialStatusDto,
+    "reason" | "comment" | "cause" | "changedBy" | "bulkRevocationId"
+> {
+    if (!entry.statusCause) return {};
+    return {
+        cause: entry.statusCause as CredentialStatusDto["cause"],
+        ...(entry.statusReason && { reason: entry.statusReason }),
+        ...(entry.statusComment && { comment: entry.statusComment }),
+        ...(entry.statusChangedByType && {
+            changedBy: {
+                type: entry.statusChangedByType as "user" | "client" | "system",
+                ...(entry.statusChangedById && {
+                    id: entry.statusChangedById,
+                }),
+                ...(entry.statusChangedByDisplay && {
+                    display: entry.statusChangedByDisplay,
+                }),
+            },
+        }),
+        ...(entry.bulkRevocationId && {
+            bulkRevocationId: entry.bulkRevocationId,
+        }),
+    };
 }

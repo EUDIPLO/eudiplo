@@ -139,7 +139,10 @@ an offer, and sessions created before 9.0. Changing credential status
 (`POST /api/session/revoke`) goes by the credentials instead of the session, so
 it still works after the session was cleaned up: a request that covers a
 credential of a configuration outside `allowedIssuanceConfigs` answers `409`
-and changes nothing. Updating a credential configuration outside
+and changes nothing, as does `POST /api/session/revoke-by-reference`. A
+[bulk revocation](../issuance/revocation.md#revoke-in-bulk) of such a client
+revokes only credentials of its configurations and the client sees only the
+jobs it created. Updating a credential configuration outside
 `allowedIssuanceConfigs` with `revokeOnDisclosurePolicyChange=true` answers
 `403` and changes nothing
 ([details](../issuance/credential-configuration.md#revoke-credentials-when-the-policy-changes)).
