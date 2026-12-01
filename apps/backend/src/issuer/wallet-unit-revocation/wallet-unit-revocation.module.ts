@@ -6,8 +6,8 @@ import { SessionStore } from "../../session/application/session-store.js";
 import { SessionModule } from "../../session/session.module.js";
 import { TrustModule } from "../../trust/trust.module.js";
 import { WalletAttestationService } from "../../trust/wallet-attestation.service.js";
+import { WebhookEventsService } from "../../webhook/application/webhook-events.service.js";
 import { WebhookModule } from "../../webhook/webhook.module.js";
-import { WebhookService } from "../../webhook/webhook.service.js";
 import { CredentialConfigModule } from "../configuration/credentials/credential-config.module.js";
 import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
@@ -61,7 +61,7 @@ import { CheckWalletUnitStatus } from "./application/check-wallet-unit-status.js
                 StatusListService,
                 IssuanceService,
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
-                WebhookService,
+                WebhookEventsService,
                 WEBHOOK_ENDPOINT_REPOSITORY,
                 SessionStore,
             ],
@@ -71,7 +71,7 @@ import { CheckWalletUnitStatus } from "./application/check-wallet-unit-status.js
                 statusLists: StatusListService,
                 issuance: IssuanceService,
                 credentialConfigurations: CredentialConfigurationRepository,
-                webhooks: WebhookService,
+                webhooks: WebhookEventsService,
                 endpoints: WebhookEndpointRepository,
                 sessions: SessionStore,
             ) => {

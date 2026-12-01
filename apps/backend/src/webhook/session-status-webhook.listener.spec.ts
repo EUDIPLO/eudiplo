@@ -2,11 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../session/domain/session-data.js";
 import { SessionStatus } from "../session/domain/session-state.js";
 import type { WebhookEvent } from "./domain/webhook-events.js";
-import {
-    MAX_CONCURRENT_STATUS_WEBHOOKS,
-    MAX_QUEUED_STATUS_WEBHOOKS,
-    SessionStatusWebhookListener,
-} from "./session-status-webhook.listener.js";
+import { SessionStatusWebhookListener } from "./session-status-webhook.listener.js";
 
 const updatedAt = new Date("2026-12-01T10:00:00.000Z");
 
@@ -29,6 +25,7 @@ function setup(
     };
     const endpoints = {
         findForTenant: vi.fn().mockResolvedValue({
+            id: "endpoint-1",
             tenantId: "tenant-1",
             url: "https://endpoint.example/hook",
             auth: { type: "none" },
@@ -66,7 +63,11 @@ describe("SessionStatusWebhookListener", () => {
                 url: "https://endpoint.example/hook",
                 auth: { type: "none" },
                 events: ["session.fetched"],
-                storedAs: { kind: "WebhookEndpoint", tenantId: "tenant-1" },
+                storedAs: {
+                    kind: "WebhookEndpoint",
+                    tenantId: "tenant-1",
+                    id: "endpoint-1",
+                },
             },
             stored,
             SessionStatus.Fetched,
@@ -163,99 +164,5 @@ describe("SessionStatusWebhookListener", () => {
             }),
             "Could not report the session status to its webhook",
         );
-    });
-
-    /** Deliveries that only finish when the test lets them. */
-    function holdDeliveries(webhooks: {
-        sendSessionStatusWebhook: ReturnType<typeof vi.fn>;
-    }) {
-        const pending: Array<() => void> = [];
-        const running = new Map<string, number>();
-        const peak = new Map<string, number>();
-        webhooks.sendSessionStatusWebhook.mockImplementation(
-            (_webhook, session: { tenantId: string }) =>
-                new Promise<void>((resolve) => {
-                    const tenant = session.tenantId;
-                    running.set(tenant, (running.get(tenant) ?? 0) + 1);
-                    peak.set(
-                        tenant,
-                        Math.max(peak.get(tenant) ?? 0, running.get(tenant)!),
-                    );
-                    pending.push(() => {
-                        running.set(tenant, running.get(tenant)! - 1);
-                        resolve();
-                    });
-                }),
-        );
-        return { pending, peak };
-    }
-
-    const tick = () => new Promise((resolve) => setImmediate(resolve));
-
-    it("drops a status webhook when too many of its tenant wait, and logs it", async () => {
-        const { listener, webhooks, logger } = setup(
-            { webhookEndpointId: "endpoint-1" },
-            ["session.expired"],
-        );
-        const { pending } = holdDeliveries(webhooks);
-        const capacity =
-            MAX_CONCURRENT_STATUS_WEBHOOKS + MAX_QUEUED_STATUS_WEBHOOKS;
-
-        const accepted = Array.from({ length: capacity }, (_, index) =>
-            listener.handleStatusChanged(
-                event(SessionStatus.Expired, `session-${index}`),
-            ),
-        );
-        await listener.handleStatusChanged(
-            event(SessionStatus.Expired, "one-too-many"),
-        );
-
-        expect(logger.warn).toHaveBeenCalledWith(
-            { sessionId: "one-too-many", status: SessionStatus.Expired },
-            "Too many session status webhooks of the tenant are waiting; this one is not sent",
-        );
-        while (
-            pending.length > 0 ||
-            webhooks.sendSessionStatusWebhook.mock.calls.length < capacity
-        ) {
-            pending.shift()?.();
-            await tick();
-        }
-        await Promise.all(accepted);
-        expect(webhooks.sendSessionStatusWebhook).toHaveBeenCalledTimes(
-            capacity,
-        );
-    });
-
-    it("takes no delivery slot for a session whose webhook does not want the event", async () => {
-        const { listener, webhooks } = setup(
-            { webhookEndpointId: "endpoint-1" },
-            ["session.fetched"],
-        );
-        const { pending } = holdDeliveries(webhooks);
-        const busy = Array.from(
-            { length: MAX_CONCURRENT_STATUS_WEBHOOKS },
-            (_, index) =>
-                listener.handleStatusChanged(
-                    event(SessionStatus.Fetched, `session-${index}`),
-                ),
-        );
-        await vi.waitFor(() =>
-            expect(webhooks.sendSessionStatusWebhook).toHaveBeenCalledTimes(
-                MAX_CONCURRENT_STATUS_WEBHOOKS,
-            ),
-        );
-
-        // Every slot is taken and nothing waits: had the unwanted event taken
-        // a slot, it would wait here instead of being answered at once.
-        await listener.handleStatusChanged(
-            event(SessionStatus.Expired, "unwanted"),
-        );
-
-        expect(webhooks.sendSessionStatusWebhook).toHaveBeenCalledTimes(
-            MAX_CONCURRENT_STATUS_WEBHOOKS,
-        );
-        for (const finish of pending.splice(0)) finish();
-        await Promise.all(busy);
     });
 });

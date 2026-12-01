@@ -115,6 +115,7 @@ describe("session lifecycle module wiring", () => {
                         storedAs: {
                             kind: "AttributeProvider",
                             tenantId: session.tenantId,
+                            id,
                         },
                     },
                     session: "claims-session",

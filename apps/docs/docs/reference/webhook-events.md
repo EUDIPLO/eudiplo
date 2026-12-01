@@ -48,6 +48,8 @@ A webhook that lists `session.fetched` or `session.expired` in its `events` is t
 | `reference` | Your [reference](../concepts/sessions.md#your-own-reference), when one was set      |
 | `updatedAt` | When the status changed (ISO 8601)                                                  |
 
+The body starts with the [event envelope](webhooks.md#event-envelope) (`event_id`, `sequence`, `occurredAt`), left out above.
+
 - **`fetched`**: in a presentation, the wallet fetched the request; in an issuance, the wallet received its credentials and has not sent a [notification](webhooks.md#notification-webhook) yet. Presentations through the Digital Credentials API and ISO 18013-7 have no `fetched` step ([Presentation](../concepts/presentation.md)), so they never send it.
 - **`expired`**: the session cleanup, which runs every `SESSION_TIDY_UP_INTERVAL` seconds, found the session unfinished after its expiry. The webhook therefore arrives up to that interval after the session expired.
 

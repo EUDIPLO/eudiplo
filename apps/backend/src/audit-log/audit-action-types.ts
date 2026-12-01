@@ -19,6 +19,10 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     webhook_endpoint_created: "webhook_endpoint",
     webhook_endpoint_updated: "webhook_endpoint",
     webhook_endpoint_deleted: "webhook_endpoint",
+    webhook_endpoint_signing_secret_generated:
+        "webhook_endpoint_signing_secret",
+    webhook_endpoint_resumed: "webhook_endpoint",
+    webhook_event_redelivered: "webhook_event",
     oidc_client_created: "oidc_client",
     oidc_client_updated: "oidc_client",
     oidc_client_deleted: "oidc_client",

@@ -129,7 +129,7 @@ In the Web Client, turn on **Revoke with Wallet Unit** under **Credential Featur
 - When the status cannot be read (the list cannot be fetched or verified, is signed under a certificate that has expired or is not yet valid, or the provider is no longer in the trust lists), nothing is revoked: the reason is logged as a warning and the next run tries again.
 - A credential is no longer checked once it is revoked, has expired (its `lifeTime`, one year for mDOC credentials without one; an mDOC also expires with its signing certificate; and at the latest before the attestations' [status maintenance period](#expiry-within-the-status-maintenance-period) ends), or its configuration no longer has `revokeWithWalletUnit`. The setting applies to credentials issued while it is enabled.
 - The check does not use `walletAttestationStatusCheckMode`: with `disabled`, issuance accepts revoked wallet and key attestations, but their status list references are still recorded and the check still revokes the credentials once the wallet unit is revoked. Set `revokeWithWalletUnit: false` to stop following it.
-- Several instances sharing one database each run the check; a revocation is applied once, but its webhook may be sent by more than one instance.
+- Several instances sharing one database each run the check; a revocation is applied once, but its webhook may be sent by more than one instance, as separate events with different `event_id`s: match them by `session` and `statusEntries`.
 
 #### Expiry within the status maintenance period
 

@@ -168,5 +168,6 @@ Sessions contain personal data: claims, offers, authorization requests and prese
 - A maintenance job runs every `SESSION_TIDY_UP_INTERVAL` seconds (default one hour). It marks overdue sessions as `expired`, then processes every session older than the tenant's TTL, counted from creation (default `SESSION_TTL`, 24 hours).
 - In `full` mode (default) the session is deleted.
 - In `anonymize` mode the session keeps its status, timestamps and protocol metadata, but `credentials`, `credentialPayload`, `auth_queries`, `offer`, `requestObject` and `responseEncryptionPrivateJwk` are cleared. The plaintext `reference`, `cancelReason` and `credentialConfigurationIds` are kept.
+- Neither mode touches the [webhook events](../reference/webhooks.md#delivery) of the session: their bodies, presented credentials included, are kept for `WEBHOOK_EVENT_RETENTION` (default 7 days).
 
 The TTL also limits how long a pre-authorized code is valid. The global defaults are `SESSION_TTL` and `SESSION_CLEANUP_MODE` ([environment variables](../reference/environment-variables.md#session)); a tenant can override both through `/api/session-config`. Session log entries are stored separately and controlled by `LOG_SESSION_STORE` ([Logging](../operate/logging.md)).
