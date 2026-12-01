@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+    cpSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import https from "node:https";
 import { join, resolve } from "node:path";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
@@ -34,16 +40,18 @@ import {
 
 const TEST_DB_PATH = resolve(__dirname, "../../../../tmp/service.db");
 const REPORT_DIR = resolve(__dirname, "../../../../tmp/eudi-dev-logs");
-const CONFIG_FOLDER = resolve(__dirname, "../fixtures");
+const FIXTURES = resolve(__dirname, "../fixtures");
+// A copy of the fixtures with eudi-dev's wallet provider list, see
+// prepareConfigFolder().
+const CONFIG_FOLDER = resolve(__dirname, "../../../../tmp/eudi-dev-config");
 
 const SD_JWT_REQUEST_ID = "pid-no-hook";
 const MDOC_REQUEST_ID = "eudi-dev-pid-mdoc";
 const MDOC_TRUST_LIST_ID = "eudi-dev-mdoc-issuers";
 // Key chains of the haip fixture tenant.
 const keyChainId = (name: string) =>
-    readConfig<{ id: string }>(
-        join(CONFIG_FOLDER, `haip/key-chains/${name}.json`),
-    ).id;
+    readConfig<{ id: string }>(join(FIXTURES, `haip/key-chains/${name}.json`))
+        .id;
 const MDOC_ATTESTATION_KEY_CHAIN_ID = keyChainId("attestation-mdoc");
 const STATUS_LIST_KEY_CHAIN_ID = keyChainId("status-list");
 const TRUST_LIST_KEY_CHAIN_ID = keyChainId("trust-list");
@@ -113,8 +121,13 @@ describe("eudi-dev wallet interoperability", () => {
         return { response, session: request.data.session };
     }
 
-    /** Trust eudi-dev's wallet and key attestations through its own list. */
-    async function trustEudiDevWalletProvider() {
+    /**
+     * Copy the fixtures and make the issuance configuration trust eudi-dev's
+     * wallet and key attestations through the wallet's own list. The folder
+     * provisions the issuance configuration, and the API refuses changes to
+     * file-managed resources, so the list goes into the file.
+     */
+    async function prepareConfigFolder() {
         const listUrl = `${EUDI_DEV_URL}/api/trustlists/wallet-provider`;
         const { data: listJwt } = await axios.get<string>(listUrl, {
             responseType: "text",
@@ -123,17 +136,14 @@ describe("eudi-dev wallet interoperability", () => {
         if (!x5c?.[0]) {
             throw new Error("eudi-dev wallet provider list has no x5c header");
         }
-        // The fixture folder provisions the issuance configuration, and the
-        // API refuses changes to file-managed resources until they are
-        // detached.
-        await backend.post(
-            "/config-bundles/resources/IssuanceConfig/issuance/detach",
-        );
-        await backend.post("/issuer/config", {
-            walletProviderTrustLists: [
-                { url: listUrl, verifierX509Der: x5c[0] },
-            ],
-        });
+        rmSync(CONFIG_FOLDER, { recursive: true, force: true });
+        cpSync(FIXTURES, CONFIG_FOLDER, { recursive: true });
+        const issuancePath = join(CONFIG_FOLDER, "haip/issuance/issuance.json");
+        const issuance = JSON.parse(readFileSync(issuancePath, "utf8"));
+        issuance.spec.walletProviderTrustLists = [
+            { url: listUrl, verifierX509Der: x5c[0] },
+        ];
+        writeFileSync(issuancePath, `${JSON.stringify(issuance, null, 2)}\n`);
     }
 
     /**
@@ -208,6 +218,7 @@ describe("eudi-dev wallet interoperability", () => {
         wallet = await startEudiDevWallet();
         const { data: version } = await walletApi.get("/api/version");
         console.log(`eudi-dev ${version.version} (${EUDI_DEV_IMAGE})`);
+        await prepareConfigFolder();
 
         const moduleFixture: TestingModule = await Test.createTestingModule({
             imports: [AppModule],
@@ -258,7 +269,6 @@ describe("eudi-dev wallet interoperability", () => {
             );
         });
 
-        await trustEudiDevWalletProvider();
         await createMdocRequest();
     }, 300_000);
 
