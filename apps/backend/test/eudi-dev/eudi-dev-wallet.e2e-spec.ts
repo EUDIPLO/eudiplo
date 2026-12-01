@@ -138,12 +138,31 @@ describe("eudi-dev wallet interoperability", () => {
         }
         rmSync(CONFIG_FOLDER, { recursive: true, force: true });
         cpSync(FIXTURES, CONFIG_FOLDER, { recursive: true });
-        const issuancePath = join(CONFIG_FOLDER, "haip/issuance/issuance.json");
-        const issuance = JSON.parse(readFileSync(issuancePath, "utf8"));
-        issuance.spec.walletProviderTrustLists = [
-            { url: listUrl, verifierX509Der: x5c[0] },
-        ];
-        writeFileSync(issuancePath, `${JSON.stringify(issuance, null, 2)}\n`);
+        updateConfigFile("haip/issuance/issuance.json", (spec) => {
+            spec.walletProviderTrustLists = [
+                { url: listUrl, verifierX509Der: x5c[0] },
+            ];
+        });
+        // The pid credential is issued as the domestic urn:eudi:pid:de:1, which
+        // the request does not list (OID4VP 1.0 Appendix B.3.5).
+        updateConfigFile(
+            `haip/presentation/${SD_JWT_REQUEST_ID}.json`,
+            (spec) => {
+                spec.dcql_query.credentials[0].meta.vct_values.push(
+                    readConfig<{ vct: string }>(
+                        join(FIXTURES, "haip/issuance/credentials/pid.json"),
+                    ).vct,
+                );
+            },
+        );
+    }
+
+    /** Change the spec of a file in the fixture copy. */
+    function updateConfigFile(path: string, change: (spec: any) => void) {
+        const file = join(CONFIG_FOLDER, path);
+        const document = JSON.parse(readFileSync(file, "utf8"));
+        change(document.spec);
+        writeFileSync(file, `${JSON.stringify(document, null, 2)}\n`);
     }
 
     /**
