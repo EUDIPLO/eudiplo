@@ -39,7 +39,10 @@ describe('WebhookEndpointListComponent', () => {
       imports: [WebhookEndpointListComponent],
       providers: [
         provideRouter([]),
-        { provide: WebhookEndpointService, useValue: service },
+        {
+          provide: WebhookEndpointService,
+          useValue: { getDelivery: async () => ({ pausedAt: null }), ...service },
+        },
         { provide: JwtService, useValue: { hasRole: () => options.canManage ?? true } },
         { provide: MatSnackBar, useValue: snackBar },
         ownership,
@@ -268,6 +271,33 @@ describe('WebhookEndpointListComponent', () => {
     ).toBe('true');
     await denied.fixture.componentInstance.deleteEndpoint(audit as never);
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks the endpoints whose deliveries are paused with a Paused chip', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { fixture, element } = await render({
+      getAll: async () => [orders, audit, { ...audit, id: 'billing', name: 'Billing' }],
+      getDelivery: async (id: string) => {
+        if (id === 'audit') throw { statusCode: 500, message: 'Boom' };
+        if (id === 'billing') return { signed: false, pausedAt: null, events: {} };
+        return {
+          signed: false,
+          pausedAt: '2026-11-30T10:00:00.000Z',
+          pauseReason: 'HTTP 503',
+          events: { pending: 1, delivered: 0, failed: 0 },
+        };
+      },
+    });
+
+    await vi.waitFor(() => expect(fixture.componentInstance.paused.size).toBe(1));
+    fixture.detectChanges();
+    const chips = [...element.querySelectorAll('.paused-chip')];
+    expect(chips).toHaveLength(1);
+    // The icon is hidden from screen readers; the chip says it in words.
+    expect(chips[0].querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true');
+    expect(chips[0].textContent?.trim()).toMatch(/Paused$/);
+    // In the paused endpoint's row only.
+    expect(chips[0].closest('tr')?.textContent).toContain('Order events');
   });
 
   describeListStates({

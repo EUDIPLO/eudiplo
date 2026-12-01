@@ -1,5 +1,6 @@
 import { ApplicationRef } from '@angular/core';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import { ConfigOwnershipService } from '../../config-portability/config-ownershi
 import { renderDownloadButton } from '../../config-portability/config-document.testing';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { WebhookEndpointShowComponent } from './webhook-endpoint-show.component';
+import { WebhookSigningSecretDialogComponent } from '../webhook-signing-secret-dialog/webhook-signing-secret-dialog.component';
 import { grantEveryRole } from '../../common/role-lock.testing';
 
 // The tests are about what the actions do; role locks have their own tests.
@@ -22,6 +24,13 @@ describe('WebhookEndpointShowComponent', () => {
     description: 'Shop backend',
     url: 'https://hooks.example.com/orders',
     auth: { type: 'apiKey', config: { headerName: 'X-Key' } },
+  };
+
+  const active = {
+    signed: false,
+    pausedAt: null,
+    pauseReason: null,
+    events: { pending: 0, delivered: 4, failed: 0 },
   };
 
   afterEach(() => {
@@ -40,7 +49,10 @@ describe('WebhookEndpointShowComponent', () => {
           provide: ActivatedRoute,
           useValue: { snapshot: { paramMap: convertToParamMap({ id: 'hook' }) } },
         },
-        { provide: WebhookEndpointService, useValue: service },
+        {
+          provide: WebhookEndpointService,
+          useValue: { getDelivery: async () => active, ...service },
+        },
         { provide: MatSnackBar, useValue: snackBar },
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
@@ -60,7 +72,11 @@ describe('WebhookEndpointShowComponent', () => {
   }
 
   async function loaded(fixture: ComponentFixture<WebhookEndpointShowComponent>) {
-    await vi.waitFor(() => expect(fixture.componentInstance.endpoint).toBeDefined());
+    await vi.waitFor(() => {
+      expect(fixture.componentInstance.endpoint).toBeDefined();
+      const { delivery, deliveryError } = fixture.componentInstance;
+      expect(delivery ?? deliveryError).toBeTruthy();
+    });
     fixture.detectChanges();
   }
 
@@ -91,6 +107,9 @@ describe('WebhookEndpointShowComponent', () => {
       ['Type', 'API key'],
       ['Header name', 'X-Key'],
       ['Header value', 'Stored encrypted and never shown'],
+      ['Signed', 'No, deliveries carry no signature'],
+      ['State', 'Delivering'],
+      ['Events', '0 pending · 4 delivered · 0 failed'],
     ]);
     expect(element.querySelector('[aria-label="Copy URL"]')).not.toBeNull();
   });
@@ -163,7 +182,7 @@ describe('WebhookEndpointShowComponent', () => {
       'No authentication'
     );
     expect([...element.querySelectorAll('.detail dt')].map((dt) => dt.textContent?.trim())).toEqual(
-      ['URL', 'Type']
+      ['URL', 'Type', 'Signed', 'State', 'Events']
     );
   });
 
@@ -246,6 +265,235 @@ describe('WebhookEndpointShowComponent', () => {
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
+  it('shows a paused endpoint with its counts and resumes it', async () => {
+    const paused = {
+      signed: true,
+      pausedAt: '2026-11-30T10:00:00.000Z',
+      pauseReason: 'HTTP 503 for 24h',
+      events: { pending: 2, delivered: 7, failed: 1 },
+    };
+    const getDelivery = vi
+      .fn()
+      .mockResolvedValueOnce(paused)
+      .mockResolvedValue({ ...paused, pausedAt: null, pauseReason: null });
+    const resume = vi.fn().mockResolvedValue({ resumed: true, pending: 3 });
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery,
+      resume,
+    });
+    await loaded(fixture);
+
+    const banner = element.querySelector('.paused-banner')!;
+    expect(banner.querySelector('h2')?.textContent).toBe('Deliveries paused');
+    expect(banner.textContent).toContain('because HTTP 503 for 24h');
+    expect(banner.textContent).toContain('2 pending · 7 delivered · 1 failed');
+    expect(element.querySelector('.content-grid .badge')?.textContent?.trim()).toBe('Paused');
+
+    const button = [...banner.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Resume deliveries')
+    )!;
+    button.focus();
+    button.click();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+    fixture.detectChanges();
+
+    expect(resume).toHaveBeenCalledWith('hook');
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'Deliveries resumed. 3 events are pending again.',
+      'Close',
+      expect.anything()
+    );
+    expect(element.querySelector('.paused-banner')).toBeNull();
+    // The focused Resume button is gone: the Delivery heading takes the focus.
+    await vi.waitFor(() => {
+      TestBed.inject(ApplicationRef).tick();
+      expect(document.activeElement?.textContent).toBe('Delivery');
+    });
+  });
+
+  it('retries the failed events of an endpoint that is not paused', async () => {
+    const resume = vi.fn().mockResolvedValue({ resumed: false, pending: 1 });
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({ ...active, events: { pending: 0, delivered: 3, failed: 1 } }),
+      resume,
+    });
+    await loaded(fixture);
+
+    expect(element.querySelector('.paused-banner')).toBeNull();
+    [...element.querySelectorAll<HTMLButtonElement>('mat-card-actions button')]
+      .find((b) => b.textContent?.includes('Retry failed events'))!
+      .click();
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledWith('hook'));
+    await vi.waitFor(() =>
+      expect(snackBar.open).toHaveBeenCalledWith(
+        '1 event is pending again.',
+        'Close',
+        expect.anything()
+      )
+    );
+  });
+
+  it('says when the delivery state could not be loaded and keeps the endpoint on the page', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const getDelivery = vi
+      .fn()
+      .mockRejectedValueOnce({ statusCode: 500, message: 'Boom' })
+      .mockResolvedValue(active);
+    const { fixture, element } = render({ getById: async () => endpoint as never, getDelivery });
+    await loaded(fixture);
+
+    expect(element.querySelector('h1')?.textContent?.trim()).toBe('Order events');
+    expect(element.querySelector('.delivery-error')?.textContent).toContain(
+      'Failed to load the delivery state: Boom'
+    );
+    expect(element.textContent).toContain('Unknown: the delivery state could not be loaded');
+
+    const retry = [...element.querySelectorAll<HTMLButtonElement>('mat-card-actions button')].find(
+      (b) => b.textContent?.includes('Retry')
+    )!;
+    retry.focus();
+    retry.click();
+    await vi.waitFor(() => expect(fixture.componentInstance.delivery).toEqual(active));
+    fixture.detectChanges();
+    // The focused Retry button is gone: the Delivery heading takes the focus.
+    await vi.waitFor(() => {
+      TestBed.inject(ApplicationRef).tick();
+      expect(document.activeElement?.textContent).toBe('Delivery');
+    });
+  });
+
+  it('generates a signing secret after confirming and shows it once', async () => {
+    const rotateSigningSecret = vi.fn().mockResolvedValue('whsec_bmV3');
+    const { fixture, element } = render({
+      getById: async () => endpoint as never,
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as never);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    const button = [...element.querySelectorAll<HTMLButtonElement>('mat-card-actions button')].find(
+      (b) => b.textContent?.includes('Generate signing secret')
+    )!;
+
+    // Dismissing the question keeps the endpoint as it is.
+    button.click();
+    expect(rotateSigningSecret).not.toHaveBeenCalled();
+
+    button.click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    expect(confirm.mock.calls[1][0]).toContain('Generate a signing secret for "Order events"?');
+    expect(open).toHaveBeenCalledWith(WebhookSigningSecretDialogComponent, {
+      data: { endpoint: 'Order events', signingSecret: 'whsec_bmV3' },
+      disableClose: true,
+    });
+    fixture.detectChanges();
+    expect(element.textContent).toContain('Yes, with a webhook-signature header');
+    expect(button.textContent).toContain('Rotate signing secret');
+  });
+
+  it('warns that the old signing secret stops working at once', async () => {
+    const rotateSigningSecret = vi.fn();
+    const { fixture } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({ ...active, signed: true }),
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    fixture.componentInstance.rotateSigningSecret();
+
+    expect(confirm.mock.calls[0][0]).toContain('The current secret stops working at once');
+    expect(rotateSigningSecret).not.toHaveBeenCalled();
+  });
+
+  it('keeps the signing secret action locked while the delivery state is unknown', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const rotateSigningSecret = vi.fn();
+    const { fixture, element } = render({
+      getById: async () => endpoint as never,
+      getDelivery: vi.fn().mockRejectedValue({ statusCode: 500, message: 'Boom' }),
+      rotateSigningSecret,
+    });
+    await loaded(fixture);
+    const confirm = vi.spyOn(window, 'confirm');
+    const button = [...element.querySelectorAll<HTMLButtonElement>('mat-card-actions button')].find(
+      (b) => b.textContent?.includes('signing secret')
+    )!;
+
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    button.click();
+
+    // An endpoint that may already sign is never asked about as a first secret.
+    expect(confirm).not.toHaveBeenCalled();
+    expect(rotateSigningSecret).not.toHaveBeenCalled();
+  });
+
+  it('says why a signing secret could not be generated', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      rotateSigningSecret: vi.fn().mockRejectedValue({ statusCode: 404, message: 'Not found' }),
+    });
+    await loaded(fixture);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open');
+
+    fixture.componentInstance.rotateSigningSecret();
+    await vi.waitFor(() => expect(fixture.componentInstance.rotatingSecret).toBe(false));
+    fixture.detectChanges();
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'Failed to generate a signing secret: Not found',
+      'Close',
+      expect.anything()
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(element.textContent).toContain('No, deliveries carry no signature');
+  });
+
+  it('says why a resume failed and keeps the banner', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { fixture, element, snackBar } = render({
+      getById: async () => endpoint as never,
+      getDelivery: async () => ({
+        ...active,
+        pausedAt: '2026-11-30T10:00:00.000Z',
+        pauseReason: null,
+      }),
+      resume: vi.fn().mockRejectedValue({ statusCode: 409, message: 'Conflict' }),
+    });
+    await loaded(fixture);
+
+    // Without a stored reason, the banner says what pauses an endpoint.
+    expect(element.querySelector('.paused-banner')?.textContent).toContain(
+      'because an event failed for the whole retry window'
+    );
+    // While paused, the counts are in the banner only, and Retry failed events is not offered.
+    expect(element.querySelector('.event-counts')).toBeNull();
+    expect(element.textContent).not.toContain('Retry failed events');
+
+    fixture.componentInstance.resume();
+    await vi.waitFor(() => expect(fixture.componentInstance.resuming).toBe(false));
+    fixture.detectChanges();
+
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'Failed to resume deliveries: Conflict',
+      'Close',
+      expect.anything()
+    );
+    expect(element.querySelector('.paused-banner')).not.toBeNull();
+  });
+
+  it('offers Retry failed events only when failed events are stored', async () => {
+    const { fixture, element } = render({ getById: async () => endpoint as never });
+    await loaded(fixture);
+
+    expect(element.textContent).not.toContain('Retry failed events');
+  });
+
   it('downloads the configuration document', async () => {
     const { fixture } = render({ getById: async () => endpoint as never });
     await loaded(fixture);
@@ -271,6 +519,10 @@ describe('WebhookEndpointShowComponent download button', () => {
           provide: WebhookEndpointService,
           useValue: {
             getById: async () => ({ id: 'hook', name: 'Hook', url: 'https://hooks.example.com' }),
+            getDelivery: async () => ({
+              signed: false,
+              events: { pending: 0, delivered: 0, failed: 0 },
+            }),
           },
         },
       ],

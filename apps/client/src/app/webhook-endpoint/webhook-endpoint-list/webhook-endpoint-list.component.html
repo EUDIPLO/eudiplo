@@ -78,6 +78,12 @@
                     endpoint.name || endpoint.id
                   }}</a>
                   <small>{{ endpoint.id }}</small>
+                  @if (paused.has(endpoint.id)) {
+                    <span class="badge status-warning paused-chip">
+                      <mat-icon aria-hidden="true">pause_circle</mat-icon>
+                      Paused
+                    </span>
+                  }
                 </span>
               </span>
             </td>

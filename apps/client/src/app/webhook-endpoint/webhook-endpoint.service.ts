@@ -3,12 +3,24 @@ import {
   WebhookEndpointEntity,
   CreateWebhookEndpointDto,
   UpdateWebhookEndpointDto,
+  type WebhookEndpointDeliveryDto,
+  type WebhookEndpointResumeDto,
+  type WebhookEventDto,
+  type WebhookEventPageDto,
   webhookEndpointControllerGetAll,
   webhookEndpointControllerGetById,
   webhookEndpointControllerCreate,
   webhookEndpointControllerUpdate,
   webhookEndpointControllerDelete,
+  webhookEndpointDeliveryControllerDelivery,
+  webhookEndpointDeliveryControllerResume,
+  webhookEndpointDeliveryControllerRotateSigningSecret,
+  webhookEventControllerList,
+  webhookEventControllerRedeliver,
 } from '@eudiplo/sdk-core';
+
+/** Most events one request of the event API returns. */
+const WEBHOOK_EVENT_PAGE_LIMIT = 500;
 
 @Injectable({
   providedIn: 'root',
@@ -34,5 +46,35 @@ export class WebhookEndpointService {
 
   async delete(id: string): Promise<void> {
     await webhookEndpointControllerDelete({ path: { id } });
+  }
+
+  /** Whether deliveries are signed, whether the endpoint is paused and its event counts. */
+  async getDelivery(id: string): Promise<WebhookEndpointDeliveryDto> {
+    const response = await webhookEndpointDeliveryControllerDelivery({ path: { id } });
+    return response.data as WebhookEndpointDeliveryDto;
+  }
+
+  /** Makes the endpoint's failed and waiting events pending again. */
+  async resume(id: string): Promise<WebhookEndpointResumeDto> {
+    const response = await webhookEndpointDeliveryControllerResume({ path: { id } });
+    return response.data as WebhookEndpointResumeDto;
+  }
+
+  /** Generates a signing secret, which replaces the old one at once; returned only here. */
+  async rotateSigningSecret(id: string): Promise<string> {
+    const response = await webhookEndpointDeliveryControllerRotateSigningSecret({ path: { id } });
+    return response.data!.signingSecret;
+  }
+
+  /** The tenant's webhook events with a sequence greater than `after`, oldest first. */
+  async listEvents(after: number, limit = WEBHOOK_EVENT_PAGE_LIMIT): Promise<WebhookEventPageDto> {
+    const response = await webhookEventControllerList({ query: { after, limit } });
+    return response.data as WebhookEventPageDto;
+  }
+
+  /** Makes the event pending again and sends it before its webhook's later pending events. */
+  async redeliver(eventId: string): Promise<WebhookEventDto> {
+    const response = await webhookEventControllerRedeliver({ path: { id: eventId } });
+    return response.data as WebhookEventDto;
   }
 }

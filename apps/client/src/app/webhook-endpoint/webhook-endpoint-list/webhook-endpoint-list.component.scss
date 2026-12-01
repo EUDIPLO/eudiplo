@@ -120,3 +120,18 @@ table {
     display: none;
   }
 }
+
+// Deliveries to the endpoint wait until someone resumes them on its page
+.paused-chip {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+
+  mat-icon {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
