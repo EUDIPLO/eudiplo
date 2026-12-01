@@ -202,7 +202,7 @@ function bodyFieldNames(body: unknown): string[] | undefined {
         return undefined;
     }
     return Object.keys(body)
-        .sort()
+        .sort((a, b) => a.localeCompare(b))
         .slice(0, MAX_FIELDS)
         .map((field) => field.slice(0, MAX_FIELD_LENGTH));
 }
