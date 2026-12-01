@@ -19,8 +19,8 @@ import {
  * Only new tables; existing data is unchanged. Endpoints have no signing
  * secret until one is generated, so their deliveries stay unsigned.
  */
-export class AddWebhookOutbox1787500000000 implements MigrationInterface {
-    name = "AddWebhookOutbox1787500000000";
+export class AddWebhookOutbox1787600000000 implements MigrationInterface {
+    name = "AddWebhookOutbox1787600000000";
 
     async up(queryRunner: QueryRunner): Promise<void> {
         // Fresh install: the referenced tables do not exist yet, and the

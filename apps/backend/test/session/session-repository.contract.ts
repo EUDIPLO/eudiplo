@@ -962,6 +962,38 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 ]);
             });
 
+            it("finds issuance session IDs by reference, within the tenant", async () => {
+                expect(
+                    await adapter.findIssuanceIdsByReference(
+                        "tenant-a",
+                        "order-4711",
+                        10,
+                    ),
+                ).toEqual([ids.pidOffer]);
+                // A presentation session with the reference is not an issuance.
+                expect(
+                    await adapter.findIssuanceIdsByReference(
+                        "tenant-a",
+                        "case-42",
+                        10,
+                    ),
+                ).toEqual([]);
+                expect(
+                    await adapter.findIssuanceIdsByReference(
+                        "tenant-b",
+                        "order-4711",
+                        10,
+                    ),
+                ).toEqual([]);
+                expect(
+                    await adapter.findIssuanceIdsByReference(
+                        "tenant-a",
+                        "order-4711",
+                        0,
+                    ),
+                ).toEqual([]);
+            });
+
             it("filters by creation and update time ranges, bounds included", async () => {
                 expect(
                     await list({

@@ -10,6 +10,7 @@ import {
     Put,
 } from "@nestjs/common";
 import { ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
@@ -85,6 +86,10 @@ export class TrustListController {
      * @returns
      */
     @Post()
+    @Audited("trust_list_created", {
+        objectId: ({ result }) => (result as { id?: string } | undefined)?.id,
+        bodyFields: true,
+    })
     @ApiResponse({ status: 400, description: BAD_REQUEST })
     @ApiResponse({
         status: 409,
@@ -189,6 +194,7 @@ export class TrustListController {
      * @returns
      */
     @Put(":id")
+    @Audited("trust_list_updated", { bodyFields: true })
     @ApiResponse({
         status: 400,
         description: `${BAD_REQUEST}. An entity key chain of another usage type that the stored list already names in the same field is accepted`,
@@ -238,6 +244,7 @@ export class TrustListController {
      * @returns
      */
     @Delete(":id")
+    @Audited("trust_list_deleted")
     @ApiResponse({ status: 204, description: "Trust list deleted" })
     @ApiResponse({
         status: 409,

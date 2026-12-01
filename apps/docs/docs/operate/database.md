@@ -99,6 +99,10 @@ A tenant can override both with `PUT /api/session-config` (roles
 { "ttlSeconds": 3600, "cleanupMode": "anonymize" }
 ```
 
+Session retention does not apply to the
+[event register](../concepts/event-register.md#retention): its events are kept
+without limit, so plan database capacity for them.
+
 `ttlSeconds` must be a whole number of at least 60. Fields left out of the
 request keep their stored value, and `"ttlSeconds": null` removes only the TTL
 override. A stored `cleanupMode` cannot be removed on its own:

@@ -4,11 +4,18 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ClientEntity } from "../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { MAX_STATUS_LIST_CAPACITY } from "../../shared/domain/status-list-capacity.js";
+import type { StatusChangeContext } from "./domain/status-change.js";
 import { StatusListValuesOutOfRange } from "./domain/status-value.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
 import { StatusListService } from "./status-list.service.js";
+
+/** A status change through the API, by a client. */
+const API_CHANGE: StatusChangeContext = {
+    cause: "api",
+    actor: { type: "client", id: "client-1" },
+};
 
 describe("StatusListService SQLite concurrency", () => {
     let dataSource: DataSource;
@@ -433,6 +440,8 @@ describe("StatusListService SQLite concurrency", () => {
                     status: 1,
                 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             ),
             service.updateStatus(
                 {
@@ -441,6 +450,8 @@ describe("StatusListService SQLite concurrency", () => {
                     status: 1,
                 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             ),
         ]);
 
@@ -491,24 +502,34 @@ describe("StatusListService SQLite concurrency", () => {
 
         // The whole session and the other configuration are outside the limit.
         await expect(
-            service.updateStatus(update(), "tenant-1", ["pid"]),
+            service.updateStatus(update(), "tenant-1", ["pid"], API_CHANGE),
         ).rejects.toThrow("No status mapping found");
         await expect(
-            service.updateStatus(update("mdl"), "tenant-1", ["pid"]),
+            service.updateStatus(
+                update("mdl"),
+                "tenant-1",
+                ["pid"],
+                API_CHANGE,
+            ),
         ).rejects.toThrow("No status mapping found");
         expect(await elements()).toEqual([0, 0, 0, 0]);
 
-        await service.updateStatus(update("pid"), "tenant-1", ["pid"]);
+        await service.updateStatus(
+            update("pid"),
+            "tenant-1",
+            ["pid"],
+            API_CHANGE,
+        );
         expect(await elements()).toEqual([1, 0, 0, 0]);
 
         // An empty list allows no configuration.
         await expect(
-            service.updateStatus(update("pid"), "tenant-1", []),
+            service.updateStatus(update("pid"), "tenant-1", [], API_CHANGE),
         ).rejects.toThrow("No status mapping found");
         expect(await elements()).toEqual([1, 0, 0, 0]);
 
         // Null is no limit.
-        await service.updateStatus(update(), "tenant-1", null);
+        await service.updateStatus(update(), "tenant-1", null, API_CHANGE);
         expect(await elements()).toEqual([1, 1, 0, 0]);
     });
 
@@ -828,6 +849,8 @@ describe("StatusListService SQLite concurrency", () => {
                 service.updateStatus(
                     { sessionId: "x", status: 2 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 ),
             ).rejects.toMatchObject({
                 status: 400,
@@ -865,6 +888,8 @@ describe("StatusListService SQLite concurrency", () => {
                             status,
                         } as never,
                         "tenant-1",
+                        undefined,
+                        API_CHANGE,
                     ),
                 ).rejects.toMatchObject({ status: 409 });
             }
@@ -872,6 +897,8 @@ describe("StatusListService SQLite concurrency", () => {
                 service.updateStatus(
                     { sessionId: "x", status: 0 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 ),
             ).rejects.toMatchObject({
                 status: 409,
@@ -936,6 +963,8 @@ describe("StatusListService SQLite concurrency", () => {
                 await service.updateStatus(
                     { sessionId: "x", status: 1 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 );
 
                 expect(await elementsOf("list-2")).toEqual([1, 0]);
@@ -961,6 +990,8 @@ describe("StatusListService SQLite concurrency", () => {
                     status: 0,
                 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             );
 
             expect(await elementsOf("list-2")).toEqual([0, 0]);
@@ -981,6 +1012,8 @@ describe("StatusListService SQLite concurrency", () => {
                     status: 2,
                 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             );
 
             expect(await elementsOf("list-2")).toEqual([0, 2]);
@@ -1081,6 +1114,8 @@ describe("StatusListService SQLite concurrency", () => {
             await service.updateStatus(
                 { sessionId: "x", status: 1 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             );
             const after = Date.now();
 
@@ -1107,6 +1142,8 @@ describe("StatusListService SQLite concurrency", () => {
             await service.updateStatus(
                 { sessionId: "x", status: 0 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             );
             expect(await statusUpdatedAt()).toBeUndefined();
 
@@ -1116,11 +1153,15 @@ describe("StatusListService SQLite concurrency", () => {
                 await service.updateStatus(
                     { sessionId: "x", status: 1 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 );
                 vi.setSystemTime(new Date("2026-01-02T00:00:00Z"));
                 await service.updateStatus(
                     { sessionId: "x", status: 1 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 );
             } finally {
                 vi.useRealTimers();
@@ -1132,6 +1173,8 @@ describe("StatusListService SQLite concurrency", () => {
                 service.updateStatus(
                     { sessionId: "x", status: 0 } as never,
                     "tenant-1",
+                    undefined,
+                    API_CHANGE,
                 ),
             ).rejects.toMatchObject({ status: 409 });
             expect(await statusUpdatedAt()).toBe(revokedAt);
@@ -1164,6 +1207,8 @@ describe("StatusListService SQLite concurrency", () => {
             await service.updateStatus(
                 { sessionId: "y", status: 1 } as never,
                 "tenant-1",
+                undefined,
+                API_CHANGE,
             );
 
             expect(await elementsOf("list-1")).toEqual([2, 1]);

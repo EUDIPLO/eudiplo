@@ -30,11 +30,11 @@ export enum Role {
     TenantAdmin = "tenant:admin",
     // to request certificates from a registrar such as the EUDI Hub: list the organizations of a portal token and request access certificates for access key chains; registration certificates also need presentation:manage or issuance:manage
     Registrar = "registrar:manage",
-    // to read the tenant's audit log
+    // to read the tenant's audit log and its event register of issuance steps, verify the register's hash chain and export it
     AuditRead = "audit:read",
     // to read the tenant's issuance and presentation sessions, their logs, events, webhook events and statistics and the status of issued credentials, without creating, cancelling or deleting them
     SessionsRead = "sessions:read",
-    // to revoke, suspend or reinstate the credentials issued in a session and read their status
+    // to revoke, suspend or reinstate issued credentials by session, by reference or in bulk, read their status with the comment and requester of the last change, and list the reason codes
     CredentialStatus = "credentials:status",
     // to create, import, rotate, change and delete key chains, request certificate signing requests, set the default access key chain and read key chains and the KMS providers
     Keys = "keys:manage",

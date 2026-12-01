@@ -1,9 +1,9 @@
 import { DataSource } from "typeorm";
 import { afterEach, describe, expect, test } from "vitest";
 import { webhookOutboxEntities } from "../../test/webhook/webhook-outbox-store.contract.js";
-import { AddWebhookOutbox1787500000000 } from "./migrations/1787500000000-AddWebhookOutbox.js";
+import { AddWebhookOutbox1787600000000 } from "./migrations/1787600000000-AddWebhookOutbox.js";
 
-describe("AddWebhookOutbox1787500000000", () => {
+describe("AddWebhookOutbox1787600000000", () => {
     let dataSource: DataSource | undefined;
 
     afterEach(async () => {
@@ -26,7 +26,7 @@ describe("AddWebhookOutbox1787500000000", () => {
         await dataSource.initialize();
         await dataSource.synchronize();
         const queryRunner = dataSource.createQueryRunner();
-        const migration = new AddWebhookOutbox1787500000000();
+        const migration = new AddWebhookOutbox1787600000000();
 
         await migration.down(queryRunner);
         for (const table of tables) {
@@ -56,7 +56,7 @@ describe("AddWebhookOutbox1787500000000", () => {
         await dataSource.initialize();
         const queryRunner = dataSource.createQueryRunner();
 
-        await new AddWebhookOutbox1787500000000().up(queryRunner);
+        await new AddWebhookOutbox1787600000000().up(queryRunner);
 
         for (const table of tables) {
             expect(await queryRunner.hasTable(table)).toBe(false);

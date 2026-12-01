@@ -4,6 +4,8 @@ import { epochMilliseconds } from "../../../database/epoch-milliseconds.transfor
 import { StatusListEntity } from "./status-list.entity.js";
 
 @Entity()
+// Revocation by reference and bulk revocation by references.
+@Index("IDX_status_mapping_tenant_reference", ["tenantId", "reference"])
 @Unique("UQ_status_mapping_tenant_list_index", [
     "tenantId",
     "statusListId",
@@ -75,4 +77,52 @@ export class StatusMapping {
         transformer: epochMilliseconds,
     })
     statusUpdatedAt?: Date | null;
+
+    /**
+     * The `reference` of the offer the credential was issued for, copied at
+     * issuance so that a revocation by reference still finds the entry after
+     * the session is deleted. Null for entries issued before it was recorded.
+     */
+    @Column({ type: "varchar", nullable: true })
+    reference?: string | null;
+
+    /** The key chain that signed the credential. Null for entries issued before it was recorded. */
+    @Column({ type: "varchar", nullable: true })
+    keyChainId?: string | null;
+
+    /** When the entry was allocated, at issuance. Null for entries issued before it was recorded. */
+    @Column({
+        type: "bigint",
+        nullable: true,
+        transformer: epochMilliseconds,
+    })
+    issuedAt?: Date | null;
+
+    /** The reason code of the last status change. */
+    @Column({ type: "varchar", nullable: true })
+    statusReason?: string | null;
+
+    /** The comment of the last status change. */
+    @Column({ type: "varchar", length: 500, nullable: true })
+    statusComment?: string | null;
+
+    /** What caused the last status change (see `STATUS_CHANGE_CAUSES`). */
+    @Column({ type: "varchar", nullable: true })
+    statusCause?: string | null;
+
+    /** Who made the last status change: `user`, `client` or `system`. */
+    @Column({ type: "varchar", nullable: true })
+    statusChangedByType?: string | null;
+
+    /** The user or client ID that made the last status change. */
+    @Column({ type: "varchar", nullable: true })
+    statusChangedById?: string | null;
+
+    /** The client the user made the last status change with. */
+    @Column({ type: "varchar", nullable: true })
+    statusChangedByDisplay?: string | null;
+
+    /** The bulk revocation job that made the last status change. */
+    @Column({ type: "varchar", nullable: true })
+    bulkRevocationId?: string | null;
 }

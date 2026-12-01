@@ -4,7 +4,7 @@ import {
 } from "@testcontainers/postgresql";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { AddWebhookOutbox1787500000000 } from "../../src/database/migrations/1787500000000-AddWebhookOutbox.js";
+import { AddWebhookOutbox1787600000000 } from "../../src/database/migrations/1787600000000-AddWebhookOutbox.js";
 import { describeWithContainers } from "../container-runtime.js";
 import {
     webhookOutboxEntities,
@@ -28,9 +28,9 @@ describeWithContainers("PostgreSQL webhook outbox", () => {
         await container?.stop();
     });
 
-    test("AddWebhookOutbox1787500000000 creates the tables as the entities describe them", async () => {
+    test("AddWebhookOutbox1787600000000 creates the tables as the entities describe them", async () => {
         const queryRunner = db.createQueryRunner();
-        const migration = new AddWebhookOutbox1787500000000();
+        const migration = new AddWebhookOutbox1787600000000();
         await migration.down(queryRunner);
         await migration.up(queryRunner);
         await migration.up(queryRunner);

@@ -378,6 +378,52 @@ describe("Webhook events by the webhook's events", () => {
         expect(store.rows).toEqual([]);
     });
 
+    it("reports a credential status change with its entries and reason", async () => {
+        const { service, post } = setup();
+        const change = {
+            session: "session-1",
+            reference: "order-4711",
+            credentialConfigurationId: "pid",
+            status: 1,
+            previousStatus: [0],
+            reason: "fraud",
+            cause: "api",
+            statusEntries: [{ uri: "https://issuer.example/list-1", idx: 7 }],
+            changedAt: "2026-12-01T10:00:00.000Z",
+        };
+
+        await service.sendCredentialStatusChangedWebhook(
+            "tenant-1",
+            webhookFor(["credentials.status_changed"]),
+            change,
+        );
+
+        expect((await sent(post))[0]).toEqual({
+            type: "credentials.status_changed",
+            ...change,
+        });
+    });
+
+    it("sends no credential status change to a webhook without events", async () => {
+        const { service, post } = setup();
+
+        await service.sendCredentialStatusChangedWebhook(
+            "tenant-1",
+            webhookFor(),
+            {
+                session: "session-1",
+                credentialConfigurationId: "pid",
+                status: 1,
+                previousStatus: [0],
+                cause: "api",
+                statusEntries: [],
+                changedAt: "2026-12-01T10:00:00.000Z",
+            },
+        );
+
+        expect(await sent(post)).toEqual([]);
+    });
+
     it("sends the events of before to a webhook without events", async () => {
         const { service, post } = setup();
         const webhook = webhookFor();

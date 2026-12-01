@@ -6,7 +6,9 @@ import type {
 import type { SessionStatus } from "../../session/domain/session-state.js";
 import type { WebhookConfiguration } from "../domain/webhook-configuration.js";
 import {
+    type CredentialStatusChange,
     credentialNotificationPayload,
+    credentialStatusChangedPayload,
     credentialsRevokedPayload,
     type PresentationWebhookResult,
     presentationResultPayload,
@@ -107,6 +109,33 @@ export class WebhookEventsService {
                 },
             },
             payload: credentialsRevokedPayload(payload),
+        });
+    }
+
+    /**
+     * Records a status change of issued credentials
+     * (`credentials.status_changed`). The issuance session may already be
+     * deleted.
+     */
+    sendCredentialStatusChangedWebhook(
+        tenantId: string,
+        webhook: WebhookConfiguration,
+        change: CredentialStatusChange,
+    ): Promise<void> {
+        return this.outbox.publish({
+            tenantId,
+            webhook,
+            session: {
+                id: change.session,
+                scope: {
+                    sessionType: "issuance",
+                    requestId: null,
+                    credentialConfigurationIds: [
+                        change.credentialConfigurationId,
+                    ],
+                },
+            },
+            payload: credentialStatusChangedPayload(change),
         });
     }
 

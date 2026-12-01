@@ -168,6 +168,32 @@ describe("Oid4vciController encrypted request body", () => {
         expect(getDeferredCredential).not.toHaveBeenCalled();
     });
 
+    it("answers a pending transaction with HTTP 202 and a ready one with the default status", async () => {
+        for (const pending of [true, false]) {
+            const controller = new Oid4vciController(
+                {
+                    getDeferredCredential: vi.fn().mockResolvedValue({
+                        deferredCredentialResponse: { transaction_id: "tx" },
+                        pending,
+                    }),
+                } as never,
+                {} as never,
+            );
+            const res = { setHeader: vi.fn(), status: vi.fn() };
+            const req = streamingRequest([Buffer.from("a.b.c.d.e")]);
+
+            await expect(
+                controller.deferredCredential(
+                    req as unknown as Request,
+                    "tenant",
+                    res as unknown as Response,
+                ),
+            ).resolves.toEqual({ transaction_id: "tx" });
+            if (pending) expect(res.status).toHaveBeenCalledWith(202);
+            else expect(res.status).not.toHaveBeenCalled();
+        }
+    });
+
     it("reads an unparsed body below the limit", async () => {
         const getDeferredCredential = vi.fn().mockResolvedValue({
             deferredCredentialResponse: { credential: "c" },
