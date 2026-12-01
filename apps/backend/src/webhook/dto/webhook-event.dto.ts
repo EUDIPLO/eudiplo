@@ -9,7 +9,7 @@ import {
 } from "../domain/webhook-event.js";
 import { WEBHOOK_EVENTS, type WebhookEvent } from "../domain/webhook-events.js";
 
-export const MAX_WEBHOOK_EVENT_PAGE = 500;
+const MAX_WEBHOOK_EVENT_PAGE = 500;
 
 const WebhookEventQuerySchema = z
     .object({

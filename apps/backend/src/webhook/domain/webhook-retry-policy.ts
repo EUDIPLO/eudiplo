@@ -1,7 +1,7 @@
 /** Delay before the first retry of a failed delivery. */
-export const FIRST_RETRY_DELAY_MS = 10_000;
+const FIRST_RETRY_DELAY_MS = 10_000;
 /** Longest delay between two attempts. */
-export const MAX_RETRY_DELAY_MS = 60 * 60 * 1000;
+const MAX_RETRY_DELAY_MS = 60 * 60 * 1000;
 
 /**
  * When the next attempt is due after `failedAttempts` failed ones:

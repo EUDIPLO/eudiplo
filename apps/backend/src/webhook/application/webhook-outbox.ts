@@ -45,7 +45,7 @@ export interface WebhookOutboxSettings {
 }
 
 /** The session an event is about, for its scope and its `session` field. */
-export type WebhookEventSession = Pick<
+type WebhookEventSession = Pick<
     SessionData,
     "id" | "requestId" | "credentialConfigurationIds"
 >;
@@ -61,14 +61,14 @@ export interface PublishWebhookEvent {
 }
 
 /** The webhook endpoint does not exist. */
-export class WebhookEndpointNotFound extends NotFoundError {
+class WebhookEndpointNotFound extends NotFoundError {
     constructor(id: string) {
         super(`Webhook endpoint ${id} not found`);
     }
 }
 
 /** The event does not exist or its retention ended. */
-export class WebhookEventNotFound extends NotFoundError {
+class WebhookEventNotFound extends NotFoundError {
     constructor(id: string) {
         super(`Webhook event ${id} not found`);
     }

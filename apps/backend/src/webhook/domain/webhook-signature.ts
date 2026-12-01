@@ -8,7 +8,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
  */
 
 /** Prefix of a signing secret; the rest is the base64 of the key. */
-export const SIGNING_SECRET_PREFIX = "whsec_";
+const SIGNING_SECRET_PREFIX = "whsec_";
 
 /** Bytes of a generated signing key: as long as the SHA-256 output. */
 const SIGNING_KEY_BYTES = 32;

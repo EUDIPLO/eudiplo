@@ -33,7 +33,7 @@ export const WebhookDeliveryStatus = {
 export type WebhookDeliveryStatus =
     (typeof WebhookDeliveryStatus)[keyof typeof WebhookDeliveryStatus];
 
-export interface WebhookDeliveryState {
+interface WebhookDeliveryState {
     status: WebhookDeliveryStatus;
     /** Attempts made so far. */
     attempts: number;
