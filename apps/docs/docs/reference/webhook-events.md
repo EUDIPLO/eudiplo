@@ -1,0 +1,54 @@
+---
+title: Webhook events
+description: Which events a webhook receives, the type of each payload, and the session status webhook.
+---
+
+# Webhook events
+
+Every webhook payload names its event in `type`. A [webhook endpoint](webhooks.md#webhook-endpoints) or the inline `webhook` of a presentation request can list the events it wants in `events`; without it, it receives the events EUDIPLO sent before webhooks could choose. Payloads, delivery and the outbound URL policy are described in [Webhooks](webhooks.md).
+
+## Choose the events
+
+`events` of a webhook endpoint or of an inline presentation request `webhook` lists the events it receives. The `type` of each payload is one of them:
+
+| Event                     | Payload                                                       | Default |
+| ------------------------- | ------------------------------------------------------------- | ------- |
+| `presentation.result`     | [Presentation webhook](webhooks.md#presentation-webhook)                 | yes     |
+| `credential.notification` | [Notification webhook](webhooks.md#notification-webhook)                 | yes     |
+| `session.cancelled`       | [Cancellation webhook](webhooks.md#cancellation-webhook)                 | yes     |
+| `credentials.revoked`     | [Wallet unit revocation webhook](webhooks.md#wallet-unit-revocation-webhook) | yes     |
+| `session.fetched`         | [Session status webhook](#session-status-webhook)             | no      |
+| `session.expired`         | [Session status webhook](#session-status-webhook)             | no      |
+
+A webhook without `events` receives the default events, the ones EUDIPLO sent before webhooks could choose. A list replaces the default, so list every event you want, for example `["presentation.result", "session.fetched"]`; it needs at least one event and names each event once. In a configuration file, `"events": null` goes back to the default events; a file without `events` keeps the stored ones ([plan actions](config-bundle-format.md#import-modes-and-plan-actions)). Events that the flow never produces are ignored, for example `credential.notification` on a presentation request. An event the webhook does not list is dropped without a log line.
+
+The [wallet unit revocation webhook](webhooks.md#wallet-unit-revocation-webhook) goes to the endpoint of the credential configuration when it has one. If that endpoint leaves out `credentials.revoked`, nothing is sent; the endpoint of the offer is only tried when the credential configuration names no endpoint, or one that no longer exists.
+
+Leaving out `presentation.result` means that EUDIPLO does not send the presentation result, so no webhook answer can [override the redirect](webhooks.md#redirect-override): the wallet goes to the configured redirect URI. Claim requests to an [attribute provider](attribute-provider-api.md) or a claims webhook do not depend on `events` and carry no `type`.
+
+## Session status webhook
+
+A webhook that lists `session.fetched` or `session.expired` in its `events` is told about these status changes of its session, so that your backend can follow a session without the [event stream](../presentation/receive-results.md). It goes to the session's webhook, as the cancellation webhook does.
+
+```json
+{
+    "type": "session.fetched",
+    "status": "fetched",
+    "session": "0b6f3a8e-6d0c-4b8e-9a63-2f1c5d7e9a10",
+    "reference": "order-4711",
+    "updatedAt": "2026-12-01T10:15:30.123Z"
+}
+```
+
+| Field       | Description                                                                         |
+| ----------- | ----------------------------------------------------------------------------------- |
+| `type`      | `session.fetched` or `session.expired`                                              |
+| `status`    | The new status: `fetched` or `expired`                                              |
+| `session`   | Session ID                                                                          |
+| `reference` | Your [reference](../concepts/sessions.md#your-own-reference), when one was set      |
+| `updatedAt` | When the status changed (ISO 8601)                                                  |
+
+- **`fetched`**: in a presentation, the wallet fetched the request; in an issuance, the wallet received its credentials and has not sent a [notification](webhooks.md#notification-webhook) yet. Presentations through the Digital Credentials API and ISO 18013-7 have no `fetched` step ([Presentation](../concepts/presentation.md)), so they never send it.
+- **`expired`**: the session cleanup, which runs every `SESSION_TIDY_UP_INTERVAL` seconds, found the session unfinished after its expiry. The webhook therefore arrives up to that interval after the session expired.
+
+Final statuses are not reported here: `completed` and `failed` come with the presentation result or the notification, `cancelled` with the cancellation webhook. The response body is ignored.

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WebhookEventsSchema } from "../../../../webhook/webhook.schema.js";
 
 const WebhookAuthNoneSchema = z
     .object({
@@ -50,6 +51,7 @@ export const CreateWebhookEndpointSchema = z
         auth: WebhookAuthSchema.describe(
             "Authentication configuration applied to outgoing webhook requests.",
         ),
+        events: WebhookEventsSchema.optional().nullable(),
     })
     .describe("Payload for creating a webhook endpoint configuration.")
     .strict();

@@ -121,6 +121,38 @@
           </dl>
         </mat-card-content>
       </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>notifications</mat-icon>
+          <h2 mat-card-title>Events</h2>
+          <mat-card-subtitle>{{
+            choosesEvents ? 'Chosen for this endpoint' : 'The default events'
+          }}</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          <ul class="event-list">
+            @for (event of receivedEvents; track event.value) {
+              <li>
+                {{ event.label }} <code>{{ event.value }}</code>
+              </li>
+            }
+          </ul>
+          @if (leftOutDefaults) {
+            <p class="events-warning" role="note">
+              <mat-icon aria-hidden="true">warning</mat-icon>
+              <span>
+                Not sent to this endpoint:
+                {{ leftOutDefaults }}.
+                @if (withoutPresentationResult) {
+                  Without <strong>Presentation result</strong>, it gets no presentation results and
+                  cannot override the redirect of the wallet.
+                }
+              </span>
+            </p>
+          }
+        </mat-card-content>
+      </mat-card>
     </div>
   } @else if (loadError) {
     <app-load-error [message]="loadError" (retry)="load()">

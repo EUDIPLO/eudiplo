@@ -429,6 +429,7 @@ describe("session lifecycle module wiring", () => {
             expect(emitted).toEqual([
                 {
                     sessionId: id,
+                    tenantId: "tenant-a",
                     status: "completed",
                     updatedAt: expect.any(Date),
                 },

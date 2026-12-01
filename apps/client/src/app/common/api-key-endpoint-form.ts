@@ -1,5 +1,6 @@
 import { Directive, ElementRef, inject, Injector, type OnInit, ViewChild } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
+import type { WebhookEndpointEntity } from '@eudiplo/sdk-core';
 import type { MatDialog } from '@angular/material/dialog';
 import type { MatSnackBar } from '@angular/material/snack-bar';
 import type { ActivatedRoute, Router } from '@angular/router';
@@ -9,7 +10,7 @@ import { getApiErrorMessage } from '../utils/error-message';
 import { openErrorSnackBar } from '../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../utils/form-errors';
 import { httpUrlValidator } from '../utils/http-url-validator';
-import { webhookSchema } from '../utils/schemas';
+import type { SchemaValidation } from '../utils/schemas';
 import { showFieldsToFix } from './field-to-fix.util';
 import {
   type AuthFormValue,
@@ -22,12 +23,17 @@ import type { PageWithUnsavedChanges } from '../services/unsaved-changes.service
 import { focusAfterRenderIfLost } from './focus-if-lost.util';
 import { jsonViewUnavailableReason } from './json-view';
 
+/** The events of a webhook endpoint; `null` for the default events. */
+type WebhookEvents = WebhookEndpointEntity['events'];
+
 /** The fields of an endpoint that is called with an optional API key. */
 interface ApiKeyEndpointBody {
   name: string;
   description?: string;
   url: string;
   auth: ReturnType<typeof buildAuthConfig>;
+  /** Only webhook endpoints: the events sent to them, `null` for the default events. */
+  events?: WebhookEvents;
 }
 
 /** What the form needs from the service of a webhook endpoint or attribute provider. */
@@ -38,6 +44,7 @@ export interface ApiKeyEndpointService {
     description?: string | null;
     url: string;
     auth?: unknown;
+    events?: WebhookEvents;
   }>;
   create(body: ApiKeyEndpointBody & { id: string }): Promise<unknown>;
   update(id: string, body: ApiKeyEndpointBody): Promise<unknown>;
@@ -57,6 +64,8 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
     authType: new FormControl<AuthFormValue['authType']>('none', [Validators.required]),
     authHeaderName: new FormControl(''),
     authHeaderValue: new FormControl(''),
+    /** Only shown for webhook endpoints; empty means the default events. */
+    events: new FormControl<NonNullable<WebhookEvents>>([], { nonNullable: true }),
   });
   create = true;
   /** While a save runs, so a second click does not send it again. */
@@ -74,6 +83,10 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   protected abstract readonly detailsTitle: string;
   /** Title of the JSON view. */
   protected abstract readonly jsonTitle: string;
+  /** Schema the JSON view checks the endpoint against: the create DTO of its kind. */
+  protected abstract readonly jsonSchema: SchemaValidation;
+  /** Whether the endpoint chooses the events it receives (webhook endpoints). */
+  protected readonly choosesEvents: boolean = false;
 
   /** Holds the fields; Save focuses the first invalid one. */
   @ViewChild('formElement', { read: ElementRef })
@@ -120,6 +133,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
             description: endpoint.description || '',
             url: endpoint.url,
             ...toAuthFormValue(endpoint.auth as Parameters<typeof toAuthFormValue>[0]),
+            events: endpoint.events ?? [],
           });
           this.form.controls.id.disable();
           // The retry removed the error card with its focused Retry button.
@@ -148,7 +162,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving || this.loading || this.loadError) return;
     if (this.form.invalid) {
-      const { id, name, description, url, authType, authHeaderName, authHeaderValue } =
+      const { id, name, description, url, authType, authHeaderName, authHeaderValue, events } =
         this.form.controls;
       showFieldsToFix(this.form, {
         snackBar: this.snackBar,
@@ -157,6 +171,8 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         sections: [
           { name: this.detailsTitle, controls: [id, name, description, url] },
           { name: 'Authentication', controls: [authType, authHeaderName, authHeaderValue] },
+          // No local validator: the section lists issues the backend set on the field.
+          ...(this.choosesEvents ? [{ name: 'Events', controls: [events] }] : []),
         ],
       });
       return;
@@ -217,7 +233,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         title: this.jsonTitle,
         jsonData: this.buildPayload(),
         readonly: false,
-        schema: webhookSchema,
+        schema: this.jsonSchema,
       },
       disableClose: true,
       minWidth: '60vw',
@@ -244,6 +260,8 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         authHeaderName: value.authHeaderName ?? '',
         authHeaderValue: value.authHeaderValue ?? '',
       }),
+      // Empty goes back to the default events, also on an update.
+      ...(this.choosesEvents ? { events: value.events.length ? value.events : null } : {}),
     };
   }
 
@@ -254,6 +272,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
       description: json.description || '',
       url: json.url || '',
       ...toAuthFormValue(json.auth as Parameters<typeof toAuthFormValue>[0]),
+      events: json.events ?? [],
     });
     // The fields changed without being typed in; the page says there are unsaved changes.
     this.form.markAsDirty();

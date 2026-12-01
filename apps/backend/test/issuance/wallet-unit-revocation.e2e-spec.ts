@@ -216,6 +216,8 @@ describe("Issuance - revocation with the wallet unit", () => {
             walletMaintainedFor?: number;
             /** Seconds from now until `key_storage_status.exp` (default 31 days). */
             keyMaintainedFor?: number;
+            /** Webhook endpoint of the offer. */
+            webhookEndpointId?: string;
         } = {},
     ): Promise<{ sessionId: string; credential: string }> {
         const offer = await request(app.getHttpServer())
@@ -227,6 +229,9 @@ describe("Issuance - revocation with the wallet unit", () => {
                 credentialConfigurationIds: [credentialConfigurationId],
                 flow: "pre_authorized_code",
                 reference: "order-4711",
+                ...(options.webhookEndpointId
+                    ? { webhookEndpointId: options.webhookEndpointId }
+                    : {}),
             })
             .expect(201);
 
@@ -432,6 +437,7 @@ describe("Issuance - revocation with the wallet unit", () => {
         expect(await credentialStatus(credential)).toBe(1);
         expect(webhook.isDone()).toBe(true);
         expect(delivered).toEqual({
+            type: "credentials.revoked",
             status: "revoked",
             reason: "wallet_unit_revoked",
             session: sessionId,
@@ -442,6 +448,48 @@ describe("Issuance - revocation with the wallet unit", () => {
             ],
         });
         expect(await records.findBy({ sessionId })).toEqual([]);
+    });
+
+    test("sends no revocation webhook when the configuration's endpoint leaves the event out, also not to the offer's endpoint", async () => {
+        const call = (method: "post" | "patch", path: string) =>
+            request(app.getHttpServer())
+                [method](`/issuer/webhook-endpoints${path}`)
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`);
+        await call("post", "")
+            .send({
+                id: "offer-events",
+                name: "Offer events",
+                url: `${HOST}/offer-revoked`,
+                auth: { type: "none" },
+            })
+            .expect(201);
+        await call("patch", "/wallet-unit-events")
+            .send({ events: ["session.fetched"] })
+            .expect(200);
+        try {
+            await useTrustedProvider();
+            serveStatusList(await walletUnitStatusList(provider, false));
+            const { credential } = await issue("attestation", configId, {
+                webhookEndpointId: "offer-events",
+            });
+
+            nock.cleanAll();
+            app.get(StatusListVerifierService).clearCache();
+            serveStatusList(await walletUnitStatusList(provider, true));
+            const configured = nock(HOST).post("/revoked").reply(200);
+            const offer = nock(HOST).post("/offer-revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(1);
+            expect(configured.isDone()).toBe(false);
+            expect(offer.isDone()).toBe(false);
+        } finally {
+            await call("patch", "/wallet-unit-events")
+                .send({ events: null })
+                .expect(200);
+        }
     });
 
     // A list signed under a retired revocation key decides nothing: it

@@ -13,12 +13,13 @@ After you [create a presentation request](requests.md), the result arrives in th
 
 ## Webhook
 
-EUDIPLO calls a webhook when a presentation reaches `completed` or `failed`. It uses the inline `webhook` of the request if present, otherwise the webhook endpoint referenced by the configuration's `webhookEndpointId` ([Configure Verification](configure-verification.md#send-results-to-your-backend)). Expiry does not trigger a webhook.
+EUDIPLO calls a webhook when a presentation reaches `completed` or `failed`. It uses the inline `webhook` of the request if present, otherwise the webhook endpoint referenced by the configuration's `webhookEndpointId` ([Configure Verification](configure-verification.md#send-results-to-your-backend)). Expiry only triggers a webhook that lists `session.expired` in its [`events`](../reference/webhook-events.md#choose-the-events), which can also ask to be told when the wallet fetched the request (`session.fetched`).
 
-The body always contains `status`, `outcome` and `session`, plus `transaction_data` if the request used it. Only a completed presentation also carries `credentials`, the disclosed claims per DCQL credential query ID:
+The body always contains `type` (`presentation.result`), `status`, `outcome` and `session`, plus `transaction_data` if the request used it. Only a completed presentation also carries `credentials`, the disclosed claims per DCQL credential query ID:
 
 ```json
 {
+    "type": "presentation.result",
     "status": "completed",
     "outcome": { "result": "success", "source": "verifier", "credentials": [{ "id": "membership", "verified": true, "trust": { "matchedIssuer": "Membership Demo", "matchMode": "ca" } }] },
     "credentials": [{ "id": "membership", "values": [{ "name": "Max", "member_id": "M-001" }] }],

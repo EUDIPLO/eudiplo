@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectHeadingFocusOnlyAfterRetry } from '../../common/retry-focus.testing';
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
+import { webhookEndpointSchema } from '../../utils/schemas';
 import { WebhookEndpointCreateComponent } from './webhook-endpoint-create.component';
 
 describe('WebhookEndpointCreateComponent save', () => {
@@ -248,6 +249,38 @@ describe('WebhookEndpointCreateComponent JSON View', () => {
     expect(component.form.dirty).toBe(true);
   });
 
+  it('checks the JSON against the webhook endpoint schema and takes its events', () => {
+    const json = {
+      id: 'example',
+      name: 'From JSON',
+      url: 'https://b',
+      auth: { type: 'none' },
+      events: ['session.fetched'],
+    };
+    const open = vi.fn(() => ({ afterClosed: () => of(json) }));
+    const component = TestBed.runInInjectionContext(
+      () =>
+        new WebhookEndpointCreateComponent(
+          {} as never,
+          { navigate: vi.fn() } as never,
+          { snapshot: { paramMap: { get: () => null } } } as never,
+          { open: vi.fn() } as never,
+          { open } as never
+        )
+    );
+    component.ngOnInit();
+
+    component.viewAsJson();
+
+    const data = (open.mock.calls[0] as unknown[])[1] as {
+      data: { schema: unknown; jsonData: Record<string, unknown> };
+    };
+    expect(data.data.schema).toBe(webhookEndpointSchema);
+    // The default events are written as null, which the schema allows.
+    expect(data.data.jsonData['events']).toBeNull();
+    expect(component.form.controls.events.value).toEqual(['session.fetched']);
+  });
+
   it('opens JSON View right away when creating a webhook endpoint, but not while it saves', async () => {
     const open = vi.fn(() => ({ afterClosed: () => EMPTY }));
     let rejectSave!: (error: unknown) => void;
@@ -355,5 +388,73 @@ describe('WebhookEndpointCreateComponent back link', () => {
       vi.fn(async () => ({ id: 'order-events', name: '', url: 'https://a' }))
     );
     await vi.waitFor(() => expect(label()).toBe('Back to order-events'));
+  });
+});
+
+describe('WebhookEndpointCreateComponent events', () => {
+  function component(service: Record<string, unknown>, id: string | null = null) {
+    return TestBed.runInInjectionContext(
+      () =>
+        new WebhookEndpointCreateComponent(
+          service as never,
+          { navigate: vi.fn() } as never,
+          { snapshot: { paramMap: { get: () => id } } } as never,
+          { open: vi.fn() } as never,
+          {} as never
+        )
+    );
+  }
+  const fields = { id: 'orders', name: 'Orders', url: 'https://orders.example/hook' };
+
+  it('creates an endpoint without a selection with the default events', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const form = component({ create });
+    form.form.patchValue(fields);
+
+    form.onSubmit();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    expect(create.mock.lastCall?.[0]).toMatchObject({ ...fields, events: null });
+  });
+
+  it('sends the selected events and warns when the presentation result is left out', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const form = component({ create });
+    form.form.patchValue({ ...fields, events: ['session.fetched'] });
+
+    expect(form.withoutPresentationResult).toBe(true);
+    expect(form.leftOutDefaults).toBe(
+      'Presentation result, Issuance notification, Session cancelled, Credentials revoked'
+    );
+    // The closed select names the events by their labels only.
+    expect(form.selectedEventLabels).toBe('Session fetched by the wallet');
+    form.form.controls.events.setValue(['presentation.result', 'session.fetched']);
+    expect(form.withoutPresentationResult).toBe(false);
+    expect(form.leftOutDefaults).toBe(
+      'Issuance notification, Session cancelled, Credentials revoked'
+    );
+
+    form.onSubmit();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(create.mock.lastCall?.[0].events).toEqual(['presentation.result', 'session.fetched']);
+  });
+
+  it('shows the stored events and goes back to the default when they are cleared', async () => {
+    const update = vi.fn().mockResolvedValue({});
+    const form = component(
+      {
+        update,
+        getById: vi.fn().mockResolvedValue({ ...fields, events: ['session.expired'] }),
+      },
+      'orders'
+    );
+    form.ngOnInit();
+    await vi.waitFor(() => expect(form.loading).toBe(false));
+    expect(form.form.controls.events.value).toEqual(['session.expired']);
+
+    form.form.controls.events.setValue([]);
+    form.onSubmit();
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(update.mock.lastCall).toEqual(['orders', expect.objectContaining({ events: null })]);
   });
 });

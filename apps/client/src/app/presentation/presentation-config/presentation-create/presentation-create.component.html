@@ -607,7 +607,12 @@
                 <mat-card-content class="field-stack">
                   <mat-form-field>
                     <mat-label>Webhook Endpoint</mat-label>
-                    <mat-select formControlName="webhookEndpointId">
+                    <mat-select
+                      formControlName="webhookEndpointId"
+                      [aria-describedby]="
+                        webhookEndpointWithoutResult ? 'webhook-endpoint-result-warning' : ''
+                      "
+                    >
                       <mat-option value="">None</mat-option>
                       @for (endpoint of webhookEndpoints; track endpoint.id) {
                         <mat-option [value]="endpoint.id"
@@ -615,8 +620,20 @@
                         >
                       }
                     </mat-select>
-                    <mat-hint>Endpoint that receives presentation lifecycle notifications</mat-hint>
+                    <mat-hint
+                      >Endpoint that receives the results and the other events it lists</mat-hint
+                    >
                   </mat-form-field>
+                  @if (webhookEndpointWithoutResult) {
+                    <p id="webhook-endpoint-result-warning" class="untrusted-warning" role="note">
+                      <mat-icon aria-hidden="true">warning</mat-icon>
+                      <span>
+                        This endpoint's events leave out <strong>Presentation result</strong>: it
+                        gets no results and cannot override the redirect. Add the event on the
+                        webhook endpoint, or choose another one.
+                      </span>
+                    </p>
+                  }
                   <div class="subsection-header">
                     <h3 id="attachments-heading">Attached credentials</h3>
                     <button

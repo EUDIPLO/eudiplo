@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectHeadingFocusOnlyAfterRetry } from '../../../common/retry-focus.testing';
 import { ConfigOwnershipService } from '../../../config-portability/config-ownership.service';
 import { AttributeProviderService } from '../attribute-provider.service';
+import { attributeProviderSchema } from '../../../utils/schemas';
 import { AttributeProviderCreateComponent } from './attribute-provider-create.component';
 
 describe('AttributeProviderCreateComponent save', () => {
@@ -310,5 +311,49 @@ describe('AttributeProviderCreateComponent JSON View', () => {
       () => !component.loading,
       'h1'
     );
+  });
+});
+
+describe('AttributeProviderCreateComponent events', () => {
+  it('sends no events, which only webhook endpoints choose', async () => {
+    const create = vi.fn().mockResolvedValue({});
+    const component = TestBed.runInInjectionContext(
+      () =>
+        new AttributeProviderCreateComponent(
+          { create } as never,
+          { navigate: vi.fn() } as never,
+          { snapshot: { paramMap: { get: () => null } } } as never,
+          { open: vi.fn() } as never,
+          {} as never
+        )
+    );
+    component.form.patchValue({ id: 'crm', name: 'CRM', url: 'https://crm.example/claims' });
+
+    component.onSubmit();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+
+    expect(create.mock.lastCall?.[0]).not.toHaveProperty('events');
+  });
+});
+
+describe('AttributeProviderCreateComponent JSON View schema', () => {
+  it('checks the JSON against the attribute provider schema', () => {
+    const open = vi.fn(() => ({ afterClosed: () => of(undefined) }));
+    const component = TestBed.runInInjectionContext(
+      () =>
+        new AttributeProviderCreateComponent(
+          {} as never,
+          { navigate: vi.fn() } as never,
+          { snapshot: { paramMap: { get: () => null } } } as never,
+          { open: vi.fn() } as never,
+          { open } as never
+        )
+    );
+    component.ngOnInit();
+
+    component.viewAsJson();
+
+    const config = (open.mock.calls[0] as unknown[])[1] as { data: { schema: unknown } };
+    expect(config.data.schema).toBe(attributeProviderSchema);
   });
 });

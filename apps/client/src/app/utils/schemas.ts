@@ -1,6 +1,7 @@
 import embeddedDisclosurePolicySchemaObj from '../../../../../schemas/EmbeddedDisclosurePolicy.schema.json';
 import vctSchemaObj from '../../../../../schemas/VCT.schema.json';
-import webhookSchemaObj from '../../../../../schemas/WebhookConfig.schema.json';
+import webhookEndpointSchemaObj from '../../../../../schemas/CreateWebhookEndpointDto.schema.json';
+import attributeProviderSchemaObj from '../../../../../schemas/CreateAttributeProviderDto.schema.json';
 import credentialConfigSchemaObj from '../../../../../schemas/CredentialConfigCreate.schema.json';
 import issuanceConfigSchemaObj from '../../../../../schemas/IssuanceConfig.schema.json';
 import DCQLObj from '../../../../../schemas/DCQL.schema.json';
@@ -50,7 +51,10 @@ export const vctSchema = new SchemaValidation(vctSchemaObj);
 export const embeddedDisclosurePolicySchema = new SchemaValidation(
   embeddedDisclosurePolicySchemaObj
 );
-export const webhookSchema = new SchemaValidation(webhookSchemaObj);
+/** A webhook endpoint as created through the API, for its JSON View. */
+export const webhookEndpointSchema = new SchemaValidation(webhookEndpointSchemaObj);
+/** An attribute provider as created through the API, for its JSON View. */
+export const attributeProviderSchema = new SchemaValidation(attributeProviderSchemaObj);
 export const credentialConfigSchema = new SchemaValidation(credentialConfigSchemaObj);
 export const issuanceConfigSchema = new SchemaValidation(issuanceConfigSchemaObj);
 

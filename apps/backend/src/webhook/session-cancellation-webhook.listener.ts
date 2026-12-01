@@ -10,8 +10,7 @@ import {
     SESSION_CANCELLED,
     type SessionCancelledEvent,
 } from "../session/ports/session-event-publisher.js";
-import { storedWebhook } from "./domain/webhook-configuration.js";
-import type { WebhookConfig } from "./webhook.dto.js";
+import { resolveSessionWebhook } from "./application/session-webhook.js";
 import { WebhookService } from "./webhook.service.js";
 
 /**
@@ -42,12 +41,10 @@ export class SessionCancellationWebhookListener {
                 event.tenantId,
                 event.sessionId,
             );
-            const webhook =
-                session.parsedWebhook ??
-                (await this.resolveEndpoint(
-                    session.tenantId,
-                    session.webhookEndpointId,
-                ));
+            const webhook = await resolveSessionWebhook(
+                session,
+                this.endpoints,
+            );
             if (!webhook) return;
             await this.webhooks.sendSessionCancelledWebhook(
                 webhook,
@@ -63,19 +60,5 @@ export class SessionCancellationWebhookListener {
                 "Could not report the cancelled session to its webhook",
             );
         }
-    }
-
-    private async resolveEndpoint(
-        tenantId: string,
-        webhookEndpointId: string | undefined,
-    ): Promise<WebhookConfig | undefined> {
-        if (!webhookEndpointId) return undefined;
-        const endpoint = await this.endpoints.findForTenant(
-            tenantId,
-            webhookEndpointId,
-        );
-        return endpoint
-            ? storedWebhook("WebhookEndpoint", endpoint)
-            : undefined;
     }
 }

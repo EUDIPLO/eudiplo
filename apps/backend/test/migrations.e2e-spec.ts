@@ -38,6 +38,7 @@ import { AddAllowUntrustedIssuersToPresentationConfig1787000000000 } from "../sr
 import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migrations/1787100000000-AddRetiredKeysToKeyChain.js";
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
+import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1311,6 +1312,34 @@ describe("Migration tests", () => {
             ],
             row: `"id" = 'pid'`,
             defaultValue: { sqlite: 0, postgres: false },
+        },
+    );
+
+    describeNullableColumn(
+        "AddEventsToWebhookEndpoint1787400000000",
+        new AddEventsToWebhookEndpoint1787400000000(),
+        {
+            table: "webhook_endpoint_entity",
+            column: "events",
+            entities: async () => {
+                const [
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [WebhookEndpointEntity, TenantEntity, ClientEntity];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "webhook_endpoint_entity" ("id", "tenantId", "name", "url", "auth") VALUES ('orders', 't', 'Orders', 'https://orders.example/hook', '{"type":"none"}')`,
+            ],
+            row: `"id" = 'orders'`,
         },
     );
 

@@ -49,6 +49,29 @@ describe.each([
         return { instance, record };
     }
 
+    // Only webhook endpoints choose their events.
+    it.runIf(Service === WebhookEndpointService)(
+        "lists changed events and records them in the audit log",
+        async () => {
+            const { instance, record } = service();
+
+            await instance.update(
+                "t",
+                "e",
+                { events: ["presentation.result", "session.fetched"] },
+                token,
+            );
+
+            const [entry] = record.mock.calls[0];
+            expect(entry.changedFields).toEqual(["events"]);
+            expect(entry.before.events).toBeNull();
+            expect(entry.after.events).toEqual([
+                "presentation.result",
+                "session.fetched",
+            ]);
+        },
+    );
+
     it("lists a new API key as a changed field without storing either key", async () => {
         const { instance, record } = service();
 

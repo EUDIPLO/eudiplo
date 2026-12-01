@@ -2484,6 +2484,13 @@ export class ConfigBundleService {
                     allowOverasking: entity.allowOverasking || undefined,
                 };
             case "AttributeProvider":
+                return {
+                    id: entity.id,
+                    name: entity.name,
+                    description: entity.description,
+                    url: entity.url,
+                    auth: entity.auth,
+                };
             case "WebhookEndpoint":
                 return {
                     id: entity.id,
@@ -2491,6 +2498,7 @@ export class ConfigBundleService {
                     description: entity.description,
                     url: entity.url,
                     auth: entity.auth,
+                    events: entity.events ?? undefined,
                 };
             case "FederationTrustAnchor":
                 return {

@@ -4420,6 +4420,24 @@ export const WebhookEndpointEntitySchema = {
                 }
             ]
         },
+        events: {
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string',
+                enum: [
+                    'presentation.result',
+                    'credential.notification',
+                    'session.cancelled',
+                    'credentials.revoked',
+                    'session.fetched',
+                    'session.expired'
+                ]
+            },
+            description: 'Events sent to this endpoint. When not set, all except session.fetched and session.expired.'
+        },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
         }
@@ -10731,6 +10749,29 @@ export const CreateWebhookEndpointDtoSchema = {
                 }
             ],
             description: 'Authentication configuration applied to outgoing webhook requests.'
+        },
+        events: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: [
+                            'presentation.result',
+                            'credential.notification',
+                            'session.cancelled',
+                            'credentials.revoked',
+                            'session.fetched',
+                            'session.expired'
+                        ]
+                    },
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         }
     },
     required: [
@@ -10825,6 +10866,29 @@ export const UpdateWebhookEndpointDtoSchema = {
                 }
             ],
             description: 'Authentication configuration applied to outgoing webhook requests.'
+        },
+        events: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: [
+                            'presentation.result',
+                            'credential.notification',
+                            'session.cancelled',
+                            'credentials.revoked',
+                            'session.fetched',
+                            'session.expired'
+                        ]
+                    },
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         }
     },
     additionalProperties: false
@@ -12783,6 +12847,56 @@ export const Iso18013OfferResponseSchema = {
     ]
 } as const;
 
+export const SessionWebhookConfigSchema = {
+    type: 'object',
+    properties: {
+        auth: {
+            oneOf: [
+                {
+                    $ref: '#/components/schemas/WebHookAuthConfigNone'
+                },
+                {
+                    $ref: '#/components/schemas/WebHookAuthConfigHeader'
+                }
+            ],
+            description: 'Webhook authentication strategy.'
+        },
+        includeRawTokensFor: {
+            description: 'List of credential IDs to include raw tokens for (for example [\'sca_credential\']).',
+            items: {
+                type: 'string'
+            },
+            type: 'array'
+        },
+        events: {
+            minItems: 1,
+            type: 'array',
+            items: {
+                type: 'string',
+                enum: [
+                    'presentation.result',
+                    'credential.notification',
+                    'session.cancelled',
+                    'credentials.revoked',
+                    'session.fetched',
+                    'session.expired'
+                ]
+            },
+            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+        },
+        url: {
+            type: 'string',
+            minLength: 1,
+            description: 'The URL to which the webhook will send notifications.'
+        }
+    },
+    required: [
+        'auth',
+        'url'
+    ],
+    additionalProperties: false
+} as const;
+
 export const PresentationRequestSchema = {
     type: 'object',
     properties: {
@@ -12855,12 +12969,28 @@ export const PresentationRequestSchema = {
                     items: {
                         type: 'string'
                     }
+                },
+                events: {
+                    minItems: 1,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        enum: [
+                            'presentation.result',
+                            'credential.notification',
+                            'session.cancelled',
+                            'credentials.revoked',
+                            'session.fetched',
+                            'session.expired'
+                        ]
+                    },
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 }
             },
             additionalProperties: false,
             allOf: [
                 {
-                    $ref: '#/components/schemas/WebhookConfig'
+                    $ref: '#/components/schemas/SessionWebhookConfig'
                 }
             ]
         },

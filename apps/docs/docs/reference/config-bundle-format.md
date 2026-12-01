@@ -48,7 +48,8 @@ first version with that field: a presentation file with
 `phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` of 10.x
 writes it, v2, whose upgrade then stops at the v2 → v3 step with the
 required inputs of TrustList v3; one with `scheme` or `profile`, as the export
-of 11.0 writes it, becomes v3. The upgrade leaves a bare `kms.json` as it is.
+of 11.0 writes it, becomes v3; a webhook endpoint file with `events` becomes
+v2. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -72,7 +73,7 @@ rejects versions newer than its own.
 | `CredentialConfig`   | `CredentialConfigFile`        | 5               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
-| `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 1               |           |
+| `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
 | `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
 | `StatusList`         | `StatusListConfigFile`        | 1               |           |
@@ -288,6 +289,11 @@ development builds of 10.0 wrote, kept the default key chains in `info.json`
 **Client v2** came with EUDIPLO 10.0 as well. It accepts the roles
 `audit:read`, `sessions:read`, `credentials:status` and `keys:manage`. A v1
 document is migrated unchanged; 9.x cannot read v2 files.
+
+**WebhookEndpoint v2** comes with EUDIPLO 11.0. It adds the optional `events`,
+the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
+document is migrated unchanged and keeps the default events. 10.x cannot read
+v2 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
@@ -578,7 +584,7 @@ A `KmsConfig` or `KeyChainDefaults` document replaces the stored resource: field
 - Without `rotationPolicy`, rotation is disabled.
 - A rotation value it leaves out or sets to `null` is not set. Exception: a `private-jwk` key source without `activeJwk` is imported like `POST /api/key-chain/import`, so with rotation enabled a missing `intervalDays` becomes 90 and a missing `certValidityDays` 365, and with rotation disabled no intervals are stored.
 
-The plan lists these values as they will be stored. For the other kinds, a top-level field the document leaves out keeps its stored value.
+The plan lists these values as they will be stored. For the other kinds, a top-level field the document leaves out keeps its stored value; a `WebhookEndpoint` document goes back to the default events with `"events": null`.
 
 A `KeyChain` document that is identical to the one last applied from the same source (the same config folder, or bundles whose manifest names the same tenant) plans `unchanged` while the key chain is `file-managed`, without comparing it with the stored key chain: importers add key IDs, EUDIPLO creates the signing key of a CA key, and rotation or a certificate from a registrar replace keys and certificates later. These changes stay, so certificates EUDIPLO created during the import are only renewed by rotation. A document applied under an earlier format version, for example a KeyChain v1 file that 9.x applied, is still identical when its migration to the current format changes only `$schema`; a migration that rewrites `spec` or `metadata` makes it a changed document. Reattaching always applies the folder version. To apply an unchanged document again, for example to regenerate a key, raise `metadata.generation`; in a bundle, also update the document's `sha256` in `manifest.json`.
 

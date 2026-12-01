@@ -21,7 +21,15 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    describe,
+    expect,
+    test,
+    vi,
+} from "vitest";
 import {
     type KmsSigningAlg,
     signingAlgSpec,
@@ -1913,6 +1921,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
             };
             expect(payloads).toEqual([
                 {
+                    type: "credential.notification",
                     notification,
                     session: offerResponse.body.session,
                     reference: "order-4711",
@@ -1932,6 +1941,63 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                     description: "Could not store: [E42]",
                 },
             });
+        });
+
+        test("reports the fetched offer to a stored endpoint that lists session.fetched, and no notification it leaves out", async () => {
+            await request(app.getHttpServer())
+                .post("/issuer/webhook-endpoints")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    id: "fetched-only",
+                    name: "Fetched only",
+                    url: `${receiver}/fetched-only`,
+                    auth: { type: "none" },
+                    events: ["session.fetched"],
+                })
+                .expect(201);
+            const bodies: unknown[] = [];
+            nock(receiver)
+                .post("/fetched-only")
+                .times(2)
+                .reply(async (req: Request) => {
+                    bodies.push(await req.json());
+                    return [204, ""];
+                });
+            const offerResponse = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    response_type: "uri",
+                    credentialConfigurationIds: ["pid-no-key"],
+                    flow: "pre_authorized_code",
+                    webhookEndpointId: "fetched-only",
+                    reference: "order-4711",
+                })
+                .expect(201);
+
+            // The wallet received its credentials: the session is fetched.
+            const { notify } = await retrieveCredentials(offerResponse);
+            await vi.waitFor(() => expect(bodies).toHaveLength(1), {
+                timeout: 10_000,
+            });
+            expect(bodies[0]).toEqual({
+                type: "session.fetched",
+                status: "fetched",
+                session: offerResponse.body.session,
+                reference: "order-4711",
+                updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+            });
+
+            // The notification webhook is sent within the wallet's request,
+            // so it would have arrived by now.
+            await notify("credential_accepted");
+            expect(bodies).toHaveLength(1);
+            expect(
+                (await getSession(offerResponse.body.session)).body.status,
+            ).toBe("completed");
+            nock.cleanAll();
         });
     });
 

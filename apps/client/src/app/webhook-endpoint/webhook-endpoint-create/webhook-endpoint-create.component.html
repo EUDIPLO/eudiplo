@@ -153,6 +153,51 @@
         </mat-card>
       </section>
 
+      <section class="form-section" aria-labelledby="webhook-events-heading">
+        <div class="section-intro">
+          <h2 id="webhook-events-heading">Events</h2>
+          <p>
+            What EUDIPLO sends to the endpoint. Each call names its event in <code>type</code>.
+            Without a selection, the endpoint receives the default events.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content class="field-stack">
+            <mat-form-field appearance="outline">
+              <mat-label>Events</mat-label>
+              <mat-select
+                formControlName="events"
+                multiple
+                placeholder="Default events"
+                [aria-describedby]="leftOutDefaults ? 'events-warning' : ''"
+              >
+                <mat-select-trigger>{{ selectedEventLabels }}</mat-select-trigger>
+                @for (option of eventOptions; track option.value) {
+                  <mat-option [value]="option.value">
+                    {{ option.label }} <code>{{ option.value }}</code>
+                  </mat-option>
+                }
+              </mat-select>
+              <mat-hint>Leave empty for the default: {{ defaultEventLabels }}.</mat-hint>
+              <mat-error>{{ fieldError('events') }}</mat-error>
+            </mat-form-field>
+            @if (leftOutDefaults) {
+              <p class="events-warning" id="events-warning" role="note">
+                <mat-icon aria-hidden="true">warning</mat-icon>
+                <span>
+                  Not sent to this endpoint:
+                  {{ leftOutDefaults }}.
+                  @if (withoutPresentationResult) {
+                    Without <strong>Presentation result</strong>, it gets no presentation results
+                    and cannot override the redirect of the wallet.
+                  }
+                </span>
+              </p>
+            }
+          </mat-card-content>
+        </mat-card>
+      </section>
+
       <!-- Stays in view at the bottom while the form scrolls -->
       <div class="action-bar">
         <output class="change-state" [class.dirty]="form.dirty">

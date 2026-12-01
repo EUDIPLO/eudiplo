@@ -1862,6 +1862,10 @@ export type WebhookEndpointEntity = {
      */
     url: string;
     auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+    /**
+     * Events sent to this endpoint. When not set, all except session.fetched and session.expired.
+     */
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
     tenant: TenantEntity;
 };
 
@@ -4988,6 +4992,7 @@ export type CreateWebhookEndpointDto = {
             value: string;
         };
     };
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
 };
 
 export type UpdateWebhookEndpointDto = {
@@ -5034,6 +5039,7 @@ export type UpdateWebhookEndpointDto = {
             value: string;
         };
     };
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
 };
 
 export type AuthenticationMethodNone = {
@@ -6027,12 +6033,31 @@ export type Iso18013OfferResponse = {
     org_iso_mdoc: OrgIsoMdocRequest;
 };
 
+export type SessionWebhookConfig = {
+    /**
+     * Webhook authentication strategy.
+     */
+    auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+    /**
+     * List of credential IDs to include raw tokens for (for example ['sca_credential']).
+     */
+    includeRawTokensFor?: Array<string>;
+    /**
+     * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+     */
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'>;
+    /**
+     * The URL to which the webhook will send notifications.
+     */
+    url: string;
+};
+
 export type PresentationRequest = {
     /**
      * Webhook configuration to receive the response.
      * If not provided, the configured webhook from the configuration will be used.
      */
-    webhook?: WebhookConfig & {
+    webhook?: SessionWebhookConfig & {
         /**
          * The URL to which the webhook will send notifications.
          */
@@ -6068,6 +6093,10 @@ export type PresentationRequest = {
          * List of credential IDs to include raw tokens for (for example ['sca_credential']).
          */
         includeRawTokensFor?: Array<string>;
+        /**
+         * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+         */
+        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'>;
     };
     /**
      * Optional transaction data to include in the OID4VP request.

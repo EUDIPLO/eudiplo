@@ -212,6 +212,7 @@ export class WebhookEndpointService {
             auth: redactWebhookAuth(endpoint.auth, (value) =>
                 this.secrets.isShown(value),
             ),
+            events: endpoint.events ?? null,
         };
     }
 }

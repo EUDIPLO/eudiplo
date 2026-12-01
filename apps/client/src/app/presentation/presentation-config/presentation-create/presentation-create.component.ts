@@ -94,6 +94,7 @@ import { openErrorSnackBar } from '../../../utils/error-snackbar';
 import { LoadErrorComponent } from '../../../common/load-error.component';
 import { jsonViewUnavailableReason } from '../../../common/json-view';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
+import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
 
 /**
  * How many credentials a DCQL query in the editor asks for: 0 when it is
@@ -428,6 +429,15 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
 
   get queryControl(): FormControl {
     return this.form.get('dcql_query') as FormControl;
+  }
+
+  /** The chosen webhook endpoint lists its events without the presentation result. */
+  get webhookEndpointWithoutResult(): boolean {
+    const id = this.form.get('webhookEndpointId')?.value;
+    return leavesOutWebhookEvent(
+      this.webhookEndpoints.find((endpoint) => endpoint.id === id),
+      'presentation.result'
+    );
   }
 
   /** Whether the config accepts credential queries without issuer trust. */

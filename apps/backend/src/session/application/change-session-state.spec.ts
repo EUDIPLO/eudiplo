@@ -26,7 +26,7 @@ function setup() {
 const session = { id: "id", tenantId: "tenant", requestId: "presentation" };
 
 describe("ChangeSessionState", () => {
-    it("waits for persistence before publishing only the public status data", async () => {
+    it("waits for persistence before publishing the status of the tenant's session", async () => {
         const { repository, events, useCase } = setup();
         let finish!: () => void;
         repository.changeState.mockReturnValue(
@@ -44,6 +44,7 @@ describe("ChangeSessionState", () => {
         });
         expect(events.publishStatusChanged).toHaveBeenCalledWith({
             sessionId: "id",
+            tenantId: "tenant",
             status: SessionStatus.Completed,
             updatedAt: expect.any(Date),
         });
@@ -74,6 +75,7 @@ describe("ChangeSessionState", () => {
         expect(repository.changeState).not.toHaveBeenCalled();
         expect(events.publishStatusChanged).toHaveBeenCalledExactlyOnceWith({
             sessionId: "id",
+            tenantId: "tenant",
             status: SessionStatus.Failed,
             updatedAt: expect.any(Date),
         });
@@ -96,6 +98,7 @@ describe("ChangeSessionState", () => {
         );
         expect(events.publishStatusChanged).toHaveBeenCalledExactlyOnceWith({
             sessionId: "id",
+            tenantId: "tenant",
             status: SessionStatus.Fetched,
             updatedAt: expect.any(Date),
         });

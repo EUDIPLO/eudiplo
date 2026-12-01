@@ -22,6 +22,7 @@ import {
     storedWebhookSecretUse,
     type WebhookConfiguration,
 } from "./domain/webhook-configuration.js";
+import { WebhookEvent, wantsWebhookEvent } from "./domain/webhook-events.js";
 import { OutboundUrlPolicyService } from "./outbound-url-policy.service.js";
 import { extractRawTokenFromSubmission } from "./webhook.utils.js";
 
@@ -267,8 +268,10 @@ export class WebhookService {
     }
 
     /**
-     * Sends a webhook with the optional provided credentials, return the response data.
-     * Presentation results pass `result`, which adds `status` and `outcome`.
+     * Sends a presentation result (`type: "presentation.result"`) with the
+     * optional credentials and returns the response data. `result` adds
+     * `status` and `outcome`. A webhook whose `events` leave out
+     * `presentation.result` gets nothing, and the answer is empty.
      * @returns WebhookResponse containing claims data or deferred issuance indicator
      */
     sendWebhook(values: {
@@ -278,6 +281,11 @@ export class WebhookService {
         rawPresentationPayload?: any;
         result?: PresentationWebhookResult;
     }): Promise<WebhookResponse> {
+        if (
+            !wantsWebhookEvent(values.webhook, WebhookEvent.PresentationResult)
+        ) {
+            return Promise.resolve({});
+        }
         return this.outboundUrlPolicyService
             .assertSafeUrl(values.webhook.url)
             .then(() => this.sendWebhookInternal(values));
@@ -321,6 +329,7 @@ export class WebhookService {
         );
 
         return this.deliver(values.webhook, {
+            type: WebhookEvent.PresentationResult,
             ...(values.result
                 ? {
                       status: values.result.status,
@@ -345,7 +354,8 @@ export class WebhookService {
     }
 
     /**
-     * Sends a webhook notification for a session.
+     * Sends a wallet's OID4VCI notification for a session
+     * (`type: "credential.notification"`).
      * @param webhook The webhook configuration
      * @param session The session
      * @param notification The notification payload
@@ -358,6 +368,7 @@ export class WebhookService {
         return this.postSessionEvent(
             webhook,
             session.id,
+            WebhookEvent.CredentialNotification,
             { notification, session: session.id, ...referenceOf(session) },
             "webhook notification",
         );
@@ -378,6 +389,7 @@ export class WebhookService {
         return this.postSessionEvent(
             webhook,
             session.id,
+            WebhookEvent.SessionCancelled,
             {
                 status: SessionStatus.Cancelled,
                 session: session.id,
@@ -409,21 +421,58 @@ export class WebhookService {
         return this.postSessionEvent(
             webhook,
             payload.session,
+            WebhookEvent.CredentialsRevoked,
             { status: "revoked", reason: "wallet_unit_revoked", ...payload },
             "credentials revoked webhook",
         );
     }
 
     /**
-     * Posts a session event whose response body is ignored.
+     * Tells the session webhook that a wallet fetched the offer or request
+     * (`type: "session.fetched"`) or that the session expired
+     * (`type: "session.expired"`), with the new `status`. Only sent when the
+     * webhook lists the event.
+     * @param webhook The webhook configuration
+     * @param session The session
+     * @param status The new status, `fetched` or `expired`
+     * @param updatedAt When the status changed
+     * @throws Error when the URL is blocked or the delivery failed
+     */
+    sendSessionStatusWebhook(
+        webhook: WebhookConfiguration,
+        session: Session,
+        status: SessionStatus.Fetched | SessionStatus.Expired,
+        updatedAt: Date,
+    ): Promise<void> {
+        return this.postSessionEvent(
+            webhook,
+            session.id,
+            status === SessionStatus.Fetched
+                ? WebhookEvent.SessionFetched
+                : WebhookEvent.SessionExpired,
+            {
+                status,
+                session: session.id,
+                ...referenceOf(session),
+                updatedAt: updatedAt.toISOString(),
+            },
+            `session ${status} webhook`,
+        );
+    }
+
+    /**
+     * Posts a session event, with its `type`, whose response body is
+     * ignored. Nothing is sent when the webhook does not list the event.
      * @throws Error when the URL is blocked or the delivery failed
      */
     private async postSessionEvent(
         webhook: WebhookConfiguration,
         sessionId: string,
+        event: WebhookEvent,
         payload: Record<string, unknown>,
         description: string,
     ): Promise<void> {
+        if (!wantsWebhookEvent(webhook, event)) return;
         await this.outboundUrlPolicyService.assertSafeUrl(webhook.url);
 
         this.logger.debug(
@@ -431,14 +480,16 @@ export class WebhookService {
             `Sending ${description}`,
         );
 
-        await this.deliver(webhook, payload).catch((err) => {
-            throw this.deliveryFailure(
-                err,
-                webhook.url,
-                description,
-                "Error sending webhook",
-            );
-        });
+        await this.deliver(webhook, { type: event, ...payload }).catch(
+            (err) => {
+                throw this.deliveryFailure(
+                    err,
+                    webhook.url,
+                    description,
+                    "Error sending webhook",
+                );
+            },
+        );
     }
 
     /**

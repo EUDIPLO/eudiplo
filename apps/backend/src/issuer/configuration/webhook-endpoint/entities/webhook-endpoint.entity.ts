@@ -7,13 +7,18 @@ import { Column, Entity, ManyToOne, PrimaryColumn } from "typeorm";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { encryptedJsonPaths } from "../../../../platform/data-encryption/encrypted-column.transformer.js";
 import {
+    WEBHOOK_EVENTS,
+    type WebhookEvent,
+} from "../../../../webhook/domain/webhook-events.js";
+import {
     WebHookAuthConfigHeader,
     WebHookAuthConfigNone,
 } from "../../../../webhook/webhook.dto.js";
 
 /**
  * A Webhook Endpoint is a reusable notification target that receives
- * fire-and-forget event callbacks (e.g. credential_accepted / credential_failed).
+ * fire-and-forget event callbacks (e.g. credential_accepted / credential_failed),
+ * limited to the events listed in `events`.
  *
  * Webhook Endpoints are configured once per tenant and referenced via
  * `webhookEndpointId` by presentation configurations and credential offer
@@ -56,4 +61,14 @@ export class WebhookEndpointEntity {
     // The API key is encrypted at rest.
     @Column("json", { transformer: encryptedJsonPaths("config.value") })
     auth!: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+
+    @ApiPropertyOptional({
+        description:
+            "Events sent to this endpoint. When not set, all except session.fetched and session.expired.",
+        enum: WEBHOOK_EVENTS,
+        isArray: true,
+        nullable: true,
+    })
+    @Column("json", { nullable: true })
+    events?: WebhookEvent[] | null;
 }

@@ -167,6 +167,39 @@ describe('WebhookEndpointShowComponent', () => {
     );
   });
 
+  it('lists the default events of an endpoint without events', async () => {
+    const { fixture, element } = render({ getById: async () => endpoint as never });
+    await loaded(fixture);
+
+    expect([...element.querySelectorAll('.event-list li code')].map((c) => c.textContent)).toEqual([
+      'presentation.result',
+      'credential.notification',
+      'session.cancelled',
+      'credentials.revoked',
+    ]);
+    expect(element.textContent).toContain('The default events');
+    expect(element.querySelector('.events-warning')).toBeNull();
+  });
+
+  it('lists the events chosen for the endpoint', async () => {
+    const { fixture, element } = render({
+      getById: async () =>
+        ({ ...endpoint, events: ['session.fetched', 'session.expired'] }) as never,
+    });
+    await loaded(fixture);
+
+    expect(
+      [...element.querySelectorAll('.event-list li')].map((li) => li.textContent?.trim())
+    ).toEqual(['Session fetched by the wallet session.fetched', 'Session expired session.expired']);
+    expect(element.textContent).toContain('Chosen for this endpoint');
+    // Without the presentation result, the page says what the endpoint misses.
+    const warning = element.querySelector('.events-warning')?.textContent;
+    expect(warning).toContain(
+      'Not sent to this endpoint: Presentation result, Issuance notification, Session cancelled, Credentials revoked.'
+    );
+    expect(warning).toContain('cannot override the redirect');
+  });
+
   it('copies the URL', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

@@ -139,6 +139,7 @@ describe("Session cancellation webhook - OID4VCI", () => {
 
         const { body, headers } = await delivered(delivery);
         expect(body).toEqual({
+            type: "session.cancelled",
             status: "cancelled",
             session: sessionId,
             reference: "order-4711",
@@ -206,6 +207,7 @@ describe("Session cancellation webhook - OID4VP", () => {
 
         // Without a reason or reference, neither field is sent.
         expect((await delivered(delivery)).body).toEqual({
+            type: "session.cancelled",
             status: "cancelled",
             session: sessionId,
         });
@@ -226,6 +228,7 @@ describe("Session cancellation webhook - OID4VP", () => {
 
         const { body, headers } = await delivered(delivery);
         expect(body).toEqual({
+            type: "session.cancelled",
             status: "cancelled",
             session: sessionId,
             reason: "checkout cancelled",

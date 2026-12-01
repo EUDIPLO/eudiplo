@@ -15,6 +15,14 @@ import { ApiKeyEndpointFormComponent } from '../../common/api-key-endpoint-form'
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
+import { webhookEndpointSchema } from '../../utils/schemas';
+import {
+  DEFAULT_WEBHOOK_EVENT_LABELS,
+  WEBHOOK_EVENT_OPTIONS,
+  leavesOutWebhookEvent,
+  leftOutDefaultEvents,
+  webhookEventLabel,
+} from '../webhook-events';
 
 @Component({
   selector: 'app-webhook-endpoint-create',
@@ -42,6 +50,30 @@ export class WebhookEndpointCreateComponent extends ApiKeyEndpointFormComponent 
   protected readonly noun = 'webhook endpoint';
   protected readonly detailsTitle = 'Endpoint';
   protected readonly jsonTitle = 'Webhook Endpoint JSON';
+  protected readonly jsonSchema = webhookEndpointSchema;
+  protected override readonly choosesEvents = true;
+  readonly eventOptions = WEBHOOK_EVENT_OPTIONS;
+  readonly defaultEventLabels = DEFAULT_WEBHOOK_EVENT_LABELS;
+
+  /** A selection without the presentation result also drops its redirect override. */
+  get withoutPresentationResult(): boolean {
+    return leavesOutWebhookEvent(
+      { events: this.form.controls.events.value },
+      'presentation.result'
+    );
+  }
+
+  /** The default events the selection leaves out, by their labels; '' when none. */
+  get leftOutDefaults(): string {
+    return leftOutDefaultEvents(this.form.controls.events.value)
+      .map((o) => o.label)
+      .join(', ');
+  }
+
+  /** The closed select names the selected events by their labels only. */
+  get selectedEventLabels(): string {
+    return this.form.controls.events.value.map(webhookEventLabel).join(', ');
+  }
 
   /** Where the back link and Cancel lead: the list, or the endpoint being edited. */
   get backLabel(): string {

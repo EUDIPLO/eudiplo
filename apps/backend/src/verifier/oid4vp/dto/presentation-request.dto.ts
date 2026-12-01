@@ -1,7 +1,7 @@
 import { ApiExtraModels, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
-import { WebhookConfig } from "../../../webhook/webhook.dto.js";
+import { SessionWebhookConfig } from "../../../webhook/webhook.dto.js";
 import { TransactionData } from "../../presentations/entities/presentation-config.entity.js";
 import { TransactionDataSchema } from "../../presentations/schemas/presentation-config.schema.js";
 import {
@@ -26,7 +26,7 @@ const PresentationRequestBase: PresentationRequestConstructor = createZodDto(
 interface PresentationRequestData {
     response_type: ResponseTypeValue;
     requestId: string;
-    webhook?: WebhookConfig;
+    webhook?: SessionWebhookConfig;
     redirectUri?: string;
     expected_origin?: string;
     transaction_data?: z.infer<typeof TransactionDataSchema>[];
@@ -36,7 +36,7 @@ interface PresentationRequestData {
 }
 
 /** DTO for the presentation request containing the response type and request ID. */
-@ApiExtraModels(WebhookConfig, TransactionData)
+@ApiExtraModels(SessionWebhookConfig, TransactionData)
 export class PresentationRequest
     extends PresentationRequestBase
     implements PresentationRequestData
@@ -55,8 +55,8 @@ export class PresentationRequest
      * Webhook configuration to receive the response.
      * If not provided, the configured webhook from the configuration will be used.
      */
-    @ApiPropertyOptional({ type: () => WebhookConfig })
-    webhook?: WebhookConfig;
+    @ApiPropertyOptional({ type: () => SessionWebhookConfig })
+    webhook?: SessionWebhookConfig;
 
     /**
      * Optional redirect URI to which the user-agent should be redirected after the presentation is completed.

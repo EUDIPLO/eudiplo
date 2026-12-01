@@ -94,7 +94,11 @@ export class SessionEventsService {
 
             // Subscribed first, so no event is lost while the first read runs.
             const live = this.eventSubject.pipe(
-                filter((event) => event.sessionId === sessionId),
+                filter(
+                    (event) =>
+                        event.sessionId === sessionId &&
+                        event.tenantId === tenantId,
+                ),
                 map(
                     (event): StatusSnapshot => ({
                         status: event.status,

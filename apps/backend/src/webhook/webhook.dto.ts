@@ -3,8 +3,10 @@ import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 import type { WebhookConfiguration } from "./domain/webhook-configuration.js";
 import { WebhookAuthType as AuthConfig } from "./domain/webhook-configuration.js";
+import { WEBHOOK_EVENTS, type WebhookEvent } from "./domain/webhook-events.js";
 import {
     ApiKeyConfigSchema,
+    SessionWebhookConfigSchema,
     WebHookAuthConfigHeaderSchema,
     WebHookAuthConfigNoneSchema,
     WebHookAuthConfigSchema,
@@ -69,4 +71,30 @@ export class WebhookConfig
 
     @ApiProperty({ required: false, type: [String] })
     includeRawTokensFor?: string[];
+}
+
+/**
+ * Webhook of a presentation request, which may choose the events of its
+ * session it receives.
+ */
+@ApiExtraModels(WebHookAuthConfigNone, WebHookAuthConfigHeader)
+export class SessionWebhookConfig
+    extends createZodDto(SessionWebhookConfigSchema)
+    implements WebhookConfiguration
+{
+    url!: string;
+
+    @ApiProperty({
+        oneOf: [
+            { $ref: getSchemaPath(WebHookAuthConfigNone) },
+            { $ref: getSchemaPath(WebHookAuthConfigHeader) },
+        ],
+    })
+    auth!: z.infer<typeof WebHookAuthConfigSchema>;
+
+    @ApiProperty({ required: false, type: [String] })
+    includeRawTokensFor?: string[];
+
+    @ApiProperty({ required: false, enum: WEBHOOK_EVENTS, isArray: true })
+    events?: WebhookEvent[];
 }
