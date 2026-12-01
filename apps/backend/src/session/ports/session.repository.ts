@@ -92,6 +92,15 @@ export interface SessionRepository {
         tenantId: string,
         reference: string,
     ): Promise<SessionData | null>;
+    /**
+     * IDs of the tenant's issuance sessions whose offer carried this
+     * `reference`, at most `limit`.
+     */
+    findIssuanceIdsByReference(
+        tenantId: string,
+        reference: string,
+        limit: number,
+    ): Promise<string[]>;
     /** The ISO 18013-7 session of a wallet nonce; never by session ID. */
     findIso18013Session(walletNonce: string): Promise<SessionData | null>;
     /** Session holding this code hash (only the hash of a code is stored). */

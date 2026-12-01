@@ -5,7 +5,7 @@ description: Webhook payloads, configuration, authentication and delivery semant
 
 # Webhooks
 
-EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it did with an issued credential, when an operator cancels a session and when credentials are revoked with their wallet unit. On request, it also reports when a wallet fetched a session and when a session expired. This page is the reference for these payloads, for where webhooks are configured, and for how they are delivered. Claim requests during issuance use a different contract, described in the [attribute provider API](attribute-provider-api.md).
+EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it did with an issued credential, when an operator cancels a session and when credentials are revoked with their wallet unit. On request, it also reports when a wallet fetched a session, when a session expired and when the status of issued credentials changed. This page is the reference for these payloads, for where webhooks are configured, and for how they are delivered. Claim requests during issuance use a different contract, described in the [attribute provider API](attribute-provider-api.md).
 
 ## Overview
 
@@ -16,6 +16,7 @@ EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it 
 | [Cancellation](#cancellation-webhook)       | An operator cancelled a pending session                                                           | The session's webhook: inline `webhook` of the presentation request, otherwise the endpoint of the offer or presentation configuration |
 | [Wallet unit revocation](#wallet-unit-revocation-webhook) | EUDIPLO revoked credentials because their wallet unit attestation was revoked | `webhookEndpointId` of the credential configuration, otherwise of the offer while the session exists |
 | [Session status](webhook-events.md#session-status-webhook)   | A wallet fetched the session, or the session expired; only when the webhook [lists the event](webhook-events.md#choose-the-events) | The session's webhook, as for cancellation |
+| [Credential status](webhook-events.md#credential-status-webhook) | The status of issued credentials changed, through the API, a bulk revocation or automatically; only when the webhook lists `credentials.status_changed` | `webhookEndpointId` of the credential configuration, otherwise the session's webhook while the session exists |
 
 Each webhook goes to the one URL configured for that flow. Every payload names its event in `type`, and a webhook can [choose the events](webhook-events.md#choose-the-events) it receives.
 
@@ -59,10 +60,10 @@ The API never returns a literal `value`: webhook endpoint and attribute provider
 | --------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
 | Presentation request (`POST /api/verifier/offer`) | `webhook`  | Inline object with `url`, `auth` and optional `includeRawTokensFor` and `events`; replaces the configuration's endpoint for this request |
 | Presentation configuration              | `webhookEndpointId` | Default target for presentation results                                                                   |
-| Credential offer (`POST /api/issuer/offer`) | `webhookEndpointId` | Target for the notifications of this issuance session and, without one on the credential configuration, for its wallet unit revocation webhook                                                 |
-| Credential configuration                | `webhookEndpointId` | Target of the wallet unit revocation webhook; notifications only go to the endpoint named in the offer    |
+| Credential offer (`POST /api/issuer/offer`) | `webhookEndpointId` | Target for the notifications of this issuance session and, without one on the credential configuration, for its wallet unit revocation and credential status webhooks                                                 |
+| Credential configuration                | `webhookEndpointId` | Target of the wallet unit revocation and credential status webhooks; notifications only go to the endpoint named in the offer    |
 
-A presentation request keeps the ID of the endpoint; its URL, API key and events are read when a webhook is sent, so changes to the endpoint apply to running sessions, as for notification and cancellation webhooks. A `webhookEndpointId` that does not exist is logged as a warning and no webhook is sent; only the wallet unit revocation webhook then tries the next target.
+A presentation request keeps the ID of the endpoint; its URL, API key and events are read when a webhook is sent, so changes to the endpoint apply to running sessions, as for notification and cancellation webhooks. A `webhookEndpointId` that does not exist is logged as a warning and no webhook is sent; only the wallet unit revocation and credential status webhooks then try the next target (the credential status webhook without a warning).
 
 ## Presentation webhook
 
@@ -253,6 +254,7 @@ The response body is ignored.
 - **Presentation failures are best effort.** The session status is final before the webhook is sent. A failed delivery (connection error, non-2xx status, blocked URL) is logged and changes neither the session nor the wallet's result. Use [polling or the event stream](../presentation/receive-results.md) as a fallback.
 - **Cancellation webhooks are best effort.** The session is cancelled before the webhook is sent; a failed delivery is only logged.
 - **Session status webhooks are best effort.** The status is stored before the webhook is sent; a failed delivery is only logged, and a status change is not reported when EUDIPLO stops before it was sent. Per tenant and instance, at most 8 of them are sent at a time and at most 500 more wait; further ones are dropped and logged. So the session cleanup does not send one request per expired session at once, and a slow receiver of one tenant does not hold up the webhooks of others. They can arrive after a later webhook of the same session, for example `session.fetched` after `presentation.result`: order them by `updatedAt` and treat a final status as final.
+- **Credential status webhooks are best effort.** The status change is stored and in the audit log before the webhook is sent; a failed delivery is only logged. Per tenant and instance at most 8 are sent at a time and 500 more wait; further ones are dropped and logged. A bulk revocation waits for each delivery before it continues, an API call does not ([details](webhook-events.md#credential-status-webhook)).
 - **Wallet unit revocation webhooks are best effort.** The credentials are revoked before the webhook is sent; a failed delivery is only logged and not repeated.
 - **Notification failures are best effort.** EUDIPLO records the event and, for the session's first event, the session status before it sends the webhook. A failed delivery is logged and changes neither the session nor the answer to the wallet. The recorded events stay in `notifications` of the session.
 - **Outbound URL policy.** Webhook URLs must use HTTPS and resolve to public addresses unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allow otherwise. With `OUTBOUND_URL_ALLOWED_HOSTS` set, the host must also be on that list; see [environment variables](environment-variables.md#webhook). A blocked URL counts as a failed delivery.

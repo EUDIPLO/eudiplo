@@ -428,6 +428,40 @@ export class WebhookService {
     }
 
     /**
+     * Tells a webhook that the status of issued credentials changed
+     * (`type: "credentials.status_changed"`). The issuance session may
+     * already be deleted, so the payload is built by the caller. Only sent
+     * when the webhook lists the event.
+     * @param webhook The webhook configuration
+     * @param payload The event, see the webhook events reference
+     * @throws Error when the URL is blocked or the delivery failed
+     */
+    sendCredentialStatusChangedWebhook(
+        webhook: WebhookConfiguration,
+        payload: {
+            session: string;
+            reference?: string;
+            credentialConfigurationId: string;
+            status: number;
+            previousStatus: number[];
+            reason?: string;
+            cause: string;
+            statusEntries: { uri: string; idx: number }[];
+            changedAt: string;
+            publishedAt?: string;
+            bulkRevocationId?: string;
+        },
+    ): Promise<void> {
+        return this.postSessionEvent(
+            webhook,
+            payload.session,
+            WebhookEvent.CredentialsStatusChanged,
+            payload,
+            "credential status changed webhook",
+        );
+    }
+
+    /**
      * Tells the session webhook that a wallet fetched the offer or request
      * (`type: "session.fetched"`) or that the session expired
      * (`type: "session.expired"`), with the new `status`. Only sent when the

@@ -22,11 +22,19 @@ import {
     resolveAuditActor,
 } from "../audit-log/audit-log-context.util.js";
 import { Audited } from "../audit-log/audited.decorator.js";
-import { Role } from "../auth/roles/role.enum.js";
+import { effectiveRoles, Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
+import {
+    MAX_ENTRIES_PER_REQUEST,
+    type StatusChangeContext,
+} from "../issuer/status-list/domain/status-change.js";
 import { CredentialStatusDto } from "../issuer/status-list/dto/credential-status.dto.js";
-import { StatusUpdateDto } from "../issuer/status-list/dto/status-update.dto.js";
+import { StatusChangeResultDto } from "../issuer/status-list/dto/status-change-result.dto.js";
+import {
+    StatusUpdateByReferenceDto,
+    StatusUpdateDto,
+} from "../issuer/status-list/dto/status-update.dto.js";
 import { StatusListService } from "../issuer/status-list/status-list.service.js";
 import { redactSecrets } from "../shared/utils/write-only-secrets.util.js";
 import {
@@ -281,7 +289,7 @@ export class SessionController {
     @ApiOperation({
         summary: "Get the status of the credentials issued in a session",
         description:
-            "Lists one entry per issued credential that carries a status, with its current value in the status list and the list's bits per entry. The list is empty when no credential of the session carries a status. Change the status with `POST /session/revoke`.",
+            "Lists one entry per issued credential that carries a status, with its current value in the status list and the list's bits per entry, and the cause and reason of its last change. The list is empty when no credential of the session carries a status. `comment` and `changedBy` are only returned to callers with `credentials:status` (included in `issuance:manage`) or `audit:read`. Change the status with `POST /session/revoke`.",
     })
     @ApiResponse({ status: 200, type: [CredentialStatusDto] })
     @ApiResponse({ status: 404, description: NOT_FOUND_NOTE })
@@ -296,7 +304,20 @@ export class SessionController {
             readOnlySessionTypes(token),
             sessionConfigLimits(token),
         );
-        return this.statusListService.getSessionStatus(token.entity!.id, id);
+        const entries = await this.statusListService.getSessionStatus(
+            token.entity!.id,
+            id,
+        );
+        // The comment and the requester are audit data: only callers that
+        // change the status or read the audit log get them.
+        const roles = effectiveRoles(token.roles ?? []);
+        if (
+            roles.includes(Role.CredentialStatus) ||
+            roles.includes(Role.AuditRead)
+        ) {
+            return entries;
+        }
+        return entries.map(({ comment: _c, changedBy: _b, ...entry }) => entry);
     }
 
     /**
@@ -311,7 +332,7 @@ export class SessionController {
     @ApiOperation({
         summary: "Change the status of the credentials issued in a session",
         description:
-            "Revokes (1), suspends (2) or reinstates (0) all credentials issued in the session, optionally only those of one credential configuration. Revocation is final. A client limited to some credential configurations (`allowedIssuanceConfigs`) changes only credentials of those; a request that covers a credential of another configuration answers 409 and changes nothing.",
+            "Revokes (1), suspends (2) or reinstates (0) all credentials issued in the session, optionally only those of one credential configuration. Revocation is final. A client limited to some credential configurations (`allowedIssuanceConfigs`) changes only credentials of those; a request that covers a credential of another configuration answers 409 and changes nothing. The `reason`, `comment` and the requesting client or user are stored with every changed entry (see `GET /session/{id}/credential-status`); every changed entry is recorded in the audit log (`credential_status_changed`) and reported with the `credentials.status_changed` webhook event.",
     })
     @ApiResponse({ status: 204, description: "Status updated" })
     @ApiResponse({
@@ -321,7 +342,8 @@ export class SessionController {
     })
     @ApiResponse({
         status: 400,
-        description: "The status does not fit the status list's bits per entry",
+        description:
+            "The status does not fit the status list's bits per entry, or the reason is not one of `STATUS_CHANGE_REASONS`",
     })
     @ApiResponse({
         status: 409,
@@ -329,11 +351,87 @@ export class SessionController {
             "No status entry for the session, one of a credential configuration outside the client's limits, or a revoked credential would be reinstated or suspended",
     })
     @HttpCode(204)
-    revokeAll(@Body() value: StatusUpdateDto, @Token() user: TokenPayload) {
-        return this.statusListService.updateStatus(
-            value,
+    async revokeAll(
+        @Body() value: StatusUpdateDto,
+        @Token() user: TokenPayload,
+        @AuditMeta() requestMeta: AuditLogRequestMeta,
+    ): Promise<void> {
+        const { reason, comment, ...update } = value;
+        await this.statusListService.updateStatus(
+            update,
             user.entity!.id,
             sessionConfigLimits(user).issuance,
+            apiStatusChange(user, requestMeta, reason, comment),
         );
     }
+
+    /**
+     * Update the status of the credentials issued for offers with a reference.
+     */
+    @Post("revoke-by-reference")
+    @Secured([Role.CredentialStatus])
+    @ApiOperation({
+        summary: "Change the status of the credentials issued for a reference",
+        description: `Like \`POST /session/revoke\`, for every credential issued for an offer with the given \`reference\` (all sessions with that reference), optionally only those of one credential configuration. The credentials of a deleted session are found too, unless they were issued before EUDIPLO recorded the reference with the status entry. The answer states how many sessions and credentials the request covered and how many changed. At most ${MAX_ENTRIES_PER_REQUEST} credentials per request; for more, create a bulk revocation.`,
+    })
+    @ApiResponse({ status: 200, type: StatusChangeResultDto })
+    @ApiResponse({
+        status: 403,
+        description:
+            "The token has neither credentials:status nor issuance:manage",
+    })
+    @ApiResponse({
+        status: 400,
+        description:
+            "The status does not fit the status list's bits per entry, or the reason is not one of `STATUS_CHANGE_REASONS`",
+    })
+    @ApiResponse({
+        status: 409,
+        description: `No status entry for the reference, one of a credential configuration outside the client's limits, more than ${MAX_ENTRIES_PER_REQUEST} entries, or a revoked credential would be reinstated or suspended; nothing is changed`,
+    })
+    @HttpCode(200)
+    async revokeByReference(
+        @Body() value: StatusUpdateByReferenceDto,
+        @Token() user: TokenPayload,
+        @AuditMeta() requestMeta: AuditLogRequestMeta,
+    ): Promise<StatusChangeResultDto> {
+        const { reason, comment, ...update } = value;
+        const tenantId = user.entity!.id;
+        const sessionIds = await this.sessions.issuanceIdsByReference(
+            tenantId,
+            value.reference,
+            // One more than allowed, so the service can refuse a reference
+            // with too many sessions instead of silently leaving some out.
+            MAX_ENTRIES_PER_REQUEST + 1,
+        );
+        const result = await this.statusListService.updateStatusByReference(
+            update,
+            sessionIds,
+            tenantId,
+            sessionConfigLimits(user).issuance,
+            apiStatusChange(user, requestMeta, reason, comment),
+        );
+        return {
+            sessions: result.sessionIds.length,
+            credentials: result.entries,
+            changed: result.changed,
+            sessionIds: result.sessionIds,
+        };
+    }
+}
+
+/** The context of a status change requested through the API. */
+function apiStatusChange(
+    token: TokenPayload,
+    requestMeta: AuditLogRequestMeta | undefined,
+    reason: string | undefined,
+    comment: string | undefined,
+): StatusChangeContext {
+    return {
+        cause: "api",
+        actor: resolveAuditActor(token),
+        ...(reason !== undefined && { reason }),
+        ...(comment !== undefined && { comment }),
+        ...(requestMeta?.requestId && { requestId: requestMeta.requestId }),
+    };
 }

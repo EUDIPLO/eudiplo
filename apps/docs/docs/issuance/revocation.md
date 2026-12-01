@@ -3,7 +3,7 @@ title: Revoke and suspend credentials
 sidebar_label: Revocation
 ---
 
-Revoke or suspend credentials you issued, using Token Status Lists ([draft-ietf-oauth-status-list](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)). EUDIPLO assigns every credential an entry in a signed status list that verifiers fetch; you change entries per issuance session. For an end-to-end walkthrough, see the [revocable credentials cookbook](../cookbooks/revocable-credentials.md).
+Revoke or suspend credentials you issued, using Token Status Lists ([draft-ietf-oauth-status-list](https://datatracker.ietf.org/doc/draft-ietf-oauth-status-list/)). EUDIPLO assigns every credential an entry in a signed status list that verifiers fetch; you change entries per issuance session, per [reference](#revoke-by-reference) or [in bulk](#revoke-in-bulk). For an end-to-end walkthrough, see the [revocable credentials cookbook](../cookbooks/revocable-credentials.md).
 
 **Prerequisites:** a [credential configuration](credential-configuration.md) and a client with the `issuance:manage` role, which covers configuration and revocation, or `credentials:status` for revocation only. To open the session in the Web Client, the user needs `issuance:offer` (which `issuance:manage` includes) or `sessions:read`.
 
@@ -39,7 +39,9 @@ curl -X POST "$EUDIPLO_URL/api/session/revoke" \
   -d '{
     "sessionId": "a6318799-dff4-4b60-9d1d-58703611bd23",
     "credentialConfigurationId": "membership",
-    "status": 1
+    "status": 1,
+    "reason": "attribute_invalid",
+    "comment": "Membership ended on 2026-11-30"
   }'
 ```
 
@@ -48,13 +50,95 @@ curl -X POST "$EUDIPLO_URL/api/session/revoke" \
 | `sessionId` | yes | Issuance session that issued the credentials. |
 | `credentialConfigurationId` | no | Restrict the change to one credential type. Without it, all credentials of the session change. |
 | `status` | yes | `0` = valid, `1` = revoked, `2` = suspended. |
+| `reason` | no | Why the status changes, one of the [reason codes](#reasons-and-requester). Another code is rejected with `400`. |
+| `comment` | no | Free text, at most 500 characters. Stored and reported like `reason`; do not put personal data here that the audit log must not keep. |
 
 - The call answers `204 No Content`. It updates every credential of the session and type, including all credentials of a batch; without `credentialConfigurationId` it updates all credentials of the session. If the session has no status entry for the type, it answers `409`, as it does when the client is [limited to some credential configurations](../operate/tenants-and-access.md#api-clients-with-least-privilege) and the change covers a credential of another one. A value that does not fit a list's bits per entry (for example `2` on a 1-bit list) is rejected with `400` before anything is changed.
 - Allowed roles: `credentials:status` or `issuance:manage`. `issuance:offer` creates offers but cannot change the status.
 - Revocation is final: setting `0` or `2` on a revoked credential is rejected with `409`, and nothing is changed. A suspension can be lifted (`0`) or turned into a revocation (`1`).
 - To revoke every credential of a credential configuration when you change its embedded disclosure policy, update the configuration with `revokeOnDisclosurePolicyChange=true` ([details](credential-configuration.md#revoke-credentials-when-the-policy-changes)).
 
-In the web client, open the session under **All Sessions**. The **Credential Status** card lists the credentials of the session per credential type and offers **Revoke**, **Suspend** and **Reinstate** where the change is allowed; Suspend only appears when every list of that type has at least 2 bits per entry. Opening the session needs `issuance:offer`, `presentation:request` or `sessions:read`, and changing the status on the card needs `credentials:status` or `issuance:manage`: `issuance:offer` alone shows the status without the buttons.
+In the web client, open the session under **All Sessions**. The **Credential Status** card lists the credentials of the session per credential type and offers **Revoke**, **Suspend** and **Reinstate** where the change is allowed; the confirmation asks for a reason (from the configured codes) and an optional comment, keeps both when the change fails, and the card shows the cause, reason and requester of the last change. Suspend only appears when every list of that type has at least 2 bits per entry. Opening the session needs `issuance:offer`, `presentation:request` or `sessions:read`, and changing the status on the card needs `credentials:status` or `issuance:manage`: `issuance:offer` alone shows the status without the buttons.
+
+### Reasons and requester
+
+Every status change records, with each credential it changes, its reason code, the comment, what caused it and who requested it: the client, or the user together with the client they used. None of this is published in the status list. The reason codes are configured with `STATUS_CHANGE_REASONS` (comma-separated, lower case, digits and underscores) and listed by `GET /api/status-change-reasons` (role `credentials:status` or `issuance:manage`); the default list is:
+
+| Code | Use |
+| --- | --- |
+| `subject_request` | The holder asked for it. |
+| `subscriber_request` | The subscriber (for example the employer or the organisation that ordered the credential) asked for it. |
+| `attribute_invalid` | An attested attribute is no longer correct. |
+| `source_changed` | The authentic source of an attribute changed. |
+| `fraud` | The credential was obtained or used fraudulently. |
+| `security_compromise` | A key or system was compromised. |
+| `policy_non_compliance` | The credential no longer complies with the issuer's policy. |
+| `wallet_revoked` | The wallet the credential was issued to was revoked. |
+| `legal_requirement` | A legal obligation or court order. |
+| `other` | Anything else; explain it in `comment`. |
+
+`reason` is optional on `POST /api/session/revoke`, so existing integrations keep working; a [bulk revocation](#revoke-in-bulk) requires it. EUDIPLO also records the changes it makes itself, as `system` with their cause and a fixed reason code, also when `STATUS_CHANGE_REASONS` does not list it:
+
+| Cause | Reason | When |
+| --- | --- | --- |
+| `api` | as requested | `POST /api/session/revoke` or `POST /api/session/revoke-by-reference` |
+| `bulk_revocation` | as requested | a [bulk revocation](#revoke-in-bulk) |
+| `active_credentials` | `other` | [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject) revoked a previous credential |
+| `wallet_unit_revoked` | `wallet_revoked` | [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit) revoked it |
+| `disclosure_policy_changed` | `policy_non_compliance` | a [change of the embedded disclosure policy](credential-configuration.md#revoke-credentials-when-the-policy-changes) revoked it |
+
+Every change of a credential's status, requested or automatic, writes one `credential_status_changed` entry per session and credential type (per session, credential type and status list for bulk revocations and disclosure-policy changes, which work one list at a time) to the [audit log](../operate/logging.md#audit-log), with the old and new status, cause, reason, comment, the status list entries, and when the status list was published again. It is also sent as the [`credentials.status_changed` webhook event](../reference/webhook-events.md#credential-status-webhook) to webhooks that list it, which lets your backend inform the holder. A change that sets the value a credential already has is not recorded.
+
+### Revoke by reference
+
+When you created the offers with your own [`reference`](../concepts/sessions.md#your-own-reference), change the status of everything issued for that reference without looking up the sessions:
+
+```bash
+curl -X POST "$EUDIPLO_URL/api/session/revoke-by-reference" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "reference": "order-4711", "status": 1, "reason": "subject_request" }'
+```
+
+```json
+{ "sessions": 2, "credentials": 3, "changed": 3, "sessionIds": ["a631…", "c0de…"] }
+```
+
+The body takes `credentialConfigurationId`, `status`, `reason` and `comment` like `POST /api/session/revoke`. The answer states how many sessions and credentials the reference covered and how many changed (the others had the status already). EUDIPLO records the reference with every status entry at issuance, so credentials of deleted sessions are found too; credentials issued before this was recorded are found only while their session exists. The same `409` and `400` rules apply, and a reference that covers more than 1,000 credentials is refused with `409`: use a bulk revocation for those.
+
+### Revoke in bulk
+
+After a key compromise or an attribute error, revoke every credential that matches a filter with one job:
+
+```bash
+curl -X POST "$EUDIPLO_URL/api/bulk-revocations" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "keyChainId": "pid-signing", "reason": "security_compromise" }'
+```
+
+| Field | Description |
+| --- | --- |
+| `keyChainId` | Credentials signed with this key chain. |
+| `credentialConfigurationId` | Credentials of this credential type. |
+| `issuedFrom`, `issuedTo` | Credentials issued in this time range (ISO 8601, bounds included). |
+| `references` | Credentials issued for offers with one of these `reference`s (at most 1,000). |
+| `reason` | Required, one of the reason codes. |
+| `comment` | Optional, as above. |
+
+Give at least one filter; every given filter must match. EUDIPLO records the signing key chain, the issuance time and the reference with every status entry at issuance. Credentials issued before that was recorded are not matched by `keyChainId`, `issuedFrom`, `issuedTo` or `references`; revoke those by `credentialConfigurationId`, which every entry has.
+
+The call answers `202` with the job. The job revokes the matching credentials that were issued before it was created, one status list at a time, and publishes each list once (with `immediateUpdate`). It continues after a restart: a job whose worker stopped is taken over within about five minutes. Credentials that are revoked already count as processed and stay as they are, so running the same job again is safe. Only one job per tenant runs at a time: creating another while one is pending or running answers `409`. Follow it with `GET /api/bulk-revocations/{id}` (or the list of the 100 newest jobs, `GET /api/bulk-revocations`):
+
+| Field | Description |
+| --- | --- |
+| `state` | `pending`, `running`, `completed` or `failed` (with `error`). |
+| `requested` | Matching credentials when the job was created. |
+| `processed` | Matching credentials handled so far; equals `requested` when the job is completed, unless a status list was deleted meanwhile. |
+| `revoked` | Credentials this job revoked; the other processed ones were revoked before. |
+| `published` | Processed credentials whose status list was signed again right away; `0` without `immediateUpdate`. |
+
+A failed job keeps its counts; create a new job with the same filter to finish it. The new job also matches credentials issued between the two jobs; add `issuedTo` with the failed job's `createdAt` to leave them out. The job and every credential it revokes are recorded in the audit log (`bulk_revocation_created`, `credential_status_changed` with cause `bulk_revocation`) and each change sends `credentials.status_changed`. Allowed roles: `credentials:status` or `issuance:manage`. A client limited to some credential configurations revokes only credentials of those and sees only the jobs it created.
 
 ## 3. Check the result
 
@@ -73,12 +157,16 @@ curl "$EUDIPLO_URL/api/session/a6318799-dff4-4b60-9d1d-58703611bd23/credential-s
     "index": 42,
     "status": 1,
     "bits": 2,
-    "statusUpdatedAt": "2026-10-21T09:12:44.000Z"
+    "statusUpdatedAt": "2026-10-21T09:12:44.000Z",
+    "cause": "api",
+    "reason": "attribute_invalid",
+    "comment": "Membership ended on 2026-11-30",
+    "changedBy": { "type": "client", "id": "membership-backend", "display": "membership-backend" }
   }
 ]
 ```
 
-There is one entry per issued credential that carries a status, so a batch issuance returns several entries for the same type. The list is empty when no credential of the session carries a status. `statusUpdatedAt` is when the status value last changed, through `POST /api/session/revoke`, when [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject) revokes a previous credential, when [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit) revokes it, or when a [change of the embedded disclosure policy](credential-configuration.md#revoke-credentials-when-the-policy-changes) revokes it. An update that sets the value the credential already has, or is rejected, does not change it. It is absent if the status has not changed since issuance, or only changed before this field was recorded. Allowed roles: `issuance:offer`, `issuance:manage`, `credentials:status` or `sessions:read`.
+There is one entry per issued credential that carries a status, so a batch issuance returns several entries for the same type. The list is empty when no credential of the session carries a status. `statusUpdatedAt` is when the status value last changed, by any of the [causes](#reasons-and-requester): an API call, a bulk revocation or an automatic revocation. An update that sets the value the credential already has, or is rejected, does not change it. It is absent if the status has not changed since issuance, or only changed before this field was recorded. `cause`, `reason`, `comment`, `changedBy` and, for a bulk revocation, `bulkRevocationId` describe the last change ([Reasons and requester](#reasons-and-requester)); they are absent while the status has not changed since they were recorded. `comment` and `changedBy` are only returned to callers with `credentials:status` (included in `issuance:manage`) or `audit:read`. Allowed roles: `issuance:offer`, `issuance:manage`, `credentials:status` or `sessions:read`.
 
 Verifiers resolve `status_list.uri` and read the bit at `idx`. Status list tokens are cached:
 

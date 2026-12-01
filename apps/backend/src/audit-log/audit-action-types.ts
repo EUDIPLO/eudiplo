@@ -16,6 +16,8 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     credential_config_deleted: "credential_config",
     status_list_config_updated: "status_list_config",
     status_list_config_reset: "status_list_config",
+    credential_status_changed: "credential_status",
+    bulk_revocation_created: "bulk_revocation",
     webhook_endpoint_created: "webhook_endpoint",
     webhook_endpoint_updated: "webhook_endpoint",
     webhook_endpoint_deleted: "webhook_endpoint",

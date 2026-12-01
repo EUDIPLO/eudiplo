@@ -127,7 +127,7 @@ The search term can contain a pre-authorized code, so its value is replaced by `
 
 ### Your own reference
 
-`POST /api/issuer/offer` and `POST /api/verifier/offer` accept an optional `reference`, an identifier of your system such as an order or case ID (up to 255 characters). It is returned in the session list and detail, sent in the session's webhooks and found by `q`. The reference is stored **in plaintext**, **stays when sessions are anonymized** and is kept in the [event register](event-register.md#retention) after the session is deleted: never put personal data into it.
+`POST /api/issuer/offer` and `POST /api/verifier/offer` accept an optional `reference`, an identifier of your system such as an order or case ID (up to 255 characters). It is returned in the session list and detail, sent in the session's webhooks and found by `q`. The reference is stored **in plaintext**, **stays when sessions are anonymized** and is kept in the [event register](event-register.md#retention) after the session is deleted: never put personal data into it. The reference of an issuance is also stored with the status entry of every credential issued for it, so that [revocation by reference](../issuance/revocation.md#revoke-by-reference) still works after the session is deleted; it stays there, without the session, as long as the status list exists.
 
 ### From a log line to the session
 

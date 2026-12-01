@@ -322,6 +322,47 @@ describe("WebhookService events", () => {
         expect(policy.assertSafeUrl).not.toHaveBeenCalled();
     });
 
+    it("reports a credential status change with its entries and reason", async () => {
+        const { service, post } = setup();
+        const change = {
+            session: "session-1",
+            reference: "order-4711",
+            credentialConfigurationId: "pid",
+            status: 1,
+            previousStatus: [0],
+            reason: "fraud",
+            cause: "api",
+            statusEntries: [{ uri: "https://issuer.example/list-1", idx: 7 }],
+            changedAt: "2026-12-01T10:00:00.000Z",
+        };
+
+        await service.sendCredentialStatusChangedWebhook(
+            webhookFor(["credentials.status_changed"]),
+            change,
+        );
+
+        expect(post.mock.calls[0][1]).toEqual({
+            type: "credentials.status_changed",
+            ...change,
+        });
+    });
+
+    it("sends no credential status change to a webhook without events", async () => {
+        const { service, post } = setup();
+
+        await service.sendCredentialStatusChangedWebhook(webhookFor(), {
+            session: "session-1",
+            credentialConfigurationId: "pid",
+            status: 1,
+            previousStatus: [0],
+            cause: "api",
+            statusEntries: [],
+            changedAt: "2026-12-01T10:00:00.000Z",
+        });
+
+        expect(post).not.toHaveBeenCalled();
+    });
+
     it("sends the events of before to a webhook without events", async () => {
         const { service, post } = setup();
         const webhook = webhookFor();

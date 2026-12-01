@@ -20,10 +20,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { getApiErrorMessage } from '../../utils/error-message';
-import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { SessionManagementService } from '../session-management.service';
 import {
   groupCredentialStatus,
+  reasonLabel,
+  STATUS_CHANGE_REASONS,
   statusLabel,
   STATUS_REVOKED,
   STATUS_SUSPENDED,
@@ -33,6 +34,7 @@ import {
 } from './credential-status';
 import {
   CredentialStatusDialogComponent,
+  type CredentialStatusChangeReason,
   type CredentialStatusDialogData,
 } from './credential-status-dialog.component';
 
@@ -83,8 +85,10 @@ export class CredentialStatusCardComponent implements OnChanges {
    */
   emptyAfterRetry = false;
   updating = false;
+  private reasonCodes?: Promise<{ codes: readonly string[]; defaults: boolean }>;
 
   readonly statusLabel = statusLabel;
+  readonly reasonLabel = reasonLabel;
   readonly valid = STATUS_VALID;
   readonly revoked = STATUS_REVOKED;
   readonly suspended = STATUS_SUSPENDED;
@@ -93,6 +97,8 @@ export class CredentialStatusCardComponent implements OnChanges {
     // Another session: its card is hidden while it has no status entries, as on a first load.
     if (changes['sessionId']) this.emptyAfterRetry = false;
     void this.load();
+    // Read ahead, so the dialog opens without waiting for them.
+    if (this.canChange) void this.reasons();
   }
 
   async load(): Promise<void> {
@@ -140,7 +146,8 @@ export class CredentialStatusCardComponent implements OnChanges {
   entryTooltip(group: CredentialStatusGroup): string {
     return group.entries
       .map((entry) => {
-        const line = `${entry.statusListId} #${entry.index}: ${statusLabel(entry.status)}`;
+        const reason = entry.reason ? `, ${reasonLabel(entry.reason)}` : '';
+        const line = `${entry.statusListId} #${entry.index}: ${statusLabel(entry.status)}${reason}`;
         return entry.statusUpdatedAt
           ? `${line} (changed ${this.formatDate(entry.statusUpdatedAt)})`
           : line;
@@ -153,44 +160,69 @@ export class CredentialStatusCardComponent implements OnChanges {
     return this.updating ? 'Changing the credential status…' : '';
   }
 
-  change(group: CredentialStatusGroup, status: CredentialStatusValue): void {
+  async change(group: CredentialStatusGroup, status: CredentialStatusValue): Promise<void> {
     // `disabledInteractive` keeps the actions clickable while they look disabled.
     if (this.updating) return;
+    this.updating = true;
+    this.changeDetector.markForCheck();
     const count = group.entries.filter((entry) => entry.status !== status).length;
+    let attempted = false;
+    const submit = async (why: CredentialStatusChangeReason) => {
+      attempted = true;
+      await this.sessions.updateCredentialStatus(
+        this.sessionId,
+        status,
+        group.credentialConfigurationId,
+        why
+      );
+    };
+    const reasons = await this.reasons();
     this.dialog
       .open<CredentialStatusDialogComponent, CredentialStatusDialogData, boolean>(
         CredentialStatusDialogComponent,
         {
-          data: { status, credentialConfigurationId: group.credentialConfigurationId, count },
+          data: {
+            status,
+            credentialConfigurationId: group.credentialConfigurationId,
+            count,
+            reasons: reasons.codes,
+            defaultReasons: reasons.defaults,
+            submit,
+          },
           width: '480px',
         }
       )
       .afterClosed()
-      .subscribe(async (confirmed) => {
-        if (!confirmed) return;
-        this.updating = true;
-        try {
-          await this.sessions.updateCredentialStatus(
-            this.sessionId,
-            status,
-            group.credentialConfigurationId
-          );
+      .subscribe(async (changed) => {
+        if (changed) {
           this.snackBar.open(`Credentials ${statusLabel(status)}`, 'Close', { duration: 3000 });
-        } catch (error) {
-          console.error('Error changing credential status:', error);
-          openErrorSnackBar(
-            this.snackBar,
-            getApiErrorMessage(error, 'The status could not be changed'),
-            'Close',
-            { panelClass: ['error-snackbar'] }
-          );
-        } finally {
+        }
+        // A failed attempt may have changed some credentials before it failed.
+        if (attempted) {
           // The actions wait until the new status is shown, so none acts on the old one.
           await this.load();
-          this.updating = false;
-          // The new status may no longer offer the action that was used.
-          focusAfterRenderIfLost(this.injector, () => this.cardTitle?.nativeElement);
         }
+        this.updating = false;
+        this.changeDetector.markForCheck();
+        // The new status may no longer offer the action that was used.
+        if (changed) focusAfterRenderIfLost(this.injector, () => this.cardTitle?.nativeElement);
       });
+  }
+
+  /** The configured reason codes, read once; the default ones when they cannot be read. */
+  private reasons(): Promise<{ codes: readonly string[]; defaults: boolean }> {
+    // Started in a promise, so a failure of any kind falls back to the defaults.
+    this.reasonCodes ??= Promise.resolve()
+      .then(() => this.sessions.getStatusChangeReasons())
+      .then(
+        (codes) => ({ codes, defaults: false }),
+        (error) => {
+          console.error('Error loading the reason codes:', error);
+          // Read again for the next change.
+          this.reasonCodes = undefined;
+          return { codes: STATUS_CHANGE_REASONS.map((reason) => reason.value), defaults: true };
+        }
+      );
+    return this.reasonCodes;
   }
 }
