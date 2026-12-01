@@ -1385,6 +1385,50 @@ describe("Migration tests", () => {
         },
     );
 
+    // The same migration also adds the approval rule of a credential
+    // configuration and who created an offer.
+    describeNullableColumn(
+        "AddDeferredApproval1787640000000 (credential_config.approval)",
+        new AddDeferredApproval1787640000000(),
+        {
+            table: "credential_config",
+            column: "approval",
+            entities: async () =>
+                Promise.all([
+                    import("../src/auth/tenant/entities/tenant.entity.js").then(
+                        (m) => m.TenantEntity,
+                    ),
+                    import("../src/auth/client/entities/client.entity.js").then(
+                        (m) => m.ClientEntity,
+                    ),
+                    import(
+                        "../src/crypto/key/entities/key-chain.entity.js"
+                    ).then((m) => m.KeyChainEntity),
+                    import(
+                        "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
+                    ).then((m) => m.AttributeProviderEntity),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ).then((m) => m.WebhookEndpointEntity),
+                    import(
+                        "../src/issuer/configuration/credentials/entities/credential.entity.js"
+                    ).then((m) => m.CredentialConfig),
+                ]),
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt"}', '[]')`,
+            ],
+            // An existing configuration issues without approval.
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableSessionColumn(
+        "AddDeferredApproval1787640000000 (session.createdBy)",
+        new AddDeferredApproval1787640000000(),
+        "createdBy",
+    );
+
     describe("NormalizeTrustListEntityInfo1786200000000", () => {
         const entity = (info: Record<string, unknown>) => ({
             type: "internal",
