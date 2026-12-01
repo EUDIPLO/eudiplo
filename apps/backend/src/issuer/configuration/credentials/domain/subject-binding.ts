@@ -87,14 +87,15 @@ export function subjectBindingReason(record: SubjectBindingRecord): string {
             ? formatPath(f.source)
             : `${formatPath(f.source)} (${f.result})`,
     );
-    const label =
-        record.outcome === "match"
-            ? "Subject binding matched"
-            : record.outcome === "mismatch"
-              ? "Subject binding mismatch"
-              : "Subject binding incomplete";
+    const label = OUTCOME_LABELS[record.outcome];
     return names.length > 0 ? `${label}: ${names.join(", ")}` : label;
 }
+
+const OUTCOME_LABELS: Record<SubjectBindingOutcome, string> = {
+    match: "Subject binding matched",
+    mismatch: "Subject binding mismatch",
+    incomplete: "Subject binding incomplete",
+};
 
 /** The check refused issuance (configured action `reject`). */
 export class SubjectBindingRejected extends Error {
@@ -150,11 +151,11 @@ function selectPresentedCredential(
         (entry): entry is Record<string, unknown> =>
             typeof entry === "object" && entry !== null,
     );
+    // Without a query ID, only an unambiguous presentation is compared.
+    const onlyEntry = entries.length === 1 ? entries[0] : undefined;
     const entry =
         credentialQueryId === undefined
-            ? entries.length === 1
-                ? entries[0]
-                : undefined
+            ? onlyEntry
             : entries.find((e) => e.id === credentialQueryId);
     if (!entry) return undefined;
     const rawValues = Array.isArray(entry.values)
@@ -172,7 +173,7 @@ function fieldResult(
     source: string | undefined,
     presented: Array<string | undefined>,
 ): SubjectBindingFieldResult {
-    if (presented.some((v) => v === undefined)) return "missing_presented";
+    if (presented.includes(undefined)) return "missing_presented";
     if (source === undefined) return "missing_source";
     return presented.every((v) => v === source) ? "match" : "mismatch";
 }
@@ -257,35 +258,9 @@ export function comparable(
  * YYYY-MM-DD; undefined for anything else or an impossible date.
  */
 function parseCalendarDate(text: string): string | undefined {
-    const value = text.trim();
-    let match =
-        /^(\d{4})-(\d{2})-(\d{2})(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/u.exec(
-            value,
-        );
-    let year: number;
-    let month: number;
-    let day: number;
-    if (match) {
-        [year, month, day] = [
-            Number(match[1]),
-            Number(match[2]),
-            Number(match[3]),
-        ];
-    } else if ((match = /^(\d{4})(\d{2})(\d{2})$/u.exec(value))) {
-        [year, month, day] = [
-            Number(match[1]),
-            Number(match[2]),
-            Number(match[3]),
-        ];
-    } else if ((match = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/u.exec(value))) {
-        [day, month, year] = [
-            Number(match[1]),
-            Number(match[2]),
-            Number(match[3]),
-        ];
-    } else {
-        return undefined;
-    }
+    const parts = calendarDateParts(text.trim());
+    if (!parts) return undefined;
+    const [year, month, day] = parts;
     const date = new Date(Date.UTC(year, month - 1, day));
     if (
         date.getUTCFullYear() !== year ||
@@ -294,6 +269,27 @@ function parseCalendarDate(text: string): string | undefined {
     )
         return undefined;
     return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](.+))?$/u;
+const ISO_TIME = /^[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?$/u;
+const BASIC_DATE = /^(\d{4})(\d{2})(\d{2})$/u;
+const DOTTED_DATE = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/u;
+
+/** Year, month and day of a date in one of the supported layouts. */
+function calendarDateParts(
+    value: string,
+): [number, number, number] | undefined {
+    const iso = ISO_DATE.exec(value) ?? BASIC_DATE.exec(value);
+    if (iso) {
+        // The time of an ISO 8601 date-time is checked, then ignored.
+        if (iso[4] !== undefined && !ISO_TIME.test(iso[4])) return undefined;
+        return [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+    }
+    const dotted = DOTTED_DATE.exec(value);
+    if (dotted)
+        return [Number(dotted[3]), Number(dotted[2]), Number(dotted[1])];
+    return undefined;
 }
 
 function digest(sessionId: string, value: string): string {

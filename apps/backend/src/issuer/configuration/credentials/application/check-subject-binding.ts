@@ -79,7 +79,7 @@ export class CheckSubjectBinding {
             session.id,
         );
         const subjectBindings = {
-            ...(current.subjectBindings ?? {}),
+            ...current.subjectBindings,
             [credentialConfigurationId]: record,
         };
         await this.sessions.updateForTenant(session.tenantId, session.id, {
