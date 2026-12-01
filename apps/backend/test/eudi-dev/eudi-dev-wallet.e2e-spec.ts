@@ -123,6 +123,12 @@ describe("eudi-dev wallet interoperability", () => {
         if (!x5c?.[0]) {
             throw new Error("eudi-dev wallet provider list has no x5c header");
         }
+        // The fixture folder provisions the issuance configuration, and the
+        // API refuses changes to file-managed resources until they are
+        // detached.
+        await backend.post(
+            "/config-bundles/resources/IssuanceConfig/issuance/detach",
+        );
         await backend.post("/issuer/config", {
             walletProviderTrustLists: [
                 { url: listUrl, verifierX509Der: x5c[0] },
@@ -242,6 +248,14 @@ describe("eudi-dev wallet interoperability", () => {
             baseURL: "https://localhost:3000",
             httpsAgent: unauthenticated.defaults.httpsAgent,
             headers: { Authorization: `Bearer ${token.access_token}` },
+        });
+        // Name the request and EUDIPLO's reason when a setup call fails.
+        backend.interceptors.response.use(undefined, (error) => {
+            const { config, response } = error ?? {};
+            throw new Error(
+                `${config?.method?.toUpperCase()} ${config?.url} answered ${response?.status}: ${JSON.stringify(response?.data)}`,
+                { cause: error },
+            );
         });
 
         await trustEudiDevWalletProvider();
