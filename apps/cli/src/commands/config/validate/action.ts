@@ -59,9 +59,9 @@ export async function validateTenantConfig(
 
     const rootPath = isAbsolute(pathArg) ? pathArg : join(context.cwd, pathArg);
     const policyArg = readStringFlag(parsed.flags, "secret-policy");
-    // --no-secret-policy matches the backend with an empty SECRET_POLICY_FILE;
-    // no flag matches it with SECRET_POLICY_FILE unset, which reads
-    // secret-policy.json of the configuration folder if it exists.
+    // --no-secret-policy matches a backend without secret-policy.json in its
+    // CONFIG_FOLDER; no flag reads secret-policy.json of the configuration
+    // folder if it exists, as the backend does.
     const tenantTemplates =
         parsed.flags["no-secret-policy"] === true
             ? []

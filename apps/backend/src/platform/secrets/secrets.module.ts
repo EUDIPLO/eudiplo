@@ -31,19 +31,18 @@ export interface SecretSettings {
 
 const SECRET_SETTINGS = Symbol("SECRET_SETTINGS");
 
-/** Name of the secret policy file read from CONFIG_FOLDER by default. */
-const DEFAULT_SECRET_POLICY_FILE = "secret-policy.json";
+/** Name of the secret policy file in CONFIG_FOLDER. */
+const SECRET_POLICY_FILE_NAME = "secret-policy.json";
 
 /**
  * The operator's secret policy file: secret references in secret fields,
  * read under its grants, and what `${VAR}` placeholders of tenant folders
- * may name besides the built-in variables. The file is `SECRET_POLICY_FILE`
- * or, while that is unset, `<CONFIG_FOLDER>/secret-policy.json` if it
- * exists, like the global `kms.json`. `SECRET_POLICY_FILE=""` turns the
- * default off. Without a file no reference is read, every value is a
+ * may name besides the built-in variables. The file is
+ * `<CONFIG_FOLDER>/secret-policy.json`, next to the global `kms.json`, and
+ * it is optional. Without it no reference is read, every value is a
  * literal, and the files of tenant folders may name only the built-in
- * variables (builtInTenantVariables). A file that is set but missing, or
- * invalid, stops the startup.
+ * variables (builtInTenantVariables). A file that exists but cannot be read,
+ * or is invalid, stops the startup.
  */
 export function loadSecretSettings(
     config: Pick<ConfigService, "get">,
@@ -51,23 +50,17 @@ export function loadSecretSettings(
     readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
 ): SecretSettings {
     const none = { references: new SecretReferences(), templates: {} };
-    const setting = config.get<string>("SECRET_POLICY_FILE");
     const configFolder = config.get<string>("CONFIG_FOLDER");
-    const path =
-        setting ??
-        (configFolder
-            ? join(resolve(configFolder), DEFAULT_SECRET_POLICY_FILE)
-            : "");
-    if (!path) return none;
+    if (!configFolder) return none;
+    const path = join(resolve(configFolder), SECRET_POLICY_FILE_NAME);
     let text: string;
     try {
         text = readFile(path);
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        // The default location is optional; a configured file is not.
-        if (setting === undefined && code === "ENOENT") return none;
+        if (code === "ENOENT") return none;
         throw new SecretPolicyError([
-            `${setting === undefined ? "Secret policy file" : "SECRET_POLICY_FILE"} ${path} cannot be read: ${code ?? (error as Error).message}`,
+            `Secret policy file ${path} cannot be read: ${code ?? (error as Error).message}`,
         ]);
     }
     let read: ReturnType<typeof readSecretPolicyFile>;
@@ -83,8 +76,7 @@ export function loadSecretSettings(
                 ),
         });
     } catch (error) {
-        // Name the file: without SECRET_POLICY_FILE, the operator may not
-        // know that one was read.
+        // Name the file: the operator may not know that one was read.
         if (error instanceof SecretPolicyError)
             throw new SecretPolicyError(
                 error.issues.map((issue) => `${path}: ${issue}`),
@@ -93,11 +85,7 @@ export function loadSecretSettings(
     }
     const { policy, templates } = read;
     const logger = new Logger("SecretReferences");
-    logger.log(
-        setting === undefined
-            ? `Secret references are read under the policy in ${path}, found in CONFIG_FOLDER while SECRET_POLICY_FILE is unset`
-            : `Secret references are read under the policy in ${path}`,
-    );
+    logger.log(`Secret references are read under the policy in ${path}`);
     if (templates.tenant)
         logger.log(
             `Placeholders in tenant folders may name, besides ${builtInTenantVariables().join(", ")}: ${templates.tenant.join(", ") || "(none)"}`,

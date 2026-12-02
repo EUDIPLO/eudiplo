@@ -11,10 +11,8 @@ instead of in EUDIPLO's database. The value is then a reference such as
 `${vault:kv/eudiplo/acme/shop#token}`, which EUDIPLO reads when it sends a
 request and keeps only in memory.
 
-Secret references are off until EUDIPLO loads a secret policy: the file
-[`SECRET_POLICY_FILE`](../reference/environment-variables.md#secret-references)
-names or, while that is unset, `secret-policy.json` in `CONFIG_FOLDER`
-([the policy file](#the-policy-file)). Without one, no reference is read. A configuration file or bundle that holds
+Secret references are off until EUDIPLO loads a secret policy:
+`secret-policy.json` in `CONFIG_FOLDER` ([the policy file](#the-policy-file)). Without one, no reference is read. A configuration file or bundle that holds
 one in a secret field is refused (plan issue `SECRET_REFERENCE_WITHOUT_POLICY`),
 so that its text never becomes the secret; only a value written directly
 through the API, such as `${vault:…}` as a webhook API key, is stored and sent
@@ -61,14 +59,14 @@ The policy file says which sources exist, what each tenant may name and, optiona
 invalid. It is not part of any tenant configuration and cannot be changed
 through the API.
 
-EUDIPLO reads the file `SECRET_POLICY_FILE` names (absolute, or relative to
-the backend's working directory, `/app` in the image), which must exist.
-While the variable is unset, it reads `secret-policy.json` in `CONFIG_FOLDER`
-if that file exists, next to the global `kms.json`; `SECRET_POLICY_FILE=`
-(empty) turns this off. Whoever can write the policy can grant secrets, so
-when others can change `CONFIG_FOLDER`, for example through a
-[Git repository](tenant-folders-in-git.md), set `SECRET_POLICY_FILE` to a
-file outside it, or to an empty value.
+EUDIPLO reads `secret-policy.json` in `CONFIG_FOLDER`, next to the global
+`kms.json`, if that file exists; there is no other location. Without the file,
+EUDIPLO runs without a policy. Whoever can write the policy can grant secrets,
+so the root of `CONFIG_FOLDER` belongs to the operator, as the global
+`kms.json` does: when others can change the tenant folders, for example
+through a [Git repository](tenant-folders-in-git.md), keep them from writing
+`secret-policy.json`, for example by mounting the file read-only into the
+folder.
 
 ```json
 {

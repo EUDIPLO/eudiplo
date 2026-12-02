@@ -52,7 +52,6 @@ describe("single-resource configuration documents", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
-        "SECRET_POLICY_FILE",
     ] as const;
     const originalEnvironment = Object.fromEntries(
         overridden.map((key) => [key, process.env[key]]),
@@ -120,9 +119,8 @@ describe("single-resource configuration documents", () => {
         // The downloaded documents name their secrets as env references
         // in each tenant's own namespace, `<TENANT>__*`, which the policy
         // grants to that tenant only. No templates.tenant is needed.
-        const policyFile = join(runtimeFolder, "secret-policy.json");
         writeFileSync(
-            policyFile,
+            join(configRoot, "secret-policy.json"),
             JSON.stringify({
                 tenants: {
                     demo: { env: ["DEMO__*"] },
@@ -130,7 +128,6 @@ describe("single-resource configuration documents", () => {
                 },
             }),
         );
-        process.env.SECRET_POLICY_FILE = policyFile;
 
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({

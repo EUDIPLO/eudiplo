@@ -43,7 +43,6 @@ describe("configuration variable scope", () => {
                 "AUTH_CLIENT_SECRET",
                 "DB_PASSWORD",
                 "S3_SECRET_ACCESS_KEY",
-                "SECRET_POLICY_FILE",
             ]) {
                 expect(refusedConfigVariable(name, scope, [name])).toContain(
                     "setting of EUDIPLO itself",

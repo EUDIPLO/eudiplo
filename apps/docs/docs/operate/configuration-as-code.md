@@ -229,16 +229,15 @@ jobs:
 ```
 
 `--secret-policy` takes a copy of the instance's secret policy file
-(`SECRET_POLICY_FILE`); without it, the CLI reads `secret-policy.json` of the
-configuration folder that holds the tenant folders (the folder given to
-`validate tenants`, the parent of the one given to `validate tenant`) if it
-exists, and says so; that matches the backend only while the instance runs
-without `SECRET_POLICY_FILE`. Otherwise pass the instance's policy with
-`--secret-policy`, so that the job refuses the variables the backend refuses;
-the file holds no secret. For an instance that runs with an empty
-`SECRET_POLICY_FILE`, pass `--no-secret-policy`: the CLI then reads no policy
-file and fails on every `${VAR}` placeholder other than `PUBLIC_URL`, as that
-backend does. It does not check secret references: such a backend refuses every
+(`secret-policy.json` in its `CONFIG_FOLDER`); without it, the CLI reads
+`secret-policy.json` of the configuration folder that holds the tenant folders
+(the folder given to `validate tenants`, the parent of the one given to
+`validate tenant`) if it exists, and says so. When the repository does not
+hold the instance's policy, pass a copy with `--secret-policy`, so that the
+job refuses the variables the backend refuses; the file holds no secret. For
+an instance without a secret policy, pass `--no-secret-policy`: the CLI then
+reads no policy file and fails on every `${VAR}` placeholder other than
+`PUBLIC_URL`, as that backend does. It does not check secret references: such a backend refuses every
 `${env:…}` or `${vault:…}` reference in a secret field on import. Given both flags, the last one
 wins. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
 in `config plan` and `config import` differently
