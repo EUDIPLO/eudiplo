@@ -787,4 +787,4 @@ export function mdocDataElementFields(
  * The namespace an mdoc issuer puts claims in that name none of their own:
  * `org.iso.18013.5.1` for the mDL, the docType itself for any other.
  */
-export { mdocDefaultNamespace };
+export { mdocDefaultNamespace } from "@eudiplo/config-format/mdoc-image-elements.js";

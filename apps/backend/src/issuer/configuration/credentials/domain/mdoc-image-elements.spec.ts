@@ -59,7 +59,7 @@ describe("mDOC image fields: upgrade and validation agree", () => {
             fields,
         );
         // Validation refuses exactly the fields the upgrade changes.
-        expect(mdocImageFieldProblems(fields, docType).length).toBe(
+        expect(mdocImageFieldProblems(fields, docType)).toHaveLength(
             upgrade.changed.length + upgrade.refused.length,
         );
         // After the upgrade, validation accepts the configuration.

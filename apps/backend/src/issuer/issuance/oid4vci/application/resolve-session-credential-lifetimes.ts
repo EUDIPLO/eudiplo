@@ -28,28 +28,47 @@ export class ResolveSessionCredentialLifetimes {
     ): Promise<Record<string, number> | undefined> {
         const entries = Object.entries(lifetimes ?? {});
         if (entries.length === 0) return undefined;
-        for (const [credentialConfigurationId, seconds] of entries) {
-            const configuration = await this.configurations.findForTenant(
-                tenantId,
-                credentialConfigurationId,
-            );
-            // An unknown configuration is refused with the offer itself.
-            if (!configuration) continue;
-            const policy = configuration.policyId
-                ? await this.policies.current(tenantId, configuration.policyId)
-                : null;
-            const longest = longestOfferCredentialLifetime(
-                configuration,
-                policy?.maxCredentialLifetimeSeconds,
-            );
-            if (longest !== undefined && seconds > longest) {
+        const longest = await Promise.all(
+            entries.map(([credentialConfigurationId]) =>
+                this.longest(tenantId, credentialConfigurationId),
+            ),
+        );
+        for (const [
+            index,
+            [credentialConfigurationId, seconds],
+        ] of entries.entries()) {
+            const limit = longest[index];
+            if (limit !== undefined && seconds > limit) {
                 throw new CredentialLifetimeTooLong(
                     credentialConfigurationId,
                     seconds,
-                    longest,
+                    limit,
                 );
             }
         }
         return Object.fromEntries(entries);
+    }
+
+    /**
+     * The longest lifetime an offer may set for the configuration; undefined
+     * when nothing limits it or the configuration does not exist (an unknown
+     * configuration is refused with the offer itself).
+     */
+    private async longest(
+        tenantId: string,
+        credentialConfigurationId: string,
+    ): Promise<number | undefined> {
+        const configuration = await this.configurations.findForTenant(
+            tenantId,
+            credentialConfigurationId,
+        );
+        if (!configuration) return undefined;
+        const policy = configuration.policyId
+            ? await this.policies.current(tenantId, configuration.policyId)
+            : null;
+        return longestOfferCredentialLifetime(
+            configuration,
+            policy?.maxCredentialLifetimeSeconds,
+        );
     }
 }

@@ -172,6 +172,13 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
  * - Authorization and token management
  * - Credential issuance workflows
  */
+/** What an offer records on its session per credential configuration. */
+const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
+interface OfferSessionResolvers {
+    issuancePolicies: ResolveSessionIssuancePolicies;
+    credentialLifetimes: ResolveSessionCredentialLifetimes;
+}
+
 @Module({
     imports: [
         AuditLogModule,
@@ -395,6 +402,20 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 new ResolveSessionCredentialLifetimes(configurations, policies),
         },
         {
+            provide: OFFER_SESSION_RESOLVERS,
+            inject: [
+                ResolveSessionIssuancePolicies,
+                ResolveSessionCredentialLifetimes,
+            ],
+            useFactory: (
+                issuancePolicies: ResolveSessionIssuancePolicies,
+                credentialLifetimes: ResolveSessionCredentialLifetimes,
+            ): OfferSessionResolvers => ({
+                issuancePolicies,
+                credentialLifetimes,
+            }),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -402,8 +423,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
-                ResolveSessionIssuancePolicies,
-                ResolveSessionCredentialLifetimes,
+                OFFER_SESSION_RESOLVERS,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -412,8 +432,10 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
-                issuancePolicies: ResolveSessionIssuancePolicies,
-                credentialLifetimes: ResolveSessionCredentialLifetimes,
+                {
+                    issuancePolicies,
+                    credentialLifetimes,
+                }: OfferSessionResolvers,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
