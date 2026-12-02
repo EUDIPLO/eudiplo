@@ -195,7 +195,7 @@ export class StatusListService implements OnApplicationBootstrap {
     /** New lists being created for allocation, by tenant. */
     private readonly listCreations = new Map<
         string,
-        Promise<StatusListEntity>
+        { done: Promise<StatusListEntity> }
     >();
     private readonly retryDelayMs = 100;
 
@@ -1490,7 +1490,7 @@ export class StatusListService implements OnApplicationBootstrap {
         // too: wait for it instead of creating a second list.
         const running = this.listCreations.get(options.tenantId);
         if (running) {
-            await running.catch(() => undefined);
+            await running.done.catch(() => undefined);
             const { entries } = await this.runSerialized(() =>
                 this.allocateEntriesTransaction(options),
             );
@@ -1509,12 +1509,14 @@ export class StatusListService implements OnApplicationBootstrap {
                 created.stack,
             );
         })();
-        this.listCreations.set(options.tenantId, creation);
+        // An entry of its own, so a later creation's entry is never removed.
+        const entry = { done: creation };
+        this.listCreations.set(options.tenantId, entry);
         let newList: StatusListEntity;
         try {
             newList = await creation;
         } finally {
-            if (this.listCreations.get(options.tenantId) === creation)
+            if (this.listCreations.get(options.tenantId) === entry)
                 this.listCreations.delete(options.tenantId);
         }
         if (newList.stack.length < options.count) {

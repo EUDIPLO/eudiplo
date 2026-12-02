@@ -41,6 +41,7 @@ import { AddTrustListProfile1787250000000 } from "../src/database/migrations/178
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
 import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
 import { AddStatusListPublication1788100000000 } from "../src/database/migrations/1788100000000-AddStatusListPublication.js";
+import { AddTenantStatusListPublication1788100000001 } from "../src/database/migrations/1788100000001-AddTenantStatusListPublication.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
@@ -1574,8 +1575,8 @@ describe("Migration tests", () => {
     );
 
     describeNullableColumn(
-        "AddStatusListPublication1788100000000 (tenant_entity)",
-        new AddStatusListPublication1788100000000(),
+        "AddTenantStatusListPublication1788100000001",
+        new AddTenantStatusListPublication1788100000001(),
         {
             table: "tenant_entity",
             column: "statusListPublication",

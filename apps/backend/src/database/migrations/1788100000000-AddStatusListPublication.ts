@@ -7,13 +7,14 @@ import {
 /**
  * External publication of status list tokens (issue #1765, item 6):
  *
- * - `tenant_entity.statusListPublication`: the tenant's publication target
- *   (null: none), its secret encrypted at rest.
  * - `status_list_entity`: the list's URIs when it is served from the target
  *   (`uri`, `cwtUri`; null: EUDIPLO's endpoint), and the state of the push
  *   of its current tokens.
  *
- * All additions are additive. Existing lists keep EUDIPLO's URI.
+ * All additions are additive. Existing lists keep EUDIPLO's URI. The
+ * tenant's target is added by AddTenantStatusListPublication1788100000001,
+ * apart from this one: dropping a tenant column on SQLite rebuilds the
+ * tenant table, whose cascade would delete the status lists.
  */
 export class AddStatusListPublication1788100000000
     implements MigrationInterface
@@ -23,18 +24,6 @@ export class AddStatusListPublication1788100000000
     public async up(queryRunner: QueryRunner): Promise<void> {
         const isPostgres = queryRunner.connection.options.type === "postgres";
         const timestamp = isPostgres ? "timestamp" : "datetime";
-
-        const tenant = await queryRunner.getTable("tenant_entity");
-        if (tenant && !tenant.findColumnByName("statusListPublication")) {
-            await queryRunner.addColumn(
-                "tenant_entity",
-                new TableColumn({
-                    name: "statusListPublication",
-                    type: "json",
-                    isNullable: true,
-                }),
-            );
-        }
 
         const lists = await queryRunner.getTable("status_list_entity");
         if (!lists) return;
@@ -106,13 +95,6 @@ export class AddStatusListPublication1788100000000
                     await queryRunner.dropColumn("status_list_entity", name);
                 }
             }
-        }
-        const tenant = await queryRunner.getTable("tenant_entity");
-        if (tenant?.findColumnByName("statusListPublication")) {
-            await queryRunner.dropColumn(
-                "tenant_entity",
-                "statusListPublication",
-            );
         }
     }
 }
