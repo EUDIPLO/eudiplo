@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { CREDENTIAL_HEADERS_DESCRIPTIONS } from "../schemas/key-chain.schema.js";
 import { KeyUsageType } from "../types/key-usage-type.js";
-import { KeyChainType } from "./key-chain-create.dto.js";
+import { CredentialHeadersDto, KeyChainType } from "./key-chain-create.dto.js";
 
 /**
  * EC JWK for export. Includes the private key for database-held keys only.
@@ -88,4 +89,10 @@ export class KeyChainExportDto {
 
     @ApiPropertyOptional({ description: "Rotation policy." })
     rotationPolicy?: ExportRotationPolicyDto;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.object,
+        type: CredentialHeadersDto,
+    })
+    credentialHeaders?: CredentialHeadersDto;
 }

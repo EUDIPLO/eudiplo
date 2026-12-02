@@ -67,7 +67,7 @@ rejects versions newer than its own.
 | `Tenant`             | `TenantConfigFile`            | 5               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
+| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 9               |           |
@@ -281,6 +281,12 @@ for the key chains that sign access tokens
 A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
 type `authorizationServer` as v4 (as 10.x read it).
 
+**KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
+`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
+A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
+chain file with `credentialHeaders` as v5.
+
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key
 chain per usage type, used where no configuration names one. v1 has one entry,
@@ -323,6 +329,10 @@ the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
 document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
 
+**WebhookEndpoint v3** comes with EUDIPLO 11.0 as well. `events` may also list
+the [deferred transaction events](webhook-events.md#deferred-transaction-webhook)
+(`deferred.*`). A v2 document is migrated unchanged. 10.x cannot read v3 files.
+
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
 `audit:read` to a client with `clients:manage` and `keys:manage` to one with
@@ -360,9 +370,8 @@ same message, as there is no current version to upgrade it to.
 
 Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
-name contains `\` or is `kms.json` or `secret-policy.json`, which is skipped with a warning
-(while `SECRET_POLICY_FILE` is unset, a `secret-policy.json` directory stops
-the startup instead); a tenant
+name contains `\` or is `kms.json`, which is skipped with a warning, or is
+`secret-policy.json`, which stops the startup; a tenant
 that does not exist yet is created only if its folder contains `info.json`.
 Each file is a [document](#document-envelope); only `kms.json` may hold the
 bare `spec`. `secret-policy.json` is no tenant configuration but the
@@ -371,7 +380,7 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ```text
 <CONFIG_FOLDER>/
 ├── kms.json                    global KMS providers
-├── secret-policy.json          secret policy, while SECRET_POLICY_FILE is unset
+├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
     ├── info.json               Tenant (name, description, session and status-list defaults)
     ├── kms.json                tenant KMS providers, merged over the global file

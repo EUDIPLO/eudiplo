@@ -2,12 +2,13 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { JWK } from "jose";
 import { createZodDto } from "nestjs-zod";
 import {
+    CREDENTIAL_HEADERS_DESCRIPTIONS,
     EcJwkSchema,
     KeyChainImportSchema,
     RotationPolicyImportSchema,
 } from "../schemas/key-chain.schema.js";
 import { KeyUsageType } from "../types/key-usage-type.js";
-import { KeyChainType } from "./key-chain-create.dto.js";
+import { CredentialHeadersDto, KeyChainType } from "./key-chain-create.dto.js";
 
 /**
  * JWK structure for EC keys (P-256).
@@ -120,4 +121,10 @@ export class KeyChainImportDto extends createZodDto(KeyChainImportSchema) {
             "Rotation policy. Without type, enabling it makes the imported key a root CA signer and a new leaf key is generated; if crt is provided, the selected root CA certificate must have CA=true and its public key must match the imported private key. Exception: if crt is a single self-signed certificate that is not a CA, as in the export of a standalone key chain, the imported key stays the signing key and is rotated like a standalone key chain. With rotation enabled, intervalDays defaults to 90 and certValidityDays to 365; without it, no intervals are stored.",
     })
     rotationPolicy?: RotationPolicyImportDto;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.object,
+        type: CredentialHeadersDto,
+    })
+    credentialHeaders?: CredentialHeadersDto;
 }

@@ -1,0 +1,343 @@
+import type { ConfigResourceKind } from "./config-format.js";
+import { parseSecretReference, type SecretReference } from "./config-values.js";
+import {
+    fieldKind,
+    type SecretScope,
+    type SecretUse,
+    secretIdentity,
+} from "./secret-policy.js";
+
+/*
+ * The secret fields of configuration resources: the fields that may hold a
+ * secret reference (`${env:…}`, `${vault:…}`), and how each is used (its
+ * `<Kind>:<path>` field and the address its value is sent to), which the
+ * secret policy's grants decide on. Shared by the backend, which checks a
+ * reference before it stores or sends it, and the CLI, which checks tenant
+ * folders offline.
+ */
+
+/** The kind of the fields that hold KMS provider credentials. */
+export const KMS_CONFIG_KIND = "KmsConfig";
+
+/**
+ * Credential fields of a KMS configuration. The backend derives the same
+ * list from its schema (`KMS_SECRET_PATHS`), and a test keeps both equal.
+ */
+export const KMS_CREDENTIAL_PATHS: readonly string[] = [
+    "providers.*.vaultToken",
+    "providers.*.secretAccessKey",
+    "providers.*.pin",
+    "providers.*.auth.token",
+    "providers.*.auth.clientSecret",
+    "providers.*.clientSecret",
+    "providers.*.sad",
+    "providers.*.authorizeAuthData.*.value",
+];
+
+/**
+ * Settings that name where a credential is sent, by provider type and
+ * credential path (relative to the provider, `*` for any array index). A
+ * credential kept as `<redacted>` must keep these, and a secret reference
+ * bound to origins is checked against them.
+ *
+ * `aws-kms` is not listed: the secret access key only signs requests to AWS
+ * and is never sent ({@link kmsCredentialUse} names the region's endpoint).
+ */
+export const KMS_CREDENTIAL_DESTINATIONS: Record<
+    string,
+    Record<string, string[]>
+> = {
+    vault: { vaultToken: ["vaultUrl"] },
+    pkcs11: { pin: ["library"] },
+    http: {
+        "auth.token": ["baseUrl"],
+        "auth.clientSecret": ["auth.tokenUrl"],
+    },
+    csc: {
+        clientSecret: ["tokenUrl"],
+        sad: ["baseUrl"],
+        "authorizeAuthData.*.value": ["baseUrl"],
+    },
+};
+
+/** The field of a client secret in grants of the secret policy. */
+export const CLIENT_SECRET_FIELD = "Client:secret";
+
+/** The field of the upstream client secret of a chained authorization server. */
+export const UPSTREAM_CLIENT_SECRET_FIELD =
+    "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
+
+/** The kinds whose stored webhook may send a referenced API key. */
+export type StoredWebhookKind = "WebhookEndpoint" | "AttributeProvider";
+
+/** The field of the API key of a stored webhook of `kind`. */
+export const storedWebhookSecretField = (kind: StoredWebhookKind) =>
+    `${kind}:auth.config.value`;
+
+/** An AWS region name, such as `eu-central-1` or `us-gov-west-1`. */
+const AWS_REGION = /^[a-z]{2}(?:-[a-z0-9]+)+-\d$/;
+
+/** A credential of a provider: its path below the provider, and its value. */
+export interface KmsCredential {
+    path: (string | number)[];
+    value: string;
+}
+
+/** Whether `path` matches `pattern`, `*` standing for one segment. */
+export function matches(pattern: string, path: (string | number)[]): boolean {
+    const parts = pattern.split(".");
+    return (
+        parts.length === path.length &&
+        parts.every((part, index) => part === "*" || part === `${path[index]}`)
+    );
+}
+
+/** The value at `path` of `node`, or undefined. */
+export function valueAt(node: unknown, path: (string | number)[]): unknown {
+    return path.reduce<unknown>(
+        (current, key) =>
+            current && typeof current === "object"
+                ? (current as Record<string, unknown>)[key]
+                : undefined,
+        node,
+    );
+}
+
+/** Every credential of `provider` that holds a string ({@link KMS_CREDENTIAL_PATHS}). */
+export function kmsCredentials(provider: unknown): KmsCredential[] {
+    const found: KmsCredential[] = [];
+    const visit = (node: unknown, path: (string | number)[]): void => {
+        if (typeof node === "string") {
+            if (
+                KMS_CREDENTIAL_PATHS.some((pattern) =>
+                    matches(pattern, ["providers", 0, ...path]),
+                )
+            )
+                found.push({ path, value: node });
+            return;
+        }
+        if (Array.isArray(node)) {
+            node.forEach((item, index) => visit(item, [...path, index]));
+            return;
+        }
+        if (node && typeof node === "object")
+            for (const [key, item] of Object.entries(node))
+                visit(item, [...path, key]);
+    };
+    visit(provider, []);
+    return found;
+}
+
+/**
+ * How the credential at `path` of a provider is used: by the tenant whose
+ * `kms.json` holds it, or the instance for the global file, sent to the
+ * address its destination setting names.
+ *
+ * The field names no provider: positions in lists are `*`, and a provider's
+ * `id` is not part of it. A tenant chooses both for the providers it
+ * writes, so neither could tie a grant to a provider; the grant is tied to
+ * the kind of credential (its path) and the server it is sent to.
+ */
+export function kmsCredentialUse(
+    scope: SecretScope,
+    provider: { readonly type: string },
+    path: (string | number)[],
+): SecretUse {
+    const destinationPath = Object.entries(
+        KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {},
+    ).find(([pattern]) => matches(pattern, path))?.[1]?.[0];
+    const region = (provider as { region?: unknown }).region;
+    const destination =
+        provider.type === "aws-kms"
+            ? // Only a region name: other text could make the policy see
+              // another origin than the one the SDK calls.
+              typeof region === "string" && AWS_REGION.test(region)
+                ? `https://kms.${region}.amazonaws.com`
+                : undefined
+            : destinationPath
+              ? valueAt(provider, destinationPath.split("."))
+              : undefined;
+    return {
+        scope,
+        field: `${KMS_CONFIG_KIND}:providers.*.${path
+            .map((part) => (typeof part === "number" ? "*" : part))
+            .join(".")}`,
+        ...(typeof destination === "string" ? { destination } : {}),
+    };
+}
+
+/** A secret field of a resource that holds a string. */
+export interface SecretFieldValue {
+    /** Where it is in the spec, such as `providers[0].clientSecret`. */
+    path: string;
+    value: string;
+    /** How the backend checks a reference in it before storing it. */
+    use: SecretUse;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+
+const pathText = (path: (string | number)[]) =>
+    path
+        .map((part, index) =>
+            typeof part === "number"
+                ? `[${part}]`
+                : index === 0
+                  ? part
+                  : `.${part}`,
+        )
+        .join("");
+
+/**
+ * The secret fields of a resource's spec that hold a string, with the use
+ * the backend checks when it stores the resource:
+ *
+ * - `KmsConfig`: the provider credentials, sent to their destination
+ *   setting (`scope` is the instance for the global `kms.json`).
+ * - `IssuanceConfig`: the upstream client secret of a chained authorization
+ *   server, sent to its `issuer`.
+ * - `WebhookEndpoint`, `AttributeProvider`: the API key, sent to `url`.
+ * - `Client`: the client secret, which is never sent.
+ */
+export function secretFieldValues(
+    kind: ConfigResourceKind | undefined,
+    spec: unknown,
+    scope: SecretScope,
+): SecretFieldValue[] {
+    if (!isObject(spec)) return [];
+    switch (kind) {
+        case "KmsConfig": {
+            const providers = Array.isArray(spec.providers)
+                ? spec.providers
+                : [];
+            return providers.flatMap((provider, index) =>
+                isObject(provider) && typeof provider.type === "string"
+                    ? kmsCredentials(provider).map((credential) => ({
+                          path: pathText([
+                              "providers",
+                              index,
+                              ...credential.path,
+                          ]),
+                          value: credential.value,
+                          use: kmsCredentialUse(
+                              scope,
+                              provider as { type: string },
+                              credential.path,
+                          ),
+                      }))
+                    : [],
+            );
+        }
+        case "IssuanceConfig": {
+            const servers = Array.isArray(spec.authorizationServers)
+                ? spec.authorizationServers
+                : [];
+            return servers.flatMap((server, index) => {
+                if (!isObject(server) || server.type !== "chained") return [];
+                const upstream = isObject(server.upstream)
+                    ? server.upstream
+                    : {};
+                const secret = upstream.clientSecret;
+                if (typeof secret !== "string" || secret === "") return [];
+                return [
+                    {
+                        path: `authorizationServers[${index}].upstream.clientSecret`,
+                        value: secret,
+                        use: {
+                            scope,
+                            field: UPSTREAM_CLIENT_SECRET_FIELD,
+                            destination:
+                                typeof upstream.issuer === "string"
+                                    ? upstream.issuer
+                                    : "",
+                        },
+                    },
+                ];
+            });
+        }
+        case "WebhookEndpoint":
+        case "AttributeProvider": {
+            const auth = spec.auth;
+            if (!isObject(auth) || auth.type !== "apiKey") return [];
+            const value = isObject(auth.config) ? auth.config.value : undefined;
+            if (typeof value !== "string") return [];
+            return [
+                {
+                    path: "auth.config.value",
+                    value,
+                    use: {
+                        scope,
+                        field: storedWebhookSecretField(kind),
+                        ...(typeof spec.url === "string"
+                            ? { destination: spec.url }
+                            : {}),
+                    },
+                },
+            ];
+        }
+        case "Client":
+            return typeof spec.secret === "string"
+                ? [
+                      {
+                          path: "secret",
+                          value: spec.secret,
+                          use: { scope, field: CLIENT_SECRET_FIELD },
+                      },
+                  ]
+                : [];
+        default:
+            return [];
+    }
+}
+
+/** The variables `value` names, in both placeholder forms. */
+export const placeholderNames = (value: string) => [
+    ...new Set(
+        [...value.matchAll(/\$\{([A-Z0-9_]+)[:}]/g)].map((match) => match[1]),
+    ),
+];
+
+/** The secrets a credential value names: references and placeholders. */
+function namedSecrets(value: string): string[] {
+    const parsed = parseSecretReference(value);
+    if (parsed?.ok) return [secretIdentity(parsed.reference)];
+    // A placeholder, `${VAR}` or `${VAR:default}`, reads the same variable
+    // as ${env:VAR}.
+    return placeholderNames(value).map((name) => `env:${name}`);
+}
+
+/**
+ * The secrets the provider credentials of a tenant's `kms.json` name
+ * ({@link secretIdentity}), as references or placeholders: `spec` is the
+ * file's spec before placeholders are resolved.
+ */
+export function kmsNamedSecrets(spec: unknown): Set<string> {
+    const providers =
+        isObject(spec) && Array.isArray(spec.providers) ? spec.providers : [];
+    return new Set(
+        providers.flatMap((provider) =>
+            kmsCredentials(provider).flatMap(({ value }) =>
+                namedSecrets(value),
+            ),
+        ),
+    );
+}
+
+/**
+ * The kind that keeps `reference` to itself in a tenant's scope: KmsConfig
+ * when the tenant's `kms.json` names the secret (`named`, from
+ * {@link kmsNamedSecrets}), so that a client that may write another field,
+ * such as a webhook's API key, cannot get the value of a KMS credential.
+ * Undefined for a use in the fields of KmsConfig itself and for the
+ * instance.
+ */
+export function kmsReservedFor(
+    named: ReadonlySet<string>,
+    reference: SecretReference,
+    { scope, field }: SecretUse,
+): string | undefined {
+    if (scope.type !== "tenant" || fieldKind(field) === KMS_CONFIG_KIND)
+        return undefined;
+    return named.has(secretIdentity(reference)) ? KMS_CONFIG_KIND : undefined;
+}

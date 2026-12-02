@@ -26,7 +26,6 @@ describe("Secret policy: allow-list for placeholders of tenant folders", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
-        "SECRET_POLICY_FILE",
         ...Object.keys(variables),
     ];
     const before = Object.fromEntries(
@@ -69,14 +68,14 @@ describe("Secret policy: allow-list for placeholders of tenant folders", () => {
         tenantFolder(listedTenant, { url: "${E2E_TMPL_HOOK_URL}" });
         // The same files, except for the variable named.
         tenantFolder(refusedTenant, { url: "${E2E_UNLISTED_URL}" });
-        const policyFile = join(runtimeFolder, "secret-policy.json");
-        write(policyFile, { templates: { tenant: ["E2E_TMPL_*"] } });
+        write(join(runtimeFolder, "config", "secret-policy.json"), {
+            templates: { tenant: ["E2E_TMPL_*"] },
+        });
 
         Object.assign(process.env, variables, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
             FOLDER: runtimeFolder,
-            SECRET_POLICY_FILE: policyFile,
         });
         // Imported after the environment is set, so the startup import runs.
         const { AppModule } = await import("../../src/app.module.js");

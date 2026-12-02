@@ -3279,6 +3279,24 @@ export const RotationPolicyResponseDtoSchema = {
     ]
 } as const;
 
+export const CredentialHeadersDtoSchema = {
+    type: 'object',
+    properties: {
+        x5u: {
+            description: 'Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.',
+            type: 'boolean',
+            default: false
+        },
+        thumbprint: {
+            description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
+            type: 'boolean',
+            default: false
+        }
+    },
+    description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.',
+    additionalProperties: false
+} as const;
+
 export const KeyChainResponseDtoSchema = {
     type: 'object',
     properties: {
@@ -3382,6 +3400,14 @@ export const KeyChainResponseDtoSchema = {
             allOf: [
                 {
                     $ref: '#/components/schemas/RotationPolicyResponseDto'
+                }
+            ]
+        },
+        credentialHeaders: {
+            description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither. Absent when none is set.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/CredentialHeadersDto'
                 }
             ]
         },
@@ -3530,6 +3556,14 @@ export const KeyChainExportDtoSchema = {
                     $ref: '#/components/schemas/ExportRotationPolicyDto'
                 }
             ]
+        },
+        credentialHeaders: {
+            description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/CredentialHeadersDto'
+                }
+            ]
         }
     },
     required: [
@@ -3653,6 +3687,25 @@ export const KeyChainCreateDtoSchema = {
             allOf: [
                 {
                     $ref: '#/components/schemas/RotationPolicyCreateDto'
+                }
+            ]
+        },
+        credentialHeaders: {
+            properties: {
+                x5u: {
+                    description: 'Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.',
+                    type: 'boolean'
+                },
+                thumbprint: {
+                    description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
+                    type: 'boolean'
+                }
+            },
+            additionalProperties: false,
+            description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/CredentialHeadersDto'
                 }
             ]
         }
@@ -3861,6 +3914,25 @@ export const KeyChainImportDtoSchema = {
                     $ref: '#/components/schemas/RotationPolicyImportDto'
                 }
             ]
+        },
+        credentialHeaders: {
+            properties: {
+                x5u: {
+                    description: 'Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.',
+                    type: 'boolean'
+                },
+                thumbprint: {
+                    description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
+                    type: 'boolean'
+                }
+            },
+            additionalProperties: false,
+            description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/CredentialHeadersDto'
+                }
+            ]
         }
     },
     required: [
@@ -3929,6 +4001,25 @@ export const KeyChainUpdateDtoSchema = {
         activeCertificate: {
             description: 'Active certificate chain in PEM format, leaf first, for example the certificate an external CA issued for a CSR from `GET /api/key-chain/{id}/csr`. The leaf must hold the public key of the active key, and each further certificate must have issued the one before it.',
             type: 'string'
+        },
+        credentialHeaders: {
+            description: 'Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.',
+            properties: {
+                x5u: {
+                    description: 'Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.',
+                    type: 'boolean'
+                },
+                thumbprint: {
+                    description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
+                    type: 'boolean'
+                }
+            },
+            additionalProperties: false,
+            allOf: [
+                {
+                    $ref: '#/components/schemas/CredentialHeadersDto'
+                }
+            ]
         }
     },
     additionalProperties: false
@@ -4716,10 +4807,16 @@ export const WebhookEndpointEntitySchema = {
                     'credentials.revoked',
                     'session.fetched',
                     'session.expired',
-                    'credentials.status_changed'
+                    'credentials.status_changed',
+                    'deferred.pending',
+                    'deferred.completed',
+                    'deferred.failed',
+                    'deferred.approved',
+                    'deferred.rejected',
+                    'deferred.delivered'
                 ]
             },
-            description: 'Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.'
+            description: 'Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.'
         },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
@@ -5772,6 +5869,12 @@ export const KeyChainEntitySchema = {
             items: {
                 type: 'object'
             }
+        },
+        credentialHeaders: {
+            type: [
+                'object',
+                'null'
+            ]
         },
         createdAt: {
             format: 'date-time',
@@ -10075,7 +10178,13 @@ export const WebhookEventDtoSchema = {
                 'credentials.revoked',
                 'session.fetched',
                 'session.expired',
-                'credentials.status_changed'
+                'credentials.status_changed',
+                'deferred.pending',
+                'deferred.completed',
+                'deferred.failed',
+                'deferred.approved',
+                'deferred.rejected',
+                'deferred.delivered'
             ],
             type: 'string'
         },
@@ -12128,6 +12237,119 @@ export const StatusListResponseDtoSchema = {
     ]
 } as const;
 
+export const StatusListPublishedChangesDtoSchema = {
+    type: 'object',
+    properties: {
+        count: {
+            type: 'number',
+            description: 'Number of `credential.status_changed` events whose values the tokens include and the previous tokens of the list did not'
+        },
+        firstSequence: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Sequence of the first of these events, if any'
+        },
+        lastSequence: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Sequence of the last of these events, if any'
+        },
+        eventIds: {
+            description: 'IDs of these events, when there are at most 100',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    },
+    required: [
+        'count',
+        'firstSequence',
+        'lastSequence'
+    ]
+} as const;
+
+export const StatusListPublicationDtoSchema = {
+    type: 'object',
+    properties: {
+        eventId: {
+            type: 'string',
+            description: 'ID of the `status_list.published` event'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the event in the register'
+        },
+        timestamp: {
+            type: 'string',
+            description: 'When the tokens were stored and served from then on, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)'
+        },
+        trigger: {
+            enum: [
+                'created',
+                'status_changed',
+                'refreshed',
+                'key_chain_changed',
+                'imported'
+            ],
+            type: 'string',
+            description: 'What led to the new tokens'
+        },
+        listVersion: {
+            type: 'number',
+            description: 'List version the tokens were signed from'
+        },
+        previousListVersion: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'List version of the previous recorded publication; null for the first, or when the previous record was not found'
+        },
+        iat: {
+            type: 'number',
+            description: '`iat` of both tokens (seconds since epoch)'
+        },
+        exp: {
+            type: 'number',
+            description: '`exp` of both tokens (seconds since epoch)'
+        },
+        ttl: {
+            type: 'number',
+            description: '`ttl` of both tokens (seconds)'
+        },
+        jwtDigest: {
+            type: 'string',
+            description: '`sha-256:` and the hex SHA-256 of the JWT as served (`application/statuslist+jwt`)'
+        },
+        cwtDigest: {
+            type: 'string',
+            description: '`sha-256:` and the hex SHA-256 of the CWT bytes as served (`application/statuslist+cwt`)'
+        },
+        changes: {
+            $ref: '#/components/schemas/StatusListPublishedChangesDto'
+        }
+    },
+    required: [
+        'eventId',
+        'sequence',
+        'timestamp',
+        'trigger',
+        'listVersion',
+        'previousListVersion',
+        'iat',
+        'exp',
+        'ttl',
+        'jwtDigest',
+        'cwtDigest',
+        'changes'
+    ]
+} as const;
+
 export const CreateStatusListDtoSchema = {
     type: 'object',
     properties: {
@@ -12484,7 +12706,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12495,10 +12717,16 @@ export const CreateWebhookEndpointDtoSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -12603,7 +12831,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12614,10 +12842,16 @@ export const UpdateWebhookEndpointDtoSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -14995,7 +15229,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
-            maxItems: 7,
+            maxItems: 13,
             type: 'array',
             items: {
                 type: 'string',
@@ -15006,10 +15240,16 @@ export const SessionWebhookConfigSchema = {
                     'credentials.revoked',
                     'session.fetched',
                     'session.expired',
-                    'credentials.status_changed'
+                    'credentials.status_changed',
+                    'deferred.pending',
+                    'deferred.completed',
+                    'deferred.failed',
+                    'deferred.approved',
+                    'deferred.rejected',
+                    'deferred.delivered'
                 ]
             },
-            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+            description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
         },
         url: {
             type: 'string',
@@ -15099,7 +15339,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -15110,10 +15350,16 @@ export const PresentationRequestSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 }
             },
             additionalProperties: false,

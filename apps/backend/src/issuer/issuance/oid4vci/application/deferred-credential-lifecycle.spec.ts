@@ -15,6 +15,10 @@ import type {
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import {
+    type DeferredTransactionEvents,
+    NO_DEFERRED_TRANSACTION_EVENTS,
+} from "../ports/deferred-transaction-events.js";
 import { CompleteDeferredCredential } from "./complete-deferred-credential.js";
 import { FailDeferredCredential } from "./fail-deferred-credential.js";
 import { IssueDeferredCredential } from "./issue-deferred-credential.js";
@@ -27,6 +31,7 @@ function completeWith(
     issuer: DeferredCredentialIssuer,
     subjectBinding: Pick<CheckSubjectBinding, "execute"> = noSubjectBinding,
     events: EventRecorder = NO_EVENTS,
+    transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
 ): CompleteDeferredCredential {
     return new CompleteDeferredCredential(
         repository as DeferredTransactionRepository,
@@ -40,9 +45,11 @@ function completeWith(
             sessions as never,
             issuer,
             events,
+            transactionEvents,
         ),
         subjectBinding,
         events,
+        transactionEvents,
     );
 }
 
@@ -652,5 +659,196 @@ describe("deferred credential lifecycle in the event register", () => {
             transactionId: "transaction-1",
         });
         expect(events.recordQuietly).toHaveBeenCalledOnce();
+    });
+});
+
+describe("deferred credential lifecycle reported to webhooks", () => {
+    const session = {
+        id: "session-1",
+        tenantId: "tenant-1",
+    } as SessionData;
+    const reported = {
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        transactionId: "transaction-1",
+        credentialConfigurationId: "credential-1",
+        changedAt: expect.any(Date),
+    };
+    const notifier = () => ({ publish: vi.fn(async () => undefined) });
+
+    it("reports a completed transaction once it is marked ready", async () => {
+        const transactionEvents = notifier();
+        await completeWith(
+            {
+                findPending: vi.fn(async () => transaction),
+                markReady: vi.fn(async () => transaction),
+                markFailed: vi.fn(),
+            },
+            { getForTenant: vi.fn(async () => session) },
+            { issue: vi.fn(async () => "credential-jwt") },
+            noSubjectBinding,
+            NO_EVENTS,
+            transactionEvents,
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: { given_name: "Ada" },
+        });
+        expect(transactionEvents.publish).toHaveBeenCalledExactlyOnceWith({
+            ...reported,
+            change: "completed",
+        });
+    });
+
+    it("reports nothing when the transaction changed before it was marked ready", async () => {
+        const transactionEvents = notifier();
+        await expect(
+            completeWith(
+                {
+                    findPending: vi.fn(async () => transaction),
+                    markReady: vi.fn(async () => null),
+                    markFailed: vi.fn(),
+                },
+                { getForTenant: vi.fn(async () => session) },
+                { issue: vi.fn(async () => "credential-jwt") },
+                noSubjectBinding,
+                NO_EVENTS,
+                transactionEvents,
+            ).execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+            }),
+        ).rejects.toBeInstanceOf(DeferredTransactionChanged);
+        expect(transactionEvents.publish).not.toHaveBeenCalled();
+    });
+
+    it("reports a transaction that failed because the attestations ended, not as completed", async () => {
+        const transactionEvents = notifier();
+        const exhausted = new CredentialLifetimeExhausted(new Date(0));
+        await completeWith(
+            {
+                findPending: vi.fn(async () => transaction),
+                markReady: vi.fn(),
+                markFailed: vi.fn(async () => transaction),
+            },
+            { getForTenant: vi.fn(async () => session) },
+            {
+                issue: vi.fn(async () => {
+                    throw exhausted;
+                }),
+            },
+            noSubjectBinding,
+            NO_EVENTS,
+            transactionEvents,
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: {},
+        });
+        expect(transactionEvents.publish).toHaveBeenCalledExactlyOnceWith({
+            ...reported,
+            change: "failed",
+            reason: exhausted.message,
+        });
+    });
+
+    it("reports a failure with the reason the wallet receives", async () => {
+        const transactionEvents = notifier();
+        await completeWith(
+            {
+                findPending: vi.fn(async () => transaction),
+                markReady: vi.fn(),
+                markFailed: vi.fn(async () => transaction),
+            },
+            { getForTenant: vi.fn(async () => session) },
+            { issue: vi.fn() },
+            {
+                execute: vi.fn(async () => {
+                    throw new SubjectBindingRejected({
+                        credentialConfigurationId: "credential-1",
+                        stage: "deferred_completion",
+                        outcome: "mismatch",
+                        action: "reject",
+                        checkedAt: "2026-12-01T00:00:00.000Z",
+                        fields: [],
+                    });
+                }),
+            },
+            NO_EVENTS,
+            transactionEvents,
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: {},
+            session: "session-1",
+        });
+        expect(transactionEvents.publish).toHaveBeenCalledExactlyOnceWith({
+            ...reported,
+            change: "failed",
+            reason: "subject_binding_mismatch: Subject binding mismatch",
+        });
+    });
+
+    it("reports nothing when a rejecting completion loses to a concurrent change", async () => {
+        const transactionEvents = notifier();
+        await expect(
+            completeWith(
+                {
+                    findPending: vi.fn(async () => transaction),
+                    markReady: vi.fn(),
+                    markFailed: vi.fn(async () => null),
+                },
+                { getForTenant: vi.fn(async () => session) },
+                { issue: vi.fn() },
+                {
+                    execute: vi.fn(async () => {
+                        throw new SubjectBindingRejected({
+                            credentialConfigurationId: "credential-1",
+                            stage: "deferred_completion",
+                            outcome: "mismatch",
+                            action: "reject",
+                            checkedAt: "2026-12-01T00:00:00.000Z",
+                            fields: [],
+                        });
+                    }),
+                },
+                NO_EVENTS,
+                transactionEvents,
+            ).execute({
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: {},
+                session: "session-1",
+            }),
+        ).rejects.toBeInstanceOf(DeferredTransactionChanged);
+        expect(transactionEvents.publish).not.toHaveBeenCalled();
+    });
+
+    it("reports an operator's failure, but nothing for an unknown transaction", async () => {
+        const transactionEvents = notifier();
+        const markFailed = vi
+            .fn()
+            .mockResolvedValueOnce(transaction)
+            .mockResolvedValueOnce(null);
+        const useCase = new FailDeferredCredential(
+            { find: vi.fn(async () => transaction), markFailed },
+            NO_EVENTS,
+            transactionEvents,
+        );
+        await useCase.execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            errorMessage: "Document check failed",
+        });
+        await useCase.execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+        });
+        expect(transactionEvents.publish).toHaveBeenCalledExactlyOnceWith({
+            ...reported,
+            change: "failed",
+            reason: "Document check failed",
+        });
     });
 });

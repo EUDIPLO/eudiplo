@@ -82,6 +82,11 @@ export const GLOBAL_PREFIX_EXCLUSIONS: {
         method: RequestMethod.ALL,
     },
     { path: "issuers/:tenantId/trust-list/{*path}", method: RequestMethod.ALL },
+    // Certificate chains that credentials name in x5u
+    {
+        path: "issuers/:tenantId/key-chains/:keyChainId/certificates/{*path}",
+        method: RequestMethod.GET,
+    },
     // Public Storage (credential images, logos)
     { path: "storage/:key", method: RequestMethod.GET },
 ];

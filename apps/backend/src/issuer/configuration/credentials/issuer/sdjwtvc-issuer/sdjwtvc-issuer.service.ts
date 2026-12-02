@@ -211,6 +211,12 @@ export class SdjwtvcIssuerService {
             // Include the presented chain for verification, excluding the
             // configured trust anchor certificate.
             header.x5c = this.certService.getCertChain(certificate);
+            // x5u and x5t#S256 of the leaf, as the key chain sets them; x5c
+            // stays, as HAIP 6.1.1 requires it.
+            Object.assign(
+                header,
+                this.certService.credentialJoseHeaders(certificate, header.x5c),
+            );
         }
 
         const payload = {

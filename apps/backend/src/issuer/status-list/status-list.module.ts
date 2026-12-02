@@ -24,6 +24,7 @@ import { StatusListService } from "./status-list.service.js";
 import { StatusListConfigController } from "./status-list-config.controller.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
 import { StatusListManagementController } from "./status-list-management.controller.js";
+import { StatusListPublicationHistoryService } from "./status-list-publication-history.service.js";
 import { STATUS_LIST_SETTINGS } from "./status-list-settings.js";
 import { SubjectKeyService } from "./subject-key.service.js";
 
@@ -49,6 +50,7 @@ import { SubjectKeyService } from "./subject-key.service.js";
     ],
     providers: [
         StatusListService,
+        StatusListPublicationHistoryService,
         BulkRevocationService,
         BulkRevocationJob,
         {

@@ -1,6 +1,7 @@
 import { HttpModule } from "@nestjs/axios";
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { MetricService, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
@@ -70,6 +71,7 @@ import { CredentialsServiceBatchIssuer } from "./oid4vci/adapters/credentials-se
 import { CredentialsServiceDeferredCredentialIssuer } from "./oid4vci/adapters/credentials-service-deferred-credential-issuer.js";
 import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { DeferredTransactionCleanupJob } from "./oid4vci/adapters/deferred-transaction-cleanup.job.js";
+import { EventEmitterDeferredTransactionEvents } from "./oid4vci/adapters/event-emitter-deferred-transaction-events.js";
 import { HostedAuthorizationServerMetadataAdapter } from "./oid4vci/adapters/hosted-authorization-server-metadata.adapter.js";
 import { HttpExternalAuthorizationServerMetadataResolver } from "./oid4vci/adapters/http-external-authorization-server-metadata-resolver.js";
 import { OpenIdCredentialProofVerifier } from "./oid4vci/adapters/openid-credential-proof-verifier.js";
@@ -152,6 +154,10 @@ import {
     DEFERRED_TRANSACTION_REPOSITORY,
     type DeferredTransactionRepository,
 } from "./oid4vci/ports/deferred-transaction.repository.js";
+import {
+    DEFERRED_TRANSACTION_EVENTS,
+    type DeferredTransactionEvents,
+} from "./oid4vci/ports/deferred-transaction-events.js";
 import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
@@ -494,9 +500,21 @@ interface OfferSessionResolvers {
         },
         {
             provide: DEFERRED_DECISION_LOG,
-            inject: [AuditLogService, EVENT_RECORDER],
-            useFactory: (auditLog: AuditLogService, events: EventRecorder) =>
-                new DeferredDecisionRecorder(auditLog, events),
+            inject: [
+                AuditLogService,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
+            ],
+            useFactory: (
+                auditLog: AuditLogService,
+                events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new DeferredDecisionRecorder(
+                    auditLog,
+                    events,
+                    transactionEvents,
+                ),
         },
         {
             provide: CheckSubjectBinding,
@@ -518,18 +536,21 @@ interface OfferSessionResolvers {
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
                 EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
                 events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
             ) =>
                 new IssueDeferredCredential(
                     transactions,
                     sessions,
                     issuer,
                     events,
+                    transactionEvents,
                 ),
         },
         {
@@ -541,6 +562,7 @@ interface OfferSessionResolvers {
                 IssueDeferredCredential,
                 CheckSubjectBinding,
                 EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
@@ -549,6 +571,7 @@ interface OfferSessionResolvers {
                 issue: IssueDeferredCredential,
                 subjectBinding: CheckSubjectBinding,
                 events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
             ) =>
                 new CompleteDeferredCredential(
                     transactions,
@@ -557,6 +580,7 @@ interface OfferSessionResolvers {
                     issue,
                     subjectBinding,
                     events,
+                    transactionEvents,
                 ),
         },
         {
@@ -610,11 +634,27 @@ interface OfferSessionResolvers {
         },
         {
             provide: FailDeferredCredential,
-            inject: [DEFERRED_TRANSACTION_REPOSITORY, EVENT_RECORDER],
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
+            ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 events: EventRecorder,
-            ) => new FailDeferredCredential(transactions, events),
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new FailDeferredCredential(
+                    transactions,
+                    events,
+                    transactionEvents,
+                ),
+        },
+        {
+            provide: DEFERRED_TRANSACTION_EVENTS,
+            inject: [EventEmitter2],
+            useFactory: (emitter: EventEmitter2): DeferredTransactionEvents =>
+                new EventEmitterDeferredTransactionEvents(emitter),
         },
         ResolveDeferredCredentialRetrieval,
         ResolveAuthorizedCredentialConfiguration,

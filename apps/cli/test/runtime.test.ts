@@ -214,6 +214,10 @@ describe("EUDIPLO CLI", () => {
         );
         expect(output.stdout).toContain("--config-directory <path>");
         expect(output.stdout).not.toContain("## `eudiplo _complete`");
+        // The docs compile it as MDX: outside the help blocks, every brace
+        // is escaped.
+        const prose = output.stdout.replace(/```text\n[\s\S]*?```/g, "");
+        expect(prose).not.toMatch(/(?<!\\)[{}]/);
     });
 
     it("shows instance subcommands before action help", async () => {

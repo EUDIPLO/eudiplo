@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import type { ConfigService } from "@nestjs/config";
 import { describe, expect, it, vi } from "vitest";
-import type { CertService } from "../../../../../crypto/key/cert/cert.service.js";
+import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
+import type { KeyChainEntity } from "../../../../../crypto/key/entities/key-chain.entity.js";
 import type { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
 import type { StatusListService } from "../../../../status-list/status-list.service.js";
@@ -10,18 +13,35 @@ import { SdjwtvcIssuerService } from "./sdjwtvc-issuer.service.js";
 
 const DAY = 24 * 60 * 60;
 
-/** A service whose signing certificate chain is valid for `certificateDays`. */
-function service(certificateDays: number) {
+/** A PEM block around bytes; only its body is read and hashed. */
+const LEAF = `-----BEGIN CERTIFICATE-----\n${Buffer.from([1, 2, 3]).toString("base64")}\n-----END CERTIFICATE-----`;
+
+/**
+ * A service whose signing certificate chain is valid for `certificateDays`,
+ * of a key chain with these `credentialHeaders`.
+ */
+function service(
+    certificateDays: number,
+    credentialHeaders?: Record<string, boolean>,
+) {
     const certificateEnd = new Date(Date.now() + certificateDays * DAY * 1000);
-    const certService = {
-        find: vi.fn().mockResolvedValue({
-            keyId: "attestation",
-            crt: [],
-            keyChain: { activeJwk: { kid: "k" } },
-        }),
-        validityEnd: () => certificateEnd,
-        getCertChain: () => [],
-    } as unknown as CertService;
+    const certService = new CertService(
+        {} as KeyChainService,
+        {
+            getOrThrow: () => "https://issuer.example",
+        } as unknown as ConfigService,
+    );
+    vi.spyOn(certService, "find").mockResolvedValue({
+        id: "attestation",
+        tenantId: "tenant",
+        keyId: "attestation",
+        crt: [LEAF],
+        keyChain: {
+            activeJwk: { kid: "k" },
+            credentialHeaders,
+        } as unknown as KeyChainEntity,
+    });
+    vi.spyOn(certService, "validityEnd").mockReturnValue(certificateEnd);
     const keyChainService = {
         getSigningAlg: vi.fn().mockResolvedValue("ES256"),
         signer: vi.fn().mockResolvedValue(async () => "c2ln"),
@@ -100,5 +120,58 @@ describe("SdjwtvcIssuerService expiry within the signing certificate", () => {
         await expect(
             issue(service(30), undefined, 60 * DAY),
         ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
+    });
+});
+
+function headerOf(sdJwt: string): Record<string, unknown> {
+    const jwt = sdJwt.split("~")[0];
+    return JSON.parse(Buffer.from(jwt.split(".")[0], "base64url").toString());
+}
+
+describe("SdjwtvcIssuerService certificate headers", () => {
+    const thumbprint = createHash("sha256")
+        .update(Buffer.from([1, 2, 3]))
+        .digest("base64url");
+    const x5c = [Buffer.from([1, 2, 3]).toString("base64")];
+
+    it("carries only x5c without the key chain setting", async () => {
+        const header = headerOf(await issue(service(30)));
+        expect(header.x5c).toEqual(x5c);
+        expect(header).not.toHaveProperty("x5u");
+        expect(header).not.toHaveProperty("x5t#S256");
+    });
+
+    it("adds x5u and x5t#S256 of the leaf next to x5c", async () => {
+        const header = headerOf(
+            await issue(service(30, { x5u: true, thumbprint: true })),
+        );
+        expect(header.x5c).toEqual(x5c);
+        expect(header["x5t#S256"]).toBe(thumbprint);
+        expect(header.x5u).toBe(
+            `https://issuer.example/issuers/tenant/key-chains/attestation/certificates/${thumbprint}`,
+        );
+    });
+});
+
+describe("SdjwtvcIssuerService certificate headers with OpenID Federation", () => {
+    it("adds neither x5u nor x5t#S256 to a credential without x5c", async () => {
+        const issuer = service(30, { x5u: true, thumbprint: true });
+        const credential = await issuer.issue({
+            credentialConfiguration: {
+                id: "pid",
+                config: { format: "dc+sd-jwt" },
+                vct: "urn:example:pid",
+                sdJwtTrustFormat: "federation",
+                fields: [],
+            } as unknown as CredentialConfiguration,
+            session: { id: "session", tenantId: "tenant" } as SessionData,
+            claims: { given_name: "Erika" },
+            federationEntityId: "https://issuer.example/issuers/tenant",
+        });
+        const header = headerOf(credential);
+        expect(header.kid).toBe("k");
+        expect(header).not.toHaveProperty("x5c");
+        expect(header).not.toHaveProperty("x5u");
+        expect(header).not.toHaveProperty("x5t#S256");
     });
 });

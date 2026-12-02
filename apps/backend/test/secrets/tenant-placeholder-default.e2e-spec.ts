@@ -12,22 +12,15 @@ import { documentsBundle } from "../shared/config-bundle.js";
 /**
  * Without a secret policy, the `${VAR}` placeholders of tenant folder files
  * may name only `PUBLIC_URL`: a variable of the operator, set or not, fails
- * the import of its tenant, and other tenants continue. The policy is turned
- * off with an empty SECRET_POLICY_FILE, so that the secret-policy.json in
- * CONFIG_FOLDER, which would allow the variable, is not read.
+ * the import of its tenant, and other tenants continue. CONFIG_FOLDER has
+ * no secret-policy.json, so there is no secret policy.
  */
 describe("Tenant folder placeholders without a secret policy", () => {
     let app: INestApplication;
     let runtimeFolder: string;
     const publicTenant = "placeholders-public-url";
     const refusedTenant = "placeholders-operator-variable";
-    const keys = [
-        "CONFIG_FOLDER",
-        "CONFIG_IMPORT_MODE",
-        "FOLDER",
-        "SECRET_POLICY_FILE",
-        "E2E_X",
-    ];
+    const keys = ["CONFIG_FOLDER", "CONFIG_IMPORT_MODE", "FOLDER", "E2E_X"];
     const before = Object.fromEntries(
         keys.map((key) => [key, process.env[key]]),
     );
@@ -65,14 +58,8 @@ describe("Tenant folder placeholders without a secret policy", () => {
         tenantFolder(publicTenant, "${PUBLIC_URL}/hooks");
         tenantFolder(refusedTenant, "${E2E_X}");
 
-        writeFileSync(
-            join(runtimeFolder, "config", "secret-policy.json"),
-            JSON.stringify({ templates: { tenant: ["E2E_X"] } }),
-        );
-
         // Set, so that only the rule refuses it.
         process.env.E2E_X = "https://hooks.example.com/operator";
-        process.env.SECRET_POLICY_FILE = "";
         Object.assign(process.env, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
@@ -207,7 +194,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 code: "SECRET_REFERENCE_WITHOUT_POLICY",
                 path: "/spec/auth/config/value",
                 message:
-                    "The env secret reference at /spec/auth/config/value is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
+                    "The env secret reference at /spec/auth/config/value is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
             }),
         ]);
         expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");

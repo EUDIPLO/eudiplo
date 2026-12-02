@@ -19,6 +19,17 @@ describe("removed settings", () => {
         expect(error).toContain("${env:NAME}");
     });
 
+    it("refuses SECRET_POLICY_FILE with a value and points to CONFIG_FOLDER", () => {
+        const error = removedSettingError({
+            SECRET_POLICY_FILE: "secret-policy.json",
+        });
+        expect(error).toContain(
+            "SECRET_POLICY_FILE is no setting of EUDIPLO 11.0",
+        );
+        expect(error).toContain("secret-policy.json in CONFIG_FOLDER");
+        expect(removedSettingError({ SECRET_POLICY_FILE: "" })).toBeUndefined();
+    });
+
     it("accepts the setting unset or empty", () => {
         expect(removedSettingError({})).toBeUndefined();
         expect(

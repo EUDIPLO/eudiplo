@@ -41,7 +41,6 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     /** Token with only the issuance and presentation management roles. */
     let managerToken: string;
     let tmpConfigDir: string;
-    let policyFile: string;
 
     const GLOBAL_SECRET = "global-vault-secret";
     const TENANT_SECRET = "tenant-vault-secret";
@@ -83,10 +82,8 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             }),
         );
 
-        // Beside the configuration folder, which holds only tenant folders.
-        policyFile = `${tmpConfigDir}-secret-policy.json`;
         writeFileSync(
-            policyFile,
+            join(tmpConfigDir, "secret-policy.json"),
             JSON.stringify({ templates: { tenant: ["E2E_TENANT_KMS_TOKEN"] } }),
         );
         const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -96,7 +93,6 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                     load: [
                         () => ({
                             CONFIG_FOLDER: tmpConfigDir,
-                            SECRET_POLICY_FILE: policyFile,
                             KMS_TENANT_FILES: LISTED_LIBRARY,
                         }),
                     ],
@@ -156,7 +152,6 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     afterAll(async () => {
         await app?.close();
         rmSync(tmpConfigDir, { recursive: true, force: true });
-        rmSync(policyFile, { force: true });
         delete process.env.E2E_GLOBAL_VAULT_TOKEN;
         delete process.env.E2E_UNLISTED_SECRET;
         delete process.env.E2E_TENANT_KMS_TOKEN;

@@ -1,0 +1,70 @@
+@use 'page';
+
+// Table card, loading and empty states, as on the list pages
+@include page.list-page;
+
+:host {
+  display: block;
+}
+
+.table-title h3 {
+  margin: 0;
+  font: var(--mat-sys-title-medium);
+  color: var(--mat-sys-on-surface);
+}
+
+table {
+  @include page.data-table;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+td small {
+  display: block;
+  margin-top: 2px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.digests {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 4px;
+}
+
+.table-title h3:focus-visible {
+  outline: 2px solid var(--mat-sys-primary);
+  outline-offset: 2px;
+}
+
+.digest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .format {
+    min-width: 3ch;
+    font: var(--mat-sys-label-medium);
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+  }
+}
+
+.paging {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 0;
+}
+
+// Phones: the digests and the time stay, the expiry goes
+@container (max-width: 600px) {
+  .mat-column-expires {
+    display: none;
+  }
+}
