@@ -136,7 +136,7 @@ eudiplo config tenant validate membership-files --instance cookbook \
   --secret-policy config/secret-policy.json
 ```
 
-The backend reads `config/` as `/app/config`. The validator checks every file against its schema and, with `--secret-policy`, refuses a `${VAR}` placeholder the policy does not allow, as the backend does. It leaves the secret reference to the backend, which reads it under the grant. Keep this shell open: the next steps use the variable.
+The backend reads `config/` as `/app/config`. The validator checks every file against its schema and, with `--secret-policy`, refuses a `${VAR}` placeholder the policy does not allow and a secret reference its grants do not cover, as the backend does. The backend reads the reference under the grant when it applies the file. Keep this shell open: the next steps use the variable.
 
 **Checkpoint:** the validation prints `PASS membership-files`, `Validated 1 tenant(s) and 5 configuration file(s).` and `No errors found.`
 

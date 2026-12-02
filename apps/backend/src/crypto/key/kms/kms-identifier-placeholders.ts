@@ -1,12 +1,6 @@
+import { placeholderNames } from "@eudiplo/config-format/secret-fields.js";
 import type { ValidationIssue } from "../../../shared/common/zod/zod-schema.util.js";
 import { HOLDS_ENV_PLACEHOLDER } from "./kms-tenant-restrictions.js";
-
-/** The variables `value` names, in both placeholder forms. */
-export const placeholderNames = (value: string) => [
-    ...new Set(
-        [...value.matchAll(/\$\{([A-Z0-9_]+)[:}]/g)].map((match) => match[1]),
-    ),
-];
 
 /**
  * `${VAR}` placeholders in the identifiers of a tenant KMS configuration:

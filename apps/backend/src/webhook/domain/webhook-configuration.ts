@@ -1,3 +1,7 @@
+import {
+    type StoredWebhookKind,
+    storedWebhookSecretField,
+} from "@eudiplo/config-format/secret-fields.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
 import type { WebhookEvent } from "./webhook-events.js";
 
@@ -32,7 +36,7 @@ export interface WebhookConfiguration {
 
 /** The stored resource a webhook was read from. */
 export interface StoredWebhook {
-    kind: "WebhookEndpoint" | "AttributeProvider";
+    kind: StoredWebhookKind;
     tenantId: string;
     /** The ID of the endpoint or attribute provider. */
     id: string;
@@ -49,7 +53,7 @@ export function storedWebhookSecretUse(
 ): SecretUse {
     return {
         scope: { type: "tenant", tenantId: storedAs.tenantId },
-        field: `${storedAs.kind}:auth.config.value`,
+        field: storedWebhookSecretField(storedAs.kind),
         destination: url,
     };
 }
