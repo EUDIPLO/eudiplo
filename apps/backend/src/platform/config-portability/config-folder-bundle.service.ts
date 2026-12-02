@@ -375,13 +375,41 @@ export class ConfigFolderBundleService {
         filePath: string,
     ): { document: ConfigDocument; issues: ConfigMigrationIssue[] } {
         const rawPayload = parseJsonFile(filePath);
+        // Bare and as a document, so that neither form hides one. Checked
+        // before the placeholders, and reported with their errors, so that
+        // one of them does not hide the other.
+        const identifiers =
+            resource.kind === "KmsConfig"
+                ? [
+                      rawPayload,
+                      (rawPayload as { spec?: unknown } | null)?.spec,
+                  ].flatMap((config) =>
+                      findKmsIdentifierPlaceholderIssues(config),
+                  )
+                : [];
         // Filled in, but still a file: the plan reads the escaped form and
         // tells a placeholder left unresolved from stored text.
-        const resolvedPayload = this.configImportService.replacePlaceholders(
-            rawPayload,
-            resource.kind === "KmsConfig" ? "tenant-kms" : "tenant",
-            "keep",
-        );
+        let resolvedPayload: Record<string, unknown>;
+        try {
+            resolvedPayload = this.configImportService.replacePlaceholders(
+                rawPayload,
+                resource.kind === "KmsConfig" ? "tenant-kms" : "tenant",
+                "keep",
+            );
+        } catch (error) {
+            if (identifiers.length === 0) throw error;
+            throw new Error(
+                [
+                    ...identifiers.map((issue) => issue.message),
+                    error instanceof Error ? error.message : String(error),
+                ].join("; "),
+            );
+        }
+        if (identifiers.length > 0) {
+            throw new Error(
+                identifiers.map((issue) => issue.message).join("; "),
+            );
+        }
         // A tenant kms.json keeps its placeholders, as the API stores and
         // shows it: KmsConfigService resolves them when the file is loaded.
         // Resolved here, the plan would show the variables' values and the
@@ -389,18 +417,6 @@ export class ConfigFolderBundleService {
         // the variables the file may not use.
         const payload =
             resource.kind === "KmsConfig" ? rawPayload : resolvedPayload;
-        if (resource.kind === "KmsConfig") {
-            // Bare and as a document, so that neither form hides one.
-            const identifiers = [
-                rawPayload,
-                (rawPayload as { spec?: unknown } | null)?.spec,
-            ].flatMap((config) => findKmsIdentifierPlaceholderIssues(config));
-            if (identifiers.length > 0) {
-                throw new Error(
-                    identifiers.map((issue) => issue.message).join("; "),
-                );
-            }
-        }
         const fileName = filePath.split(/[\\/]/).pop()!;
         const input = this.migrationService.documentOfFile(
             resource.kind,

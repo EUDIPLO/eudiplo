@@ -542,13 +542,16 @@ tenant fails, also when the file is the tenant's `kms.json`, which in addition
 is not loaded for key operations
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
 Other tenants continue. The log names, in one start, every file of the tenant
-folder that cannot be read: a refused or unset variable, no JSON, no document
-envelope or an upgrade that needs input. Per file it lists every refused
-variable and, unless `CONFIG_VARIABLE_STRICT` is `ignore` or `false`, every
-unset one (with those values, the unset ones are logged as warnings),
-separated by semicolons within a file and by ` | ` between files. A resource the
-plan blocks once every file reads is reported by the plan at a later start.
-`info.json` is applied before the other files and is not part of this
+folder that cannot be read: a refused or unset variable, a placeholder in an
+identifier of a tenant `kms.json`
+([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), no
+JSON, no document envelope or an upgrade that needs input. Per file it lists
+every placeholder in an identifier, every refused variable and, unless
+`CONFIG_VARIABLE_STRICT` is `ignore` or `false`, every unset one (with those
+values, the unset ones are logged as warnings), separated by semicolons within
+a file and by ` | ` between files. A resource the plan blocks once every file
+reads is reported by the plan at a later start. `info.json` is applied before
+the other files and is not part of this
 message:
 
 ```text

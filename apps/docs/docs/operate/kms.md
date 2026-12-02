@@ -278,11 +278,15 @@ that leaves `baseUrl`. `GET /api/key-chain/providers/config` then keeps
 answering `400`. `GET /api/key-chain/providers/config/stored` answers `200`
 with `stored: true`, the reason in `refusedReason` and the file in
 `tenantConfig`, redacted like `tenantConfig` above (`null` for a file that is
-not JSON or no valid KMS configuration). The file is still not loaded, and
-nothing of it is resolved. A file that loads but fails when a provider is
-used, for example an mTLS file that is not a regular file of at most 1 MiB, a
-host name that resolves to a private address, or a secret reference the policy
-refuses, has no `refusedReason`; the key operation reports that failure.
+not JSON or no valid KMS configuration). The reason names every variable that
+is refused or unset at once, so that one attempt shows all of them, and every
+placeholder in an identifier with them when the schema accepts the file; the
+plan of a reattach and a startup import always name all of them. The file is
+still not loaded, and nothing of it is resolved. A file that loads but fails
+when a provider is used, for example an mTLS file that is not a regular file of
+at most 1 MiB, a host name that resolves to a private address, or a secret
+reference the policy refuses, has no `refusedReason`; the key operation reports
+that failure.
 
 The **KMS Providers** page of the Web Client shows the reason in the
 **Tenant KMS Configuration** card: **Show tenant config JSON** opens the

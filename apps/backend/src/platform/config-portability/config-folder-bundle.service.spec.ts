@@ -306,6 +306,39 @@ describe("ConfigFolderBundleService", () => {
         }
     });
 
+    it("names the identifier placeholders of a kms.json with its placeholder errors", () => {
+        const { service } = createService(vi.fn(), () => {
+            throw new Error("${MASTER_SECRET} names a setting of EUDIPLO");
+        });
+        const root = tenantFolder({
+            "kms.json": JSON.stringify({
+                defaultProvider: "${TENANT_ID}",
+                providers: [
+                    {
+                        id: "${TENANT_ID}",
+                        type: "vault",
+                        vaultUrl: "https://vault.example.com",
+                        vaultToken: "${MASTER_SECRET}",
+                    },
+                ],
+            }),
+        });
+        try {
+            let thrown: unknown;
+            try {
+                service.buildBundle("demo", root);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeInstanceOf(BadRequestException);
+            expect((thrown as Error).message).toMatch(
+                /^kms\.json: defaultProvider names \$\{TENANT_ID\}: .*; providers\.0\.id names \$\{TENANT_ID\}: .*; \$\{MASTER_SECRET\} names a setting of EUDIPLO$/,
+            );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     it("reads a bare kms.json, which the backend writes itself", () => {
         const { service } = createService();
         const root = tenantFolder({

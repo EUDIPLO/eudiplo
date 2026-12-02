@@ -925,6 +925,18 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             // An identifier, bare and as a document.
             for (const file of [
                 { providers: [{ id: "${E2E_TENANT_KMS_TOKEN}", type: "db" }] },
+                // With a refused variable: both are named in one answer.
+                {
+                    providers: [
+                        { id: "${E2E_TENANT_KMS_TOKEN}", type: "db" },
+                        {
+                            id: "vault",
+                            type: "vault",
+                            vaultUrl: "https://vault.example.com",
+                            vaultToken: "${MASTER_SECRET}",
+                        },
+                    ],
+                },
                 {
                     $schema:
                         "https://eudiplo.dev/schemas/v1/KmsConfigFile.schema.json",
@@ -941,7 +953,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 expect(refused.status).toBeLessThan(500);
                 const body = JSON.stringify(refused.body);
                 expect(body).toContain("identifiers of a tenant kms.json");
+                if (JSON.stringify(file).includes("MASTER_SECRET"))
+                    expect(body).toMatch(/\$\{MASTER_SECRET\} names a setting/);
                 expect(body).not.toContain(LISTED_SECRET);
+                expect(body).not.toContain(
+                    app.get(ConfigService).getOrThrow<string>("MASTER_SECRET"),
+                );
             }
 
             for (const [description, reason] of [
@@ -1113,6 +1130,64 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .expect(200);
             await health().expect(200);
             expect((await stored()).body).not.toHaveProperty("refusedReason");
+        });
+
+        test("names a refused and an unset variable in one refusedReason", async () => {
+            const masterSecret = app
+                .get(ConfigService)
+                .getOrThrow<string>("MASTER_SECRET");
+            // Listed in templates.tenant, but unset for this test.
+            delete process.env.E2E_TENANT_KMS_TOKEN;
+            try {
+                writeFileSync(
+                    tenantFile(),
+                    JSON.stringify({
+                        defaultProvider: "remote",
+                        providers: [
+                            {
+                                id: "remote",
+                                type: "http",
+                                baseUrl: kmsUrl,
+                                auth: {
+                                    type: "bearer",
+                                    token: "${E2E_TENANT_KMS_TOKEN}",
+                                },
+                            },
+                            {
+                                id: "other",
+                                type: "http",
+                                baseUrl: kmsUrl,
+                                auth: {
+                                    type: "bearer",
+                                    token: "${MASTER_SECRET}",
+                                },
+                            },
+                        ],
+                    }),
+                );
+                app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
+                app.get(KmsProviderRegistry).invalidateTenant(TENANT_ID);
+
+                const refused = await request(app.getHttpServer())
+                    .get("/key-chain/providers/config/stored")
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+
+                const reason: string = refused.body.refusedReason;
+                expect(reason).toMatch(/\$\{MASTER_SECRET\} names a setting/);
+                expect(reason).toContain(
+                    "Missing environment variables: E2E_TENANT_KMS_TOKEN",
+                );
+                expect(JSON.stringify(refused.body)).not.toContain(
+                    masterSecret,
+                );
+                expect(JSON.stringify(refused.body)).not.toContain(
+                    UNLISTED_SECRET,
+                );
+            } finally {
+                process.env.E2E_TENANT_KMS_TOKEN = LISTED_SECRET;
+                storeTenantFile("a-token");
+            }
         });
     });
 
