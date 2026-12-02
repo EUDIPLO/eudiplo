@@ -95,6 +95,11 @@ lifting a hold are recorded in the audit log as `legal_hold_set` and
 applies the retention periods again, by creation time, so a session that is
 overdue by then is cleared or deleted right away.
 
+The [tenant export](../reference/tenant-export.md) includes the legal holds and
+exports sessions as they are stored: a session whose claims were already removed
+is exported without them. Exporting deletes no data and changes no retention; it only adds a
+`tenant_exported` entry to the audit log.
+
 ## Change the settings
 
 A tenant changes its settings with `PUT /api/session-config` (roles

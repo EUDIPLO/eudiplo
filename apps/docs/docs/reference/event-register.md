@@ -91,6 +91,8 @@ New types may be added in later releases; a verifier must accept unknown types, 
 
 ## Export format
 
+The [tenant export](tenant-export.md) contains the whole register in this format as `events.jsonl`.
+
 `GET /api/events/export?from=&to=` (role `audit:read`) returns `application/jsonl`: one JSON object per line, UTF-8, each line ending in `\n`. `from` and `to` are optional ISO 8601 times with offset; the range covers the events recorded between them, at both ends inclusive. Events appended while the export runs are not included.
 
 The **first line** is the manifest:

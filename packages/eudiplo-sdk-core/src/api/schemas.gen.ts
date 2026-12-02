@@ -1277,6 +1277,7 @@ export const AuditLogResponseDtoSchema = {
                 'tenant_created',
                 'tenant_updated',
                 'tenant_deleted',
+                'tenant_exported',
                 'presentation_config_created',
                 'presentation_config_updated',
                 'presentation_config_deleted',
@@ -16742,5 +16743,13 @@ export const ConfigDocumentDtoSchema = {
     required: [
         '$schema',
         'spec'
+    ]
+} as const;
+
+export const TenantExportVariantSchema = {
+    type: 'string',
+    enum: [
+        'full',
+        'audit'
     ]
 } as const;
