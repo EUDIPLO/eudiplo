@@ -7,8 +7,13 @@ import { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
+import { SecretsModule } from "../../platform/secrets/secrets.module.js";
+import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
+import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { AuditLogStatusChangeSink } from "./adapters/audit-log-status-change-sink.js";
 import { BulkRevocationJob } from "./adapters/bulk-revocation.job.js";
+import { S3StatusListPublisher } from "./adapters/s3-status-list-publisher.js";
+import { StatusListPublicationJob } from "./adapters/status-list-publication.job.js";
 import { TypeOrmStatusListKeyChainReferences } from "./adapters/typeorm-status-list-key-chain-references.js";
 import { BulkRevocationController } from "./bulk-revocation.controller.js";
 import { BulkRevocationService } from "./bulk-revocation.service.js";
@@ -18,11 +23,14 @@ import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.j
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
 import { CREDENTIAL_STATUS_CHANGE_SINK } from "./ports/credential-status-change-sink.js";
+import { STATUS_LIST_PUBLISHERS } from "./ports/status-list-publisher.js";
 import { StatusChangeReasonsController } from "./status-change-reasons.controller.js";
 import { StatusListController } from "./status-list.controller.js";
 import { StatusListService } from "./status-list.service.js";
 import { StatusListConfigController } from "./status-list-config.controller.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
+import { StatusListPublicationController } from "./status-list-publication.controller.js";
+import { StatusListPublicationService } from "./status-list-publication.service.js";
 import { StatusListManagementController } from "./status-list-management.controller.js";
 import { StatusListPublicationHistoryService } from "./status-list-publication-history.service.js";
 import { STATUS_LIST_SETTINGS } from "./status-list-settings.js";
@@ -32,6 +40,8 @@ import { SubjectKeyService } from "./subject-key.service.js";
     imports: [
         CryptoModule,
         AuditLogModule,
+        SecretsModule,
+        OutboundUrlPolicyModule,
         TypeOrmModule.forFeature([
             StatusMapping,
             StatusListEntity,
@@ -44,6 +54,7 @@ import { SubjectKeyService } from "./subject-key.service.js";
     controllers: [
         StatusListController,
         StatusListConfigController,
+        StatusListPublicationController,
         StatusListManagementController,
         BulkRevocationController,
         StatusChangeReasonsController,
@@ -60,6 +71,15 @@ import { SubjectKeyService } from "./subject-key.service.js";
                 new AuditLogStatusChangeSink(auditLog, events),
         },
         StatusListConfigService,
+        StatusListPublicationService,
+        StatusListPublicationJob,
+        {
+            provide: STATUS_LIST_PUBLISHERS,
+            inject: [OutboundUrlPolicyService],
+            useFactory: (outbound: OutboundUrlPolicyService) => [
+                new S3StatusListPublisher(outbound),
+            ],
+        },
         SubjectKeyService,
         provideKeyChainReferenceSource(
             TypeOrmStatusListKeyChainReferences,
@@ -78,6 +98,11 @@ import { SubjectKeyService } from "./subject-key.service.js";
             }),
         },
     ],
-    exports: [StatusListService, StatusListConfigService, SubjectKeyService],
+    exports: [
+        StatusListService,
+        StatusListConfigService,
+        StatusListPublicationService,
+        SubjectKeyService,
+    ],
 })
 export class StatusListModule {}

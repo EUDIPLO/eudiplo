@@ -98,3 +98,5 @@ export { AddCredentialHeadersToKeyChain1788100000000 } from "./1788100000000-Add
 export { AddSessionCredentialLifetimes1788200000000 } from "./1788200000000-AddSessionCredentialLifetimes.js";
 export { MdocImageFieldsByteFormat1788210000000 } from "./1788210000000-MdocImageFieldsByteFormat.js";
 export { AddCredentialConfigVersions1788300000000 } from "./1788300000000-AddCredentialConfigVersions.js";
+export { AddStatusListPublication1788400000000 } from "./1788400000000-AddStatusListPublication.js";
+export { AddTenantStatusListPublication1788400000001 } from "./1788400000001-AddTenantStatusListPublication.js";

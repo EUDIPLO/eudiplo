@@ -48,6 +48,8 @@ const EVENT_TYPES = {
         "The wallet sent an OID4VCI notification. Details: `notificationId`, `event` (`credential_accepted`, `credential_failure`, `credential_deleted`).",
     "issuance.rejected":
         "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint; `reason` is the error description the wallet received.",
+    "status_list.pushed":
+        "Pushing a status list's tokens to the tenant's publication target failed for the first time since the last successful push (outcome `failure`, the error as `reason`), or succeeded after such a failure (outcome `success`). Pushes in between are retried with backoff and logged, not recorded. Details: `statusListId`, `target` (`type`, `endpoint`, `bucket`), `keys` (the object keys), `uri` and `cwtUri` (the URIs credentials reference), `jwtDigest` and `cwtDigest` (of the tokens pushed, the same digests as in the `status_list.published` event of those tokens), `attempts` (failed attempts so far). The publication itself is recorded by `status_list.published`.",
     "credential.status_changed":
         "The status of an issued credential changed in its status list. Details: `statusListId`, `uri`, `listVersion` (the list version the change produced), `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended, others as the list defines), `cause`, `reason` and `bulkRevocationId` when given.",
     "status_list.published":

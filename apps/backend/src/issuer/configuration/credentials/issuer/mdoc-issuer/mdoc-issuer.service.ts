@@ -274,6 +274,8 @@ export class MdocIssuerService {
                 walletUnit,
                 validUntil,
                 certificate.keyId,
+                // mDOC verifiers fetch the CWT (ISO/IEC 18013-5 status).
+                "cwt",
             );
             const statusList = statusPayload.status?.status_list;
             if (statusList) {

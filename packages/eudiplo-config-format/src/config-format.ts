@@ -42,7 +42,7 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 6 },
     Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
@@ -238,6 +238,7 @@ export function bareFileVersion(
         return "allowedOrigins" in spec || hasTrustListFormat(spec) ? 4 : 1;
     }
     if (kind === "Tenant") {
+        if ("statusListPublication" in spec) return 6;
         if ("defaultKeyChains" in spec) return 3;
         return "defaultAccessKeyChainId" in spec ? 2 : 1;
     }
@@ -1224,6 +1225,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // evidenceRetentionSeconds, logRetentionSeconds and
         // keepIssuanceRecords: a v4 spec is a valid v5 spec, whose tenant
         // keeps the deployment defaults for them.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "tenant-v6-status-list-publication",
+        kind: "Tenant",
+        from: 5,
+        to: 6,
+        // v6 only adds the optional statusListPublication: a v5 spec is a
+        // valid v6 spec, whose status lists stay served by EUDIPLO alone.
         migrate: (spec) => ({ spec }),
     },
     {

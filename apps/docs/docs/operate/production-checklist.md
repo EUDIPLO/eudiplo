@@ -62,7 +62,8 @@ again after major upgrades. Each item links to the guide that explains it.
       ([Web application firewall](waf.md)).
 - [ ] `OUTBOUND_URL_ALLOW_HTTP` and `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` stay
       `false` (the default since 9.0). Webhooks, attribute providers, metadata,
-      trust lists, status lists, federation entities, the EUDI Hub, external
+      trust lists, status lists, status list publication targets (S3
+      endpoints), federation entities, the EUDI Hub, external
       authorization servers, the upstream provider
       of a chained authorization server and the KMS providers of a tenant
       `kms.json` then need public HTTPS targets; CRLs

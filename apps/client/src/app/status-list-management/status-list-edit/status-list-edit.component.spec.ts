@@ -212,6 +212,84 @@ describe('StatusListEditComponent Save', () => {
     expect(element.querySelector('.change-state')?.textContent?.trim()).toBe('No changes');
   });
 
+  it('shows the mDOC URI and a failing push of a list served from the publication target', async () => {
+    const getList = vi.fn().mockResolvedValue({
+      id: 'list-1',
+      tenantId: 'tenant',
+      capacity: 10000,
+      usedEntries: 0,
+      availableEntries: 10000,
+      bits: 1,
+      uri: 'https://status.example/status-lists/list-1.jwt',
+      cwtUri: 'https://status.example/status-lists/list-1.cwt',
+      publication: {
+        pending: true,
+        publishedAt: null,
+        attempts: 2,
+        retryAt: '2026-01-01T01:00:00Z',
+        error: 'AccessDenied',
+      },
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const { fixture } = await render(vi.fn(), { listId: 'list-1', getList });
+    const element = fixture.nativeElement as HTMLElement;
+
+    const labels = [...element.querySelectorAll('mat-label')].map((l) => l.textContent?.trim());
+    expect(labels).toContain('JWT URI (SD-JWT VC)');
+    expect(labels).toContain('CWT URI (mDOC)');
+    expect(element.querySelector('[title="Status List CWT URI"]')).not.toBeNull();
+    const details = element.querySelector('.details')?.textContent ?? '';
+    expect(details).toContain('Push failing');
+    expect(details).toContain('AccessDenied');
+    expect(details).toContain('2 failed attempts');
+  });
+
+  it('shows a published list and whether newer tokens wait', async () => {
+    const getList = vi.fn().mockResolvedValue({
+      id: 'list-1',
+      tenantId: 'tenant',
+      capacity: 10000,
+      usedEntries: 0,
+      availableEntries: 10000,
+      bits: 1,
+      uri: 'https://x/status/list-1',
+      cwtUri: 'https://x/status/list-1',
+      publication: {
+        pending: true,
+        publishedAt: '2026-01-01T00:00:00Z',
+        attempts: 0,
+        retryAt: null,
+        error: null,
+      },
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const { fixture } = await render(vi.fn(), { listId: 'list-1', getList });
+    const details = (fixture.nativeElement as HTMLElement).querySelector('.details')?.textContent;
+
+    expect(details).toContain('Published');
+    expect(details).toContain('newer tokens waiting');
+  });
+
+  it('shows no publication state for a list of a tenant without a target', async () => {
+    const getList = vi.fn().mockResolvedValue({
+      id: 'list-1',
+      tenantId: 'tenant',
+      capacity: 10000,
+      usedEntries: 0,
+      availableEntries: 10000,
+      bits: 1,
+      uri: 'https://x/status/list-1',
+      cwtUri: 'https://x/status/list-1',
+      publication: { pending: true, publishedAt: null, attempts: 0, retryAt: null, error: null },
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    const { fixture } = await render(vi.fn(), { listId: 'list-1', getList });
+    const element = fixture.nativeElement as HTMLElement;
+
+    expect(element.querySelector('.details')?.textContent).not.toContain('Publication');
+    expect(element.querySelector('[title="Status List CWT URI"]')).toBeNull();
+  });
+
   it('shows a status list to a reader in a disabled form that sends nothing', async () => {
     grantRoles(['issuance:read']);
     const getList = vi.fn().mockResolvedValue({

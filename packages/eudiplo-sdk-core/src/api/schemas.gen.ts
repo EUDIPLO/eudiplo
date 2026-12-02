@@ -636,6 +636,68 @@ export const ImportTenantDtoSchema = {
                 }
             },
             additionalProperties: false
+        },
+        statusListPublication: {
+            description: 'Optional target the tenant\'s status list tokens are pushed to after every update.',
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 's3',
+                            description: 'S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).'
+                        },
+                        endpoint: {
+                            type: 'string',
+                            description: 'URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.'
+                        },
+                        region: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Region of the bucket, for example eu-central-1.'
+                        },
+                        bucket: {
+                            type: 'string',
+                            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$',
+                            description: 'Bucket the tokens are written to.'
+                        },
+                        prefix: {
+                            description: 'Key prefix of the objects, ending in `/`. Default `status-lists/`. A list\'s tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.',
+                            type: 'string',
+                            pattern: '^(?:[A-Za-z0-9!_.*\'()-]+\\/)*$'
+                        },
+                        forcePathStyle: {
+                            description: 'Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.',
+                            type: 'boolean'
+                        },
+                        accessKeyId: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Access key ID of the credentials that may write the objects.'
+                        },
+                        secretAccessKey: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.'
+                        },
+                        publicBaseUrl: {
+                            description: 'HTTPS URL under which the bucket\'s objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.',
+                            type: 'string'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'endpoint',
+                        'region',
+                        'bucket',
+                        'accessKeyId',
+                        'secretAccessKey'
+                    ],
+                    additionalProperties: false,
+                    description: 'Push status list tokens to S3-compatible object storage.'
+                }
+            ]
         }
     },
     description: 'Payload used when importing tenant metadata from config files.',
@@ -1286,6 +1348,10 @@ export const AuditLogResponseDtoSchema = {
                 'credential_config_deleted',
                 'status_list_config_updated',
                 'status_list_config_reset',
+                'status_list_publication_updated',
+                'status_list_publication_removed',
+                'status_list_publication_failed',
+                'status_list_publication_recovered',
                 'credential_status_changed',
                 'bulk_revocation_created',
                 'webhook_endpoint_created',
@@ -12235,6 +12301,106 @@ export const UpdateStatusListConfigDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const StatusListPublicationTargetDtoSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            type: 'string',
+            const: 's3',
+            description: 'S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).'
+        },
+        endpoint: {
+            type: 'string',
+            description: 'URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.'
+        },
+        region: {
+            type: 'string',
+            minLength: 1,
+            description: 'Region of the bucket, for example eu-central-1.'
+        },
+        bucket: {
+            type: 'string',
+            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$',
+            description: 'Bucket the tokens are written to.'
+        },
+        prefix: {
+            description: 'Key prefix of the objects, ending in `/`. Default `status-lists/`. A list\'s tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.',
+            type: 'string',
+            pattern: '^(?:[A-Za-z0-9!_.*\'()-]+\\/)*$'
+        },
+        forcePathStyle: {
+            description: 'Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.',
+            type: 'boolean'
+        },
+        accessKeyId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Access key ID of the credentials that may write the objects.'
+        },
+        secretAccessKey: {
+            type: 'string',
+            minLength: 1,
+            description: 'Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.'
+        },
+        publicBaseUrl: {
+            description: 'HTTPS URL under which the bucket\'s objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.',
+            type: 'string'
+        }
+    },
+    required: [
+        'type',
+        'endpoint',
+        'region',
+        'bucket',
+        'accessKeyId',
+        'secretAccessKey'
+    ],
+    description: 'Push status list tokens to S3-compatible object storage.',
+    additionalProperties: false
+} as const;
+
+export const StatusListPublicationStateDtoSchema = {
+    type: 'object',
+    properties: {
+        pending: {
+            type: 'boolean',
+            description: 'Whether the list\'s current tokens still have to be pushed to the publication target.'
+        },
+        publishedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'When the tokens were last pushed.',
+            format: 'date-time'
+        },
+        attempts: {
+            type: 'number',
+            description: 'Failed pushes since the last successful one.',
+            example: 0
+        },
+        retryAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'When a failed push is tried again.',
+            format: 'date-time'
+        },
+        error: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Why the last push failed; null after a successful one.'
+        }
+    },
+    required: [
+        'pending',
+        'attempts'
+    ]
+} as const;
+
 export const StatusListResponseDtoSchema = {
     type: 'object',
     properties: {
@@ -12292,8 +12458,21 @@ export const StatusListResponseDtoSchema = {
         },
         uri: {
             type: 'string',
-            description: 'The public URI for this status list',
-            example: 'https://example.com/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000'
+            description: 'The URI credentials reference for this status list: EUDIPLO\'s endpoint, or the JWT at the publication target for a list created while the target had a publicBaseUrl.',
+            example: 'https://example.com/issuers/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000'
+        },
+        cwtUri: {
+            type: 'string',
+            description: 'The URI mDOC credentials reference for the CWT. The same as uri unless the list is served from the publication target.',
+            example: 'https://status.example.com/status-lists/550e8400-e29b-41d4-a716-446655440000.cwt'
+        },
+        publication: {
+            description: 'State of the push of the list\'s tokens to the tenant\'s publication target. Without a target, pending stays true and nothing is pushed.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/StatusListPublicationStateDto'
+                }
+            ]
         },
         createdAt: {
             format: 'date-time',
@@ -12319,6 +12498,8 @@ export const StatusListResponseDtoSchema = {
         'usedEntries',
         'availableEntries',
         'uri',
+        'cwtUri',
+        'publication',
         'createdAt'
     ]
 } as const;

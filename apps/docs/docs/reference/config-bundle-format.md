@@ -64,7 +64,7 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
+| `Tenant`             | `TenantConfigFile`            | 6               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
@@ -315,6 +315,12 @@ access tokens of authorization servers without `token.signingKeyId`
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
 
+**Tenant v6** comes with EUDIPLO 11.0. It adds the optional
+`statusListPublication`, the target status list tokens are pushed to
+([Publish status lists outside EUDIPLO](../issuance/revocation.md#publish-status-lists-outside-eudiplo)).
+A v5 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
+`info.json` with the field as v6; 10.x cannot read v6 files.
+
 **Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
 fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
 `keepIssuanceRecords` ([Data Retention](../operate/data-retention.md)). A v4
@@ -391,7 +397,7 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ├── kms.json                    global KMS providers
 ├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
-    ├── info.json               Tenant (name, description, session and status-list defaults)
+    ├── info.json               Tenant (name, description, session and status-list defaults, status list publication target)
     ├── kms.json                tenant KMS providers, merged over the global file
     ├── key-chain-defaults.json KeyChainDefaults (default key chains: access, authorizationServer)
     ├── clients/<id>.json
@@ -446,7 +452,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
