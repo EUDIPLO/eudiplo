@@ -34,7 +34,11 @@ function service(certificateDays: number) {
     );
 }
 
-function issue(issuer: SdjwtvcIssuerService, lifeTime?: number) {
+function issue(
+    issuer: SdjwtvcIssuerService,
+    lifeTime?: number,
+    offerLifetimeSeconds?: number,
+) {
     return issuer.issue({
         credentialConfiguration: {
             id: "pid",
@@ -45,6 +49,7 @@ function issue(issuer: SdjwtvcIssuerService, lifeTime?: number) {
         } as unknown as CredentialConfiguration,
         session: { id: "session", tenantId: "tenant" } as SessionData,
         claims: { given_name: "Erika" },
+        offerLifetimeSeconds,
     });
 }
 
@@ -72,5 +77,28 @@ describe("SdjwtvcIssuerService expiry within the signing certificate", () => {
     it("issues a credential without lifeTime without exp, as before", async () => {
         const credential = await issue(service(30));
         expect(payloadOf(credential).exp).toBeUndefined();
+    });
+
+    it.each([
+        ["shorter than lifeTime", 7 * DAY, DAY, DAY],
+        ["equal to lifeTime", DAY, DAY, DAY],
+        ["without lifeTime", undefined, DAY, DAY],
+        // lifeTime shortened after the offer was created
+        ["longer than lifeTime", DAY, 2 * DAY, DAY],
+    ])(
+        "issues the offer lifetime %s",
+        async (_label, lifeTime, offer, expected) => {
+            const now = Math.floor(Date.now() / 1000);
+            const credential = await issue(service(30), lifeTime, offer);
+            const { exp } = payloadOf(credential);
+            expect(exp).toBeGreaterThanOrEqual(now + expected);
+            expect(exp).toBeLessThanOrEqual(now + expected + 3600);
+        },
+    );
+
+    it("refuses an offer lifetime that outlives the certificate chain, also without lifeTime", async () => {
+        await expect(
+            issue(service(30), undefined, 60 * DAY),
+        ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
     });
 });

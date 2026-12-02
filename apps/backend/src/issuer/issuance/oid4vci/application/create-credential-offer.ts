@@ -9,6 +9,7 @@ import type { IssuanceConfigRepository } from "../../../configuration/issuance/p
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
+import type { ResolveSessionCredentialLifetimes } from "./resolve-session-credential-lifetimes.js";
 import type { ResolveSessionIssuancePolicies } from "./resolve-session-issuance-policies.js";
 import type { SelectAuthorizationServer } from "./select-authorization-server.js";
 
@@ -28,6 +29,10 @@ export class CreateCredentialOffer {
         >,
         private readonly issuancePolicies: Pick<
             ResolveSessionIssuancePolicies,
+            "execute"
+        >,
+        private readonly credentialLifetimes: Pick<
+            ResolveSessionCredentialLifetimes,
             "execute"
         >,
         private readonly events: EventRecorder = NO_EVENTS,
@@ -79,6 +84,10 @@ export class CreateCredentialOffer {
             request.credentialConfigurationIds,
             request.flow === "pre_authorized_code",
         );
+        const credentialLifetimes = await this.credentialLifetimes.execute(
+            tenantId,
+            request.credentialLifetimeSeconds,
+        );
         const session = await this.sessions.execute({
             id,
             walletNonce,
@@ -86,6 +95,7 @@ export class CreateCredentialOffer {
             credentialPayload: request,
             credentialConfigurationIds: request.credentialConfigurationIds,
             ...(issuancePolicies?.length ? { issuancePolicies } : {}),
+            ...(credentialLifetimes ? { credentialLifetimes } : {}),
             reference: request.reference,
             createdBy,
             // The offer carries the code; the lookup column only its hash.
@@ -127,6 +137,9 @@ export class CreateCredentialOffer {
                               version: entry.version,
                           })),
                       }
+                    : {}),
+                ...(credentialLifetimes
+                    ? { credentialLifetimeSeconds: credentialLifetimes }
                     : {}),
             },
         });

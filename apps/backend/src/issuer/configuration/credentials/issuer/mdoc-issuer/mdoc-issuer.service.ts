@@ -1,3 +1,7 @@
+import {
+    MDOC_IMAGE_ELEMENTS,
+    MDOC_IMAGE_FIELD_MESSAGE,
+} from "@eudiplo/config-format/mdoc-image-elements.js";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Jwk } from "@owf/jose";
 import {
@@ -31,8 +35,13 @@ import {
     MDOC_POLICY_NAMESPACE,
 } from "../../../issuance-policy/domain/issuance-policy.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
+import { InvalidCredentialClaims } from "../../domain/credential-claims-validation.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
+import {
+    DEFAULT_MDOC_LIFETIME_SECONDS,
+    effectiveCredentialLifetime,
+} from "../../domain/credential-lifetime.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -47,10 +56,7 @@ import {
     clampCredentialValidityToCertificate,
     roundedCredentialValidity,
 } from "../credential-time.util.js";
-import { encodeMdocDateClaims } from "./mdoc-date-claims.js";
-
-/** Validity of an mDOC whose configuration sets no `lifeTime`. */
-const DEFAULT_MDOC_LIFETIME_SECONDS = 365 * 24 * 60 * 60;
+import { encodeMdocFormattedClaims } from "./mdoc-date-claims.js";
 
 export interface MdocIssueOptions {
     credentialConfiguration: CredentialConfiguration;
@@ -62,6 +68,8 @@ export interface MdocIssueOptions {
     walletUnit?: WalletUnitReference;
     /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /** Credential lifetime the offer set; only shortens `lifeTime`. */
+    offerLifetimeSeconds?: number;
 }
 
 /**
@@ -171,11 +179,15 @@ export class MdocIssuerService {
             certificate.crt[0],
         );
 
-        // Set validity dates. Use lifeTime from config or default to 1 year,
-        // ending before the status maintenance period of the attestations
-        // the credential follows.
+        // Set validity dates: the offer's lifetime, else lifeTime from the
+        // config, else one year, ending before the status maintenance period
+        // of the attestations the credential follows.
+        const lifetime = effectiveCredentialLifetime(
+            credentialConfiguration,
+            options.offerLifetimeSeconds,
+        );
         const rounded = roundedCredentialValidity(
-            credentialConfiguration.lifeTime ?? DEFAULT_MDOC_LIFETIME_SECONDS,
+            lifetime.seconds ?? DEFAULT_MDOC_LIFETIME_SECONDS,
         );
         const boundExpiry =
             boundCredentialExpiry(
@@ -192,7 +204,7 @@ export class MdocIssuerService {
             boundExpiry,
             this.certService.validityEnd(certificate),
             {
-                configured: !!credentialConfiguration.lifeTime,
+                configured: lifetime.source !== "default",
                 keyChainId: certificate.keyId,
             },
         );
@@ -258,6 +270,7 @@ export class MdocIssuerService {
                 format: "mso_mdoc",
                 configuration: credentialConfiguration,
                 issuancePolicy: options.issuancePolicy,
+                lifetime,
                 payload: {
                     docType,
                     claims,
@@ -343,9 +356,12 @@ export class MdocIssuerService {
 
     /**
      * Adds the claims per namespace. Claims of fields with a `format` are
-     * encoded as `full-date` (tag 1004) or `tdate` (tag 0); fields without
-     * one keep their JSON value, so a date stays a text string.
-     * @throws InvalidCredentialClaims when a date claim is not a valid date
+     * encoded as `full-date` (tag 1004), `tdate` (tag 0) or a byte string
+     * (`byte`); fields without one keep their JSON value, so a date stays a
+     * text string.
+     * @throws InvalidCredentialClaims when a date claim is not a valid date,
+     * or an image element (`portrait`, see `MDOC_IMAGE_ELEMENTS`) would be
+     * issued as anything but a byte string
      */
     private addClaimsToIssuer(
         issuer: Issuer,
@@ -357,22 +373,29 @@ export class MdocIssuerService {
             fields,
             defaultNamespace,
         );
-        const dateFields = formattedClaimFields(fields ?? [], defaultNamespace);
+        const formattedFields = formattedClaimFields(
+            fields ?? [],
+            defaultNamespace,
+        );
         let claims = inputClaims;
-        if (dateFields.length > 0) {
+        if (formattedFields.length > 0) {
             // The caller's claims stay JSON: other credentials of the same
             // request may be issued from them.
             claims = structuredClone(inputClaims);
-            encodeMdocDateClaims(claims, dateFields, (field) => field.path);
-            for (const field of dateFields) {
+            encodeMdocFormattedClaims(
+                claims,
+                formattedFields,
+                (field) => field.path,
+            );
+            for (const field of formattedFields) {
                 if (
                     field.namespace !== undefined &&
                     Object.hasOwn(claimsByNamespace, field.namespace)
                 ) {
-                    encodeMdocDateClaims(
+                    encodeMdocFormattedClaims(
                         claimsByNamespace[field.namespace],
                         [field],
-                        (dateField) => dateField.namespacePath,
+                        (field) => field.namespacePath,
                     );
                 }
             }
@@ -410,11 +433,39 @@ export class MdocIssuerService {
             };
         }
 
+        assertMdocImageClaimsAreBytes(mergedClaimsByNamespace);
+
         for (const [ns, nsClaims] of Object.entries(mergedClaimsByNamespace)) {
             if (Object.keys(nsClaims).length === 0) {
                 continue;
             }
             issuer.addIssuerNamespace(ns, nsClaims);
+        }
+    }
+}
+
+/**
+ * Refuses to issue an image element (`portrait` and the others of
+ * `MDOC_IMAGE_ELEMENTS`) as anything but a byte string: a configuration
+ * stored before the check, or a claim of an element without a field, would
+ * otherwise put it in the credential as text.
+ * @throws InvalidCredentialClaims naming the element, never the value
+ */
+function assertMdocImageClaimsAreBytes(
+    claimsByNamespace: Record<string, Record<string, unknown>>,
+): void {
+    for (const [namespace, elements] of Object.entries(MDOC_IMAGE_ELEMENTS)) {
+        const claims = claimsByNamespace[namespace];
+        if (!claims) continue;
+        for (const element of elements) {
+            if (
+                Object.hasOwn(claims, element) &&
+                !(claims[element] instanceof Uint8Array)
+            ) {
+                throw new InvalidCredentialClaims(
+                    `Claim ${namespace}/${element} ${MDOC_IMAGE_FIELD_MESSAGE}`,
+                );
+            }
         }
     }
 }

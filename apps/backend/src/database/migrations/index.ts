@@ -94,3 +94,5 @@ export { AddLegalHold1787700000000 } from "./1787700000000-AddLegalHold.js";
 export { AddIssuancePolicy1787800000000 } from "./1787800000000-AddIssuancePolicy.js";
 export { AddSubjectBinding1787900000000 } from "./1787900000000-AddSubjectBinding.js";
 export { AddDeferredApproval1788000000000 } from "./1788000000000-AddDeferredApproval.js";
+export { AddSessionCredentialLifetimes1788200000000 } from "./1788200000000-AddSessionCredentialLifetimes.js";
+export { MdocImageFieldsByteFormat1788210000000 } from "./1788210000000-MdocImageFieldsByteFormat.js";

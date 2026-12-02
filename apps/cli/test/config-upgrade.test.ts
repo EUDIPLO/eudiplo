@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 8));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 9));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,8 +706,68 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 8));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 9));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
+    });
+
+    it("upgrades a v8 mDOC configuration with a portrait to format byte, with a warning", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "mdl.json");
+        const spec = (portrait: Record<string, unknown>) => ({
+            id: "mdl",
+            config: {
+                format: "mso_mdoc",
+                docType: "org.iso.18013.5.1.mDL",
+                display: [],
+            },
+            fields: [{ path: ["portrait"], ...portrait }],
+        });
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("CredentialConfig", 8),
+                spec: spec({ type: "string" }),
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        expect(output.stderr).toContain(
+            "/spec/fields/0/format: warning MDOC_IMAGE_FORMAT_BYTE",
+        );
+        const upgraded = `${source}.upgraded.json`;
+        const result = JSON.parse(await readFile(upgraded, "utf8"));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 9));
+        expect(result.spec).toEqual(spec({ type: "string", format: "byte" }));
+        expect(
+            await runCli(["config", "upgrade", upgraded, "--check"], context),
+        ).toBe(0);
+    });
+
+    it("blocks the upgrade of an mDOC configuration whose portrait has another format", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "mdl.json");
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("CredentialConfig", 8),
+                spec: {
+                    id: "mdl",
+                    config: {
+                        format: "mso_mdoc",
+                        docType: "org.iso.18013.5.1.mDL",
+                        display: [],
+                    },
+                    fields: [
+                        { path: ["portrait"], type: "string", format: "date" },
+                    ],
+                },
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        expect(output.stderr).toContain(
+            "/spec/fields/0: required-input MDOC_IMAGE_FORMAT_BYTE",
+        );
     });
 
     it("blocks the upgrade of a credential configuration with two display entries for one locale", async () => {
@@ -886,7 +946,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 8));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 9));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {

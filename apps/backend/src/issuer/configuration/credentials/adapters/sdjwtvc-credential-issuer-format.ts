@@ -25,6 +25,7 @@ export class SdjwtvcCredentialIssuerFormat implements CredentialIssuerFormat {
                   }
                 : context.claims,
             issuancePolicy: context.issuancePolicy,
+            offerLifetimeSeconds: context.offerLifetimeSeconds,
             federationEntityId: context.federationEntityId,
             federationTrustChain: context.federationTrustChain,
             issuanceSetId: context.issuanceSetId,

@@ -21,3 +21,20 @@ export class InvalidCredentialOffer extends Error {
         this.name = "InvalidCredentialOffer";
     }
 }
+
+/**
+ * The offer's credential lifetime for a configuration is longer than the
+ * configuration allows: an offer may only shorten it.
+ */
+export class CredentialLifetimeTooLong extends Error {
+    constructor(
+        readonly credentialConfigurationId: string,
+        readonly requestedSeconds: number,
+        readonly longestSeconds: number,
+    ) {
+        super(
+            `credentialLifetimeSeconds.${credentialConfigurationId} is ${requestedSeconds} seconds, longer than the ${longestSeconds} seconds credential configuration '${credentialConfigurationId}' allows (its lifeTime, the one-year mDOC default without lifeTime, or its issuance policy's maxCredentialLifetimeSeconds). An offer can only shorten the credential lifetime.`,
+        );
+        this.name = "CredentialLifetimeTooLong";
+    }
+}

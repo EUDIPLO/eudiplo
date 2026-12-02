@@ -39,11 +39,12 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
-import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
 import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
+import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
+import { AddSessionCredentialLifetimes1788200000000 } from "../src/database/migrations/1788200000000-AddSessionCredentialLifetimes.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1530,6 +1531,12 @@ describe("Migration tests", () => {
         "AddDeferredApproval1788000000000 (session.createdBy)",
         new AddDeferredApproval1788000000000(),
         "createdBy",
+    );
+
+    describeNullableSessionColumn(
+        "AddSessionCredentialLifetimes1788200000000",
+        new AddSessionCredentialLifetimes1788200000000(),
+        "credentialLifetimes",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

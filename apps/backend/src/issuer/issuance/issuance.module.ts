@@ -62,13 +62,13 @@ import {
     type EntityConfigurationSources,
 } from "./federation-entity/ports/entity-configuration-sources.js";
 import { CredentialOfferController } from "./offer/credential-offer.controller.js";
-import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { ConfiguredCredentialAuthorizationSources } from "./oid4vci/adapters/configured-credential-authorization-sources.js";
 import { ConfiguredIssuerMetadataSources } from "./oid4vci/adapters/configured-issuer-metadata-sources.js";
 import { ConfiguredIssuerRegistrationCertificateProvider } from "./oid4vci/adapters/configured-issuer-registration-certificate-provider.js";
 import { OpenIdCredentialOfferProtocol } from "./oid4vci/adapters/credential-offer-protocol.js";
 import { CredentialsServiceBatchIssuer } from "./oid4vci/adapters/credentials-service-batch-issuer.js";
 import { CredentialsServiceDeferredCredentialIssuer } from "./oid4vci/adapters/credentials-service-deferred-credential-issuer.js";
+import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { DeferredTransactionCleanupJob } from "./oid4vci/adapters/deferred-transaction-cleanup.job.js";
 import { HostedAuthorizationServerMetadataAdapter } from "./oid4vci/adapters/hosted-authorization-server-metadata.adapter.js";
 import { HttpExternalAuthorizationServerMetadataResolver } from "./oid4vci/adapters/http-external-authorization-server-metadata-resolver.js";
@@ -97,6 +97,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialLifetimes } from "./oid4vci/application/resolve-session-credential-lifetimes.js";
 import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
@@ -382,6 +383,18 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
             ) => new ResolveSessionIssuancePolicies(configurations, policies),
         },
         {
+            provide: ResolveSessionCredentialLifetimes,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) =>
+                new ResolveSessionCredentialLifetimes(configurations, policies),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -390,6 +403,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
                 ResolveSessionIssuancePolicies,
+                ResolveSessionCredentialLifetimes,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -399,6 +413,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
                 issuancePolicies: ResolveSessionIssuancePolicies,
+                credentialLifetimes: ResolveSessionCredentialLifetimes,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -412,6 +427,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                             issuance.getIssuanceConfiguration(tenantId),
                     },
                     issuancePolicies,
+                    credentialLifetimes,
                     events,
                 ),
         },

@@ -86,6 +86,7 @@ import {
 import { DeferredCredentialService } from "./deferred-credential.service.js";
 import { AuthorizationServerError } from "./domain/authorization-server-errors.js";
 import {
+    CredentialLifetimeTooLong,
     InvalidCredentialOffer,
     PresentationRequiredByPolicy,
 } from "./domain/credential-offer-errors.js";
@@ -196,7 +197,10 @@ export class Oid4vciService {
         } catch (error) {
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
-            if (error instanceof PresentationRequiredByPolicy)
+            if (
+                error instanceof PresentationRequiredByPolicy ||
+                error instanceof CredentialLifetimeTooLong
+            )
                 throw new BadRequestException(error.message);
             throw toHttpError(error);
         }

@@ -5580,9 +5580,10 @@ export const ClaimFieldDefinitionDtoSchema = {
             type: 'string',
             enum: [
                 'date',
-                'date-time'
+                'date-time',
+                'byte'
             ],
-            description: 'JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD) and "date-time" an RFC 3339 date-time; claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds), SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string.'
+            description: 'JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD), "date-time" an RFC 3339 date-time and "byte" a base64 or base64url value (not a data URL); claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes, SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string. mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".'
         },
         defaultValue: {
             description: 'Default value',
@@ -10689,6 +10690,21 @@ export const OfferRequestDtoSchema = {
             maximum: 9007199254740991,
             example: 600
         },
+        credentialLifetimeSeconds: {
+            description: 'Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration\'s lifeTime (one year for an mDOC without lifeTime) or its issuance policy\'s maxCredentialLifetimeSeconds is refused with 400. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.',
+            type: 'object',
+            propertyNames: {
+                type: 'string'
+            },
+            additionalProperties: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 3153600000
+            },
+            example: {
+                citizen: 86400
+            }
+        },
         reference: {
             description: 'Your own reference for this offer, e.g. an order or case id. Stored in plaintext, searchable in the session list, included in webhooks and kept when the session is anonymized. Must not contain personal data.',
             type: 'string',
@@ -10878,6 +10894,16 @@ export const SessionSchema = {
             items: {
                 $ref: '#/components/schemas/SessionIssuancePolicyDto'
             }
+        },
+        credentialLifetimes: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: {
+                type: 'integer'
+            },
+            description: 'Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.'
         },
         outcome: {
             description: 'Structured outcome (success or failure, who decided it, provenance and\ndiagnostics, per credential). Set when a presentation is answered or a\nwallet sends its first OID4VCI notification; verbose detail stays in\nthe session log only.',

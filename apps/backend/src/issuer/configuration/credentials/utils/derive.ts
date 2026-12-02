@@ -1,4 +1,5 @@
 import { sanitizeClaimConstraints } from "@eudiplo/config-format/claim-constraints.js";
+import { mdocDefaultNamespace } from "@eudiplo/config-format/mdoc-image-elements.js";
 import type {
     ClaimDisplayInfo,
     ClaimFieldDefinition,
@@ -556,14 +557,6 @@ export function buildDisclosureFrame(
 }
 
 /**
- * The namespace an mdoc issuer puts claims in that name none of their own:
- * `org.iso.18013.5.1` for the mDL, the docType itself for any other.
- */
-export function mdocDefaultNamespace(docType: string): string {
-    return docType === "org.iso.18013.5.1.mDL" ? "org.iso.18013.5.1" : docType;
-}
-
-/**
  * The fields with `defaultNamespace` given to each top-level field that names
  * no namespace and whose path does not start with one (a one-segment path),
  * so its claims path pointers, and those of its children, have the two
@@ -748,3 +741,50 @@ export function formattedClaimFields(
     }
     return result;
 }
+
+/** A field whose value is a data element of an mDOC namespace. */
+export interface MdocDataElementField {
+    /** Index of the top-level field in `fields` that is or contains it. */
+    index: number;
+    namespace: string;
+    /** The data element identifier. */
+    element: string;
+    type: ClaimFieldDefinition["type"];
+    format?: ClaimFieldDefinition["format"];
+}
+
+/**
+ * Every field, nested ones included, whose value is a data element: the
+ * value right under its namespace, as the issuer adds it.
+ * @param defaultNamespace as in {@link buildClaimsByNamespace}
+ */
+export function mdocDataElementFields(
+    fields: ClaimFieldDefinition[],
+    defaultNamespace?: string,
+): MdocDataElementField[] {
+    const result: MdocDataElementField[] = [];
+    fields.forEach((topLevel, index) => {
+        for (const field of flattenFields(
+            withDefaultNamespace([topLevel], defaultNamespace),
+        )) {
+            const namespace = getFieldNamespace(field);
+            if (namespace === undefined) continue;
+            const path = namespaceRelativePath(field, namespace);
+            if (path.length !== 1 || typeof path[0] !== "string") continue;
+            result.push({
+                index,
+                namespace,
+                element: path[0],
+                type: field.type,
+                format: field.format,
+            });
+        }
+    });
+    return result;
+}
+
+/**
+ * The namespace an mdoc issuer puts claims in that name none of their own:
+ * `org.iso.18013.5.1` for the mDL, the docType itself for any other.
+ */
+export { mdocDefaultNamespace };
