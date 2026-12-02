@@ -59,6 +59,13 @@ export class IssueCredential {
             credentialConfigurationId,
             configuration.policyId,
         );
+        // An own property only: a configuration ID such as `constructor`
+        // must not read Object.prototype.
+        const lifetimes = session.credentialLifetimes;
+        const offerLifetimeSeconds =
+            lifetimes && Object.hasOwn(lifetimes, credentialConfigurationId)
+                ? lifetimes[credentialConfigurationId]
+                : undefined;
         // Existing direct-generation behavior tolerates unavailable issuance settings.
         const federationEntityId = await this.federation
             .entityIdForTenant(session.tenantId)
@@ -78,6 +85,12 @@ export class IssueCredential {
                 // Added by the format after the claims were validated: no claim
                 // source can set it, since a configuration may not define it.
                 ...(issuancePolicy ? { issuancePolicy } : {}),
+                // Set by the offer, checked against the configuration when the
+                // offer was created; the same for every credential of the
+                // session, also batch, deferred and refreshed ones.
+                ...(offerLifetimeSeconds === undefined
+                    ? {}
+                    : { offerLifetimeSeconds }),
             });
         await this.versions.record(
             session,

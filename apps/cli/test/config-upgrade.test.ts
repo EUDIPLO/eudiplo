@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 9));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,8 +706,68 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 9));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
+    });
+
+    it("upgrades a v8 mDOC configuration with a portrait to format byte, with a warning", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "mdl.json");
+        const spec = (portrait: Record<string, unknown>) => ({
+            id: "mdl",
+            config: {
+                format: "mso_mdoc",
+                docType: "org.iso.18013.5.1.mDL",
+                display: [],
+            },
+            fields: [{ path: ["portrait"], ...portrait }],
+        });
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("CredentialConfig", 8),
+                spec: spec({ type: "string" }),
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        expect(output.stderr).toContain(
+            "/spec/fields/0/format: warning MDOC_IMAGE_FORMAT_BYTE",
+        );
+        const upgraded = `${source}.upgraded.json`;
+        const result = JSON.parse(await readFile(upgraded, "utf8"));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(result.spec).toEqual(spec({ type: "string", format: "byte" }));
+        expect(
+            await runCli(["config", "upgrade", upgraded, "--check"], context),
+        ).toBe(0);
+    });
+
+    it("blocks the upgrade of an mDOC configuration whose portrait has another format", async () => {
+        const { cwd, context, output } = await setup();
+        const source = join(cwd, "mdl.json");
+        await writeFile(
+            source,
+            JSON.stringify({
+                $schema: schemaUrl("CredentialConfig", 8),
+                spec: {
+                    id: "mdl",
+                    config: {
+                        format: "mso_mdoc",
+                        docType: "org.iso.18013.5.1.mDL",
+                        display: [],
+                    },
+                    fields: [
+                        { path: ["portrait"], type: "string", format: "date" },
+                    ],
+                },
+            }),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(1);
+        expect(output.stderr).toContain(
+            "/spec/fields/0: required-input MDOC_IMAGE_FORMAT_BYTE",
+        );
     });
 
     it("blocks the upgrade of a credential configuration with two display entries for one locale", async () => {
@@ -792,7 +852,7 @@ describe("config upgrade", () => {
         );
         expect(result.spec).toEqual(spec);
     });
-    it("upgrades a v1 webhook endpoint file to v2 and wraps a bare one with events as v2", async () => {
+    it("upgrades a v1 webhook endpoint file to v3 and wraps a bare one with events as v2, then v3", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "webhook-folder");
         await mkdir(join(source, "webhook-endpoints"), { recursive: true });
@@ -838,13 +898,13 @@ describe("config upgrade", () => {
                     "utf8",
                 ),
             );
-        const v2Url =
-            "https://eudiplo.dev/schemas/v2/WebhookEndpointConfigFile.schema.json";
+        const v3Url =
+            "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json";
         const orders = await read("orders.json");
-        expect(orders.$schema).toBe(v2Url);
+        expect(orders.$schema).toBe(v3Url);
         expect(orders.spec).toEqual(v1);
         const sessions = await read("sessions.json");
-        expect(sessions.$schema).toBe(v2Url);
+        expect(sessions.$schema).toBe(v3Url);
         expect(sessions.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration with subjectBinding as v7", async () => {
@@ -886,10 +946,10 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 9));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 10));
         expect(upgraded.spec).toEqual(bare);
     });
-    it("wraps a bare credential configuration with disabled as v9", async () => {
+    it("wraps a bare credential configuration with disabled as v10", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "disabled-folder");
         await mkdir(join(source, "issuance", "credentials"), {
@@ -926,7 +986,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 9));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 10));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
@@ -1631,8 +1691,43 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 4),
+            $schema: schemaUrl("KeyChain", 5),
             spec: { usageType: "authorizationServer", type: "standalone" },
+        });
+    });
+    it("upgrades a bare key chain export with credentialHeaders to KeyChain v5", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "folder");
+        await mkdir(join(source, "key-chains"), { recursive: true });
+        const key = { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" };
+        await writeFile(
+            join(source, "key-chains", "attestation.json"),
+            JSON.stringify({
+                id: "attestation",
+                usageType: "attestation",
+                type: "standalone",
+                key,
+                credentialHeaders: { x5u: true, thumbprint: true },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        expect(
+            JSON.parse(
+                await readFile(
+                    join(
+                        `${source}.upgraded`,
+                        "key-chains",
+                        "attestation.json",
+                    ),
+                    "utf8",
+                ),
+            ),
+        ).toMatchObject({
+            $schema: schemaUrl("KeyChain", 5),
+            spec: {
+                usageType: "attestation",
+                credentialHeaders: { x5u: true, thumbprint: true },
+            },
         });
     });
     it("upgrades a bare federation key chain export to KeyChain v3", async () => {
@@ -1658,7 +1753,7 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 4),
+            $schema: schemaUrl("KeyChain", 5),
             spec: { usageType: "federation", type: "standalone" },
         });
     });

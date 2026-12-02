@@ -246,6 +246,21 @@ export class Session {
     @Column("json", { nullable: true })
     credentialConfigVersions?: SessionCredentialConfigVersion[] | null;
     /**
+     * Credential lifetime in seconds per credential configuration ID, as the
+     * offer set it (`credentialLifetimeSeconds`). Credentials of the
+     * configuration are issued with it, unless its `lifeTime` is shorter
+     * when they are signed.
+     */
+    @ApiPropertyOptional({
+        type: "object",
+        additionalProperties: { type: "integer" },
+        nullable: true,
+        description:
+            "Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.",
+    })
+    @Column("json", { nullable: true })
+    credentialLifetimes?: Record<string, number> | null;
+    /**
      * Presentation configurations whose interactive authorization step the
      * wallet completed with a verified presentation in this session; an
      * issuance policy's `requiredPresentationConfigId` is checked against

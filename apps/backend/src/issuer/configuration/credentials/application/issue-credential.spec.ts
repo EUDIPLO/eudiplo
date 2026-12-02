@@ -123,6 +123,28 @@ describe("IssueCredential", () => {
         );
     });
 
+    it("hands the offer's credential lifetime of the configuration to the format", async () => {
+        const f = fixture();
+        f.session.credentialLifetimes = { pid: 600, other: 60 };
+        await f.useCase.execute(f.command);
+        expect(f.issue).toHaveBeenCalledWith(
+            expect.objectContaining({ offerLifetimeSeconds: 600 }),
+        );
+    });
+
+    it("reads only an own credential lifetime of the configuration", async () => {
+        const f = fixture();
+        f.configuration.id = "constructor";
+        f.session.credentialLifetimes = { other: 60 };
+        await f.useCase.execute({
+            ...f.command,
+            credentialConfigurationId: "constructor",
+        });
+        expect(f.issue.mock.calls[0][0]).not.toHaveProperty(
+            "offerLifetimeSeconds",
+        );
+    });
+
     it("propagates configuration failures without issuing", async () => {
         const f = fixture();
         const failure = new Error("storage failed");

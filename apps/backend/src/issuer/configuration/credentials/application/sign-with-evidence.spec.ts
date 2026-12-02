@@ -105,6 +105,38 @@ describe("signWithEvidence", () => {
         ).not.toHaveProperty("issuancePolicy");
     });
 
+    it("records the credential lifetime and where it comes from", async () => {
+        const events = recorder();
+        await signWithEvidence(
+            events,
+            { ...evidence, lifetime: { seconds: 3600, source: "offer" } },
+            async () => "signed-credential",
+        );
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                details: expect.objectContaining({
+                    lifetimeSeconds: 3600,
+                    lifetimeSource: "offer",
+                }),
+            }),
+        );
+
+        const without = recorder();
+        await signWithEvidence(
+            without,
+            { ...evidence, lifetime: {} },
+            async () => "signed",
+        );
+        expect(without.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                details: expect.objectContaining({
+                    lifetimeSeconds: null,
+                    lifetimeSource: null,
+                }),
+            }),
+        );
+    });
+
     it("does not sign when the evidence before signing cannot be recorded", async () => {
         const events = recorder();
         events.record.mockRejectedValue(new Error("register down"));

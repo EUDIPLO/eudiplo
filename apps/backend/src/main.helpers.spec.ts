@@ -26,12 +26,29 @@ class ProtocolController {
     }
 }
 
+@Controller("issuers/:tenantId/key-chains/:keyChainId/certificates")
+class CertificateChainController {
+    @Get(":thumbprint")
+    pem() {
+        return "pem";
+    }
+
+    @Get(":thumbprint/cose")
+    cose() {
+        return "cose";
+    }
+}
+
 const ALLOWED = "https://console.example.com";
 const OTHER = "https://evil.example.com";
 
 async function createApp(allowedOrigins: string[]) {
     const moduleRef = await Test.createTestingModule({
-        controllers: [ManagementController, ProtocolController],
+        controllers: [
+            ManagementController,
+            ProtocolController,
+            CertificateChainController,
+        ],
     }).compile();
     const app = moduleRef.createNestApplication<INestApplication<App>>({
         logger: false,
@@ -67,6 +84,26 @@ describe("isManagementApiPath", () => {
         "/.well-known/openid-credential-issuer",
     ])("treats %s as not management API", (path) => {
         expect(isManagementApiPath(path)).toBe(false);
+    });
+});
+
+describe("GLOBAL_PREFIX_EXCLUSIONS", () => {
+    it("serves the x5u certificate chains without the /api prefix, as credentials name them", async () => {
+        const app = await createApp([]);
+        try {
+            const base = "/issuers/t/key-chains/k/certificates/x";
+            await request(app.getHttpServer())
+                .get(base)
+                .expect(200)
+                .expect("pem");
+            await request(app.getHttpServer())
+                .get(`${base}/cose`)
+                .expect(200)
+                .expect("cose");
+            await request(app.getHttpServer()).get(`/api${base}`).expect(404);
+        } finally {
+            await app.close();
+        }
     });
 });
 

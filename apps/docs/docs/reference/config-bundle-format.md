@@ -67,10 +67,10 @@ rejects versions newer than its own.
 | `Tenant`             | `TenantConfigFile`            | 5               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
+| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 9               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
@@ -258,16 +258,18 @@ every credential waits until a person with `issuance:approve` approves it
 The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
 credential configuration file with `approval` as v8. 10.x cannot read v8 files.
 
-**CredentialConfig v9**, also with EUDIPLO 11.0, adds the optional `disabled`:
-new offers of the configuration are refused and it is left out of the issuer
-metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
-The v8 to v9 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `disabled` as v9. 10.x cannot read v9 files.
-The configuration's version is instance state and not part of the document.
-
 **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
+
+**CredentialConfig v9**, also with EUDIPLO 11.0, adds the claim field format `byte`: a base64 or base64url value that mDOC issuance encodes as a byte string. In an mDOC configuration, the image data elements (`portrait` and `signature_usual_mark` of the mDL, `portrait` of `org.iso.23220.1` and the PID) require it. The v8 to v9 step sets `format: "byte"` on such a `string` field without a format, nested fields of objects included, with the warning `MDOC_IMAGE_FORMAT_BYTE`, and stops on one typed otherwise (`MDOC_IMAGE_FORMAT_BYTE`, required input). A bare file with a `byte` field is wrapped as v9. 10.x cannot read v9 files. See [Images](../issuance/claims.md#images).
+
+**CredentialConfig v10**, also with EUDIPLO 11.0, adds the optional `disabled`:
+new offers of the configuration are refused and it is left out of the issuer
+metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
+The v9 to v10 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `disabled` as v10. 10.x cannot read v10 files.
+The configuration's version is instance state and not part of the document.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -287,6 +289,12 @@ for the key chains that sign access tokens
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
 type `authorizationServer` as v4 (as 10.x read it).
+
+**KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
+`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
+A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
+chain file with `credentialHeaders` as v5.
 
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key
@@ -330,6 +338,10 @@ the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
 document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
 
+**WebhookEndpoint v3** comes with EUDIPLO 11.0 as well. `events` may also list
+the [deferred transaction events](webhook-events.md#deferred-transaction-webhook)
+(`deferred.*`). A v2 document is migrated unchanged. 10.x cannot read v3 files.
+
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
 `audit:read` to a client with `clients:manage` and `keys:manage` to one with
@@ -367,9 +379,8 @@ same message, as there is no current version to upgrade it to.
 
 Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
-name contains `\` or is `kms.json` or `secret-policy.json`, which is skipped with a warning
-(while `SECRET_POLICY_FILE` is unset, a `secret-policy.json` directory stops
-the startup instead); a tenant
+name contains `\` or is `kms.json`, which is skipped with a warning, or is
+`secret-policy.json`, which stops the startup; a tenant
 that does not exist yet is created only if its folder contains `info.json`.
 Each file is a [document](#document-envelope); only `kms.json` may hold the
 bare `spec`. `secret-policy.json` is no tenant configuration but the
@@ -378,7 +389,7 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ```text
 <CONFIG_FOLDER>/
 ├── kms.json                    global KMS providers
-├── secret-policy.json          secret policy, while SECRET_POLICY_FILE is unset
+├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
     ├── info.json               Tenant (name, description, session and status-list defaults)
     ├── kms.json                tenant KMS providers, merged over the global file

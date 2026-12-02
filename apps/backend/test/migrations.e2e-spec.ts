@@ -44,7 +44,9 @@ import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
 import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
 import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
-import { AddCredentialConfigVersions1788150000000 } from "../src/database/migrations/1788150000000-AddCredentialConfigVersions.js";
+import { AddCredentialHeadersToKeyChain1788100000000 } from "../src/database/migrations/1788100000000-AddCredentialHeadersToKeyChain.js";
+import { AddSessionCredentialLifetimes1788200000000 } from "../src/database/migrations/1788200000000-AddSessionCredentialLifetimes.js";
+import { AddCredentialConfigVersions1788300000000 } from "../src/database/migrations/1788300000000-AddCredentialConfigVersions.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1284,6 +1286,41 @@ describe("Migration tests", () => {
     );
 
     describeNullableColumn(
+        "AddCredentialHeadersToKeyChain1788100000000",
+        new AddCredentialHeadersToKeyChain1788100000000(),
+        {
+            table: "key_chain",
+            column: "credentialHeaders",
+            entities: async () => {
+                const [
+                    { KeyChainEntity },
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import("../src/crypto/key/entities/key-chain.entity.js"),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    KeyChainEntity,
+                    WebhookEndpointEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "key_chain" ("id", "tenantId", "usageType", "activeJwk", "activeCertificate", "previousJwk", "previousCertificate") VALUES ('k', 't', 'attestation', 'active-ciphertext', 'active-pem', 'previous-ciphertext', 'previous-pem')`,
+            ],
+            row: `"id" = 'k'`,
+        },
+    );
+
+    describeNullableColumn(
         "AddAllowOveraskingToPresentationConfig1787200000000",
         new AddAllowOveraskingToPresentationConfig1787200000000(),
         {
@@ -1455,8 +1492,8 @@ describe("Migration tests", () => {
         ["disabled", { sqlite: 0, postgres: false }],
     ] as const) {
         describeNullableColumn(
-            `AddCredentialConfigVersions1788150000000 (credential_config.${column})`,
-            new AddCredentialConfigVersions1788150000000(),
+            `AddCredentialConfigVersions1788300000000 (credential_config.${column})`,
+            new AddCredentialConfigVersions1788300000000(),
             {
                 table: "credential_config",
                 column,
@@ -1491,8 +1528,8 @@ describe("Migration tests", () => {
     }
 
     describeNullableSessionColumn(
-        "AddCredentialConfigVersions1788150000000 (session)",
-        new AddCredentialConfigVersions1788150000000(),
+        "AddCredentialConfigVersions1788300000000 (session)",
+        new AddCredentialConfigVersions1788300000000(),
         "credentialConfigVersions",
     );
 
@@ -1580,6 +1617,12 @@ describe("Migration tests", () => {
         "AddDeferredApproval1788000000000 (session.createdBy)",
         new AddDeferredApproval1788000000000(),
         "createdBy",
+    );
+
+    describeNullableSessionColumn(
+        "AddSessionCredentialLifetimes1788200000000",
+        new AddSessionCredentialLifetimes1788200000000(),
+        "credentialLifetimes",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

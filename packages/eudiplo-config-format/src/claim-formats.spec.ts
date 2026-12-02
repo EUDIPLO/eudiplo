@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDateTime, isFullDate } from "./claim-formats.js";
+import { isBase64Bytes, isDateTime, isFullDate } from "./claim-formats.js";
 
 describe("claim field formats", () => {
     it.each(["1964-08-12", "2024-02-29", "2000-02-29", "0001-01-01"])(
@@ -41,5 +41,22 @@ describe("claim field formats", () => {
         "2026-02-30T10:15:30Z",
     ])("refuses %j as date-time", (value) =>
         expect(isDateTime(value)).toBe(false),
+    );
+
+    it.each(["/9j/4AAQ", "/9j/4AAQSkZJRg==", "/9j/4AAQSkZJRg", "_9j_4AAQSkZJRg", "QUJD", "QUI="])(
+        "accepts the base64 bytes %s",
+        (value) => expect(isBase64Bytes(value)).toBe(true),
+    );
+
+    it.each([
+        "",
+        "a",
+        "QUI==",
+        "QU=I",
+        "/9j_4AAQ",
+        "data:image/jpeg;base64,/9j/4AAQ",
+        "QUJD QUJD",
+    ])("refuses %j as base64 bytes", (value) =>
+        expect(isBase64Bytes(value)).toBe(false),
     );
 });

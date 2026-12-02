@@ -31,6 +31,12 @@ export interface CredentialIssuanceContext {
      * records the policy with the credential's evidence.
      */
     issuancePolicy?: AppliedIssuancePolicy;
+    /**
+     * Credential lifetime in seconds the offer set for this configuration
+     * (`credentialLifetimeSeconds`). It only shortens the configuration's
+     * lifetime: see `effectiveCredentialLifetime`.
+     */
+    offerLifetimeSeconds?: number;
 }
 
 export interface CredentialIssuerFormat {

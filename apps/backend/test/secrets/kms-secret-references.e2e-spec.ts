@@ -65,9 +65,8 @@ describe("Secret references in a tenant kms.json", () => {
     beforeAll(async () => {
         ({ server: kmsServer, baseUrl } = await startKmsServer());
         configFolder = mkdtempSync(join(tmpdir(), "eudiplo-kms-refs-"));
-        const policyFile = join(configFolder, "secret-policy.json");
         writeFileSync(
-            policyFile,
+            join(configFolder, "secret-policy.json"),
             JSON.stringify({ tenants: { [tenantId]: { env: ["E2E_KMS_*"] } } }),
         );
         Object.assign(process.env, variables);
@@ -76,12 +75,7 @@ describe("Secret references in a tenant kms.json", () => {
             imports: [
                 ConfigModule.forRoot({
                     isGlobal: true,
-                    load: [
-                        () => ({
-                            CONFIG_FOLDER: configFolder,
-                            SECRET_POLICY_FILE: policyFile,
-                        }),
-                    ],
+                    load: [() => ({ CONFIG_FOLDER: configFolder })],
                 }),
                 AppModule,
             ],

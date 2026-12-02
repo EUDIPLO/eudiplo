@@ -790,7 +790,7 @@ export class IssuanceOfferComponent implements OnInit {
   }
 
   /**
-   * A claim with a date format says what to enter and is checked as issuance checks it, since
+   * A claim with a format says what to enter and is checked as issuance checks it, since
    * formly ignores the JSON schema `format`.
    */
   private addClaimFormatCheck(field: FormlyFieldConfig, schema: unknown): FormlyFieldConfig {

@@ -87,6 +87,7 @@ import {
 import { DeferredCredentialService } from "./deferred-credential.service.js";
 import { AuthorizationServerError } from "./domain/authorization-server-errors.js";
 import {
+    CredentialLifetimeTooLong,
     InvalidCredentialOffer,
     PresentationRequiredByPolicy,
 } from "./domain/credential-offer-errors.js";
@@ -97,6 +98,7 @@ import {
     InvalidCredentialRequestEncryption,
 } from "./domain/credential-request-encryption.js";
 import { approvalsRequired } from "./domain/deferred-approval.js";
+import { deferralCause } from "./domain/deferred-transaction-event.js";
 import { disabledConfigurationRequestRefused } from "./domain/disabled-configuration-request.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
@@ -200,7 +202,8 @@ export class Oid4vciService {
                 throw new ConflictException(error.message);
             if (
                 error instanceof PresentationRequiredByPolicy ||
-                error instanceof CredentialConfigurationDisabled
+                error instanceof CredentialConfigurationDisabled ||
+                error instanceof CredentialLifetimeTooLong
             )
                 throw new BadRequestException(error.message);
             throw toHttpError(error);
@@ -846,6 +849,7 @@ export class Oid4vciService {
                         interval: claimsResult?.deferred
                             ? claimsResult.interval
                             : undefined,
+                        cause: deferralCause(claimsResult),
                         issuanceSetId,
                         keyAttestationsRequired,
                         revokeWithWalletUnit,

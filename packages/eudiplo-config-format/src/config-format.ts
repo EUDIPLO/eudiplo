@@ -1,6 +1,10 @@
 // Canonical portable-config identity and migration implementation.
 // The CLI bundles this module through assets:sync; do not maintain a second engine.
 import {
+    byteFormatForMdocImageFields,
+    MDOC_IMAGE_FIELD_MESSAGE,
+} from "./mdoc-image-elements.js";
+import {
     findUnsupportedClaimPatterns,
     sanitizeClaimFields,
 } from "./claim-constraints.js";
@@ -41,7 +45,7 @@ export const CONFIG_FORMATS = {
     Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
     Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
-    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
+    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
     KeyChainDefaults: {
         slug: "key-chain-defaults",
         file: "KeyChainDefaultsConfigFile",
@@ -55,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 9,
+        version: 10,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -70,7 +74,7 @@ export const CONFIG_FORMATS = {
     WebhookEndpoint: {
         slug: "webhook-endpoint",
         file: "WebhookEndpointConfigFile",
-        version: 2,
+        version: 3,
     },
     TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
     FederationTrustAnchor: {
@@ -172,7 +176,8 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * ({@link bareConfigFileIssue}). The version is v1,
  * except a key chain with `type`, which KeyChain v2 added and which the bare
  * key chain export writes (v3 for usage type `federation`, which KeyChain v3
- * added, v4 for `authorizationServer`, which KeyChain v4 added), and a KMS configuration with a provider that sets
+ * added, v4 for `authorizationServer`, which KeyChain v4 added, v5 for
+ * `credentialHeaders`, which KeyChain v5 added), and a KMS configuration with a provider that sets
  * `algorithms` or `defaultAlgorithm`, which KmsConfig v2 added and which the
  * tenant `kms.json` is saved as, key chain defaults
  * with `authorizationServer`, which KeyChainDefaults v2 added, and a tenant
@@ -187,7 +192,8 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * configuration with `format` on a claim field, which CredentialConfig v5
  * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
  * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
- * added, or `disabled`, which CredentialConfig v9 added, and a trust list with an entity whose
+ * added, the claim field format `byte`, which CredentialConfig v9 added, or
+ * `disabled`, which CredentialConfig v10 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -200,6 +206,7 @@ export function bareFileVersion(
     spec: Record<string, unknown>,
 ): number {
     if (kind === "KeyChain") {
+        if ("credentialHeaders" in spec) return 5;
         if (spec.usageType === "authorizationServer") return 4;
         if (spec.usageType === "federation") return 3;
         return "type" in spec ? 2 : 1;
@@ -212,7 +219,8 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
-        if ("disabled" in spec) return 9;
+        if ("disabled" in spec) return 10;
+        if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
         if ("approval" in spec) return 8;
         if ("subjectBinding" in spec) return 7;
         if ("policyId" in spec) return 6;
@@ -261,14 +269,20 @@ function hasTrustListV2EntityInfo(spec: Record<string, unknown>): boolean {
         )
     );
 }
-/** Whether a claim field, nested ones included, declares a `format` (CredentialConfig v5). */
-function hasClaimFieldFormat(fields: unknown): boolean {
+/**
+ * Whether a claim field, nested ones included, declares a `format`
+ * (CredentialConfig v5), or the format `value` (`byte`: CredentialConfig v9).
+ */
+function hasClaimFieldFormat(fields: unknown, value?: string): boolean {
     return (
         Array.isArray(fields) &&
         fields.some(
             (field) =>
                 object(field) &&
-                ("format" in field || hasClaimFieldFormat(field.children)),
+                ((value === undefined
+                    ? "format" in field
+                    : field.format === value) ||
+                    hasClaimFieldFormat(field.children, value)),
         )
     );
 }
@@ -608,6 +622,47 @@ const credentialConfigV3ToV4: ConfigMigration = {
         if (!changed && issues.length === 0) return { spec };
         return {
             spec: changed ? { ...spec, config: { ...config, display } } : spec,
+            issues,
+        };
+    },
+};
+
+/**
+ * CredentialConfig v9 adds the claim field format `byte` and requires it on
+ * the image data elements of mDOC configurations (`portrait` and the others
+ * of `MDOC_IMAGE_ELEMENTS`), which mDOC encodes as byte strings. The step
+ * adds `format: "byte"` to a `string` field of such an element
+ * without a format (its claims must then be base64 or base64url values) and
+ * asks for a decision on one typed otherwise, nested fields of objects
+ * included (`byteFormatForMdocImageFields`).
+ */
+const credentialConfigV8ToV9: ConfigMigration = {
+    id: "credential-config-v9-mdoc-image-bytes",
+    kind: "CredentialConfig",
+    from: 8,
+    to: 9,
+    migrate(spec) {
+        const { fields, changed, refused } = byteFormatForMdocImageFields(
+            spec.config,
+            spec.fields,
+        );
+        const issues: ConfigMigrationIssue[] = [
+            ...changed.map((field) => ({
+                severity: "warning" as const,
+                code: "MDOC_IMAGE_FORMAT_BYTE",
+                path: `/spec/fields${field.pointer}/format`,
+                message: `Set format "byte" on ${field.namespace}/${field.element}, which mDOC now issues as a byte string. Its claims must be base64 or base64url values of the image, not data URLs.`,
+            })),
+            ...refused.map((field) => ({
+                severity: "required-input" as const,
+                code: "MDOC_IMAGE_FORMAT_BYTE",
+                path: `/spec/fields${field.pointer}`,
+                message: `${field.namespace}/${field.element} ${MDOC_IMAGE_FIELD_MESSAGE}.`,
+            })),
+        ];
+        if (issues.length === 0) return { spec };
+        return {
+            spec: changed.length > 0 ? { ...spec, fields } : spec,
             issues,
         };
     },
@@ -1181,6 +1236,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
+        id: "webhook-endpoint-v3-deferred-events",
+        kind: "WebhookEndpoint",
+        from: 2,
+        to: 3,
+        // v3 only adds the `deferred.*` events to the values `events` may
+        // list: a v2 spec is a valid v3 spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "key-chain-v2-type",
         kind: "KeyChain",
         from: 1,
@@ -1205,6 +1269,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 4,
         // v4 only adds the usage type `authorizationServer`: a v3 spec is a valid v4
         // spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "key-chain-v5-credential-headers",
+        kind: "KeyChain",
+        from: 4,
+        to: 5,
+        // v5 only adds the optional `credentialHeaders`: a v4 spec is a valid
+        // v5 spec, whose credentials keep the headers they had.
         migrate: (spec) => ({ spec }),
     },
     {
@@ -1268,12 +1341,13 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // issued without approval, as before.
         migrate: (spec) => ({ spec }),
     },
+    credentialConfigV8ToV9,
     {
-        id: "credential-config-v9-disabled",
+        id: "credential-config-v10-disabled",
         kind: "CredentialConfig",
-        from: 8,
-        to: 9,
-        // v9 only adds the optional `disabled` flag: a v8 spec is a valid v9
+        from: 9,
+        to: 10,
+        // v10 only adds the optional `disabled` flag: a v9 spec is a valid v10
         // spec of an enabled configuration, as before.
         migrate: (spec) => ({ spec }),
     },

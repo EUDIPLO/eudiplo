@@ -41,6 +41,8 @@ export interface SessionOfferRequest {
     webhookEndpointId?: string;
     /** Overrides the issuance configuration's offer lifetime. */
     offerLifetimeSeconds?: number;
+    /** Credential lifetime in seconds per credential configuration ID; only shortens `lifeTime`. */
+    credentialLifetimeSeconds?: Record<string, number>;
     /** Caller reference stored with the session; plaintext, never personal data. */
     reference?: string;
 }
@@ -146,6 +148,13 @@ export interface SessionData {
     issuancePolicies?: SessionIssuancePolicy[] | null;
     /** Versions of the session's credential configurations. */
     credentialConfigVersions?: SessionCredentialConfigVersion[] | null;
+    /**
+     * Credential lifetime in seconds per credential configuration ID, as the
+     * offer set it (`credentialLifetimeSeconds`). Every credential of the
+     * configuration is issued with it, unless its `lifeTime` is shorter by
+     * then.
+     */
+    credentialLifetimes?: Record<string, number> | null;
     /**
      * Presentation configurations whose interactive authorization step the
      * wallet completed with a verified presentation in this session.

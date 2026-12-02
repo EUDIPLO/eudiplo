@@ -40,6 +40,7 @@ import {
 } from "../domain/credential-config-version.js";
 import type { CredentialConfiguration as CredentialConfig } from "../domain/credential-configuration.js";
 import { disclosurePolicyChanged } from "../domain/disclosure-policy-change.js";
+import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
 import {
     type WalletUnitRevocationSettings,
     walletUnitRevocationProblems,
@@ -56,6 +57,7 @@ import {
     type IssuedCredentialRevocation,
 } from "../ports/issued-credential-revocation.js";
 import { CredentialConfigCreateSchema } from "../schemas/credential-config.schema.js";
+import type { ClaimFieldDefinition } from "../utils/types.js";
 
 /** Options of {@link CredentialConfigService.update}. */
 export interface CredentialConfigUpdateOptions {
@@ -369,6 +371,7 @@ export class CredentialConfigService {
     ) {
         assertActiveCredentialsEnforceable(config);
         assertWalletUnitRevocationEnforceable(config);
+        assertMdocImagesAreByteStrings(config);
         await this.issuancePolicies.assertCredentialConfigMeetsPolicy(
             tenantId,
             config.id,
@@ -604,6 +607,12 @@ export class CredentialConfigService {
                         : existing.config,
             });
         }
+        if (config.config !== undefined || config.fields !== undefined) {
+            assertMdocImagesAreByteStrings({
+                config: config.config ?? existing.config,
+                fields: config.fields ?? existing.fields,
+            });
+        }
     }
 
     /**
@@ -742,6 +751,23 @@ export class CredentialConfigService {
             version: config.version,
             disabled: config.disabled ?? false,
         };
+    }
+}
+
+/** Rejects an mDOC configuration that would issue an image as text (HTTP 400). */
+function assertMdocImagesAreByteStrings(settings: {
+    config: { format: string; docType?: string };
+    fields?: unknown[] | null;
+}): void {
+    if (settings.config.format !== "mso_mdoc") return;
+    const problems = mdocImageFieldProblems(
+        settings.fields as ClaimFieldDefinition[] | undefined,
+        settings.config.docType,
+    );
+    if (problems.length > 0) {
+        throw new BadRequestException(
+            problems.map((problem) => problem.message).join(" "),
+        );
     }
 }
 

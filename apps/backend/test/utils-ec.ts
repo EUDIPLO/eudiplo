@@ -38,6 +38,7 @@ export async function createKeyChain(
         type?: KeyChainType;
         kmsProvider?: string;
         description?: string;
+        credentialHeaders?: { x5u?: boolean; thumbprint?: boolean };
     },
 ): Promise<string> {
     const response = await request(app.getHttpServer())

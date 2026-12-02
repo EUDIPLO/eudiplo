@@ -11,17 +11,17 @@ import {
  * item 5):
  *
  * - `credential_config.version`: the current version, 1 for existing rows.
- * - `credential_config.disabled`: refuses new offers (CredentialConfig v9),
+ * - `credential_config.disabled`: refuses new offers (CredentialConfig v10),
  *   false for existing rows.
  * - `credential_config_version_entity`: the content of every version. An
  *   existing configuration gets its version 1 row when it is first changed
  *   or its versions are read, from the content stored at that time.
  * - `session.credentialConfigVersions`: the versions a session issued under.
  */
-export class AddCredentialConfigVersions1788150000000
+export class AddCredentialConfigVersions1788300000000
     implements MigrationInterface
 {
-    name = "AddCredentialConfigVersions1788150000000";
+    name = "AddCredentialConfigVersions1788300000000";
 
     async up(queryRunner: QueryRunner): Promise<void> {
         // Fresh install: the baseline creates the schema from the entities.
