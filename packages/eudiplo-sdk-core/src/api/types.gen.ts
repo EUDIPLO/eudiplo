@@ -2381,9 +2381,9 @@ export type ClaimFieldDefinitionDto = {
      */
     type: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array';
     /**
-     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD) and "date-time" an RFC 3339 date-time; claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds), SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string.
+     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD), "date-time" an RFC 3339 date-time and "byte" a base64 or base64url value (not a data URL); claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes, SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string. mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".
      */
-    format?: 'date' | 'date-time';
+    format?: 'date' | 'date-time' | 'byte';
     /**
      * Default value
      */
@@ -4954,6 +4954,12 @@ export type OfferRequestDto = {
      */
     offerLifetimeSeconds?: number;
     /**
+     * Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration's lifeTime (one year for an mDOC without lifeTime) or its issuance policy's maxCredentialLifetimeSeconds is refused with 400. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.
+     */
+    credentialLifetimeSeconds?: {
+        [key: string]: number;
+    };
+    /**
      * Your own reference for this offer, e.g. an order or case id. Stored in plaintext, searchable in the session list, included in webhooks and kept when the session is anonymized. Must not contain personal data.
      */
     reference?: string;
@@ -5043,6 +5049,12 @@ export type Session = {
      * and updated with the version that applied when a credential is issued.
      */
     issuancePolicies?: Array<SessionIssuancePolicyDto> | null;
+    /**
+     * Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.
+     */
+    credentialLifetimes?: {
+        [key: string]: number;
+    } | null;
     /**
      * Structured outcome (success or failure, who decided it, provenance and
      * diagnostics, per credential). Set when a presentation is answered or a

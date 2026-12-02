@@ -45,6 +45,7 @@ import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/17878
 import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
 import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
 import { AddCredentialHeadersToKeyChain1788100000000 } from "../src/database/migrations/1788100000000-AddCredentialHeadersToKeyChain.js";
+import { AddSessionCredentialLifetimes1788200000000 } from "../src/database/migrations/1788200000000-AddSessionCredentialLifetimes.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1566,6 +1567,12 @@ describe("Migration tests", () => {
         "AddDeferredApproval1788000000000 (session.createdBy)",
         new AddDeferredApproval1788000000000(),
         "createdBy",
+    );
+
+    describeNullableSessionColumn(
+        "AddSessionCredentialLifetimes1788200000000",
+        new AddSessionCredentialLifetimes1788200000000(),
+        "credentialLifetimes",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

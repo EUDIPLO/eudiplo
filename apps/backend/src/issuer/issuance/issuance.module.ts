@@ -99,6 +99,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialLifetimes } from "./oid4vci/application/resolve-session-credential-lifetimes.js";
 import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
@@ -177,6 +178,13 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
  * - Authorization and token management
  * - Credential issuance workflows
  */
+/** What an offer records on its session per credential configuration. */
+const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
+interface OfferSessionResolvers {
+    issuancePolicies: ResolveSessionIssuancePolicies;
+    credentialLifetimes: ResolveSessionCredentialLifetimes;
+}
+
 @Module({
     imports: [
         AuditLogModule,
@@ -388,6 +396,32 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
             ) => new ResolveSessionIssuancePolicies(configurations, policies),
         },
         {
+            provide: ResolveSessionCredentialLifetimes,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) =>
+                new ResolveSessionCredentialLifetimes(configurations, policies),
+        },
+        {
+            provide: OFFER_SESSION_RESOLVERS,
+            inject: [
+                ResolveSessionIssuancePolicies,
+                ResolveSessionCredentialLifetimes,
+            ],
+            useFactory: (
+                issuancePolicies: ResolveSessionIssuancePolicies,
+                credentialLifetimes: ResolveSessionCredentialLifetimes,
+            ): OfferSessionResolvers => ({
+                issuancePolicies,
+                credentialLifetimes,
+            }),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -395,7 +429,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
-                ResolveSessionIssuancePolicies,
+                OFFER_SESSION_RESOLVERS,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -404,7 +438,10 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
-                issuancePolicies: ResolveSessionIssuancePolicies,
+                {
+                    issuancePolicies,
+                    credentialLifetimes,
+                }: OfferSessionResolvers,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -418,6 +455,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                             issuance.getIssuanceConfiguration(tenantId),
                     },
                     issuancePolicies,
+                    credentialLifetimes,
                     events,
                 ),
         },

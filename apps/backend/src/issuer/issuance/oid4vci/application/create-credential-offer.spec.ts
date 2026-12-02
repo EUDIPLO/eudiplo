@@ -36,6 +36,14 @@ function fixture(offerLifetimeSeconds?: number | null) {
     const issuanceConfigs = {
         getForTenant: vi.fn().mockResolvedValue({ offerLifetimeSeconds }),
     };
+    const credentialLifetimes = {
+        execute: vi
+            .fn()
+            .mockImplementation(
+                async (_tenantId: string, lifetimes?: Record<string, number>) =>
+                    lifetimes,
+            ),
+    };
     const ids = vi
         .fn()
         .mockReturnValueOnce("session")
@@ -48,6 +56,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
         protocol,
         ids,
         issuanceConfigs,
+        credentialLifetimes,
         useCase: new CreateCredentialOffer(
             { execute },
             { updateForTenant: update },
@@ -56,6 +65,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             ids,
             issuanceConfigs,
             { execute: vi.fn().mockResolvedValue([]) },
+            credentialLifetimes,
         ),
     };
 }
@@ -111,6 +121,39 @@ describe("CreateCredentialOffer", () => {
                 reference: "order-4711",
             }),
         );
+    });
+    it("records the checked credential lifetimes on the session", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", {
+            ...request,
+            credentialLifetimeSeconds: { pid: 3600 },
+        });
+        expect(f.credentialLifetimes.execute).toHaveBeenCalledWith("tenant", {
+            pid: 3600,
+        });
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({ credentialLifetimes: { pid: 3600 } }),
+        );
+    });
+    it("records no credential lifetimes when the offer sets none", async () => {
+        const f = fixture();
+        await f.useCase.execute("tenant", request);
+        expect(f.execute.mock.calls[0][0]).not.toHaveProperty(
+            "credentialLifetimes",
+        );
+    });
+    it("creates no session when a credential lifetime is refused", async () => {
+        const f = fixture();
+        f.credentialLifetimes.execute.mockRejectedValueOnce(
+            new Error("too long"),
+        );
+        await expect(
+            f.useCase.execute("tenant", {
+                ...request,
+                credentialLifetimeSeconds: { pid: 10 },
+            }),
+        ).rejects.toThrow("too long");
+        expect(f.execute).not.toHaveBeenCalled();
     });
     it("builds authorization-code offers without a pre-authorized code", async () => {
         const f = fixture();
@@ -212,6 +255,7 @@ describe("CreateCredentialOffer", () => {
             f.ids,
             f.issuanceConfigs,
             { execute },
+            { execute: vi.fn().mockResolvedValue(undefined) },
             {
                 record,
                 recordQuietly: vi.fn(),
@@ -237,6 +281,59 @@ describe("CreateCredentialOffer", () => {
                     ],
                 }),
             }),
+        );
+    });
+    it("names the offer's credential lifetimes in the offer.created event", async () => {
+        const f = fixture();
+        const record = vi.fn();
+        const useCase = new CreateCredentialOffer(
+            { execute: f.execute },
+            { updateForTenant: f.update },
+            {
+                execute: vi.fn().mockResolvedValue({
+                    issuer: "https://as.example",
+                    sessionServerId: "selected",
+                }),
+            },
+            f.protocol,
+            f.ids,
+            f.issuanceConfigs,
+            { execute: vi.fn().mockResolvedValue([]) },
+            f.credentialLifetimes,
+            { record, recordQuietly: vi.fn(), keyedDigest: vi.fn() } as never,
+        );
+        await useCase.execute("tenant", {
+            ...request,
+            credentialLifetimeSeconds: { pid: 3600 },
+        });
+        expect(record.mock.calls[0][0].details).toMatchObject({
+            credentialLifetimeSeconds: { pid: 3600 },
+        });
+
+        const without = fixture();
+        const plain = vi.fn();
+        await new CreateCredentialOffer(
+            { execute: without.execute },
+            { updateForTenant: without.update },
+            {
+                execute: vi.fn().mockResolvedValue({
+                    issuer: "https://as.example",
+                    sessionServerId: "selected",
+                }),
+            },
+            without.protocol,
+            without.ids,
+            without.issuanceConfigs,
+            { execute: vi.fn().mockResolvedValue([]) },
+            without.credentialLifetimes,
+            {
+                record: plain,
+                recordQuietly: vi.fn(),
+                keyedDigest: vi.fn(),
+            } as never,
+        ).execute("tenant", request);
+        expect(plain.mock.calls[0][0].details).not.toHaveProperty(
+            "credentialLifetimeSeconds",
         );
     });
 });

@@ -557,7 +557,7 @@ describe("portable schema identity and migrations", () => {
         expect(bareFileVersion("CredentialConfig", spec)).toBe(8);
     });
 
-    it("upgrades a v1 credential configuration to v8 unchanged", () => {
+    it("upgrades a v1 credential configuration to v9 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -577,14 +577,119 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v6-issuance-policy",
             "credential-config-v7-subject-binding",
             "credential-config-v8-approval",
+            "credential-config-v9-mdoc-image-bytes",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 8));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 9));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    describe("CredentialConfig v9 mDOC image bytes", () => {
+        const mdl = (fields: unknown[], docType = "org.iso.18013.5.1.mDL") => ({
+            $schema: schemaUrl("CredentialConfig", 8),
+            spec: {
+                id: "mdl",
+                config: { format: "mso_mdoc", docType, display: [] },
+                fields,
+            },
+        });
+
+        it("sets format byte on string image fields with a warning, and again as a no-op", () => {
+            const v8 = mdl([
+                { path: ["given_name"], type: "string" },
+                { path: ["portrait"], type: "string" },
+                {
+                    path: ["org.iso.18013.5.1", "signature_usual_mark"],
+                    type: "string",
+                },
+            ]);
+            const result = migrateDocument(v8, validateConfigDocument);
+            expect(result.migrations).toEqual([
+                "credential-config-v9-mdoc-image-bytes",
+            ]);
+            expect(result.issues).toEqual([
+                expect.objectContaining({
+                    severity: "warning",
+                    code: "MDOC_IMAGE_FORMAT_BYTE",
+                    path: "/spec/fields/1/format",
+                }),
+                expect.objectContaining({
+                    severity: "warning",
+                    path: "/spec/fields/2/format",
+                }),
+            ]);
+            const fields = (result.document.spec as { fields: object[] })
+                .fields;
+            expect(fields[0]).not.toHaveProperty("format");
+            expect(fields[1]).toMatchObject({ format: "byte" });
+            expect(fields[2]).toMatchObject({ format: "byte" });
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig", 9),
+            );
+            // The input is not changed, and the result needs no upgrade.
+            expect(v8.spec.fields[1]).not.toHaveProperty("format");
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("asks for a decision on an image field of another type or format", () => {
+            const result = migrateDocument(
+                mdl([{ path: ["portrait"], type: "string", format: "date" }]),
+                validateConfigDocument,
+            );
+            expect(result.issues).toEqual([
+                expect.objectContaining({
+                    severity: "required-input",
+                    code: "MDOC_IMAGE_FORMAT_BYTE",
+                    path: "/spec/fields/0",
+                }),
+            ]);
+        });
+
+        it("leaves other namespaces and SD-JWT VC configurations unchanged", () => {
+            const other = mdl(
+                [{ path: ["portrait"], type: "string" }],
+                "org.example.card",
+            );
+            expect(
+                migrateDocument(other, validateConfigDocument).document.spec,
+            ).toEqual(other.spec);
+            const sdJwt = {
+                $schema: schemaUrl("CredentialConfig", 8),
+                spec: {
+                    id: "pid",
+                    config: { format: "dc+sd-jwt", display: [] },
+                    fields: [{ path: ["portrait"], type: "string" }],
+                },
+            };
+            const result = migrateDocument(sdJwt, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.document.spec).toEqual(sdJwt.spec);
+        });
+
+        it("accepts format byte only from v9 on, and reads a bare file with it as v9", () => {
+            const spec = {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [{ path: ["picture"], type: "string", format: "byte" }],
+            };
+            const issues = (version: number) =>
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("CredentialConfig", version),
+                        spec,
+                    }),
+                );
+            expect(issues(9)).toEqual([]);
+            expect(issues(8).length).toBeGreaterThan(0);
+            expect(bareFileVersion("CredentialConfig", spec)).toBe(9);
+        });
     });
 
     describe("CredentialConfig v6 issuance policy", () => {
@@ -604,6 +709,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-mdoc-image-bytes",
             ]);
             expect(result.document.spec).toEqual(v5.spec);
             expect(
@@ -729,9 +835,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-mdoc-image-bytes",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -895,9 +1002,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-mdoc-image-bytes",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -979,9 +1087,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-mdoc-image-bytes",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec).toEqual(v6.spec);
             expect(
@@ -1032,6 +1141,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-mdoc-image-bytes",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1053,7 +1163,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1105,7 +1215,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
         });
 

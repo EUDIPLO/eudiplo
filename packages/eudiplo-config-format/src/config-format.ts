@@ -1,6 +1,10 @@
 // Canonical portable-config identity and migration implementation.
 // The CLI bundles this module through assets:sync; do not maintain a second engine.
 import {
+    byteFormatForMdocImageFields,
+    MDOC_IMAGE_FIELD_MESSAGE,
+} from "./mdoc-image-elements.js";
+import {
     findUnsupportedClaimPatterns,
     sanitizeClaimFields,
 } from "./claim-constraints.js";
@@ -55,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 8,
+        version: 9,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -186,8 +190,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
- * added, `policyId`, which CredentialConfig v6 added, or `subjectBinding`,
- * which CredentialConfig v7 added, and a trust list with an entity whose
+ * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
+ * which CredentialConfig v7 added, or the claim field format `byte`, which
+ * CredentialConfig v9 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -213,6 +218,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
         if ("approval" in spec) return 8;
         if ("subjectBinding" in spec) return 7;
         if ("policyId" in spec) return 6;
@@ -261,14 +267,20 @@ function hasTrustListV2EntityInfo(spec: Record<string, unknown>): boolean {
         )
     );
 }
-/** Whether a claim field, nested ones included, declares a `format` (CredentialConfig v5). */
-function hasClaimFieldFormat(fields: unknown): boolean {
+/**
+ * Whether a claim field, nested ones included, declares a `format`
+ * (CredentialConfig v5), or the format `value` (`byte`: CredentialConfig v9).
+ */
+function hasClaimFieldFormat(fields: unknown, value?: string): boolean {
     return (
         Array.isArray(fields) &&
         fields.some(
             (field) =>
                 object(field) &&
-                ("format" in field || hasClaimFieldFormat(field.children)),
+                ((value === undefined
+                    ? "format" in field
+                    : field.format === value) ||
+                    hasClaimFieldFormat(field.children, value)),
         )
     );
 }
@@ -608,6 +620,47 @@ const credentialConfigV3ToV4: ConfigMigration = {
         if (!changed && issues.length === 0) return { spec };
         return {
             spec: changed ? { ...spec, config: { ...config, display } } : spec,
+            issues,
+        };
+    },
+};
+
+/**
+ * CredentialConfig v9 adds the claim field format `byte` and requires it on
+ * the image data elements of mDOC configurations (`portrait` and the others
+ * of `MDOC_IMAGE_ELEMENTS`), which mDOC encodes as byte strings. The step
+ * adds `format: "byte"` to a `string` field of such an element
+ * without a format (its claims must then be base64 or base64url values) and
+ * asks for a decision on one typed otherwise, nested fields of objects
+ * included (`byteFormatForMdocImageFields`).
+ */
+const credentialConfigV8ToV9: ConfigMigration = {
+    id: "credential-config-v9-mdoc-image-bytes",
+    kind: "CredentialConfig",
+    from: 8,
+    to: 9,
+    migrate(spec) {
+        const { fields, changed, refused } = byteFormatForMdocImageFields(
+            spec.config,
+            spec.fields,
+        );
+        const issues: ConfigMigrationIssue[] = [
+            ...changed.map((field) => ({
+                severity: "warning" as const,
+                code: "MDOC_IMAGE_FORMAT_BYTE",
+                path: `/spec/fields${field.pointer}/format`,
+                message: `Set format "byte" on ${field.namespace}/${field.element}, which mDOC now issues as a byte string. Its claims must be base64 or base64url values of the image, not data URLs.`,
+            })),
+            ...refused.map((field) => ({
+                severity: "required-input" as const,
+                code: "MDOC_IMAGE_FORMAT_BYTE",
+                path: `/spec/fields${field.pointer}`,
+                message: `${field.namespace}/${field.element} ${MDOC_IMAGE_FIELD_MESSAGE}.`,
+            })),
+        ];
+        if (issues.length === 0) return { spec };
+        return {
+            spec: changed.length > 0 ? { ...spec, fields } : spec,
             issues,
         };
     },
@@ -1286,6 +1339,7 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // issued without approval, as before.
         migrate: (spec) => ({ spec }),
     },
+    credentialConfigV8ToV9,
     {
         id: "issuance-policy-v2-approval-mode",
         kind: "IssuancePolicy",

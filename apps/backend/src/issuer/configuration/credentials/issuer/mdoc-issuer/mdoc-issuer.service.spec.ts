@@ -102,6 +102,7 @@ describe("MdocIssuerService date claims", () => {
         fields: ClaimFieldDefinition[],
         claims: Record<string, unknown>,
         lifeTime: number | null = 24 * 3600,
+        offerLifetimeSeconds?: number,
     ): Promise<IssuerSigned> {
         const encoded = await service.issue({
             credentialConfiguration: {
@@ -114,6 +115,7 @@ describe("MdocIssuerService date claims", () => {
             deviceKey: deviceKey as never,
             session: { tenantId: "tenant" } as SessionData,
             claims,
+            offerLifetimeSeconds,
         });
         return IssuerSigned.fromEncodedForOid4Vci(encoded);
     }
@@ -206,6 +208,38 @@ describe("MdocIssuerService date claims", () => {
             } finally {
                 chainEnd = undefined;
             }
+        });
+
+        it.each([
+            ["shorter than lifeTime", 7 * 24 * 3600, 3600, 3600],
+            ["equal to lifeTime", 3600, 3600, 3600],
+            ["without lifeTime", null, 2 * 24 * 3600, 2 * 24 * 3600],
+            // lifeTime shortened after the offer was created
+            ["longer than lifeTime", 3600, 7200, 3600],
+        ])(
+            "issues the offer lifetime %s",
+            async (_label, lifeTime, offer, expected) => {
+                const before = Math.floor(Date.now() / 1000) * 1000;
+                const issuerSigned = await issue(
+                    dateFields,
+                    {},
+                    lifeTime,
+                    offer,
+                );
+                const until = validUntil(issuerSigned).getTime();
+                expect(until).toBeGreaterThanOrEqual(before + expected * 1000);
+                expect(until).toBeLessThanOrEqual(
+                    before + expected * 1000 + 3_600_000,
+                );
+            },
+        );
+
+        // An offer lifetime is a configured one: refused like lifeTime,
+        // where the one-year default is capped.
+        it("refuses an offer lifetime that outlives the certificate, also without lifeTime", async () => {
+            await expect(
+                issue(dateFields, {}, null, 60 * 24 * 3600),
+            ).rejects.toBeInstanceOf(CredentialOutlivesSigningCertificate);
         });
 
         it("caps the default lifetime of a configuration without lifeTime at the certificate", async () => {
@@ -390,5 +424,63 @@ describe("MdocIssuerService date claims", () => {
         await expect(result).rejects.toThrow(
             'Claim /issuance_date must match format "date-time"',
         );
+    });
+
+    describe("image elements", () => {
+        const portrait = (field: Partial<ClaimFieldDefinition>) =>
+            [
+                {
+                    namespace: NAMESPACE,
+                    path: ["portrait"],
+                    type: "string",
+                    ...field,
+                },
+            ] as ClaimFieldDefinition[];
+        // The first bytes of a JPEG (SOI and APP0 markers).
+        const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+        it.each([
+            ["base64", Buffer.from(jpeg).toString("base64")],
+            ["base64url", Buffer.from(jpeg).toString("base64url")],
+        ])(
+            "encodes a %s portrait of a byte field as a byte string",
+            async (_label, value) => {
+                const issuerSigned = await issue(portrait({ format: "byte" }), {
+                    portrait: value,
+                });
+                const pretty = issuerSigned.getPrettyClaims(NAMESPACE)!;
+                expect(pretty.portrait).toBeInstanceOf(Uint8Array);
+                expect(Array.from(pretty.portrait as Uint8Array)).toEqual(
+                    Array.from(jpeg),
+                );
+            },
+        );
+
+        it("refuses a portrait of a field without format byte, naming only the element", async () => {
+            const error = await issue(portrait({}), {
+                portrait: "/9j/4AAQ",
+            }).catch((e) => e);
+            expect(error).toBeInstanceOf(InvalidCredentialClaims);
+            expect(error.message).toContain(`${NAMESPACE}/portrait`);
+            expect(error.message).not.toContain("/9j/4AAQ");
+        });
+
+        it("refuses a portrait claim without a field, naming only the element", async () => {
+            const error = await issue(dateFields, {
+                portrait: "/9j/4AAQ",
+            }).catch((e) => e);
+            expect(error).toBeInstanceOf(InvalidCredentialClaims);
+            expect(error.message).toContain(`${NAMESPACE}/portrait`);
+            expect(error.message).not.toContain("/9j/4AAQ");
+        });
+
+        it("refuses a byte claim that is not base64, naming only the path", async () => {
+            const error = await issue(portrait({ format: "byte" }), {
+                portrait: "data:image/jpeg;base64,/9j/",
+            }).catch((e) => e);
+            expect(error).toBeInstanceOf(InvalidCredentialClaims);
+            expect(error.message).toContain('format "byte"');
+            expect(error.message).not.toContain("data:image");
+        });
     });
 });

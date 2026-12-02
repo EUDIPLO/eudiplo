@@ -95,3 +95,5 @@ export { AddIssuancePolicy1787800000000 } from "./1787800000000-AddIssuancePolic
 export { AddSubjectBinding1787900000000 } from "./1787900000000-AddSubjectBinding.js";
 export { AddDeferredApproval1788000000000 } from "./1788000000000-AddDeferredApproval.js";
 export { AddCredentialHeadersToKeyChain1788100000000 } from "./1788100000000-AddCredentialHeadersToKeyChain.js";
+export { AddSessionCredentialLifetimes1788200000000 } from "./1788200000000-AddSessionCredentialLifetimes.js";
+export { MdocImageFieldsByteFormat1788210000000 } from "./1788210000000-MdocImageFieldsByteFormat.js";

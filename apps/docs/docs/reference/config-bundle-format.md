@@ -70,7 +70,7 @@ rejects versions newer than its own.
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 9               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
@@ -259,6 +259,8 @@ The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
 credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
+
+**CredentialConfig v9**, also with EUDIPLO 11.0, adds the claim field format `byte`: a base64 or base64url value that mDOC issuance encodes as a byte string. In an mDOC configuration, the image data elements (`portrait` and `signature_usual_mark` of the mDL, `portrait` of `org.iso.23220.1` and the PID) require it. The v8 to v9 step sets `format: "byte"` on such a `string` field without a format, nested fields of objects included, with the warning `MDOC_IMAGE_FORMAT_BYTE`, and stops on one typed otherwise (`MDOC_IMAGE_FORMAT_BYTE`, required input). A bare file with a `byte` field is wrapped as v9. 10.x cannot read v9 files. See [Images](../issuance/claims.md#images).
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
