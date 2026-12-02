@@ -1,7 +1,7 @@
 import type { ObjectLiteral, Repository, SelectQueryBuilder } from "typeorm";
 
 /** Rows read per query; one batch is the most the export holds at a time. */
-export const BATCH_SIZE = 200;
+const BATCH_SIZE = 200;
 
 /** How to read one table in batches. */
 export interface TableSource<T extends ObjectLiteral> {

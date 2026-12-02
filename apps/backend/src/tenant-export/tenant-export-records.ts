@@ -156,7 +156,8 @@ type BearerFieldsOmitted = {
 }[(typeof BEARER_FIELDS)[number]] extends "omit"
     ? true
     : never;
-export const BEARER_FIELDS_OMITTED: BearerFieldsOmitted = true;
+const bearerFieldsOmitted: BearerFieldsOmitted = true;
+void bearerFieldsOmitted;
 
 /**
  * A line of `sessions.jsonl`. Webhook API keys are write-only; the
@@ -351,7 +352,7 @@ export const WALLET_UNIT_COLUMNS = {
 >;
 
 /** Key chain columns: certificates and public keys only. */
-export const KEY_CHAIN_COLUMNS = {
+const KEY_CHAIN_COLUMNS = {
     id: "export",
     tenantId: "export",
     description: "export",
