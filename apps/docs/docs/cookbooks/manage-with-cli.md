@@ -127,12 +127,11 @@ The grant covers every variable that starts with `MEMBERSHIP_FILES__`, the prefi
 }
 ```
 
-Then generate the client secret, store it and the path of the policy file in the env file that the backend reads, and validate the folder:
+Then generate the client secret, store it in the env file that the backend reads, and validate the folder:
 
 ```bash
 export MEMBERSHIP_FILES__ADMIN_SECRET="$(openssl rand -hex 32)"
 echo "MEMBERSHIP_FILES__ADMIN_SECRET=$MEMBERSHIP_FILES__ADMIN_SECRET" >> .eudiplo.env
-echo "SECRET_POLICY_FILE=/app/config/secret-policy.json" >> .eudiplo.env
 eudiplo config tenant validate membership-files --instance cookbook \
   --secret-policy config/secret-policy.json
 ```
@@ -243,7 +242,7 @@ eudiplo doctor --instance cookbook
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | The metadata does not list `membership`, and the backend log shows `Failed to import tenant` | A check of the backend refused a file, for example `Authorization server id 'built-in' is reserved`, or a file cannot be imported, which the message names as `<file>: <reason>` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 200`. When the message names an operation report, `eudiplo config operations` shows the resource that failed; the ones before it stay applied. Fix the file and restart. |
-| The import fails with `SECRET_REFERENCE_WITHOUT_POLICY`: `The env secret reference at /spec/secret is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER)` | The backend runs without a secret policy: `config/secret-policy.json` is missing, `SECRET_POLICY_FILE` in `.eudiplo.env` is empty or names another file, or the backend has not been recreated since you changed `.eudiplo.env` | Fix the file or the line, then run `eudiplo up --instance cookbook` (after a change to the policy file alone, `eudiplo restart --instance cookbook --service eudiplo`). |
+| The import fails with `SECRET_REFERENCE_WITHOUT_POLICY`: `The env secret reference at /spec/secret is read only under a secret policy (secret-policy.json in CONFIG_FOLDER)` | The backend runs without a secret policy: `config/secret-policy.json` is missing, or the backend has not been restarted since you wrote it | Write `config/secret-policy.json`, then run `eudiplo restart --instance cookbook --service eudiplo`. |
 | The import fails with `${env:MEMBERSHIP_FILES__ADMIN_SECRET} is refused` | `config/secret-policy.json` does not grant the variable to `membership-files` | Fix the grant, then run `eudiplo up --instance cookbook`. |
 | The import fails with `${env:MEMBERSHIP_FILES__ADMIN_SECRET} has no value in its source` | The variable is missing from `.eudiplo.env`, or you ran `restart` after adding it | Add it, then run `eudiplo up --instance cookbook`. |
 | A file change has no effect | `CONFIG_IMPORT_MODE` is still `create`, or the resource was detached or changed through the API (`RESOURCE_DETACHED`, `STALE_GENERATION` in the log) | Set `upsert` and run `eudiplo up`; reattach the resource ([Configuration as code](../operate/configuration-as-code.md#configuration-model)). |
@@ -253,6 +252,6 @@ More symptoms are listed in [Troubleshooting](../troubleshooting.md).
 
 ## Next steps
 
-- Roll the folder out to another instance, such as the one from [Production on one VM](production-vm.md): copy `config/membership-files` into its `config/` folder, add `MEMBERSHIP_FILES__ADMIN_SECRET` with a new value to its `.eudiplo.env`, give it the secret policy with the grant and `SECRET_POLICY_FILE`, set `CONFIG_IMPORT_MODE=upsert` and run `eudiplo up --instance production`. The key chain gets a new key there. That backend must run the same EUDIPLO release as this one or a newer one, because an older backend refuses newer file format versions.
+- Roll the folder out to another instance, such as the one from [Production on one VM](production-vm.md): copy `config/membership-files` into its `config/` folder, add `MEMBERSHIP_FILES__ADMIN_SECRET` with a new value to its `.eudiplo.env`, give it the secret policy with the grant in its `config/secret-policy.json`, set `CONFIG_IMPORT_MODE=upsert` and run `eudiplo up --instance production`. The key chain gets a new key there. That backend must run the same EUDIPLO release as this one or a newer one, because an older backend refuses newer file format versions.
 - Move a tenant you built in the Web Client to another instance with a bundle and a reviewed plan: [Plan and import](../operate/configuration-as-code.md#plan-and-import).
 - Upgrade the instance and your files after a release: [Upgrade the application](../operate/cli.md#upgrade-the-application) and [Upgrade old files](../operate/configuration-as-code.md#upgrade-old-files).

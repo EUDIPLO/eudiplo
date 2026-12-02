@@ -418,7 +418,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
- * `templates.tenant` of a secret policy file (SECRET_POLICY_FILE). The
+ * `templates.tenant` of a secret policy file (secret-policy.json). The
  * `templates` key is checked as the backend's schema checks it (an object
  * with only `tenant`, a list of names and prefixes); the rest of the file,
  * such as the sources and grants, is not checked here. A file without
