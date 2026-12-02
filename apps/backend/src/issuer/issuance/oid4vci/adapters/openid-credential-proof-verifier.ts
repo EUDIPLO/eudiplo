@@ -46,9 +46,12 @@ export class OpenIdCredentialProofVerifier implements CredentialProofVerifier {
         statusCheckMode: RevocationCheckMode,
     ) {
         const issuer = this.sdk.issuer(tenantId);
+        // Proofs of sessions that include a disabled configuration are
+        // still checked.
         const issuerMetadata = await this.buildIssuerMetadata.execute(
             tenantId,
             issuer,
+            { includeDisabled: true },
         );
         const trust = {
             tenantId,

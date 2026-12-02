@@ -153,6 +153,13 @@ export class IssuanceOfferComponent implements OnInit {
     claimSource: string; // 'form' or 'attributeProvider'
   }[] = [];
   credentialConfigs: CredentialConfig[] = [];
+  /** Disabled credential configs: they refuse new offers, so the form leaves them out. */
+  disabledCredentialConfigIds: string[] = [];
+  /**
+   * Configs of a recreated offer that cannot be offered again because they are disabled or
+   * were deleted; the form leaves them out and names them.
+   */
+  unavailableOfferConfigIds: string[] = [];
   /** Text typed into the credential configuration picker to narrow the suggestions. */
   credentialConfigFilter = '';
   issuanceConfig?: IssuanceConfig;
@@ -406,7 +413,14 @@ export class IssuanceOfferComponent implements OnInit {
       return;
     }
     this.loading = false;
-    await this.setUpForm(configs, issuanceConfig);
+    // A disabled configuration refuses new offers.
+    this.disabledCredentialConfigIds = configs
+      .filter((config) => config.disabled)
+      .map((config) => config.id);
+    await this.setUpForm(
+      configs.filter((config) => !config.disabled),
+      issuanceConfig
+    );
   }
 
   /**
@@ -1187,13 +1201,18 @@ export class IssuanceOfferComponent implements OnInit {
       flow: formFlow,
     });
 
-    // Set credential configuration IDs
+    // Set credential configuration IDs; disabled or deleted ones cannot be offered again.
+    const offeredIds = offer.credentialConfigurationIds || [];
+    const offerableIds = offeredIds.filter((id) =>
+      this.credentialConfigs.some((config) => config.id === id)
+    );
+    this.unavailableOfferConfigIds = offeredIds.filter((id) => !offerableIds.includes(id));
     this.credentialStepForm.patchValue({
-      credentialConfigurationIds: offer.credentialConfigurationIds || [],
+      credentialConfigurationIds: offerableIds,
     });
 
     // Manually set up claim form fields (normally done by valueChanges subscription)
-    await this.setClaimFormFields(offer.credentialConfigurationIds || []);
+    await this.setClaimFormFields(offerableIds);
 
     // Set config step values
     this.configStepForm.patchValue({

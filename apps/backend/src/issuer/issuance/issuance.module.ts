@@ -62,13 +62,13 @@ import {
     type EntityConfigurationSources,
 } from "./federation-entity/ports/entity-configuration-sources.js";
 import { CredentialOfferController } from "./offer/credential-offer.controller.js";
-import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { ConfiguredCredentialAuthorizationSources } from "./oid4vci/adapters/configured-credential-authorization-sources.js";
 import { ConfiguredIssuerMetadataSources } from "./oid4vci/adapters/configured-issuer-metadata-sources.js";
 import { ConfiguredIssuerRegistrationCertificateProvider } from "./oid4vci/adapters/configured-issuer-registration-certificate-provider.js";
 import { OpenIdCredentialOfferProtocol } from "./oid4vci/adapters/credential-offer-protocol.js";
 import { CredentialsServiceBatchIssuer } from "./oid4vci/adapters/credentials-service-batch-issuer.js";
 import { CredentialsServiceDeferredCredentialIssuer } from "./oid4vci/adapters/credentials-service-deferred-credential-issuer.js";
+import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { DeferredTransactionCleanupJob } from "./oid4vci/adapters/deferred-transaction-cleanup.job.js";
 import { HostedAuthorizationServerMetadataAdapter } from "./oid4vci/adapters/hosted-authorization-server-metadata.adapter.js";
 import { HttpExternalAuthorizationServerMetadataResolver } from "./oid4vci/adapters/http-external-authorization-server-metadata-resolver.js";
@@ -97,6 +97,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialConfigVersions } from "./oid4vci/application/resolve-session-credential-config-versions.js";
 import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
@@ -152,6 +153,10 @@ import {
     type DeferredTransactionRepository,
 } from "./oid4vci/ports/deferred-transaction.repository.js";
 import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+} from "./oid4vci/ports/disabled-credential-configurations.js";
+import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
 } from "./oid4vci/ports/issuer-metadata-sources.js";
@@ -201,13 +206,25 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
     providers: [
         {
             provide: RetrieveCredentialOffer,
-            inject: [SessionStore, ConfigService],
-            useFactory: (sessions: SessionStore, config: ConfigService) =>
-                new RetrieveCredentialOffer(sessions, {
-                    allowMultipleConsumption: config.getOrThrow<boolean>(
-                        "ISSUER_MULTI_CONSUMPTION",
-                    ),
-                }),
+            inject: [
+                SessionStore,
+                ConfigService,
+                DISABLED_CREDENTIAL_CONFIGURATIONS,
+            ],
+            useFactory: (
+                sessions: SessionStore,
+                config: ConfigService,
+                disabled: DisabledCredentialConfigurations,
+            ) =>
+                new RetrieveCredentialOffer(
+                    sessions,
+                    {
+                        allowMultipleConsumption: config.getOrThrow<boolean>(
+                            "ISSUER_MULTI_CONSUMPTION",
+                        ),
+                    },
+                    disabled,
+                ),
         },
         {
             provide: RecordCredentialNotification,
@@ -390,6 +407,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
                 ResolveSessionIssuancePolicies,
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -399,6 +417,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
                 issuancePolicies: ResolveSessionIssuancePolicies,
+                configurations: CredentialConfigurationRepository,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -412,6 +431,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                             issuance.getIssuanceConfiguration(tenantId),
                     },
                     issuancePolicies,
+                    new ResolveSessionCredentialConfigVersions(configurations),
                     events,
                 ),
         },

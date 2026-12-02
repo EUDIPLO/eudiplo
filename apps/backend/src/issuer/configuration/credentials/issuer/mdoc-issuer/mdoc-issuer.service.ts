@@ -257,6 +257,7 @@ export class MdocIssuerService {
                 credentialConfigurationId: credentialConfiguration.id,
                 format: "mso_mdoc",
                 configuration: credentialConfiguration,
+                configurationVersion: credentialConfiguration.version ?? 1,
                 issuancePolicy: options.issuancePolicy,
                 payload: {
                     docType,

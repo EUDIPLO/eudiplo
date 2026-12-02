@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 8,
+        version: 9,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -185,8 +185,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
- * added, `policyId`, which CredentialConfig v6 added, or `subjectBinding`,
- * which CredentialConfig v7 added, and a trust list with an entity whose
+ * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
+ * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
+ * added, or `disabled`, which CredentialConfig v9 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -211,6 +212,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("disabled" in spec) return 9;
         if ("approval" in spec) return 8;
         if ("subjectBinding" in spec) return 7;
         if ("policyId" in spec) return 6;
@@ -1264,6 +1266,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v8 only adds the optional `approval` (deferred issuance with
         // approval): a v7 spec is a valid v8 spec whose credentials are
         // issued without approval, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v9-disabled",
+        kind: "CredentialConfig",
+        from: 8,
+        to: 9,
+        // v9 only adds the optional `disabled` flag: a v8 spec is a valid v9
+        // spec of an enabled configuration, as before.
         migrate: (spec) => ({ spec }),
     },
     {

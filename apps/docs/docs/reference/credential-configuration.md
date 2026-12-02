@@ -6,7 +6,7 @@ description: Every field of a credential configuration, generated from the schem
 
 import SchemaReference from "@site/src/components/SchemaReference";
 
-Fields of a credential configuration, as accepted by `POST /api/issuer/credentials`, `PATCH /api/issuer/credentials/{id}` (any subset of the fields; `null` clears an optional one) and configuration import. The tables are generated from the Zod schema the backend validates with; unknown fields are rejected with `400`. The fields that a `GET` response adds (`tenantId` and the resolved references) are ignored, so a configuration read with `GET` can be sent back. For how to use the fields, see [Configure a credential](../issuance/credential-configuration.md).
+Fields of a credential configuration, as accepted by `POST /api/issuer/credentials`, `PATCH /api/issuer/credentials/{id}` (any subset of the fields; `null` clears an optional one) and configuration import. The tables are generated from the Zod schema the backend validates with; unknown fields are rejected with `400`. The fields that a `GET` response adds (`tenantId`, `version` and the resolved references) are ignored, so a configuration read with `GET` can be sent back. `version` is read-only: it counts the changes of the fields that affect issued credentials ([Versions](../issuance/credential-configuration.md#versions)). For how to use the fields, see [Configure a credential](../issuance/credential-configuration.md).
 
 ## Configuration
 
@@ -28,6 +28,7 @@ Notes on fields whose generated description is incomplete:
 | `revokeWithWalletUnit` | Rejected unless `statusManagement` is `true` and `config.keyAttestationsRequired` is set. Exports include it only when it is `true`. See [Revoke credentials with their wallet unit](../trust/attestation.md#revoke-credentials-with-their-wallet-unit). |
 | `subjectBinding` | Compares claims of a credential presented before issuance with the claims of the attribute provider, the offer or a deferred completion. With a rule, attribute provider answers with claims and deferred completions must carry `session`. Exports include it only when set. See [Check that the claims belong to the presented person](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person). |
 | `sdJwtTrustFormat` | `x5c` (default) or `federation`. See [OpenID Federation](../trust/federation.md). |
+| `disabled` | Not versioned. Exports include it only when it is `true` (CredentialConfig v9). See [Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration). |
 | `schemaMeta` | TS11 schema metadata of the credential type (version, rulebook, level of security, binding, schema URIs, trusted authorities). Stored and exported with the configuration; EUDIPLO currently publishes it nowhere. |
 
 ## Claim field (`fields[]`)

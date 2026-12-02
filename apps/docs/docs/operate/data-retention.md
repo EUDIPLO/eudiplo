@@ -39,8 +39,9 @@ session itself:
   evidence period ends.
 - `anonymize`: no session is deleted. Claims and evidence are cleared when
   their period has passed. Status, timestamps, protocol metadata, `outcome`,
-  the plaintext `reference`, `cancelReason`, `credentialConfigurationIds` and
-  `issuancePolicies` (the [issuance policy](../issuance/issuance-policies.md)
+  the plaintext `reference`, `cancelReason`, `credentialConfigurationIds`,
+  `credentialConfigVersions` (the [version](../issuance/credential-configuration.md#versions)
+  of each credential configuration) and `issuancePolicies` (the [issuance policy](../issuance/issuance-policies.md)
   ID, version and OID per credential configuration) are kept.
 
 The variables are listed in the [environment reference](../reference/environment-variables.md#session).
@@ -55,7 +56,8 @@ allocated a status list entry for one of its credentials is an issuance record:
   (`issuance_record`), and the Web Client offers no Delete for such sessions.
 - The maintenance job never deletes it, also in `full` mode. It clears claims
   and evidence when their periods pass, and keeps the status, timestamps,
-  `reference`, `credentialConfigurationIds`, `issuancePolicies` and `outcome`.
+  `reference`, `credentialConfigurationIds`, `credentialConfigVersions`,
+  `issuancePolicies` and `outcome`.
 - Its status list entries are never removed by a retention step, so its
   credentials can still be revoked, suspended or reinstated with
   `POST /api/session/revoke` and the Web Client.

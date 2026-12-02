@@ -222,6 +222,7 @@ export class SdjwtvcIssuerService {
                 credentialConfigurationId: credentialConfiguration.id,
                 format: "dc+sd-jwt",
                 configuration: credentialConfiguration,
+                configurationVersion: credentialConfiguration.version ?? 1,
                 issuancePolicy: options.issuancePolicy,
                 payload,
                 statusList: statusList

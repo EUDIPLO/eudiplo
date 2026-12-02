@@ -256,7 +256,16 @@ credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 f
 every credential waits until a person with `issuance:approve` approves it
 ([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
 The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+credential configuration file with `approval` as v8. 10.x cannot read v8 files.
+
+**CredentialConfig v9**, also with EUDIPLO 11.0, adds the optional `disabled`:
+new offers of the configuration are refused and it is left out of the issuer
+metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
+The v8 to v9 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `disabled` as v9. 10.x cannot read v9 files.
+The configuration's version is instance state and not part of the document.
+
+**IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
 

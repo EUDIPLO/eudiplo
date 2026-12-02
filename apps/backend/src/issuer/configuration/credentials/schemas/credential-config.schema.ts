@@ -608,6 +608,12 @@ export const CredentialConfigCreateSchema = z
             .describe(
                 "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
             ),
+        disabled: z
+            .boolean()
+            .optional()
+            .describe(
+                "Disable the configuration: it is left out of the issuer metadata, and new offers, the redemption of open offers and refresh tokens of sessions that include it are refused. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working. Default false.",
+            ),
         approval: DeferredApprovalRuleSchema.nullable()
             .optional()
             .describe(

@@ -138,11 +138,16 @@ describe("Oid4vciService credential request error mapping", () => {
         decryptJweToJson?: ReturnType<typeof vi.fn>;
         issuancePolicy?: unknown;
         events?: unknown;
+        configuration?: unknown;
+        offered?: string[];
     }) {
         const session = {
             id: "session",
             tenantId: "tenant",
             notifications: [],
+            ...(overrides.offered
+                ? { credentialConfigurationIds: overrides.offered }
+                : {}),
         };
         const issuerStub = () => ({
             getKnownCredentialConfigurationsSupported: () => ({ pid: {} }),
@@ -194,6 +199,11 @@ describe("Oid4vciService credential request error mapping", () => {
             resolveAuthorizedCredentialConfiguration:
                 new ResolveAuthorizedCredentialConfiguration(),
             credentialsService: {
+                getCredentialConfig: vi
+                    .fn()
+                    .mockResolvedValue(
+                        overrides.configuration ?? { id: "pid" },
+                    ),
                 approvalFor: vi.fn().mockResolvedValue(null),
                 getProofRequirementsForCredentialConfig: vi
                     .fn()
@@ -327,6 +337,31 @@ describe("Oid4vciService credential request error mapping", () => {
         await expect(
             setup({}).getCredential(request, "tenant"),
         ).resolves.toEqual({ credentialResponse: {} });
+    });
+
+    it("issues a disabled configuration to the session whose offer named it", async () => {
+        await expect(
+            setup({
+                configuration: { id: "pid", disabled: true },
+                offered: ["pid"],
+            }).getCredential(request, "tenant"),
+        ).resolves.toEqual({ credentialResponse: {} });
+    });
+
+    it("refuses a disabled configuration that the session's offer did not name", async () => {
+        const issue = vi.fn();
+        const error = await setup({
+            configuration: { id: "pid", disabled: true },
+            issue,
+        })
+            .getCredential(request, "tenant")
+            .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(CredentialRequestException);
+        expect(protocolError(error)).toMatchObject({
+            error: "unknown_credential_configuration",
+            error_description: "Credential configuration 'pid' is disabled",
+        });
+        expect(issue).not.toHaveBeenCalled();
     });
 
     it("records the issuance policy version that applies on the session", async () => {

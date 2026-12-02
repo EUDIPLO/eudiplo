@@ -9,6 +9,7 @@ import type { IssuanceConfigRepository } from "../../../configuration/issuance/p
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
+import type { ResolveSessionCredentialConfigVersions } from "./resolve-session-credential-config-versions.js";
 import type { ResolveSessionIssuancePolicies } from "./resolve-session-issuance-policies.js";
 import type { SelectAuthorizationServer } from "./select-authorization-server.js";
 
@@ -30,6 +31,10 @@ export class CreateCredentialOffer {
             ResolveSessionIssuancePolicies,
             "execute"
         >,
+        private readonly credentialConfigVersions: Pick<
+            ResolveSessionCredentialConfigVersions,
+            "execute"
+        >,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
     async execute(
@@ -38,6 +43,12 @@ export class CreateCredentialOffer {
         /** Who creates the offer: `user:<subject>` or `client:<client ID>`. */
         createdBy?: string,
     ): Promise<{ session: string; uri: string }> {
+        // Disabled configurations are refused before anything is stored.
+        const credentialConfigVersions =
+            await this.credentialConfigVersions.execute(
+                tenantId,
+                request.credentialConfigurationIds,
+            );
         const id = this.newId();
         // The wallet names the session with this reference, never with its ID:
         // the management API, webhooks and the audit log show the ID to others.
@@ -86,6 +97,7 @@ export class CreateCredentialOffer {
             credentialPayload: request,
             credentialConfigurationIds: request.credentialConfigurationIds,
             ...(issuancePolicies?.length ? { issuancePolicies } : {}),
+            credentialConfigVersions,
             reference: request.reference,
             createdBy,
             // The offer carries the code; the lookup column only its hash.
@@ -118,6 +130,7 @@ export class CreateCredentialOffer {
                 flow: request.flow,
                 txCode: Boolean(request.tx_code),
                 authorizationServer: selection.issuer ?? null,
+                credentialConfigVersions,
                 ...(issuancePolicies.length > 0
                     ? {
                           issuancePolicies: issuancePolicies.map((entry) => ({

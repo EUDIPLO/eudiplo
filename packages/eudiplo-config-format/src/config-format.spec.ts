@@ -536,7 +536,7 @@ describe("portable schema identity and migrations", () => {
         expect(bareFileVersion("CredentialConfig", spec)).toBe(8);
     });
 
-    it("upgrades a v1 credential configuration to v8 unchanged", () => {
+    it("upgrades a v1 credential configuration to v9 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -556,14 +556,65 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v6-issuance-policy",
             "credential-config-v7-subject-binding",
             "credential-config-v8-approval",
+            "credential-config-v9-disabled",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 8));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 9));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    describe("CredentialConfig v9 disabled", () => {
+        const v8 = {
+            $schema: schemaUrl("CredentialConfig", 8),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+                approval: { fourEyes: true },
+            },
+        };
+
+        it("upgrades a v8 file unchanged, and again as a no-op", () => {
+            const result = migrateDocument(v8, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v9-disabled",
+            ]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig", 9),
+            );
+            expect(result.document.spec).toEqual(v8.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("accepts disabled in v9 and refuses it in v8", () => {
+            const spec = { ...v8.spec, disabled: true };
+            expect(
+                validateConfigDocument({
+                    $schema: schemaUrl("CredentialConfig", 9),
+                    spec,
+                }).length,
+            ).toBe(0);
+            expect(
+                validateConfigDocument({ ...v8, spec }).length,
+            ).toBeGreaterThan(0);
+        });
+
+        it("reads a bare file with disabled as v9", () => {
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v8.spec,
+                    disabled: false,
+                }),
+            ).toBe(9);
+        });
     });
 
     describe("CredentialConfig v6 issuance policy", () => {
@@ -583,6 +634,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-disabled",
             ]);
             expect(result.document.spec).toEqual(v5.spec);
             expect(
@@ -708,9 +760,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-disabled",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -874,9 +927,10 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-disabled",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -958,9 +1012,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-disabled",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec).toEqual(v6.spec);
             expect(
@@ -1011,6 +1066,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v6-issuance-policy",
                 "credential-config-v7-subject-binding",
                 "credential-config-v8-approval",
+                "credential-config-v9-disabled",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1032,7 +1088,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1084,7 +1140,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 8),
+                schemaUrl("CredentialConfig", 9),
             );
         });
 

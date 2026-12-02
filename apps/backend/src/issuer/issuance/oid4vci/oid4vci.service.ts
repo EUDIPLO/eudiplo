@@ -42,6 +42,7 @@ import { MissingIssuancePolicy } from "../../configuration/credentials/applicati
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
+import { CredentialConfigurationDisabled } from "../../configuration/credentials/domain/credential-configuration.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
@@ -96,6 +97,7 @@ import {
     InvalidCredentialRequestEncryption,
 } from "./domain/credential-request-encryption.js";
 import { approvalsRequired } from "./domain/deferred-approval.js";
+import { disabledConfigurationRequestRefused } from "./domain/disabled-configuration-request.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import { OfferRequestDto, OfferResponse } from "./dto/offer-request.dto.js";
@@ -196,21 +198,29 @@ export class Oid4vciService {
         } catch (error) {
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
-            if (error instanceof PresentationRequiredByPolicy)
+            if (
+                error instanceof PresentationRequiredByPolicy ||
+                error instanceof CredentialConfigurationDisabled
+            )
                 throw new BadRequestException(error.message);
             throw toHttpError(error);
         }
     }
 
     /**
-     * Build the issuer metadata; authorization-server problems become 400.
+     * Build the issuer metadata for checking wallet requests, with disabled
+     * credential configurations; authorization-server problems become 400.
      */
     private async issuerMetadata(
         tenantId: string,
         issuer: Openid4vciIssuer,
     ): Promise<IssuerMetadataResult> {
         try {
-            return await this.buildIssuerMetadata.execute(tenantId, issuer);
+            // Requests of sessions that include a disabled configuration
+            // are still served.
+            return await this.buildIssuerMetadata.execute(tenantId, issuer, {
+                includeDisabled: true,
+            });
         } catch (error) {
             throw toHttpError(error);
         }
@@ -707,6 +717,25 @@ export class Oid4vciService {
                 tenantId,
                 credentialConfigurationId,
             );
+
+        if (
+            disabledConfigurationRequestRefused(
+                await this.credentialsService.getCredentialConfig(
+                    credentialConfigurationId,
+                    tenantId,
+                ),
+                session,
+            )
+        ) {
+            this.logger.warn(
+                `[${tenantId}] Credential request of session ${session.id} for disabled credential configuration ${credentialConfigurationId}, which its offer did not name, refused`,
+            );
+            // Not in the published metadata: unknown to the wallet.
+            throw new CredentialRequestException(
+                "unknown_credential_configuration",
+                `Credential configuration '${credentialConfigurationId}' is disabled`,
+            );
+        }
 
         await this.applyIssuancePolicy(
             session,

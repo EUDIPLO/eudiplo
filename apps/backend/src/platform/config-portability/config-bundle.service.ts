@@ -2593,6 +2593,10 @@ export class ConfigBundleService {
                     // without them keep the content of an earlier CredentialConfig export
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
+                    // Only when disabled (CredentialConfig v9), so that
+                    // exports of enabled configurations stay v8 content. The
+                    // version is instance state and never exported.
+                    disabled: entity.disabled ? true : undefined,
                 };
             case "PresentationConfig":
                 return {

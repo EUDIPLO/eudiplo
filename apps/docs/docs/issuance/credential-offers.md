@@ -38,7 +38,7 @@ EUDIPLO answers `201` with:
 - `uri` is the offer to render as QR code or deep link. The wallet resolves the offer by reference at `/issuers/{tenant}/vci/credential-offers/{offerId}`. `offerId` is the last segment of `credential_offer_uri`, a random value that is also the offer's `issuer_state` in the authorization code flow; it is not `session`, and the session ID is not accepted in its place.
 - `session` identifies the issuance session. Use it to follow the status (`GET /api/session/{session}`: `active`, then `fetched` after the first credential, `completed` or `failed` after the wallet's [notification](notifications.md), or `expired`), to [revoke credentials](revocation.md) and to correlate [attribute provider](attribute-provider.md) requests.
 
-`response_type` is required by the schema, but issuance offers always answer with this JSON; use `uri`. Unknown credential configurations and inline claims that do not match the configuration answer `409`, an unknown or disabled `authorization_server` answers `400`.
+`response_type` is required by the schema, but issuance offers always answer with this JSON; use `uri`. Unknown credential configurations and inline claims that do not match the configuration answer `409`, a [disabled](credential-configuration.md#disable-a-configuration) credential configuration answers `400` naming it, an unknown or disabled `authorization_server` answers `400`.
 
 ## Choose the flow and authorization server
 

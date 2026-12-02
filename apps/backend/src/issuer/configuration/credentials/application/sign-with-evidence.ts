@@ -9,6 +9,8 @@ export interface CredentialSigningEvidence {
     format: string;
     /** The credential configuration as applied; only its digest is recorded. */
     configuration: unknown;
+    /** Version of the credential configuration as applied. */
+    configurationVersion?: number;
     /** The issuance policy the credential is issued under, if any. */
     issuancePolicy?: AppliedIssuancePolicy;
     /** What the issuer signs, before signing; only its digest is recorded. */
@@ -50,6 +52,9 @@ export async function signWithEvidence(
                 evidence.payload,
             ),
             configurationDigest: digestOf(evidence.configuration),
+            ...(evidence.configurationVersion !== undefined
+                ? { configurationVersion: evidence.configurationVersion }
+                : {}),
             statusList: evidence.statusList ?? null,
             ...(evidence.issuancePolicy
                 ? { issuancePolicy: evidence.issuancePolicy }
