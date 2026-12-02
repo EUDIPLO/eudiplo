@@ -20,6 +20,6 @@ export class RepositoryDisabledCredentialConfigurations
         return (await this.configurations.listForTenant(tenantId, unique))
             .filter((configuration) => configuration.disabled)
             .map((configuration) => configuration.id)
-            .sort();
+            .sort((left, right) => left.localeCompare(right));
     }
 }

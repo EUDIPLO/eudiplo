@@ -79,7 +79,7 @@ export class CredentialConfigVersionsComponent implements OnChanges {
     const keys = new Set([...Object.keys(version.content), ...Object.keys(previous.content)]);
     const changed = [...keys]
       .filter((key) => canonical(version.content[key]) !== canonical(previous.content[key]))
-      .sort();
+      .sort((left, right) => left.localeCompare(right));
     return changed.length ? changed.join(', ') : 'No field changed';
   }
 }
