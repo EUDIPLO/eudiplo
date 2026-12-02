@@ -2590,7 +2590,7 @@ export class ConfigBundleService {
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
                     // Only when set, so that exports of configurations
-                    // without it stay as they were (CredentialConfig v6)
+                    // without it keep the content of a CredentialConfig v6 export
                     subjectBinding: entity.subjectBinding ?? undefined,
                 };
             case "PresentationConfig":

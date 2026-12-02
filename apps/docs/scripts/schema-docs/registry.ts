@@ -99,7 +99,14 @@ export const schemaDocs: SchemaDoc[] = [
     // One entry of `fields[]`; recursive (`children`), so it gets its own table.
     { name: "credential-field", schema: CredentialConfigCreateSchema.shape.fields.element },
     { name: "offer-request", schema: OfferRequestSchema },
-    { name: "issuance-policy", schema: CreateIssuancePolicySchema },
+    {
+        name: "issuance-policy",
+        schema: CreateIssuancePolicySchema,
+        descriptions: {
+            "rules.issuanceMode":
+                "How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.",
+        },
+    },
     {
         name: "attribute-provider",
         schema: CreateAttributeProviderSchema,
