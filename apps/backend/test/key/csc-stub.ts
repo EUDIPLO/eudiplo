@@ -301,7 +301,8 @@ export function startCscServer(
         try {
             await dispatchCscRequest(req, res, handlers);
         } catch (err) {
-            sendJson(res, 500, { error: String(err) });
+            console.error("CSC stub request failed", err);
+            sendJson(res, 500, { error: "server_error" });
         }
     });
 
