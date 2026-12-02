@@ -848,30 +848,24 @@ export class StatusListService implements OnApplicationBootstrap {
         if (entries.length === 0) return;
         try {
             await this.dataSource.transaction(async (manager) => {
-                for (const entry of entries) {
-                    const mapping = await manager.findOne(StatusMapping, {
-                        where: {
-                            tenantId: session.tenantId,
-                            sessionId: session.id,
-                            list: entry.uri,
-                            index: entry.idx,
-                        },
-                    });
-                    if (!mapping) continue;
-                    await manager.delete(StatusMapping, {
-                        tenantId: mapping.tenantId,
-                        sessionId: mapping.sessionId,
-                        statusListId: mapping.statusListId,
-                        index: mapping.index,
-                        credentialConfigurationId:
-                            mapping.credentialConfigurationId,
-                    });
-                    await manager.delete(CredentialWalletUnit, {
+                const mappings = await manager.find(StatusMapping, {
+                    where: entries.map((entry) => ({
+                        tenantId: session.tenantId,
+                        sessionId: session.id,
+                        list: entry.uri,
+                        index: entry.idx,
+                    })),
+                });
+                if (mappings.length === 0) return;
+                const walletUnits = await manager.find(CredentialWalletUnit, {
+                    where: mappings.map((mapping) => ({
                         tenantId: mapping.tenantId,
                         statusListId: mapping.statusListId,
                         index: mapping.index,
-                    });
-                }
+                    })),
+                });
+                await manager.remove(walletUnits);
+                await manager.remove(mappings);
             });
         } catch (error) {
             this.logger.error(
