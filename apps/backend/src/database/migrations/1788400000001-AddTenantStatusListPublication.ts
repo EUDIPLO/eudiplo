@@ -9,10 +9,10 @@ import {
  * `tenant_entity.statusListPublication`, the tenant's publication target
  * (null: none), its secret encrypted at rest. Additive.
  */
-export class AddTenantStatusListPublication1788100000001
+export class AddTenantStatusListPublication1788400000001
     implements MigrationInterface
 {
-    name = "AddTenantStatusListPublication1788100000001";
+    name = "AddTenantStatusListPublication1788400000001";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const tenant = await queryRunner.getTable("tenant_entity");

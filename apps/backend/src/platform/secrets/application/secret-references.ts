@@ -11,7 +11,7 @@ export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
  * `${vault:kv/eudiplo/acme/shop#token}`.
  *
  * References are only read while the operator sets a secret policy
- * (`SECRET_POLICY_FILE`). Without one, every value is a literal, as before,
+ * (`secret-policy.json` in `CONFIG_FOLDER`). Without one, every value is a literal, as before,
  * also text that looks like a reference.
  */
 export class SecretReferences {

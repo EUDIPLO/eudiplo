@@ -37,6 +37,7 @@ function issuer(): SdjwtvcIssuerService {
         {
             find: vi.fn().mockResolvedValue({ keyId: "key" }),
             getCertChain: vi.fn().mockReturnValue([]),
+            credentialJoseHeaders: vi.fn().mockReturnValue({}),
         } as any,
         { publicUrl: "https://issuer.example" } as any,
         {} as any,

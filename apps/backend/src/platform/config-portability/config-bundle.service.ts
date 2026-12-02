@@ -47,6 +47,7 @@ import {
     KeyChainReferences,
 } from "../../crypto/key/application/key-chain-references.js";
 import { authorizationServerKeyChainUsageRefusal } from "../../crypto/key/domain/authorization-server-keys.js";
+import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import { defaultKeyChainUsageRefusal } from "../../crypto/key/domain/default-access-key-chain.js";
 import {
     describeKeyChainReferences,
@@ -2596,6 +2597,10 @@ export class ConfigBundleService {
                     // without them keep the content of an earlier CredentialConfig export
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
+                    // Only when disabled (CredentialConfig v10), so that
+                    // exports of enabled configurations stay v9 content. The
+                    // version is instance state and never exported.
+                    disabled: entity.disabled ? true : undefined,
                 };
             case "PresentationConfig":
                 return {
@@ -3139,6 +3144,9 @@ export class ConfigBundleService {
             desired.rotationPolicy = appliedRotationPolicy(desired);
             desired.kmsProvider = appliedKmsProvider(desired);
             desired.type = appliedKeyChainType(desired);
+            desired.credentialHeaders = normalizedCredentialHeaders(
+                desired.credentialHeaders,
+            );
         }
         if (
             document.kind === "Client" &&

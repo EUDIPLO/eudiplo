@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { BitsPerStatus } from "@owf/token-status-list";
-import { StatusListPublicationStateDto } from "./status-list-publication.dto.js";
+import { StatusListPublicationStateDto } from "./status-list-publication-target.dto.js";
 
 /**
  * DTO representing a status list entity for API responses.

@@ -177,6 +177,34 @@ export class CredentialConfig {
     @ManyToOne(() => TenantEntity, { cascade: true, onDelete: "CASCADE" })
     tenant!: TenantEntity;
 
+    /**
+     * Version of the configuration: 1 when created, increased by every
+     * change of a field that affects issued credentials. Instance state, not
+     * part of the configuration document; read-only in the API.
+     */
+    @ApiProperty({
+        description:
+            "Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.",
+        example: 1,
+    })
+    @Column("int", { default: 1 })
+    version!: number;
+
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses
+     * new offers, the redemption of open offers and refresh tokens of
+     * sessions that include it. Wallets that already hold an access token,
+     * deferred transactions, notifications and status changes of issued
+     * credentials keep working.
+     */
+    @ApiPropertyOptional({
+        description:
+            "A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.",
+        default: false,
+    })
+    @Column("boolean", { default: false })
+    disabled?: boolean;
+
     @ApiProperty({ type: () => IssuerMetadataCredentialConfig })
     @Column("json")
     config!: IssuerMetadataCredentialConfig;

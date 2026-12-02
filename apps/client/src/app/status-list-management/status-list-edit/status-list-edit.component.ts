@@ -22,6 +22,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { StatusListResponseDto, CredentialConfig, KeyChainResponseDto } from '@eudiplo/sdk-core';
 import { StatusListManagementService } from '../status-list-management.service';
+import { StatusListPublicationsComponent } from '../status-list-publications/status-list-publications.component';
 import { formatCapacity, getUsageColor, getUsagePercentage } from '../status-list-usage';
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
 import { KeyChainService } from '../../key-management/key-chain.service';
@@ -67,6 +68,7 @@ type StatusListEditSource = 'credentialConfigs' | 'keyChains';
     ReadOnlyNoticeComponent,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    StatusListPublicationsComponent,
   ],
   templateUrl: './status-list-edit.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -76,6 +78,11 @@ export class StatusListEditComponent implements OnInit, PageWithUnsavedChanges {
   /** Creating, changing and deleting it needs issuance:manage; reading needs less. */
   readonly writeRoles = ISSUANCE_WRITE_ROLES;
   private readonly jwtService = inject(JwtService);
+
+  /** The publication history is read from the event register, which needs audit:read. */
+  get canReadPublications(): boolean {
+    return this.jwtService.hasRole('audit:read');
+  }
 
   /** A caller without the write role reads the form, disabled, with a notice why. */
   get readOnly(): boolean {

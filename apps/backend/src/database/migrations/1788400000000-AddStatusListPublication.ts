@@ -12,14 +12,14 @@ import {
  *   of its current tokens.
  *
  * All additions are additive. Existing lists keep EUDIPLO's URI. The
- * tenant's target is added by AddTenantStatusListPublication1788100000001,
+ * tenant's target is added by AddTenantStatusListPublication1788400000001,
  * apart from this one: dropping a tenant column on SQLite rebuilds the
  * tenant table, whose cascade would delete the status lists.
  */
-export class AddStatusListPublication1788100000000
+export class AddStatusListPublication1788400000000
     implements MigrationInterface
 {
-    name = "AddStatusListPublication1788100000000";
+    name = "AddStatusListPublication1788400000000";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const isPostgres = queryRunner.connection.options.type === "postgres";

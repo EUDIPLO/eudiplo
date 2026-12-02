@@ -230,7 +230,7 @@ The entity configuration contains `iss` and `sub` (the entity ID), `iat`, `exp`,
 | `oauth_authorization_server` | The metadata of the built-in authorization server, when it is advertised and its issuer equals the entity ID. External authorization servers publish their own entity.     |
 | `openid_credential_verifier` | `vp_formats_supported`, `encrypted_response_enc_values_supported` and, in `jwks`, the public keys of all access key chains (`use: sig`) and the tenant encryption key (`use: enc`). |
 
-EUDIPLO signs the entity configuration again at most once a minute, and at once after the `federation` block or the issuance configuration changes; a failure is answered for ten seconds before the next attempt. A key chain created, rotated or deleted in between shows within a minute. Only public key members (`kty`, `crv`, `x`, `y`, `n`, `e`, `kid`, `alg`, `use`) are published. `POST /api/issuer/config` replaces the whole `federation` block, so send the entity fields along with every update.
+EUDIPLO signs the entity configuration again at most once a minute, and at once after the `federation` block or the issuance configuration changes; a failure is answered for ten seconds before the next attempt. A key chain created, rotated or deleted, or a credential configuration disabled or enabled, in between shows within a minute. Only public key members (`kty`, `crv`, `x`, `y`, `n`, `e`, `kid`, `alg`, `use`) are published. `POST /api/issuer/config` replaces the whole `federation` block, so send the entity fields along with every update.
 
 ### Use an external trust engine
 

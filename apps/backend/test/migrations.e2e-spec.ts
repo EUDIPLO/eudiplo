@@ -39,13 +39,16 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
-import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
-import { AddStatusListPublication1788100000000 } from "../src/database/migrations/1788100000000-AddStatusListPublication.js";
-import { AddTenantStatusListPublication1788100000001 } from "../src/database/migrations/1788100000001-AddTenantStatusListPublication.js";
+import { AddStatusListPublication1788400000000 } from "../src/database/migrations/1788400000000-AddStatusListPublication.js";
+import { AddTenantStatusListPublication1788400000001 } from "../src/database/migrations/1788400000001-AddTenantStatusListPublication.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
 import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
+import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
+import { AddCredentialHeadersToKeyChain1788100000000 } from "../src/database/migrations/1788100000000-AddCredentialHeadersToKeyChain.js";
+import { AddSessionCredentialLifetimes1788200000000 } from "../src/database/migrations/1788200000000-AddSessionCredentialLifetimes.js";
+import { AddCredentialConfigVersions1788300000000 } from "../src/database/migrations/1788300000000-AddCredentialConfigVersions.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1285,6 +1288,41 @@ describe("Migration tests", () => {
     );
 
     describeNullableColumn(
+        "AddCredentialHeadersToKeyChain1788100000000",
+        new AddCredentialHeadersToKeyChain1788100000000(),
+        {
+            table: "key_chain",
+            column: "credentialHeaders",
+            entities: async () => {
+                const [
+                    { KeyChainEntity },
+                    { WebhookEndpointEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import("../src/crypto/key/entities/key-chain.entity.js"),
+                    import(
+                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    KeyChainEntity,
+                    WebhookEndpointEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "key_chain" ("id", "tenantId", "usageType", "activeJwk", "activeCertificate", "previousJwk", "previousCertificate") VALUES ('k', 't', 'attestation', 'active-ciphertext', 'active-pem', 'previous-ciphertext', 'previous-pem')`,
+            ],
+            row: `"id" = 'k'`,
+        },
+    );
+
+    describeNullableColumn(
         "AddAllowOveraskingToPresentationConfig1787200000000",
         new AddAllowOveraskingToPresentationConfig1787200000000(),
         {
@@ -1411,6 +1449,9 @@ describe("Migration tests", () => {
             import(
                 "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
             ).then((m) => m.IssuancePolicyVersionEntity),
+            import(
+                "../src/issuer/configuration/credentials/entities/credential-config-version.entity.js"
+            ).then((m) => m.CredentialConfigVersionEntity),
         ]);
 
     describeNullableColumn(
@@ -1446,6 +1487,52 @@ describe("Migration tests", () => {
                 expect(version.createdAt).toBeTruthy();
             },
         },
+    );
+
+    for (const [column, defaultValue] of [
+        ["version", { sqlite: 1, postgres: 1 }],
+        ["disabled", { sqlite: 0, postgres: false }],
+    ] as const) {
+        describeNullableColumn(
+            `AddCredentialConfigVersions1788300000000 (credential_config.${column})`,
+            new AddCredentialConfigVersions1788300000000(),
+            {
+                table: "credential_config",
+                column,
+                entities: credentialConfigEntities,
+                seed: [
+                    `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                    `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+                ],
+                row: `"id" = 'pid'`,
+                defaultValue,
+                // The version table comes with the same migration: one row
+                // per configuration ID and version, kept per tenant.
+                afterUp: async (dataSource) => {
+                    await dataSource.query(
+                        `INSERT INTO "credential_config_version_entity" ("tenantId", "credentialConfigId", "version", "content") VALUES ('t', 'pid', 1, '{}')`,
+                    );
+                    await expect(
+                        dataSource.query(
+                            `INSERT INTO "credential_config_version_entity" ("tenantId", "credentialConfigId", "version", "content") VALUES ('t', 'pid', 1, '{"lifeTime":1}')`,
+                        ),
+                    ).rejects.toThrow();
+                    const [version] = await dataSource.query(
+                        `SELECT "createdAt" FROM "credential_config_version_entity"`,
+                    );
+                    expect(version.createdAt).toBeTruthy();
+                    await dataSource.query(
+                        `DELETE FROM "credential_config_version_entity"`,
+                    );
+                },
+            },
+        );
+    }
+
+    describeNullableSessionColumn(
+        "AddCredentialConfigVersions1788300000000 (session)",
+        new AddCredentialConfigVersions1788300000000(),
+        "credentialConfigVersions",
     );
 
     describeNullableColumn(
@@ -1547,8 +1634,8 @@ describe("Migration tests", () => {
     };
 
     describeNullableColumn(
-        "AddStatusListPublication1788100000000 (status_list_entity)",
-        new AddStatusListPublication1788100000000(),
+        "AddStatusListPublication1788400000000 (status_list_entity)",
+        new AddStatusListPublication1788400000000(),
         {
             table: "status_list_entity",
             column: "publicationAttempts",
@@ -1575,8 +1662,8 @@ describe("Migration tests", () => {
     );
 
     describeNullableColumn(
-        "AddTenantStatusListPublication1788100000001",
-        new AddTenantStatusListPublication1788100000001(),
+        "AddTenantStatusListPublication1788400000001",
+        new AddTenantStatusListPublication1788400000001(),
         {
             table: "tenant_entity",
             column: "statusListPublication",
@@ -1586,6 +1673,12 @@ describe("Migration tests", () => {
             ],
             row: `"id" = 't'`,
         },
+    );
+
+    describeNullableSessionColumn(
+        "AddSessionCredentialLifetimes1788200000000",
+        new AddSessionCredentialLifetimes1788200000000(),
+        "credentialLifetimes",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

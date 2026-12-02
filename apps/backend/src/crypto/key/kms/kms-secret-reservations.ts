@@ -1,13 +1,13 @@
+import type { SecretReference } from "@eudiplo/config-format/config-values.js";
 import {
-    parseSecretReference,
-    type SecretReference,
-} from "@eudiplo/config-format/config-values.js";
+    kmsNamedSecrets,
+    kmsReservedFor,
+} from "@eudiplo/config-format/secret-fields.js";
 import { Inject, Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import {
     SECRET_REFERENCES,
     SecretReferences,
 } from "../../../platform/secrets/application/secret-references.js";
-import { secretIdentity } from "../../../platform/secrets/domain/secret-identity.js";
 import {
     fieldKind,
     type SecretUse,
@@ -15,20 +15,7 @@ import {
 import type { SecretReservations } from "../../../platform/secrets/ports/secret-reservations.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
-import {
-    KMS_CONFIG_KIND,
-    kmsCredentials,
-} from "./kms-credential-references.js";
-import { placeholderNames } from "./kms-identifier-placeholders.js";
-
-/** The secrets a credential value names: references and placeholders. */
-function namedSecrets(value: string): string[] {
-    const parsed = parseSecretReference(value);
-    if (parsed?.ok) return [secretIdentity(parsed.reference)];
-    // A placeholder, `${VAR}` or `${VAR:default}`, reads the same variable
-    // as ${env:VAR}.
-    return placeholderNames(value).map((name) => `env:${name}`);
-}
+import { KMS_CONFIG_KIND } from "./kms-credential-references.js";
 
 /**
  * Keeps the secrets of a tenant's `kms.json` to KMS provider credentials.
@@ -83,12 +70,9 @@ export class KmsSecretReservations implements SecretReservations, OnModuleInit {
         }
         this.unreadable.delete(scope.tenantId);
         if (!file) return undefined;
-        const wanted = secretIdentity(reference);
-        const named = file.providers.some((provider) =>
-            kmsCredentials(provider).some(({ value }) =>
-                namedSecrets(value).includes(wanted),
-            ),
-        );
-        return named ? KMS_CONFIG_KIND : undefined;
+        return kmsReservedFor(kmsNamedSecrets(file), reference, {
+            scope,
+            field,
+        });
     }
 }

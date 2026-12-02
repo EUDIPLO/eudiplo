@@ -897,6 +897,7 @@ export class ConfigBundleApplyService {
                     kmsProvider:
                         spec.keySource.provider ?? spec.kmsProvider ?? "db",
                     rotationPolicy: spec.rotationPolicy,
+                    credentialHeaders: spec.credentialHeaders,
                 },
             );
             return;

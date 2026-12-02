@@ -20,7 +20,7 @@ import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import type { StatusListPublication } from "../../auth/tenant/schemas/status-list-publication.schema.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
-import { StatusListPublicationDto } from "./dto/status-list-publication.dto.js";
+import { StatusListPublicationTargetDto } from "./dto/status-list-publication-target.dto.js";
 import { StatusListPublicationService } from "./status-list-publication.service.js";
 
 /**
@@ -40,7 +40,7 @@ export class StatusListPublicationController {
         description:
             "The target the tenant's status list tokens are pushed to, or null. A literal secret access key is shown as `<redacted>`.",
     })
-    @ApiOkResponse({ type: StatusListPublicationDto })
+    @ApiOkResponse({ type: StatusListPublicationTargetDto })
     getTarget(
         @Token() token: TokenPayload,
     ): Promise<StatusListPublication | null> {
@@ -53,10 +53,10 @@ export class StatusListPublicationController {
         description:
             "Replaces the target. Every status list is pushed to it after this and after every token update. `<redacted>` as secretAccessKey keeps the stored secret while endpoint and bucket stay the same. With `publicBaseUrl`, status lists created afterwards carry URIs at the target; lists created before keep theirs.",
     })
-    @ApiOkResponse({ type: StatusListPublicationDto })
+    @ApiOkResponse({ type: StatusListPublicationTargetDto })
     setTarget(
         @Token() token: TokenPayload,
-        @Body() body: StatusListPublicationDto,
+        @Body() body: StatusListPublicationTargetDto,
         @AuditMeta() requestMeta: AuditLogRequestMeta,
     ): Promise<StatusListPublication> {
         return this.publication.setTarget(

@@ -1,3 +1,4 @@
+import { UPSTREAM_CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 import type { SecretUse } from "../../../../platform/secrets/domain/secret-use.js";
 
 /**
@@ -14,7 +15,7 @@ export function upstreamClientSecretUse(
 ): SecretUse {
     return {
         scope: { type: "tenant", tenantId },
-        field: "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+        field: UPSTREAM_CLIENT_SECRET_FIELD,
         destination,
     };
 }

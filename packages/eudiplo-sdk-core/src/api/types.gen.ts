@@ -1305,6 +1305,20 @@ export type RotationPolicyResponseDto = {
     nextRotationAt?: string;
 };
 
+/**
+ * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+ */
+export type CredentialHeadersDto = {
+    /**
+     * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+     */
+    x5u?: boolean;
+    /**
+     * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+     */
+    thumbprint?: boolean;
+};
+
 export type KeyChainResponseDto = {
     /**
      * Unique identifier for the key chain.
@@ -1362,6 +1376,10 @@ export type KeyChainResponseDto = {
      * Rotation policy configuration.
      */
     rotationPolicy: RotationPolicyResponseDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither. Absent when none is set.
+     */
+    credentialHeaders?: CredentialHeadersDto;
     /**
      * Timestamp when the key chain was created.
      */
@@ -1451,6 +1469,10 @@ export type KeyChainExportDto = {
      * Rotation policy.
      */
     rotationPolicy?: ExportRotationPolicyDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto;
 };
 
 export type KeyChainCsrResponseDto = {
@@ -1512,6 +1534,19 @@ export type KeyChainCreateDto = {
          * Certificate validity period in days for generated leaf certificates.
          */
         certValidityDays?: number;
+    };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
     };
 };
 
@@ -1647,6 +1682,19 @@ export type KeyChainImportDto = {
          */
         certValidityDays?: number;
     };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type RotationPolicyUpdateDto = {
@@ -1690,6 +1738,19 @@ export type KeyChainUpdateDto = {
      * Active certificate chain in PEM format, leaf first, for example the certificate an external CA issued for a CSR from `GET /api/key-chain/{id}/csr`. The leaf must hold the public key of the active key, and each further certificate must have issued the one before it.
      */
     activeCertificate?: string;
+    /**
+     * Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type KeyChainReferenceDto = {
@@ -2027,9 +2088,9 @@ export type WebhookEndpointEntity = {
     url: string;
     auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
     /**
-     * Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.
+     * Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
     tenant: TenantEntity;
 };
 
@@ -2361,9 +2422,9 @@ export type ClaimFieldDefinitionDto = {
      */
     type: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array';
     /**
-     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD) and "date-time" an RFC 3339 date-time; claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds), SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string.
+     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD), "date-time" an RFC 3339 date-time and "byte" a base64 or base64url value (not a data URL); claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes, SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string. mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".
      */
-    format?: 'date' | 'date-time';
+    format?: 'date' | 'date-time' | 'byte';
     /**
      * Default value
      */
@@ -2482,6 +2543,9 @@ export type KeyChainEntity = {
     retiredKeys?: Array<{
         [key: string]: unknown;
     }> | null;
+    credentialHeaders?: {
+        [key: string]: unknown;
+    } | null;
     createdAt: string;
     /**
      * The timestamp when the key chain was last updated.
@@ -2504,6 +2568,14 @@ export type ActiveCredentialPolicy = {
 };
 
 export type CredentialConfig = {
+    /**
+     * Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.
+     */
+    version: number;
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2608,7 +2680,36 @@ export type CredentialConfig = {
     lifeTime?: number;
 };
 
+export type CredentialConfigVersionResponseDto = {
+    /**
+     * ID of the credential configuration
+     */
+    credentialConfigId: string;
+    /**
+     * Tenant identifier
+     */
+    tenantId: string;
+    /**
+     * Version number
+     */
+    version: number;
+    /**
+     * The versioned fields of the configuration in this version: every field of the configuration except id, description, disabled, schemaMeta and webhookEndpointId; unset fields are left out.
+     */
+    content: {
+        [key: string]: unknown;
+    };
+    /**
+     * When this version was stored
+     */
+    createdAt: string;
+};
+
 export type CredentialConfigCreate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2707,6 +2808,10 @@ export type CredentialConfigCreate = {
 };
 
 export type CredentialConfigUpdate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config?: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -4637,7 +4742,7 @@ export type WebhookEventDto = {
      * Position of the event among the tenant's webhook events: increases by one per event, without gaps.
      */
     sequence: number;
-    type: 'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed';
+    type: 'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered';
     occurredAt: string;
     session?: string | null;
     /**
@@ -4773,6 +4878,17 @@ export type SessionIssuancePolicyDto = {
      * Policy OID that credentials of this configuration carry as `credential_policy_oid`.
      */
     oid: string;
+};
+
+export type SessionCredentialConfigVersionDto = {
+    /**
+     * ID of the credential configuration.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Version of the credential configuration when the offer was created or, once a credential of it was issued, the version it was issued under. Each version is readable under /issuer/credentials/{id}/versions/{version}.
+     */
+    version: number;
 };
 
 export type VerificationProvenanceDto = {
@@ -4931,6 +5047,12 @@ export type OfferRequestDto = {
      */
     offerLifetimeSeconds?: number;
     /**
+     * Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration's lifeTime (one year for an mDOC without lifeTime) or its issuance policy's maxCredentialLifetimeSeconds is refused with 400. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.
+     */
+    credentialLifetimeSeconds?: {
+        [key: string]: number;
+    };
+    /**
      * Your own reference for this offer, e.g. an order or case id. Stored in plaintext, searchable in the session list, included in webhooks and kept when the session is anonymized. Must not contain personal data.
      */
     reference?: string;
@@ -5020,6 +5142,18 @@ export type Session = {
      * and updated with the version that applied when a credential is issued.
      */
     issuancePolicies?: Array<SessionIssuancePolicyDto> | null;
+    /**
+     * Version of each credential configuration of the session. Recorded when
+     * the offer is created and updated with the version a credential was
+     * issued under, also when it is issued later (deferred).
+     */
+    credentialConfigVersions?: Array<SessionCredentialConfigVersionDto> | null;
+    /**
+     * Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.
+     */
+    credentialLifetimes?: {
+        [key: string]: number;
+    } | null;
     /**
      * Structured outcome (success or failure, who decided it, provenance and
      * diagnostics, per credential). Set when a presentation is answered or a
@@ -5694,7 +5828,7 @@ export type UpdateStatusListConfigDto = {
 /**
  * Push status list tokens to S3-compatible object storage.
  */
-export type StatusListPublicationDto = {
+export type StatusListPublicationTargetDto = {
     /**
      * S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).
      */
@@ -5809,6 +5943,73 @@ export type StatusListResponseDto = {
      * JWT expiration timestamp. Null if JWT has not been generated yet.
      */
     expiresAt?: string | null;
+};
+
+export type StatusListPublishedChangesDto = {
+    /**
+     * Number of `credential.status_changed` events whose values the tokens include and the previous tokens of the list did not
+     */
+    count: number;
+    /**
+     * Sequence of the first of these events, if any
+     */
+    firstSequence: number | null;
+    /**
+     * Sequence of the last of these events, if any
+     */
+    lastSequence: number | null;
+    /**
+     * IDs of these events, when there are at most 100
+     */
+    eventIds?: Array<string>;
+};
+
+export type StatusListPublicationDto = {
+    /**
+     * ID of the `status_list.published` event
+     */
+    eventId: string;
+    /**
+     * Sequence of the event in the register
+     */
+    sequence: number;
+    /**
+     * When the tokens were stored and served from then on, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)
+     */
+    timestamp: string;
+    /**
+     * What led to the new tokens
+     */
+    trigger: 'created' | 'status_changed' | 'refreshed' | 'key_chain_changed' | 'imported';
+    /**
+     * List version the tokens were signed from
+     */
+    listVersion: number;
+    /**
+     * List version of the previous recorded publication; null for the first, or when the previous record was not found
+     */
+    previousListVersion: number | null;
+    /**
+     * `iat` of both tokens (seconds since epoch)
+     */
+    iat: number;
+    /**
+     * `exp` of both tokens (seconds since epoch)
+     */
+    exp: number;
+    /**
+     * `ttl` of both tokens (seconds)
+     */
+    ttl: number;
+    /**
+     * `sha-256:` and the hex SHA-256 of the JWT as served (`application/statuslist+jwt`)
+     */
+    jwtDigest: string;
+    /**
+     * `sha-256:` and the hex SHA-256 of the CWT bytes as served (`application/statuslist+cwt`)
+     */
+    cwtDigest: string;
+    changes: StatusListPublishedChangesDto;
 };
 
 export type CreateStatusListDto = {
@@ -5963,7 +6164,7 @@ export type CreateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
 };
 
 export type UpdateWebhookEndpointDto = {
@@ -6010,7 +6211,7 @@ export type UpdateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
 };
 
 export type AuthenticationMethodNone = {
@@ -7182,9 +7383,9 @@ export type SessionWebhookConfig = {
      */
     includeRawTokensFor?: Array<string>;
     /**
-     * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+     * Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'>;
     /**
      * The URL to which the webhook will send notifications.
      */
@@ -7233,9 +7434,9 @@ export type PresentationRequest = {
          */
         includeRawTokensFor?: Array<string>;
         /**
-         * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+         * Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
          */
-        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
+        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'>;
     };
     /**
      * Optional transaction data to include in the OID4VP request.
@@ -8081,7 +8282,7 @@ export type EventRegisterControllerListData = {
         /**
          * Only events of these types. Repeat the parameter for several.
          */
-        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed'>;
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published'>;
         /**
          * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
          */
@@ -9344,6 +9545,10 @@ export type CredentialConfigControllerUpdateCredentialConfigurationErrors = {
      * revokeOnDisclosurePolicyChange=true from a client limited to other credential configurations (allowedIssuanceConfigs)
      */
     403: unknown;
+    /**
+     * A concurrent change stored the same version first; repeat the request
+     */
+    409: unknown;
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
@@ -9351,6 +9556,51 @@ export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponse = CredentialConfigControllerUpdateCredentialConfigurationResponses[keyof CredentialConfigControllerUpdateCredentialConfigurationResponses];
+
+export type CredentialConfigControllerGetVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions';
+};
+
+export type CredentialConfigControllerGetVersionsErrors = {
+    /**
+     * No version of this credential configuration ID
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionsResponses = {
+    200: Array<CredentialConfigVersionResponseDto>;
+};
+
+export type CredentialConfigControllerGetVersionsResponse = CredentialConfigControllerGetVersionsResponses[keyof CredentialConfigControllerGetVersionsResponses];
+
+export type CredentialConfigControllerGetVersionData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions/{version}';
+};
+
+export type CredentialConfigControllerGetVersionErrors = {
+    /**
+     * Version not found
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionResponses = {
+    200: CredentialConfigVersionResponseDto;
+};
+
+export type CredentialConfigControllerGetVersionResponse = CredentialConfigControllerGetVersionResponses[keyof CredentialConfigControllerGetVersionResponses];
 
 export type IssuancePolicyControllerGetAllData = {
     body?: never;
@@ -10758,20 +11008,20 @@ export type StatusListPublicationControllerGetTargetData = {
 };
 
 export type StatusListPublicationControllerGetTargetResponses = {
-    200: StatusListPublicationDto;
+    200: StatusListPublicationTargetDto;
 };
 
 export type StatusListPublicationControllerGetTargetResponse = StatusListPublicationControllerGetTargetResponses[keyof StatusListPublicationControllerGetTargetResponses];
 
 export type StatusListPublicationControllerSetTargetData = {
-    body: StatusListPublicationDto;
+    body: StatusListPublicationTargetDto;
     path?: never;
     query?: never;
     url: '/api/status-list-config/publication';
 };
 
 export type StatusListPublicationControllerSetTargetResponses = {
-    200: StatusListPublicationDto;
+    200: StatusListPublicationTargetDto;
 };
 
 export type StatusListPublicationControllerSetTargetResponse = StatusListPublicationControllerSetTargetResponses[keyof StatusListPublicationControllerSetTargetResponses];
@@ -10881,6 +11131,43 @@ export type StatusListManagementControllerUpdateListResponses = {
 };
 
 export type StatusListManagementControllerUpdateListResponse = StatusListManagementControllerUpdateListResponses[keyof StatusListManagementControllerUpdateListResponses];
+
+export type StatusListManagementControllerGetPublicationsData = {
+    body?: never;
+    path: {
+        /**
+         * The status list ID
+         */
+        listId: string;
+    };
+    query?: {
+        /**
+         * Only publications recorded before this event sequence: pass the last sequence of the previous page to read on.
+         */
+        beforeSequence?: number;
+        /**
+         * Maximum number of publications (1–100, default 20)
+         */
+        limit?: number;
+    };
+    url: '/api/status-lists/{listId}/publications';
+};
+
+export type StatusListManagementControllerGetPublicationsErrors = {
+    /**
+     * Status list not found
+     */
+    404: unknown;
+};
+
+export type StatusListManagementControllerGetPublicationsResponses = {
+    /**
+     * The publications, newest first
+     */
+    200: Array<StatusListPublicationDto>;
+};
+
+export type StatusListManagementControllerGetPublicationsResponse = StatusListManagementControllerGetPublicationsResponses[keyof StatusListManagementControllerGetPublicationsResponses];
 
 export type BulkRevocationControllerListData = {
     body?: never;

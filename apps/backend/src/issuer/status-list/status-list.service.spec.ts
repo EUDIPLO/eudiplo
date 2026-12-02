@@ -102,6 +102,21 @@ describe("StatusListService SQLite concurrency", () => {
         expect(list.credentialConfigurationId).toBe("new-binding");
     });
 
+    test("records an imported list's tokens as imported", async () => {
+        const regenerate = vi.fn().mockResolvedValue(undefined);
+        Object.assign(service as object, { regenerateListTokens: regenerate });
+        await service.processStatusListConfig("tenant-1", {
+            id: "list-imported",
+            capacity: 2,
+            bits: 1,
+        });
+        expect(regenerate).toHaveBeenCalledWith(
+            "tenant-1",
+            "list-imported",
+            "imported",
+        );
+    });
+
     test("refuses to reset an existing list's layout", async () => {
         await expect(
             service.processStatusListConfig("tenant-1", {
@@ -261,7 +276,9 @@ describe("StatusListService SQLite concurrency", () => {
             signStatusListCwt: vi.fn().mockResolvedValue(Uint8Array.of(1)),
         });
 
-        await expect(service.createListJWT(snapshot)).resolves.toBe(false);
+        await expect(
+            service.createListJWT(snapshot, "refreshed"),
+        ).resolves.toBe(false);
 
         const current = await repository.findOneByOrFail({
             id: snapshot.id,
@@ -309,7 +326,9 @@ describe("StatusListService SQLite concurrency", () => {
             signStatusListCwt: vi.fn().mockResolvedValue(Uint8Array.of(1)),
         });
 
-        await expect(service.createListJWT(snapshot)).resolves.toBe(true);
+        await expect(
+            service.createListJWT(snapshot, "refreshed"),
+        ).resolves.toBe(true);
 
         const current = await repository.findOneByOrFail({
             id: snapshot.id,
@@ -317,6 +336,95 @@ describe("StatusListService SQLite concurrency", () => {
         });
         expect(current.stack).toHaveLength(1);
         expect(current.jwt).toEqual(expect.any(String));
+    });
+
+    describe("recording each publication", () => {
+        const record = vi.fn();
+
+        const signWith = (signBytes: () => Promise<Uint8Array>) =>
+            Object.assign(service as object, {
+                publicationHistory: { record },
+                statusListConfigService: {
+                    getEffectiveConfig: vi.fn().mockResolvedValue({
+                        ttl: 300,
+                        enableAggregation: false,
+                    }),
+                },
+                certService: {
+                    find: vi.fn().mockResolvedValue({
+                        keyId: "status-list-key",
+                        crt: [],
+                    }),
+                    getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                    validityEnd: vi.fn().mockReturnValue(undefined),
+                },
+                keyChainService: {
+                    getSigningAlg: vi.fn().mockResolvedValue("ES256"),
+                    getPublicKey: vi.fn().mockResolvedValue({ kty: "EC" }),
+                    signBytes: vi.fn().mockImplementation(signBytes),
+                },
+                signStatusListCwt: vi
+                    .fn()
+                    .mockResolvedValue(Uint8Array.of(7, 8, 9)),
+            });
+
+        beforeEach(() => {
+            record.mockReset().mockResolvedValue(undefined);
+        });
+
+        test("records the stored tokens, the version they were signed from and why", async () => {
+            const repository = dataSource.getRepository(StatusListEntity);
+            const snapshot = await repository.findOneByOrFail({
+                id: "list-1",
+                tenantId: "tenant-1",
+            });
+            signWith(async () => Uint8Array.of(1));
+
+            await expect(
+                service.createListJWT(snapshot, "status_changed"),
+            ).resolves.toBe(true);
+
+            const stored = await repository.findOneByOrFail({
+                id: "list-1",
+                tenantId: "tenant-1",
+            });
+            expect(record).toHaveBeenCalledTimes(1);
+            const [publication] = record.mock.calls[0];
+            expect(publication).toMatchObject({
+                tenantId: "tenant-1",
+                statusListId: "list-1",
+                uri: "https://issuer.example/issuers/tenant-1/status-management/status-list/list-1",
+                trigger: "status_changed",
+                listVersion: snapshot.version,
+                ttl: 300,
+            });
+            expect(publication.exp - publication.iat).toBe(300);
+            // The tokens recorded are the tokens served.
+            expect(publication.jwt).toBe(stored.jwt);
+            expect(Buffer.from(publication.cwt).toString("base64url")).toBe(
+                stored.cwt,
+            );
+        });
+
+        test("records nothing for tokens that were not stored", async () => {
+            const repository = dataSource.getRepository(StatusListEntity);
+            const snapshot = await repository.findOneByOrFail({
+                id: "list-1",
+                tenantId: "tenant-1",
+            });
+            signWith(async () => {
+                await repository.update(
+                    { id: "list-1", tenantId: "tenant-1" },
+                    { elements: [1, 0], version: () => "version + 1" },
+                );
+                return Uint8Array.of(1);
+            });
+
+            await expect(
+                service.createListJWT(snapshot, "refreshed"),
+            ).resolves.toBe(false);
+            expect(record).not.toHaveBeenCalled();
+        });
     });
 
     test("allocates concurrently without transaction conflicts", async () => {
@@ -1053,10 +1161,12 @@ describe("StatusListService SQLite concurrency", () => {
                 .getRepository(StatusListEntity)
                 .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
 
-            await expect(service.createListJWT(snapshot)).rejects.toThrow(
-                StatusListValuesOutOfRange,
-            );
-            await expect(service.createListJWT(snapshot)).rejects.toThrow(
+            await expect(
+                service.createListJWT(snapshot, "refreshed"),
+            ).rejects.toThrow(StatusListValuesOutOfRange);
+            await expect(
+                service.createListJWT(snapshot, "refreshed"),
+            ).rejects.toThrow(
                 "Status list list-1 stores values that do not fit its 1 bit per entry at index 1.",
             );
             expect(signBytes).not.toHaveBeenCalled();
@@ -1477,6 +1587,7 @@ describe("StatusListService with a publication target", () => {
             dataSource.getRepository(ActiveCredentialSlot),
             {} as never,
             {} as never,
+            undefined,
             undefined,
             undefined,
             { emit } as never,
