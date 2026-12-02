@@ -108,7 +108,9 @@ spec:
               path: /health
               port: 3000
             periodSeconds: 10
-            failureThreshold: 5
+            # Up to 5 minutes: migrations and the status list reconcile
+            # (STATUS_LIST_RECONCILE_ON_STARTUP) run before /health answers.
+            failureThreshold: 30
           resources:
             requests:
               cpu: "100m"

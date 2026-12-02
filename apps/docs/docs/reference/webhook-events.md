@@ -99,11 +99,11 @@ A webhook that lists `credentials.status_changed` is told about every change of 
 | `credentialConfigurationId` | Credential type                                                                                                                                              |
 | `status`                    | The new status: `0` valid, `1` revoked, `2` suspended                                                                                                        |
 | `previousStatus`            | The status each entry had before, in the order of `statusEntries`                                                                                            |
-| `reason`                    | The requested [reason code](../issuance/revocation.md#reasons-and-requester) (absent when none was given), or the fixed code of an automatic change |
-| `cause`                     | `api`, `bulk_revocation`, `active_credentials`, `wallet_unit_revoked` or `disclosure_policy_changed`                                                         |
+| `reason`                    | The requested [reason code](../issuance/revocation.md#reasons-and-requester) (absent when none was given), or the fixed code of an automatic change; for `reconcile`, the reason of the re-applied change |
+| `cause`                     | `api`, `bulk_revocation`, `active_credentials`, `wallet_unit_revoked`, `disclosure_policy_changed` or `reconcile` |
 | `statusEntries`             | The changed status list entries (`uri`, `idx`), as in the credentials                                                                                        |
 | `changedAt`                 | When the status was changed (ISO 8601)                                                                                                                       |
-| `publishedAt`               | When the status lists holding the change were signed again; absent without `immediateUpdate`, when the lists are signed on the first fetch after their `ttl` |
+| `publishedAt`               | When the status lists holding the change were signed again; absent without `immediateUpdate`, when the lists are signed on the first fetch after their `ttl`; always set for `reconcile`, unless the list could not be signed |
 | `bulkRevocationId`          | The bulk revocation job, for cause `bulk_revocation`                                                                                                         |
 
 The comment and the requester are not sent; they are in the audit log and in `GET /api/session/{id}/credential-status`. The webhook is sent after the change was stored, and a failed delivery is only logged. A credential revoked with its wallet unit also gets the [wallet unit revocation webhook](webhooks.md#wallet-unit-revocation-webhook) (`credentials.revoked`), which webhooks receive by default. The response body is ignored.

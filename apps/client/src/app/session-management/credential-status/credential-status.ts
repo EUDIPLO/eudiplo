@@ -133,6 +133,7 @@ const CAUSE_LABELS: Record<string, string> = {
   wallet_unit_revoked: 'Wallet unit revoked',
   disclosure_policy_changed: 'Disclosure policy changed',
   bulk_revocation: 'Bulk revocation',
+  reconcile: 'Re-applied from the event register',
 };
 
 /** "User alice via web-client", "API Client ops" or "System", like the activity log. */

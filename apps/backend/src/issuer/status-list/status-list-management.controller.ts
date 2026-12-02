@@ -1,7 +1,9 @@
 import {
+    BadRequestException,
     Body,
     Controller,
     Delete,
+    ForbiddenException,
     Get,
     HttpCode,
     HttpStatus,
@@ -11,8 +13,10 @@ import {
     Query,
 } from "@nestjs/common";
 import {
+    ApiBadRequestResponse,
     ApiConflictResponse,
     ApiCreatedResponse,
+    ApiForbiddenResponse,
     ApiNoContentResponse,
     ApiNotFoundResponse,
     ApiOkResponse,
@@ -20,8 +24,13 @@ import {
     ApiParam,
     ApiTags,
 } from "@nestjs/swagger";
+import type { AuditLogRequestMeta } from "../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../audit-log/audit-log-context.util.js";
 import { Audited, resultField } from "../../audit-log/audited.decorator.js";
-import { Role } from "../../auth/roles/role.enum.js";
+import { effectiveRoles, Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import { CreateStatusListDto } from "./dto/create-status-list.dto.js";
@@ -29,11 +38,16 @@ import {
     StatusListPublicationDto,
     StatusListPublicationQueryDto,
 } from "./dto/status-list-publication.dto.js";
+import {
+    ReconcileStatusListsDto,
+    ReconcileStatusListsResponseDto,
+} from "./dto/status-list-reconcile.dto.js";
 import { StatusListResponseDto } from "./dto/status-list-response.dto.js";
 import { UpdateStatusListDto } from "./dto/update-status-list.dto.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusListService } from "./status-list.service.js";
 import { StatusListPublicationHistoryService } from "./status-list-publication-history.service.js";
+import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 
 /**
  * Controller for managing status lists.
@@ -46,6 +60,7 @@ export class StatusListManagementController {
     constructor(
         private readonly statusListService: StatusListService,
         private readonly publicationHistory: StatusListPublicationHistoryService,
+        private readonly reconcileService: StatusListReconcileService,
     ) {}
 
     /**
@@ -187,6 +202,68 @@ export class StatusListManagementController {
             },
         );
         return this.toResponseDto(list);
+    }
+
+    /**
+     * Reconcile the tenant's status lists with the event register.
+     */
+    // Re-applies revocations, like POST /session/revoke.
+    @Secured([Role.CredentialStatus])
+    @Post("reconcile")
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: "Reconcile status lists with the event register",
+        description:
+            "Compares each status list with the latest `credential.status_changed` event per entry in the event register and re-applies revocations and suspensions the lists lack, for example after a database restore, then signs the changed lists again. A revoked entry is never changed and a credential is never reinstated. Indexes of credentials the register records as issued are taken off the free entries. Each changed list is recorded as `status_list.reconciled` in the register and `status_list_reconciled` in the audit log. With `dryRun`, nothing is changed. `expectedHead`, `exportedChanges` and `exportedIssued` (from an export of the register taken before the restore) require `tenant:admin`. Runs for every tenant at startup unless `STATUS_LIST_RECONCILE_ON_STARTUP` is false. Refused for a client limited to some credential configurations, since it changes the lists of all of them.",
+    })
+    @ApiOkResponse({ type: ReconcileStatusListsResponseDto })
+    @ApiBadRequestResponse({
+        description:
+            "An invalid body, or `exportTenantId` names another tenant than the caller's",
+    })
+    @ApiForbiddenResponse({
+        description:
+            "The client is limited to some credential configurations (`allowedIssuanceConfigs`), or `expectedHead`, `exportedChanges` or `exportedIssued` was given without `tenant:admin`",
+    })
+    async reconcile(
+        @Token() token: TokenPayload,
+        @Body() dto: ReconcileStatusListsDto,
+        @AuditMeta() requestMeta: AuditLogRequestMeta,
+    ): Promise<ReconcileStatusListsResponseDto> {
+        if (token.client?.allowedIssuanceConfigs != null) {
+            throw new ForbiddenException(
+                "A client limited to some credential configurations cannot reconcile the status lists of the tenant.",
+            );
+        }
+        const tenantId = token.entity!.id;
+        // EUDIPLO cannot verify an export, and the register's hashes are
+        // audit data: both are for tenant administrators.
+        if (
+            (dto.expectedHead || dto.exportedChanges || dto.exportedIssued) &&
+            !effectiveRoles(token.roles).includes(Role.TenantAdmin)
+        ) {
+            throw new ForbiddenException(
+                "expectedHead, exportedChanges and exportedIssued require the tenant:admin role.",
+            );
+        }
+        if (
+            dto.exportTenantId !== undefined &&
+            dto.exportTenantId !== tenantId
+        ) {
+            throw new BadRequestException(
+                `The export is of tenant ${dto.exportTenantId}, not of the caller's tenant.`,
+            );
+        }
+        const { tenantId: _tenantId, ...report } =
+            await this.reconcileService.reconcile(tenantId, {
+                dryRun: dto.dryRun,
+                expectedHead: dto.expectedHead,
+                exportedChanges: dto.exportedChanges,
+                exportedIssued: dto.exportedIssued,
+                actor: resolveAuditActor(token),
+                requestId: requestMeta.requestId,
+            });
+        return report;
     }
 
     /**

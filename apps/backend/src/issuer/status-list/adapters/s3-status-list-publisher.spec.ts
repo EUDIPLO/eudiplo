@@ -1,5 +1,5 @@
-import { createServer } from "node:http";
 import { lookup } from "node:dns";
+import { createServer } from "node:http";
 import { describe, expect, test, vi } from "vitest";
 import { SecretValue } from "../../../platform/secrets/domain/secret-value.js";
 import { S3StatusListPublisher } from "./s3-status-list-publisher.js";

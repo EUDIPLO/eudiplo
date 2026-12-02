@@ -1416,6 +1416,7 @@ export const AuditLogResponseDtoSchema = {
                 'status_list_created',
                 'status_list_updated',
                 'status_list_deleted',
+                'status_list_reconciled',
                 'kms_config_updated',
                 'kms_config_reset',
                 'cache_cleared',
@@ -11800,10 +11801,11 @@ export const CredentialStatusDtoSchema = {
                 'active_credentials',
                 'wallet_unit_revoked',
                 'disclosure_policy_changed',
-                'bulk_revocation'
+                'bulk_revocation',
+                'reconcile'
             ],
             type: 'string',
-            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange) or `bulk_revocation`. Absent if the status has not changed since issuance, or only changed before this was recorded.'
+            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange), `bulk_revocation` or `reconcile` (re-applied from the event register after a database restore). Absent if the status has not changed since issuance, or only changed before this was recorded.'
         },
         reason: {
             type: 'string',
@@ -12670,6 +12672,303 @@ export const CreateStatusListDtoSchema = {
         }
     },
     additionalProperties: false
+} as const;
+
+export const ReconcileStatusListsDtoSchema = {
+    type: 'object',
+    properties: {
+        dryRun: {
+            type: 'boolean',
+            description: 'Report what would be re-applied without changing a status list.'
+        },
+        expectedHead: {
+            type: 'object',
+            description: '`lastSequence` and `headHash` from the manifest of an event register export taken before the restore (`eudiplo events export`). When the register no longer holds that event with that hash, it was restored as well and `registerBehind` says so. Requires `tenant:admin`.',
+            properties: {
+                sequence: {
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                hash: {
+                    type: 'string',
+                    pattern: '^[0-9a-f]{64}$'
+                }
+            },
+            required: [
+                'sequence',
+                'hash'
+            ],
+            additionalProperties: false
+        },
+        exportTenantId: {
+            type: 'string',
+            description: '`tenantId` from the manifest of the export `exportedChanges` and `exportedIssued` come from; must be the caller\'s tenant.',
+            minLength: 1
+        },
+        exportedChanges: {
+            type: 'array',
+            description: 'The latest `credential.status_changed` event per entry from an export of the register taken before the restore, for a register that was restored as well. Merged with the stored register by `timestamp`; the later event of an entry wins. Like the register\'s own events, they are only re-applied toward a final state. A `reason` not in `STATUS_CHANGE_REASONS` is dropped. Requires `tenant:admin`: EUDIPLO cannot verify an export.',
+            maxItems: 20000,
+            items: {
+                type: 'object',
+                properties: {
+                    statusListId: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    },
+                    index: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 9007199254740991
+                    },
+                    status: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 255
+                    },
+                    sequence: {
+                        type: 'integer',
+                        minimum: 1,
+                        maximum: 9007199254740991
+                    },
+                    timestamp: {
+                        type: 'string',
+                        format: 'date-time',
+                        pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+                    },
+                    reason: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 64
+                    }
+                },
+                required: [
+                    'statusListId',
+                    'index',
+                    'status',
+                    'sequence',
+                    'timestamp'
+                ],
+                additionalProperties: false
+            }
+        },
+        exportedIssued: {
+            type: 'array',
+            description: 'The status list entries (`statusList` `uri` and `index`, and the event\'s `timestamp`) of the `credential.prepared` events of that export: indexes of credentials issued after the backup, taken off the free entries. Requires `tenant:admin`.',
+            maxItems: 20000,
+            items: {
+                type: 'object',
+                properties: {
+                    uri: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 2048
+                    },
+                    index: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 9007199254740991
+                    },
+                    timestamp: {
+                        type: 'string',
+                        format: 'date-time',
+                        pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+                    }
+                },
+                required: [
+                    'uri',
+                    'index',
+                    'timestamp'
+                ],
+                additionalProperties: false
+            }
+        }
+    },
+    description: 'Reconcile the tenant\'s status lists with the event register, for example after a database restore.',
+    additionalProperties: false
+} as const;
+
+export const RegisterBehindFindingDtoSchema = {
+    type: 'object',
+    properties: {
+        reason: {
+            enum: [
+                'expected_head_missing',
+                'expected_head_mismatch',
+                'status_changes_not_in_register',
+                'published_token_not_in_register'
+            ],
+            type: 'string'
+        },
+        message: {
+            type: 'string'
+        }
+    },
+    required: [
+        'reason',
+        'message'
+    ]
+} as const;
+
+export const ReapplyEntryDtoSchema = {
+    type: 'object',
+    properties: {
+        index: {
+            type: 'number'
+        },
+        previousStatus: {
+            type: 'number',
+            description: 'The status the list held.'
+        },
+        status: {
+            type: 'number',
+            description: 'The status re-applied from the register.'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the `credential.status_changed` event in the register.'
+        },
+        source: {
+            enum: [
+                'register',
+                'export'
+            ],
+            type: 'string',
+            description: '`register` for an event of the stored register, `export` for one of `exportedChanges`.'
+        }
+    },
+    required: [
+        'index',
+        'previousStatus',
+        'status',
+        'sequence',
+        'source'
+    ]
+} as const;
+
+export const KeptDifferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        index: {
+            type: 'number'
+        },
+        listStatus: {
+            type: 'number'
+        },
+        registerStatus: {
+            type: 'number'
+        },
+        sequence: {
+            type: 'number'
+        },
+        source: {
+            enum: [
+                'register',
+                'export'
+            ],
+            type: 'string'
+        }
+    },
+    required: [
+        'index',
+        'listStatus',
+        'registerStatus',
+        'sequence',
+        'source'
+    ]
+} as const;
+
+export const ListReconcileReportDtoSchema = {
+    type: 'object',
+    properties: {
+        statusListId: {
+            type: 'string'
+        },
+        uri: {
+            type: 'string'
+        },
+        reapplied: {
+            description: 'Revocations and suspensions re-applied (with `dryRun`: that would be).',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ReapplyEntryDto'
+            }
+        },
+        kept: {
+            description: 'Differences left as they are because they would not move the entry toward a final state, such as a reinstatement or a change of a revoked entry.',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/KeptDifferenceDto'
+            }
+        },
+        reserved: {
+            type: 'number',
+            description: 'Free indexes of credentials issued after the backup, taken off the list\'s free entries so they are not handed out again.'
+        },
+        outOfRange: {
+            description: 'Indexes the register names that the stored list does not have.',
+            type: 'array',
+            items: {
+                type: 'number'
+            }
+        },
+        published: {
+            type: 'boolean',
+            description: 'Whether the list\'s tokens were signed again.'
+        }
+    },
+    required: [
+        'statusListId',
+        'uri',
+        'reapplied',
+        'kept',
+        'reserved',
+        'outOfRange',
+        'published'
+    ]
+} as const;
+
+export const ReconcileStatusListsResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        dryRun: {
+            type: 'boolean'
+        },
+        registerBehind: {
+            description: 'Empty unless the register looks older than the status lists. Then it cannot re-apply the changes it lacks: re-apply them from an export taken before the restore (`exportedChanges`, `exportedIssued`).',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/RegisterBehindFindingDto'
+            }
+        },
+        lists: {
+            description: 'The lists that differ from the register.',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ListReconcileReportDto'
+            }
+        },
+        missingLists: {
+            description: 'Status lists the register names that are not stored.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        reapplied: {
+            type: 'number',
+            description: 'Entries re-applied in all lists.'
+        }
+    },
+    required: [
+        'dryRun',
+        'registerBehind',
+        'lists',
+        'missingLists',
+        'reapplied'
+    ]
 } as const;
 
 export const UpdateStatusListDtoSchema = {

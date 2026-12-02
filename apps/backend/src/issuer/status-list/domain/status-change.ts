@@ -24,6 +24,7 @@ export const DEFAULT_STATUS_CHANGE_REASONS = [
  * - `wallet_unit_revoked`: the wallet unit the credential was bound to was revoked (`revokeWithWalletUnit`)
  * - `disclosure_policy_changed`: the embedded disclosure policy of the credential configuration changed (`revokeOnDisclosurePolicyChange`)
  * - `bulk_revocation`: a bulk revocation job
+ * - `reconcile`: reconciling the status lists with the event register re-applied a change a database restore had undone
  */
 export const STATUS_CHANGE_CAUSES = [
     "api",
@@ -31,6 +32,7 @@ export const STATUS_CHANGE_CAUSES = [
     "wallet_unit_revoked",
     "disclosure_policy_changed",
     "bulk_revocation",
+    "reconcile",
 ] as const;
 export type StatusChangeCause = (typeof STATUS_CHANGE_CAUSES)[number];
 
@@ -68,7 +70,7 @@ const SYSTEM_ACTOR: StatusChangeActor = { type: "system" };
 
 /** Context of the automatic changes, by cause. */
 export function automaticStatusChange(
-    cause: Exclude<StatusChangeCause, "api" | "bulk_revocation">,
+    cause: Exclude<StatusChangeCause, "api" | "bulk_revocation" | "reconcile">,
 ): StatusChangeContext {
     const reason: Record<typeof cause, string> = {
         // Replaced by a newer credential; the cause says so, no code fits.

@@ -50,12 +50,12 @@ import {
     type StatusListObject,
     type StatusListPublisher,
 } from "./ports/status-list-publisher.js";
-import { StatusListConfigService } from "./status-list-config.service.js";
 import {
     STATUS_LIST_TOKENS_SIGNED,
     StatusListService,
     type StatusListTokensSigned,
 } from "./status-list.service.js";
+import { StatusListConfigService } from "./status-list-config.service.js";
 
 /** How long one worker holds a push; longer than a push can take. */
 const LEASE_MS = 2 * 60_000;
