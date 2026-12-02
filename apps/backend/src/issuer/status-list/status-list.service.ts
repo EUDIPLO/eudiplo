@@ -62,6 +62,10 @@ import {
     statusChangedEvents,
 } from "./domain/status-change.js";
 import {
+    issuedAtOf,
+    type StatusListPublicationTrigger,
+} from "./domain/status-list-publication-record.js";
+import {
     StatusListSigningCertificateExpired,
     statusListTokenExpiry,
 } from "./domain/status-list-token-expiry.js";
@@ -89,6 +93,7 @@ import {
 } from "./ports/credential-status-change-sink.js";
 import { assertStatusListCapacity } from "./status-list-capacity.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
+import { StatusListPublicationHistoryService } from "./status-list-publication-history.service.js";
 import {
     STATUS_LIST_SETTINGS,
     type StatusListSettings,
@@ -195,6 +200,10 @@ export class StatusListService implements OnApplicationBootstrap {
         private readonly statusChangeSink?: CredentialStatusChangeSink,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
+        // Optional only for tests that construct the service directly; the
+        // module provides it, and the publication history E2E fails without.
+        @Optional()
+        private readonly publicationHistory?: StatusListPublicationHistoryService,
     ) {
         configImportOrchestrator.register(
             "status-lists",
@@ -327,7 +336,7 @@ export class StatusListService implements OnApplicationBootstrap {
             bits,
         });
 
-        return this.regenerateListTokens(entry.tenantId, entry.id);
+        return this.regenerateListTokens(entry.tenantId, entry.id, "created");
     }
 
     /**
@@ -344,8 +353,15 @@ export class StatusListService implements OnApplicationBootstrap {
      * list's bits per entry. The encoder of `@owf/token-status-list` would
      * spill such a value into the neighbouring entries, so the list is not
      * published at all rather than published with wrong statuses.
+     *
+     * This is the one place where a list's tokens are published: once they
+     * are stored, they are recorded as `status_list.published` with
+     * `trigger` (see {@link StatusListPublicationHistoryService}).
      */
-    async createListJWT(entry: StatusListEntity): Promise<boolean> {
+    async createListJWT(
+        entry: StatusListEntity,
+        trigger: StatusListPublicationTrigger,
+    ): Promise<boolean> {
         const outOfRange = findOutOfRangeStatusIndexes(
             entry.elements,
             entry.bits,
@@ -465,6 +481,23 @@ export class StatusListService implements OnApplicationBootstrap {
             return false;
         }
 
+        const recorded = this.publicationHistory?.record({
+            tenantId: entry.tenantId,
+            statusListId: entry.id,
+            uri: sub,
+            trigger,
+            listVersion: entry.version,
+            iat: now,
+            exp,
+            ttl,
+            jwt,
+            cwt,
+            previousIssuedAt: issuedAtOf(entry.jwt),
+        });
+        // A relying party's fetch does not wait for the record (it never
+        // throws, and records of a list stay in order); the other triggers
+        // come from an operator, who reads the record right after.
+        if (trigger !== "refreshed") await recorded;
         return true;
     }
 
@@ -475,10 +508,11 @@ export class StatusListService implements OnApplicationBootstrap {
     private async regenerateListTokens(
         tenantId: string,
         listId: string,
+        trigger: StatusListPublicationTrigger,
     ): Promise<StatusListEntity> {
         for (let attempt = 0; attempt < this.maxRetries; attempt++) {
             const entry = await this.getListById(tenantId, listId);
-            if (await this.createListJWT(entry)) {
+            if (await this.createListJWT(entry, trigger)) {
                 return this.getListById(tenantId, listId);
             }
 
@@ -503,7 +537,11 @@ export class StatusListService implements OnApplicationBootstrap {
         listId: string,
     ): Promise<StatusListEntity> {
         try {
-            return await this.regenerateListTokens(tenantId, listId);
+            return await this.regenerateListTokens(
+                tenantId,
+                listId,
+                "refreshed",
+            );
         } catch (error) {
             if (error instanceof StatusListSigningCertificateExpired) {
                 this.logger.error(
@@ -612,6 +650,13 @@ export class StatusListService implements OnApplicationBootstrap {
         listId: string,
     ): Promise<StatusListEntity> {
         return this.findListOrThrow(tenantId, listId);
+    }
+
+    /**
+     * @throws NotFoundException when the tenant has no list with this ID.
+     */
+    async assertListExists(tenantId: string, listId: string): Promise<void> {
+        await this.findListOrThrow(tenantId, listId, { id: true });
     }
 
     /**
@@ -1542,7 +1587,7 @@ export class StatusListService implements OnApplicationBootstrap {
         listId: string,
     ): Promise<boolean> {
         try {
-            await this.regenerateListTokens(tenantId, listId);
+            await this.regenerateListTokens(tenantId, listId, "status_changed");
             return true;
         } catch (error) {
             if (error instanceof StatusListSigningCertificateExpired) {
@@ -1633,6 +1678,8 @@ export class StatusListService implements OnApplicationBootstrap {
                     manager,
                     tenantId,
                     listId,
+                    // The versioned write above incremented it.
+                    entry.version + 1,
                     [index],
                     () => entry.elements[index] ?? 0,
                     value,
@@ -2097,6 +2144,7 @@ export class StatusListService implements OnApplicationBootstrap {
                 manager,
                 tenantId,
                 listId,
+                entry.version + 1,
                 changed,
                 (index) => entry.elements[index] ?? 0,
                 STATUS_REVOKED,
@@ -2125,6 +2173,7 @@ export class StatusListService implements OnApplicationBootstrap {
         manager: EntityManager,
         tenantId: string,
         listId: string,
+        listVersion: number,
         indexes: readonly number[],
         previous: (index: number) => number,
         status: number,
@@ -2155,6 +2204,7 @@ export class StatusListService implements OnApplicationBootstrap {
         }
         return indexes.map((index) => ({
             statusListId: listId,
+            listVersion,
             index,
             previousStatus: previous(index),
             status,
@@ -2184,6 +2234,9 @@ export class StatusListService implements OnApplicationBootstrap {
                 details: {
                     statusListId: change.statusListId,
                     uri: this.buildStatusListUri(tenantId, change.statusListId),
+                    // The publication that includes the change is the first
+                    // with a `listVersion` at least this one.
+                    listVersion: change.listVersion,
                     index: change.index,
                     credentialConfigurationId: change.credentialConfigurationId,
                     previousStatus: change.previousStatus,
@@ -2566,7 +2619,7 @@ export class StatusListService implements OnApplicationBootstrap {
                 );
         }
         return updates.keyChainId !== undefined
-            ? this.regenerateListTokens(tenantId, listId)
+            ? this.regenerateListTokens(tenantId, listId, "key_chain_changed")
             : this.getListById(tenantId, listId);
     }
 
@@ -2661,7 +2714,7 @@ export class StatusListService implements OnApplicationBootstrap {
             bits,
         });
 
-        await this.regenerateListTokens(tenantId, config.id);
+        await this.regenerateListTokens(tenantId, config.id, "imported");
     }
 }
 
@@ -2714,6 +2767,8 @@ function statusChangeOf(
 /** A committed change of one status entry, for the event register. */
 interface StatusChangeEvidence {
     statusListId: string;
+    /** The list version the change's write produced. */
+    listVersion: number;
     index: number;
     previousStatus: number;
     status: number;
