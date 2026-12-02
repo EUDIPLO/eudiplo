@@ -55,6 +55,7 @@ import {
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
+import { StatusListService } from "../status-list/status-list.service.js";
 import { ConfiguredEntityConfigurationSources } from "./federation-entity/adapters/configured-entity-configuration-sources.js";
 import { PublishEntityConfiguration } from "./federation-entity/application/publish-entity-configuration.js";
 import { FederationEntityController } from "./federation-entity/federation-entity.controller.js";
@@ -560,6 +561,7 @@ interface OfferSessionResolvers {
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
+                StatusListService,
                 EVENT_RECORDER,
                 DEFERRED_TRANSACTION_EVENTS,
             ],
@@ -567,6 +569,7 @@ interface OfferSessionResolvers {
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
+                statusEntries: StatusListService,
                 events: EventRecorder,
                 transactionEvents: DeferredTransactionEvents,
             ) =>
@@ -574,6 +577,7 @@ interface OfferSessionResolvers {
                     transactions,
                     sessions,
                     issuer,
+                    statusEntries,
                     events,
                     transactionEvents,
                 ),

@@ -12,6 +12,7 @@ import { ExternalSessionBindingError } from "../../../session/application/resolv
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
+import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
     CorrelateCredentialTokenSession,
@@ -34,7 +35,10 @@ import {
 import { InvalidCredentialOffer } from "./domain/credential-offer-errors.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
 import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
-import { CredentialRequestException } from "./exceptions/index.js";
+import {
+    CredentialIssuerServerError,
+    CredentialRequestException,
+} from "./exceptions/index.js";
 import { Oid4vciService } from "./oid4vci.service.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
@@ -57,6 +61,7 @@ function service(overrides: Record<string, unknown>): Oid4vciService {
                 forConfiguration: vi.fn().mockResolvedValue(undefined),
             },
             events: NO_EVENTS,
+            statusEntries: { releaseUnissuedEntries: vi.fn() },
             ...overrides,
         },
     );
@@ -125,7 +130,8 @@ describe("Oid4vciService credential request error mapping", () => {
 
     function setup(overrides: {
         resolveSession?: () => Promise<unknown>;
-        issue?: () => Promise<unknown>;
+        issue?: (command: never) => Promise<unknown>;
+        statusEntries?: unknown;
         authorizationDetails?: unknown;
         updateForTenant?: ReturnType<typeof vi.fn>;
         executeFrom?: ReturnType<typeof vi.fn>;
@@ -247,6 +253,9 @@ describe("Oid4vciService credential request error mapping", () => {
                     .mockResolvedValue(overrides.issuancePolicy),
             },
             ...(overrides.events !== undefined && { events: overrides.events }),
+            ...(overrides.statusEntries !== undefined && {
+                statusEntries: overrides.statusEntries,
+            }),
         });
     }
 
@@ -918,6 +927,78 @@ describe("Oid4vciService credential request error mapping", () => {
             error_description:
                 "The issuer cannot issue this credential at the moment.",
         });
+    });
+
+    it("maps CredentialSigningFailed to a retryable server_error without the signing service's error", async () => {
+        const events = recorder();
+        const error = await rejection(
+            setup({
+                events,
+                issue: () =>
+                    Promise.reject(
+                        new CredentialSigningFailed(
+                            new Error("HSM slot 3 is not reachable"),
+                        ),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(error).toBeInstanceOf(CredentialIssuerServerError);
+        expect((error as HttpException).getStatus()).toBe(500);
+        expect((error as HttpException).getResponse()).toEqual({
+            error: "server_error",
+            error_description:
+                "The credential could not be signed. Request a new nonce and send the request again.",
+        });
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                reason: "The credential could not be signed. Request a new nonce and send the request again.",
+            }),
+        );
+        expect(JSON.stringify(events.recordQuietly.mock.calls)).not.toContain(
+            "HSM",
+        );
+    });
+
+    it("logs the signing service's error for the operator", async () => {
+        const logger = { debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        const issuance = setup({
+            issue: () =>
+                Promise.reject(
+                    new CredentialSigningFailed(
+                        new Error("HSM slot 3 is not reachable"),
+                    ),
+                ),
+        });
+        Object.assign(issuance, { logger });
+        await rejection(issuance.getCredential(request, "tenant"));
+        expect(logger.error).toHaveBeenCalledWith(
+            expect.stringContaining("HSM slot 3 is not reachable"),
+        );
+    });
+
+    it("releases the status entries of signed credentials when the request fails before delivery", async () => {
+        const entry = { uri: "https://issuer/status-management/l1", idx: 2 };
+        const statusEntries = { releaseUnissuedEntries: vi.fn() };
+        const error = await rejection(
+            setup({
+                statusEntries,
+                issue: async (command: {
+                    issuedStatusEntries: (typeof entry)[];
+                }) => {
+                    command.issuedStatusEntries.push(entry);
+                    return [{ credential: "credential" }];
+                },
+                updateForTenant: vi
+                    .fn()
+                    .mockRejectedValue(new Error("database down")),
+            } as never).getCredential(request, "tenant"),
+        );
+        expect(error).toBeInstanceOf(CredentialRequestException);
+        expect(statusEntries.releaseUnissuedEntries).toHaveBeenCalledWith(
+            expect.objectContaining({ id: "session" }),
+            [entry],
+        );
     });
 
     it("maps MissingIssuancePolicy to credential_request_denied without naming the policy", async () => {

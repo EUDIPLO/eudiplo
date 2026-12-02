@@ -27,6 +27,7 @@ export class MdocCredentialIssuerFormat implements CredentialIssuerFormat {
             offerLifetimeSeconds: context.offerLifetimeSeconds,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
+            issuedStatusEntries: context.issuedStatusEntries,
         });
     }
 }

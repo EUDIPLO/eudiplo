@@ -11624,6 +11624,10 @@ export type DeferredControllerApproveErrors = {
      * The caller approved this transaction already, created the offer and would give the second approval, or has a token that names neither a user nor a client; the digest is not the one of the current dataset; the transaction holds no dataset that waits for approval or changed concurrently; or the credential would outlive its signing certificate (the approval is withdrawn)
      */
     409: unknown;
+    /**
+     * The KMS or CSC provider failed to sign the credential; nothing was issued. Message: "The credential could not be signed; the transaction stays pending. Send the request again." The approval is withdrawn.
+     */
+    503: unknown;
 };
 
 export type DeferredControllerApproveResponses = {
@@ -11683,6 +11687,10 @@ export type DeferredControllerCompleteDeferredErrors = {
      * The transaction changed at the same moment (retry), or the credential would be valid longer than its signing certificate chain. The transaction stays pending.
      */
     409: unknown;
+    /**
+     * The KMS or CSC provider failed to sign the credential; nothing was issued. Message: "The credential could not be signed; the transaction stays pending. Send the request again."
+     */
+    503: unknown;
 };
 
 export type DeferredControllerCompleteDeferredResponses = {

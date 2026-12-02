@@ -32,6 +32,7 @@ import {
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
 import { parseX509Certificate } from "../../../../../shared/utils/x509-certificate-cache.js";
 import { mdocContext } from "../../../../../verifier/presentations/mdoc-context.js";
+import type { IssuedStatusEntry } from "../../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
 import {
@@ -39,6 +40,7 @@ import {
     MDOC_POLICY_NAMESPACE,
 } from "../../../issuance-policy/domain/issuance-policy.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
+import { signWithStatusEntry } from "../../application/sign-with-status-entry.js";
 import { InvalidCredentialClaims } from "../../domain/credential-claims-validation.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
@@ -103,6 +105,8 @@ export interface MdocIssueOptions {
     walletUnit?: WalletUnitReference;
     /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /** Receives the status entry of the signed credential, if it has one. */
+    issuedStatusEntries?: IssuedStatusEntry[];
     /** Credential lifetime the offer set; only shortens `lifeTime`. */
     offerLifetimeSeconds?: number;
 }
@@ -288,67 +292,80 @@ export class MdocIssuerService {
             }
         }
 
-        // Sign the mDOC
-        const signingKey = CoseKey.fromJwk(privateKey as Jwk);
-        const signSpec: Parameters<typeof issuer.sign>[0] = {
-            signingKey,
-            certificates: certificateChain,
-            algorithm: SignatureAlgorithm[signingAlg],
-            digestAlgorithm: "SHA-256",
-            deviceKeyInfo: {
-                deviceKey: DeviceKey.fromJwk(deviceKey),
-            },
-            validityInfo: { signed, validFrom, validUntil },
-            status,
-            // SHA-256 x5t of the leaf in the protected header (RFC 9360), as
-            // the second edition of ISO/IEC 18013-5 recommends and ETSI TS
-            // 119 472-1 QEAA-6.6.2-02/-03 require.
-            includeX5t: headers?.thumbprint === true,
-        };
-        // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
-        // header, pointing at the COSE_X509 chain EUDIPLO serves.
-        const x5u = headers?.x5u
-            ? this.certService.coseChainUrl(certificate, certificateChain[0])
-            : undefined;
-        const encoded = await signWithEvidence(
-            this.events,
-            {
-                session,
-                credentialConfigurationId: credentialConfiguration.id,
-                format: "mso_mdoc",
-                configuration: credentialConfiguration,
-                configurationVersion: credentialConfiguration.version ?? 1,
-                issuancePolicy: options.issuancePolicy,
-                lifetime,
-                payload: {
-                    docType,
-                    claims,
-                    deviceKey,
+        const statusEntry = status?.statusList;
+        const encoded = await signWithStatusEntry(
+            this.statusListService,
+            session,
+            statusEntry,
+            options.issuedStatusEntries,
+            () => {
+                // Sign the mDOC
+                const signingKey = CoseKey.fromJwk(privateKey as Jwk);
+                const signSpec: Parameters<typeof issuer.sign>[0] = {
+                    signingKey,
+                    certificates: certificateChain,
+                    algorithm: SignatureAlgorithm[signingAlg],
+                    digestAlgorithm: "SHA-256",
+                    deviceKeyInfo: {
+                        deviceKey: DeviceKey.fromJwk(deviceKey),
+                    },
                     validityInfo: { signed, validFrom, validUntil },
-                    status: status ?? null,
-                },
-                statusList: status?.statusList
-                    ? {
-                          uri: status.statusList.uri,
-                          index: status.statusList.idx,
-                      }
-                    : undefined,
-                keyChainId: certificate.keyId,
-                kmsProvider: keyChain.kmsProvider,
-                algorithm: signingAlg,
-            },
-            async () => {
-                const issuerSigned = await issuer.sign(signSpec);
-                return (
-                    x5u
-                        ? await withProtectedX5u(
-                              issuerSigned,
-                              x5u,
-                              signingKey,
-                              signSpec.algorithm,
-                          )
-                        : issuerSigned
-                ).encodedForOid4Vci;
+                    status,
+                    // SHA-256 x5t of the leaf in the protected header (RFC 9360), as
+                    // the second edition of ISO/IEC 18013-5 recommends and ETSI TS
+                    // 119 472-1 QEAA-6.6.2-02/-03 require.
+                    includeX5t: headers?.thumbprint === true,
+                };
+                // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
+                // header, pointing at the COSE_X509 chain EUDIPLO serves.
+                const x5u = headers?.x5u
+                    ? this.certService.coseChainUrl(
+                          certificate,
+                          certificateChain[0],
+                      )
+                    : undefined;
+                return signWithEvidence(
+                    this.events,
+                    {
+                        session,
+                        credentialConfigurationId: credentialConfiguration.id,
+                        format: "mso_mdoc",
+                        configuration: credentialConfiguration,
+                        configurationVersion:
+                            credentialConfiguration.version ?? 1,
+                        issuancePolicy: options.issuancePolicy,
+                        lifetime,
+                        payload: {
+                            docType,
+                            claims,
+                            deviceKey,
+                            validityInfo: { signed, validFrom, validUntil },
+                            status: status ?? null,
+                        },
+                        statusList: status?.statusList
+                            ? {
+                                  uri: status.statusList.uri,
+                                  index: status.statusList.idx,
+                              }
+                            : undefined,
+                        keyChainId: certificate.keyId,
+                        kmsProvider: keyChain.kmsProvider,
+                        algorithm: signingAlg,
+                    },
+                    async () => {
+                        const issuerSigned = await issuer.sign(signSpec);
+                        return (
+                            x5u
+                                ? await withProtectedX5u(
+                                      issuerSigned,
+                                      x5u,
+                                      signingKey,
+                                      signSpec.algorithm,
+                                  )
+                                : issuerSigned
+                        ).encodedForOid4Vci;
+                    },
+                );
             },
         );
 

@@ -1,5 +1,6 @@
 import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { CredentialBatchIssuer } from "../ports/credential-batch-issuer.js";
 
@@ -15,6 +16,8 @@ export interface IssueCredentialsForKeysInput {
     issuanceSetId: string;
     /** Wallet unit attestation that attested the holder keys, if any. */
     walletUnit?: WalletUnitReference;
+    /** See `CredentialBatchIssuer.issue`. */
+    issuedStatusEntries?: IssuedStatusEntry[];
 }
 
 export class IssueCredentialsForKeys {
@@ -32,6 +35,7 @@ export class IssueCredentialsForKeys {
                     input.claims,
                     input.issuanceSetId,
                     input.walletUnit,
+                    input.issuedStatusEntries,
                 ),
             );
         }

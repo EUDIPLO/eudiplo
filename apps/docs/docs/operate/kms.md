@@ -161,6 +161,51 @@ network](#servers-in-a-tenant-kmsjson) only while
 implement are specified in the
 [reference](../reference/kms-config.md#http-provider-api).
 
+## When signing fails
+
+A provider that does not answer or refuses a signing call (an HSM or CSC
+service that is down, an expired token, a CSC `signHash` error) fails the
+credential request. Nothing is issued, and the request can be sent again
+once the provider is back. This applies to SD-JWT VCs: mDOCs are signed
+inside EUDIPLO with the key chain's key, not through the provider.
+
+- **The wallet** receives HTTP `500` with `"error": "server_error"` and the
+  fixed `error_description` "The credential could not be signed. Request a
+  new nonce and send the request again." It names neither the provider nor
+  its error. The nonce of the failed request is used up: the wallet fetches
+  a new one from the nonce endpoint, builds new proofs and sends the request
+  again with the same access token.
+- **A batch request** (several proofs) is issued whole or not at all. When
+  the second of three signing calls fails, the first credential is discarded
+  and the retry signs all three again.
+- **A deferred transaction** stays `pending` when its credential cannot be
+  signed. `complete` and the completing `approve` answer `503`, and an
+  approval is withdrawn; call `complete` or `approve` again. The wallet keeps
+  receiving `202` until then ([Deferred issuance](../issuance/deferred-issuance.md)).
+- **The status entry** allocated for a credential that was not issued is
+  released: it is not listed, revoked or exported as a credential. Its index
+  is retired and never given to another credential, also when the provider
+  signed and only its answer was lost; it still counts in `usedEntries` of
+  its status list. If the release itself fails (a database error), the
+  entry stays allocated and the log names the session and the number of
+  entries.
+- **With `activeCredentials`**, the subject's previous credentials are
+  revoked when the new entry is allocated, before signing. A failed signing
+  does not undo that: the subject holds no valid credential until the
+  wallet's retry succeeds.
+- **The [event register](../reference/event-register.md)** records the
+  attempt: `credential.prepared` with the status entry (`uri`, `index`) it
+  was given, then `credential.signed` with `outcome: "failure"`, and
+  `issuance.rejected` with the wallet's error. A successful retry adds a new
+  `credential.prepared`, a `credential.signed` with `outcome: "success"` and
+  `credential.delivered`. At the credential endpoint, a `credential.signed`
+  success without a `credential.delivered` of the same digest was not
+  delivered: a credential of a failed batch, or of a request that failed
+  after signing. A deferred credential is recorded as delivered with
+  `deferred.delivered` once the wallet fetches it.
+- **The log** holds the provider's error with the message "The credential
+  could not be signed".
+
 ## Create a key in a provider
 
 Choose the provider per key chain with `kmsProvider`; without it the
