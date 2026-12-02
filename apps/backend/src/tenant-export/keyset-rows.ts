@@ -44,18 +44,16 @@ export async function* keysetRows<T extends ObjectLiteral>(
                 after.map((value, i) => [`after${i}`, value]),
             );
             // (k0 > a0) OR (k0 = a0 AND k1 > a1) OR …
-            const alternatives = keys.map((key, i) =>
-                [
-                    ...keys
-                        .slice(0, i)
-                        .map((earlier, j) => `t.${earlier} = :after${j}`),
-                    `t.${key} > :after${i}`,
-                ].join(" AND "),
-            );
-            query = query.andWhere(
-                `(${alternatives.map((a) => `(${a})`).join(" OR ")})`,
-                parameters,
-            );
+            const alternatives = keys.map((key, i) => {
+                const equal = keys
+                    .slice(0, i)
+                    .map((earlier, j) => `t.${earlier} = :after${j}`);
+                return [...equal, `t.${key} > :after${i}`].join(" AND ");
+            });
+            const condition = alternatives
+                .map((alternative) => "(" + alternative + ")")
+                .join(" OR ");
+            query = query.andWhere("(" + condition + ")", parameters);
         }
         for (const key of keys) query = query.addOrderBy(`t.${key}`, "ASC");
         const rows = await query.limit(BATCH_SIZE).getMany();

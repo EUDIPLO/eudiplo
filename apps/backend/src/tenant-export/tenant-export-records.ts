@@ -144,20 +144,11 @@ export const SESSION_COLUMNS = {
 } as const satisfies Record<
     Columns<Session, "tenant" | "deletionProtection">,
     Disposition
->;
-
-/**
- * Fails to compile while a value of `BEARER_FIELDS`, which
- * `GET /api/session/{id}` hides from readers because whoever holds it can
- * take over the flow, is exported.
- */
-type BearerFieldsOmitted = {
-    [K in (typeof BEARER_FIELDS)[number]]: (typeof SESSION_COLUMNS)[K];
-}[(typeof BEARER_FIELDS)[number]] extends "omit"
-    ? true
-    : never;
-const bearerFieldsOmitted: BearerFieldsOmitted = true;
-void bearerFieldsOmitted;
+> &
+    // Fails to compile while a value of `BEARER_FIELDS`, which
+    // `GET /api/session/{id}` hides from readers because whoever holds it
+    // can take over the flow, is exported.
+    Record<(typeof BEARER_FIELDS)[number], "omit">;
 
 /**
  * A line of `sessions.jsonl`. Webhook API keys are write-only; the
