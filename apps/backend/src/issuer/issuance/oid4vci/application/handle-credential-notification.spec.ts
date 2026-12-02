@@ -112,7 +112,11 @@ describe("HandleCredentialNotification", () => {
             {
                 url: "https://backend.example/notify",
                 auth: { type: "none" },
-                storedAs: { kind: "WebhookEndpoint", tenantId: "tenant-1" },
+                storedAs: {
+                    kind: "WebhookEndpoint",
+                    tenantId: "tenant-1",
+                    id: "issuance-events",
+                },
             },
             test.session,
             test.notification,

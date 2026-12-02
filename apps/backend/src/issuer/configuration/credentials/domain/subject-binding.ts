@@ -97,11 +97,16 @@ const OUTCOME_LABELS: Record<SubjectBindingOutcome, string> = {
     incomplete: "Subject binding incomplete",
 };
 
-/** The check refused issuance (configured action `reject`). */
+/**
+ * The check refused issuance (configured action `reject`). The message is
+ * the outcome only, since it reaches the wallet: naming the differing claims
+ * would tell a holder which attributes of another person equal their own.
+ * {@link subjectBindingReason} names them for the operator.
+ */
 export class SubjectBindingRejected extends Error {
     readonly code: string;
     constructor(readonly record: SubjectBindingRecord) {
-        super(subjectBindingReason(record));
+        super(OUTCOME_LABELS[record.outcome]);
         this.name = "SubjectBindingRejected";
         this.code = `subject_binding_${record.outcome}`;
     }

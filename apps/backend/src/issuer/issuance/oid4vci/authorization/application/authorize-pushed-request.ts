@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
 import { OAuthError } from "../domain/oauth-error.js";
@@ -33,6 +37,7 @@ export class AuthorizePushedRequest {
             "getByRequestUri" | "consumeRequestUri" | "updateForTenant"
         >,
         private readonly settings: Oid4vciSettings,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     async execute(
@@ -111,6 +116,14 @@ export class AuthorizePushedRequest {
             authorization_code_expires_at: new Date(
                 Date.now() + AUTHORIZATION_CODE_LIFETIME_SECONDS * 1000,
             ),
+        });
+
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            type: "authorization.completed",
+            details: { method: "built_in" },
         });
 
         return buildAuthorizationResponseUrl(redirectUri, {

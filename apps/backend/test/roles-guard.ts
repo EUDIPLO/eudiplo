@@ -21,5 +21,6 @@ export function rolesAllow<T>(
             }),
         }),
     } as unknown as ExecutionContext;
-    return new RolesGuard(new Reflector()).canActivate(context);
+    // Without the audit log the guard answers at once.
+    return new RolesGuard(new Reflector()).canActivate(context) as boolean;
 }

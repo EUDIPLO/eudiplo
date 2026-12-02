@@ -525,6 +525,18 @@ export const CredentialConfigCreateSchema = z
             .describe(
                 "Receives the wallet unit revocation webhook (revokeWithWalletUnit). Not used for notifications: they go to the webhook endpoint of the offer.",
             ),
+        policyId: z
+            .string()
+            .min(1)
+            .max(255)
+            .regex(/^[A-Za-z0-9._-]+$/, {
+                message: "may only contain letters, digits, '.', '_' and '-'",
+            })
+            .nullable()
+            .optional()
+            .describe(
+                "Optional issuance policy (ID) whose rules this configuration must meet; a configuration that contradicts it is rejected. Every credential issued under it carries the policy OID as `credential_policy_oid`, and the session records the policy ID and version.",
+            ),
         vct: z
             .union([z.string(), VctSchema, z.null()])
             .optional()
@@ -580,7 +592,7 @@ export const CredentialConfigCreateSchema = z
         subjectBinding: SubjectBindingSchema.nullable()
             .optional()
             .describe(
-                "Optional check that the claims from the attribute provider or a deferred completion belong to the person whose credential was presented before issuance.",
+                "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
             ),
     })
     .strict()

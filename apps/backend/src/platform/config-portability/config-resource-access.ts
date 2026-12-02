@@ -28,6 +28,7 @@ const CONFIG_RESOURCE_MANAGE_ROLES: Record<
     WebhookEndpoint: [Role.Issuances, Role.Presentations],
     TrustList: [Role.Issuances, Role.Presentations],
     FederationTrustAnchor: [Role.Issuances, Role.Presentations],
+    IssuancePolicy: [Role.Issuances],
     StatusList: [Role.Issuances],
 };
 

@@ -64,7 +64,7 @@ export class WebhookEndpointEntity {
 
     @ApiPropertyOptional({
         description:
-            "Events sent to this endpoint. When not set, all except session.fetched and session.expired.",
+            "Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.",
         enum: WEBHOOK_EVENTS,
         isArray: true,
         nullable: true,

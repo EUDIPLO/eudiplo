@@ -6,7 +6,7 @@ import { DeferredTransactionStatus } from "../domain/deferred-transaction-status
 const CompleteDeferredSchema = z
     .object({
         claims: z.record(z.string(), z.unknown()),
-        session: z.string().min(1).optional(),
+        session: z.string().min(1).max(256).optional(),
     })
     .strict();
 

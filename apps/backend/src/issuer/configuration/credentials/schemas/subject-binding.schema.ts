@@ -30,7 +30,7 @@ const SubjectBindingFieldSchema = z
             'Path of the claim in the presented credential, for example ["family_name"]. For mDOC, the element identifier without its namespace.',
         ),
         source: ClaimPathSchema.describe(
-            'Path of the claim in the claims the attribute provider returns or the deferred completion sends, for example ["surname"].',
+            'Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example ["surname"].',
         ),
         normalize: z
             .array(z.enum(SUBJECT_BINDING_NORMALIZATIONS))
@@ -72,7 +72,7 @@ export const SubjectBindingSchema = z
     })
     .strict()
     .describe(
-        "Checks that the claims from the attribute provider or a deferred completion belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.",
+        "Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.",
     );
 
 export type SubjectBindingRule = z.output<typeof SubjectBindingSchema>;

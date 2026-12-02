@@ -38,7 +38,7 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 4 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
     Client: { slug: "client", file: "ClientConfigFile", version: 3 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
@@ -76,6 +76,11 @@ export const CONFIG_FORMATS = {
     FederationTrustAnchor: {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
+        version: 1,
+    },
+    IssuancePolicy: {
+        slug: "issuance-policy",
+        file: "IssuancePolicyConfigFile",
         version: 1,
     },
     StatusList: {
@@ -205,7 +210,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
-        if ("subjectBinding" in spec) return 6;
+        if ("policyId" in spec || "subjectBinding" in spec) return 6;
         return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     }
     if (kind === "PresentationConfig") {
@@ -1142,6 +1147,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     },
     tenantConfigV3ToV4,
     {
+        id: "tenant-v5-retention",
+        kind: "Tenant",
+        from: 4,
+        to: 5,
+        // v5 only adds the optional sessionConfig fields
+        // evidenceRetentionSeconds, logRetentionSeconds and
+        // keepIssuanceRecords: a v4 spec is a valid v5 spec, whose tenant
+        // keeps the deployment defaults for them.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "webhook-endpoint-v2-events",
         kind: "WebhookEndpoint",
         from: 1,
@@ -1210,12 +1226,14 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
-        id: "credential-config-v6-subject-binding",
+        id: "credential-config-v6-issuance-policy",
         kind: "CredentialConfig",
         from: 5,
         to: 6,
-        // v6 only adds the optional `subjectBinding` rule: a v5 spec is a
-        // valid v6 spec, and configurations without it issue as before.
+        // v6 only adds the optional `policyId`, a reference to an
+        // IssuancePolicy, and the optional `subjectBinding` rule: a v5 spec
+        // is a valid v6 spec, and a configuration without them is issued as
+        // before.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

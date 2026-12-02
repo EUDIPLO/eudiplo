@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Jwk } from "@owf/jose";
 import {
     CoseKey,
@@ -16,12 +16,23 @@ import {
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import type { KmsSigningAlg } from "../../../../../crypto/key/kms/kms-adapter.js";
 import { KeyUsageType } from "../../../../../crypto/key/types/key-usage-type.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
 import { parseX509Certificate } from "../../../../../shared/utils/x509-certificate-cache.js";
 import { mdocContext } from "../../../../../verifier/presentations/mdoc-context.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
+import {
+    CREDENTIAL_POLICY_OID_CLAIM,
+    MDOC_POLICY_NAMESPACE,
+} from "../../../issuance-policy/domain/issuance-policy.js";
+import { signWithEvidence } from "../../application/sign-with-evidence.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -49,6 +60,8 @@ export interface MdocIssueOptions {
     issuanceSetId?: string;
     /** Wallet unit attestation that attested the holder key, if any. */
     walletUnit?: WalletUnitReference;
+    /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
+    issuancePolicy?: AppliedIssuancePolicy;
 }
 
 /**
@@ -62,6 +75,8 @@ export class MdocIssuerService {
         private readonly certService: CertService,
         private readonly keyChainService: KeyChainService,
         private readonly statusListService: StatusListService,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     /**
@@ -96,6 +111,11 @@ export class MdocIssuerService {
             defaultNamespace,
             claims,
         );
+        if (options.issuancePolicy) {
+            issuer.addIssuerNamespace(MDOC_POLICY_NAMESPACE, {
+                [CREDENTIAL_POLICY_OID_CLAIM]: options.issuancePolicy.oid,
+            });
+        }
 
         // Get signing certificate
         const certificate = await this.certService.find({
@@ -205,6 +225,7 @@ export class MdocIssuerService {
                 issuanceSetId,
                 walletUnit,
                 validUntil,
+                certificate.keyId,
             );
             const statusList = statusPayload.status?.status_list;
             if (statusList) {
@@ -218,7 +239,7 @@ export class MdocIssuerService {
         }
 
         // Sign the mDOC
-        const issuerSigned = await issuer.sign({
+        const signSpec: Parameters<typeof issuer.sign>[0] = {
             signingKey: CoseKey.fromJwk(privateKey as Jwk),
             certificates: certificateChain,
             algorithm: SignatureAlgorithm[signingAlg],
@@ -228,14 +249,41 @@ export class MdocIssuerService {
             },
             validityInfo: { signed, validFrom, validUntil },
             status,
-        });
+        };
+        const encoded = await signWithEvidence(
+            this.events,
+            {
+                session,
+                credentialConfigurationId: credentialConfiguration.id,
+                format: "mso_mdoc",
+                configuration: credentialConfiguration,
+                issuancePolicy: options.issuancePolicy,
+                payload: {
+                    docType,
+                    claims,
+                    deviceKey,
+                    validityInfo: { signed, validFrom, validUntil },
+                    status: status ?? null,
+                },
+                statusList: status?.statusList
+                    ? {
+                          uri: status.statusList.uri,
+                          index: status.statusList.idx,
+                      }
+                    : undefined,
+                keyChainId: certificate.keyId,
+                kmsProvider: keyChain.kmsProvider,
+                algorithm: signingAlg,
+            },
+            async () => (await issuer.sign(signSpec)).encodedForOid4Vci,
+        );
 
         this.logger.debug(
             `Issued mDOC credential for docType: ${docType}, tenant: ${session.tenantId}`,
         );
 
         // Return the encoded credential for OID4VCI
-        return issuerSigned.encodedForOid4Vci;
+        return encoded;
     }
 
     private async assertSigningKeyMatchesLeafCertificate(

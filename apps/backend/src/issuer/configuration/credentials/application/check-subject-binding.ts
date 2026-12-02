@@ -1,6 +1,8 @@
+import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type {
+    SubjectBindingFieldRecord,
     SubjectBindingRecord,
     SubjectBindingStage,
 } from "../../../../session/domain/subject-binding-record.js";
@@ -8,6 +10,7 @@ import {
     assertSourceSession,
     evaluateSubjectBinding,
     SubjectBindingRejected,
+    subjectBindingReason,
 } from "../domain/subject-binding.js";
 import type { CredentialConfigurationRepository } from "../ports/credential-configuration.repository.js";
 
@@ -39,6 +42,7 @@ export class CheckSubjectBinding {
             SessionStore,
             "getForTenant" | "updateForTenant"
         >,
+        private readonly events: EventRecorder,
         private readonly clock: () => Date = () => new Date(),
     ) {}
 
@@ -63,7 +67,7 @@ export class CheckSubjectBinding {
         if (input.sourceAnswer)
             assertSourceSession(session.id, input.sourceAnswer.session, true);
 
-        const record = evaluateSubjectBinding({
+        const evaluated = evaluateSubjectBinding({
             rule,
             presented: session.credentials,
             claims: input.claims,
@@ -72,8 +76,11 @@ export class CheckSubjectBinding {
             stage: input.stage,
             now: this.clock(),
         });
+        const record = await this.keyed(session.tenantId, evaluated);
         // Re-read right before the write, so that a parallel request for
-        // another configuration of the session keeps its record.
+        // another configuration of the session usually keeps its record. This
+        // narrows the lost-update window between read and write; it does not
+        // close it.
         const current = await this.sessions.getForTenant(
             session.tenantId,
             session.id,
@@ -87,8 +94,75 @@ export class CheckSubjectBinding {
         });
         session.subjectBindings = subjectBindings;
 
-        if (record.action === "reject")
+        // A refused issuance must not be hidden by a register error; an
+        // issued or deferred one goes on only with its evidence.
+        const event = this.eventOf(session, record);
+        if (record.action === "reject") {
+            await this.events.recordQuietly(event);
             throw new SubjectBindingRejected(record);
+        }
+        await this.events.record(event);
         return record;
+    }
+
+    /**
+     * The record with keyed digests (`EventRecorder.keyedDigest`) in place of
+     * the evaluated ones, which are salted only with the session ID that
+     * every session reader and the event register know, so that short values
+     * cannot be found by trying candidates.
+     */
+    private async keyed(
+        tenantId: string,
+        record: SubjectBindingRecord,
+    ): Promise<SubjectBindingRecord> {
+        const key = (digest: string | undefined) =>
+            digest === undefined
+                ? undefined
+                : this.events.keyedDigest(tenantId, digest);
+        const fields = await Promise.all(
+            record.fields.map(async (field) => {
+                const { presentedDigest, sourceDigest, ...rest } = field;
+                const keyed: SubjectBindingFieldRecord = { ...rest };
+                const presented = await key(presentedDigest);
+                const source = await key(sourceDigest);
+                if (presented !== undefined) keyed.presentedDigest = presented;
+                if (source !== undefined) keyed.sourceDigest = source;
+                return keyed;
+            }),
+        );
+        return { ...record, fields };
+    }
+
+    /** The `subject_binding.checked` event, with the record's keyed digests. */
+    private eventOf(session: SessionData, record: SubjectBindingRecord) {
+        const fields = record.fields.map((field) => ({
+            presented: field.presented,
+            source: field.source,
+            result: field.result,
+            presentedDigest: field.presentedDigest ?? null,
+            sourceDigest: field.sourceDigest ?? null,
+        }));
+        return {
+            tenantId: session.tenantId,
+            type: "subject_binding.checked" as const,
+            outcome:
+                record.outcome === "match"
+                    ? ("success" as const)
+                    : ("failure" as const),
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            reason:
+                record.outcome === "match"
+                    ? null
+                    : subjectBindingReason(record),
+            details: {
+                credentialConfigurationId: record.credentialConfigurationId,
+                stage: record.stage,
+                outcome: record.outcome,
+                action: record.action,
+                credentialQueryId: record.credentialQueryId ?? null,
+                fields,
+            },
+        };
     }
 }

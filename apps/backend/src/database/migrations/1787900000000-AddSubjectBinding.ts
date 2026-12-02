@@ -5,8 +5,8 @@ import { MigrationInterface, QueryRunner, TableColumn } from "typeorm";
  * CredentialConfig config format v6) and `session.subjectBindings` (the
  * outcomes of the checks, as digests). Existing rows get null: no check.
  */
-export class AddSubjectBinding1787500000000 implements MigrationInterface {
-    name = "AddSubjectBinding1787500000000";
+export class AddSubjectBinding1787900000000 implements MigrationInterface {
+    name = "AddSubjectBinding1787900000000";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await this.addJsonColumn(

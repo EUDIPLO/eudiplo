@@ -113,6 +113,15 @@ describe('CredentialConfigShowComponent credential features', () => {
     expect(page).toContain('Key AttestationNot required');
   });
 
+  it('links the issuance policy the configuration names', async () => {
+    expect(await businessLogic({})).not.toContain('Issuance Policy');
+    TestBed.resetTestingModule();
+
+    expect(await businessLogic({ policyId: 'qeaa' })).toContain('Issuance Policyqeaa');
+    const link = document.querySelector<HTMLAnchorElement>('a[href="/issuance-policies/qeaa"]');
+    expect(link?.textContent?.trim()).toBe('qeaa');
+  });
+
   it('shows the key attestation requirement it depends on, with its levels', async () => {
     const config = (keyAttestationsRequired: object) => ({
       config: { format: 'dc+sd-jwt', keyAttestationsRequired },

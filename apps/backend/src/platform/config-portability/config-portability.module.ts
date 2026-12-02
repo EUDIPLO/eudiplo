@@ -11,6 +11,8 @@ import { AttributeProviderEntity } from "../../issuer/configuration/attribute-pr
 import { ConfigurationModule } from "../../issuer/configuration/configuration.module.js";
 import { CredentialConfig } from "../../issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../../issuer/configuration/issuance/entities/issuance-config.entity.js";
+import { IssuancePolicyEntity } from "../../issuer/configuration/issuance-policy/entities/issuance-policy.entity.js";
+import { IssuancePolicyModule } from "../../issuer/configuration/issuance-policy/issuance-policy.module.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { StatusListEntity } from "../../issuer/status-list/entities/status-list.entity.js";
 import { StatusListModule } from "../../issuer/status-list/status-list.module.js";
@@ -50,6 +52,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
         StatusListModule,
         TrustListModule,
         FederationTrustAnchorModule,
+        IssuancePolicyModule,
         PresentationsModule,
         SecretsModule,
         TypeOrmModule.forFeature([
@@ -65,6 +68,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
             WebhookEndpointEntity,
             TrustList,
             FederationTrustAnchorEntity,
+            IssuancePolicyEntity,
             StatusListEntity,
             FileEntity,
         ]),

@@ -1,3 +1,7 @@
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { CreateSession } from "../../../../session/application/create-session.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
@@ -5,6 +9,7 @@ import type { IssuanceConfigRepository } from "../../../configuration/issuance/p
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import type { CredentialOfferProtocol } from "../ports/credential-offer-protocol.js";
 import { BuildCredentialOfferGrants } from "./build-credential-offer-grants.js";
+import type { ResolveSessionIssuancePolicies } from "./resolve-session-issuance-policies.js";
 import type { SelectAuthorizationServer } from "./select-authorization-server.js";
 
 export class CreateCredentialOffer {
@@ -21,6 +26,11 @@ export class CreateCredentialOffer {
             IssuanceConfigRepository,
             "getForTenant"
         >,
+        private readonly issuancePolicies: Pick<
+            ResolveSessionIssuancePolicies,
+            "execute"
+        >,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
     async execute(
         tenantId: string,
@@ -62,12 +72,18 @@ export class CreateCredentialOffer {
             request.offerLifetimeSeconds ??
             (await this.issuanceConfigs.getForTenant(tenantId))
                 .offerLifetimeSeconds;
+        const issuancePolicies = await this.issuancePolicies.execute(
+            tenantId,
+            request.credentialConfigurationIds,
+            request.flow === "pre_authorized_code",
+        );
         const session = await this.sessions.execute({
             id,
             walletNonce,
             tenantId,
             credentialPayload: request,
             credentialConfigurationIds: request.credentialConfigurationIds,
+            ...(issuancePolicies?.length ? { issuancePolicies } : {}),
             reference: request.reference,
             // The offer carries the code; the lookup column only its hash.
             authorization_code:
@@ -88,6 +104,28 @@ export class CreateCredentialOffer {
         await this.update.updateForTenant(tenantId, id, {
             offer: offer.object,
             offerUrl: offer.uri,
+        });
+        await this.events.record({
+            tenantId,
+            type: "offer.created",
+            sessionId: session.id,
+            reference: request.reference ?? null,
+            details: {
+                credentialConfigurationIds: request.credentialConfigurationIds,
+                flow: request.flow,
+                txCode: Boolean(request.tx_code),
+                authorizationServer: selection.issuer ?? null,
+                ...(issuancePolicies.length > 0
+                    ? {
+                          issuancePolicies: issuancePolicies.map((entry) => ({
+                              credentialConfigurationId:
+                                  entry.credentialConfigurationId,
+                              policyId: entry.policyId,
+                              version: entry.version,
+                          })),
+                      }
+                    : {}),
+            },
         });
         return { session: session.id, uri: offer.uri };
     }

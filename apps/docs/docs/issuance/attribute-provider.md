@@ -96,11 +96,11 @@ When the wallet presents a PID before issuance (an [OID4VP authorization server]
 }
 ```
 
-- `credentialQueryId` names the DCQL credential query of the presented PID; it can be left out when the presentation had one query.
+- `credentialQueryId` names the DCQL credential query of the presented PID; it can be left out when the presentation had one query. Set it when the issuance has more than one presentation step: each step replaces the presented credentials on the session, so without it the rule compares with the last presentation, which may not be the PID. With it, a missing PID ends `incomplete`. The check is only as strong as the trust settings of that query: a query that accepts untrusted issuers lets the holder present a credential they made themselves.
 - `fields[]` lists the claim pairs that must be equal: `presented` is the path in the presented credential (for mDOC the element identifier, without namespace), `source` the path in the claims your provider returns or a deferred completion sends.
 - `onMatch`, `onMismatch` and `onIncomplete` choose the action per outcome; they default to `issue`, `reject` and `reject`.
 
-Every field, with its limits, is listed in the [credential configuration reference](../reference/credential-configuration.md).
+Every field is listed in the [credential configuration reference](../reference/credential-configuration.md).
 
 Normalisations:
 
@@ -116,8 +116,8 @@ Numbers and booleans are compared by their text. A claim that is absent, `null` 
 The outcome is `match`, `mismatch` (at least one pair differs) or `incomplete` (no pair differs, but a claim is missing). The configured action decides:
 
 - `issue`: the credential is issued with the provider's claims.
-- `defer`: the wallet gets a `transaction_id` as in [Deferred issuance](deferred-issuance.md). The provider's claims are dropped: complete the transaction with the claims after your review; the completion is checked again, so with `onMatch: "defer"` no completion can be issued. EUDIPLO does not send the `transaction_id` to your backend yet (see the caution in [Deferred issuance](deferred-issuance.md#3-complete-or-fail-the-transaction)). A deferred transaction holds one key, so a batch request with several key proofs is denied with `credential_request_denied` instead.
-- `reject`: the credential request fails with `credential_request_denied`; the description names the differing source claims, for example `Subject binding mismatch: surname, birth_date`, never their values.
+- `defer`: the wallet gets a `transaction_id` as in [Deferred issuance](deferred-issuance.md). The provider's claims are dropped: complete the transaction with the claims after your review; the completion is checked again, so with `onMatch: "defer"` no completion can be issued. EUDIPLO does not send the `transaction_id` to your backend yet (see the caution in [Deferred issuance](deferred-issuance.md#3-complete-or-fail-the-transaction)). A deferred transaction holds one key, so a batch request with several key proofs is denied with `credential_request_denied` instead, and so is any request under an [issuance policy](issuance-policies.md) with `issuanceMode: immediate`. The completion compares with the presented credential, which is cleared with the session's evidence ([Data Retention](../operate/data-retention.md)): a completion after that finds none, so its outcome is `incomplete`. The same holds for a credential requested later with a refresh token: every credential request is checked.
+- `reject`: the credential request fails with `credential_request_denied` and the description `Subject binding mismatch` or `Subject binding incomplete`. The wallet is not told which claims differed, since that would tell its holder which attributes of another person equal their own; the session and the [event register](../reference/event-register.md#event-types) (`subject_binding.checked`) name them.
 
 Claims set in the offer (`credentialClaims` of type `inline`) are compared the same way, without the `session` requirement below. When no source applies, the static defaults are not compared: there are no source claims, so the outcome is `incomplete`.
 
@@ -138,7 +138,7 @@ A response without it fails the credential request. A response whose `session` n
 
 ### The outcome on the session
 
-`GET /api/session/{id}` returns the latest check per credential configuration in `subjectBindings`: outcome, action, stage (`credential_request` or `deferred_completion`), the compared paths and per pair the result (`match`, `mismatch`, `missing_presented`, `missing_source`). Values are kept only as digests: SHA-256 of the normalised value, salted with the session ID, base64url. Two equal digests show that the values were equal after normalisation; the values themselves are not stored. Short values such as birth dates can be found by trying candidates against a digest together with the session ID, so treat the digests as personal data.
+`GET /api/session/{id}` returns the latest check per credential configuration in `subjectBindings`: outcome, action, stage (`credential_request` or `deferred_completion`), the compared paths and per pair the result (`match`, `mismatch`, `missing_presented`, `missing_source`). Values are kept only as keyed digests: the HMAC that the [event register](../reference/event-register.md) uses for claim content (a key derived from the instance's encryption key, the input prefixed with the tenant ID), over the base64url SHA-256 of the session ID, a zero byte and the normalised value. Two equal digests show that the values were equal after normalisation; the values themselves are not stored, and without the encryption key the digests cannot be tested against guessed values. The same digests appear in the `subject_binding.checked` event.
 
 ## Delete an attribute provider
 

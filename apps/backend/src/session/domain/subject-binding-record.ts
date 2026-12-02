@@ -14,8 +14,9 @@ export type SubjectBindingFieldResult =
     | "missing_source";
 
 /**
- * One compared claim pair. Values are kept as digests only: SHA-256 of the
- * normalised value, salted with the session ID, base64url.
+ * One compared claim pair. Values are kept as digests only: the event
+ * register's keyed digest of the base64url SHA-256 of the session ID, a zero
+ * byte and the normalised value.
  */
 export interface SubjectBindingFieldRecord {
     presented: Array<string | number>;

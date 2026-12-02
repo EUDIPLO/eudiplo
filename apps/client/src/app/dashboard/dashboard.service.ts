@@ -102,7 +102,10 @@ export interface ActivityWindow {
 }
 
 /** Daily buckets for at least two days of kept sessions, hourly buckets otherwise. */
-export function activityWindow(retention: SessionRetentionDto, now = new Date()): ActivityWindow {
+export function activityWindow(
+  retention: Pick<SessionRetentionDto, 'ttlSeconds' | 'cleanupMode'>,
+  now = new Date()
+): ActivityWindow {
   const keepsAll = retention.cleanupMode === 'anonymize';
   const keptMs = retention.ttlSeconds * 1000;
   const days = keepsAll ? MAX_WINDOW_DAYS : Math.min(MAX_WINDOW_DAYS, Math.floor(keptMs / DAY_MS));

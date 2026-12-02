@@ -3,6 +3,7 @@ import { INestApplication } from "@nestjs/common";
 import nock from "nock";
 import request from "supertest";
 import { App } from "supertest/types";
+import { DataSource } from "typeorm";
 import {
     afterAll,
     afterEach,
@@ -13,7 +14,7 @@ import {
     vi,
 } from "vitest";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
-import { SessionCancellationWebhookListener } from "../../src/webhook/session-cancellation-webhook.listener.js";
+import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
 import {
     createPresentationRequest,
     setupIssuanceTestApp,
@@ -139,6 +140,9 @@ describe("Session cancellation webhook - OID4VCI", () => {
 
         const { body, headers } = await delivered(delivery);
         expect(body).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "session.cancelled",
             status: "cancelled",
             session: sessionId,
@@ -148,12 +152,7 @@ describe("Session cancellation webhook - OID4VCI", () => {
         expect(headers["x-api-key"]).toBe("cancel-key");
     });
 
-    test("keeps the session cancelled when the delivery fails", async () => {
-        const listener = app.get(SessionCancellationWebhookListener);
-        const warn = vi.spyOn(
-            (listener as unknown as { logger: { warn: () => void } }).logger,
-            "warn",
-        );
+    test("keeps the session cancelled when the delivery fails, and retries it", async () => {
         const sessionId = await createOffer();
         const delivery = receive("/cancelled", 500);
 
@@ -162,9 +161,16 @@ describe("Session cancellation webhook - OID4VCI", () => {
         expect(await delivered(delivery)).toMatchObject({
             body: { status: "cancelled", session: sessionId },
         });
-        // Read the status only after the listener handled the failure.
-        await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-        warn.mockRestore();
+        // Read the status only after the outbox recorded the failure.
+        const events = app.get(DataSource).getRepository(WebhookEventEntity);
+        await vi.waitFor(async () =>
+            expect(
+                await events.findOneBy({ sessionId, attempts: 1 }),
+            ).toMatchObject({
+                status: "pending",
+                lastError: "the webhook answered with HTTP 500",
+            }),
+        );
         expect(await sessionStatus(app, authToken, sessionId)).toBe(
             "cancelled",
         );
@@ -207,6 +213,9 @@ describe("Session cancellation webhook - OID4VP", () => {
 
         // Without a reason or reference, neither field is sent.
         expect((await delivered(delivery)).body).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "session.cancelled",
             status: "cancelled",
             session: sessionId,
@@ -228,6 +237,9 @@ describe("Session cancellation webhook - OID4VP", () => {
 
         const { body, headers } = await delivered(delivery);
         expect(body).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "session.cancelled",
             status: "cancelled",
             session: sessionId,

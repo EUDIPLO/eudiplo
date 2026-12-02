@@ -335,6 +335,40 @@ export function auditLogServiceContract(getDb: () => DataSource): void {
             expect(await pruned("t2")).toEqual([]);
         });
 
+        test("keeps access entries apart, so they cannot push changes out", async () => {
+            settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 2;
+            await add("t1", "tenant_updated", new Date(Date.now() - 9 * DAY), {
+                actorId: "changer",
+            });
+            for (let i = 5; i > 0; i--) {
+                await add(
+                    "t1",
+                    "access_denied",
+                    new Date(Date.now() - i * DAY),
+                    { actorId: `flood-${i}` },
+                );
+            }
+
+            await service.pruneOldLogs();
+
+            const remaining = await list("t1");
+            // The change survives; of the flood the newest two are kept.
+            expect(
+                remaining
+                    .filter((entry) => entry.actionType === "tenant_updated")
+                    .map((entry) => entry.actorId),
+            ).toEqual(["changer"]);
+            expect(
+                remaining
+                    .filter((entry) => entry.actionType === "access_denied")
+                    .map((entry) => entry.actorId),
+            ).toEqual(["flood-1", "flood-2"]);
+            expect(remaining[0]).toMatchObject({
+                actionType: "audit_log_pruned",
+                after: { deletedEntries: 3, maxEntriesPerTenant: 2 },
+            });
+        });
+
         test("keeps the newest entries per tenant, the record included", async () => {
             settings.AUDIT_LOG_MAX_ENTRIES_PER_TENANT = 3;
             for (let i = 5; i > 0; i--) {

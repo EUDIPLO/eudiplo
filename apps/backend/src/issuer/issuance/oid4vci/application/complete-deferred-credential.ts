@@ -3,6 +3,11 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+    type RecordEventInput,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
@@ -55,6 +60,7 @@ export class CompleteDeferredCredential {
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly issuer: DeferredCredentialIssuer,
         private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     async execute(
@@ -77,6 +83,16 @@ export class CompleteDeferredCredential {
             transaction.tenantId,
             transaction.sessionId,
         );
+        const event = {
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            reference: session.reference ?? null,
+            details: {
+                transactionId: input.transactionId,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+            },
+        };
         // Claims for another session are refused before they are compared;
         // the transaction stays pending.
         assertSourceSession(session.id, input.session, false);
@@ -92,13 +108,12 @@ export class CompleteDeferredCredential {
             });
         } catch (error) {
             // The wallet learns that the credential will not be issued.
-            if (error instanceof SubjectBindingRejected) {
-                return this.transactions.markFailed(
-                    input.tenantId,
-                    input.transactionId,
+            if (error instanceof SubjectBindingRejected)
+                return this.fail(
+                    input,
+                    event,
                     `${error.code}: ${error.message}`,
                 );
-            }
             throw error;
         }
         if (record?.action === "defer")
@@ -119,20 +134,45 @@ export class CompleteDeferredCredential {
             // The status maintenance period of the attestations ended while
             // the transaction was pending: the credential can no longer be
             // issued, so the wallet is told (OID4VCI 1.0 Section 9.3).
-            if (error instanceof CredentialLifetimeExhausted) {
-                return this.transactions.markFailed(
-                    input.tenantId,
-                    input.transactionId,
-                    error.message,
-                );
-            }
+            if (error instanceof CredentialLifetimeExhausted)
+                return this.fail(input, event, error.message);
             throw error;
         }
 
-        return this.transactions.markReady(
+        const ready = await this.transactions.markReady(
             input.tenantId,
             input.transactionId,
             credential,
         );
+        if (ready)
+            await this.events.recordQuietly({
+                ...event,
+                type: "deferred.completed",
+            });
+        return ready;
+    }
+
+    /**
+     * Marks the transaction failed and records that, unless it was no longer
+     * pending. The wallet receives `reason` (OID4VCI 1.0 Section 9.3).
+     */
+    private async fail(
+        input: CompleteDeferredCredentialInput,
+        event: Omit<RecordEventInput, "type">,
+        reason: string,
+    ): Promise<DeferredTransactionData | null> {
+        const failed = await this.transactions.markFailed(
+            input.tenantId,
+            input.transactionId,
+            reason,
+        );
+        if (failed)
+            await this.events.recordQuietly({
+                ...event,
+                type: "deferred.failed",
+                outcome: "failure",
+                reason,
+            });
+        return failed;
     }
 }

@@ -282,6 +282,9 @@ describe("Presentation - Webhook Integration", () => {
         expect(nock.isDone()).toBe(true);
         // Failure webhooks carry status and outcome, never credentials.
         expect(received).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "presentation.result",
             status: "failed",
             outcome: {

@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'issuance/credential-configuration',
         'issuance/issuance-configuration',
+        'issuance/issuance-policies',
         'issuance/claims',
         'issuance/attribute-provider',
         'issuance/deferred-issuance',
@@ -99,6 +100,7 @@ const sidebars: SidebarsConfig = {
         'operate/keycloak',
         'operate/oidc-provider',
         'operate/database',
+        'operate/data-retention',
         'operate/encryption-keys',
         'operate/secret-references',
         'operate/object-storage',
@@ -129,6 +131,7 @@ const sidebars: SidebarsConfig = {
         'reference/webhook-events',
         'reference/attribute-provider-api',
         'reference/session-outcome',
+        'reference/event-register',
         // Configuration and operation.
         'reference/credential-configuration',
         'reference/presentation-configuration',
@@ -147,6 +150,7 @@ const sidebars: SidebarsConfig = {
         'concepts/issuance',
         'concepts/presentation',
         'concepts/sessions',
+        'concepts/event-register',
         'concepts/security-model',
       ],
     },

@@ -62,6 +62,8 @@ import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.s
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
+import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
+import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
 import {
     type ConfigurationChange,
     TrustListReferences,
@@ -524,6 +526,13 @@ export class ConfigBundleService {
             tenantId,
             "FederationTrustAnchor",
             await this.federationTrustAnchors.find({ where: { tenantId } }),
+        );
+        await this.addEntities(
+            documents,
+            requirements,
+            tenantId,
+            "IssuancePolicy",
+            await this.repos.issuancePolicies.find({ where: { tenantId } }),
         );
         for (const trustList of await this.trustLists.find({
             where: { tenantId },
@@ -1133,6 +1142,11 @@ export class ConfigBundleService {
                 items,
                 trustAnchors,
             )),
+            ...(await this.blockIssuancePolicyConflicts(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
         );
         if (revision !== (await this.configurationRevision(tenantId)))
             throw new ConflictException(
@@ -1570,6 +1584,109 @@ export class ConfigBundleService {
     }
 
     /**
+     * Blocks an import whose issuance policies and the configurations that
+     * reference them contradict each other once it is applied
+     * (ISSUANCE_POLICY_VIOLATION), so apply, which stores them without the
+     * check, does not leave them so.
+     */
+    private async blockIssuancePolicyConflicts(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const actions = planActions(items);
+        const written = (kind: ConfigResourceKind) =>
+            documents.filter((document) => {
+                const action = actions.get(
+                    `${kind}/${resourceId(document)}`,
+                )?.action;
+                return (
+                    document.kind === kind &&
+                    (action === "create" || action === "update")
+                );
+            });
+        const deleted = (kind: ConfigResourceKind) =>
+            new Set(
+                items
+                    .filter(
+                        (item) =>
+                            item.action === "delete" && item.kind === kind,
+                    )
+                    .map((item) => item.id),
+            );
+        const policyDocuments = written("IssuancePolicy");
+        const credentialDocuments = written("CredentialConfig");
+        const [issuanceDocument] = written("IssuanceConfig");
+        const deletedPolicies = deleted("IssuancePolicy");
+        // Only an import that touches a policy or a configuration bound to
+        // one can contradict a policy.
+        const storedCredentialConfigs = await this.credentialConfigs.find({
+            where: { tenantId },
+        });
+        if (
+            policyDocuments.length === 0 &&
+            deletedPolicies.size === 0 &&
+            !credentialDocuments.some(
+                (document) =>
+                    !!(document.spec as { policyId?: unknown }).policyId,
+            ) &&
+            !storedCredentialConfigs.some((config) => !!config.policyId)
+        )
+            return [];
+        const storedIssuance = await this.issuanceConfigs.findOneBy({
+            tenantId,
+        });
+        const conflicts = issuancePolicyImportConflicts(
+            {
+                policies: new Map(
+                    (
+                        await this.repos.issuancePolicies.find({
+                            where: { tenantId },
+                        })
+                    ).map((policy) => [policy.id, policy.rules]),
+                ),
+                credentialConfigs: new Map(
+                    storedCredentialConfigs.map((config) => [
+                        config.id,
+                        config as never,
+                    ]),
+                ),
+                issuance: (storedIssuance as never) ?? null,
+            },
+            {
+                policies: new Map(
+                    policyDocuments.map((document) => [
+                        resourceId(document),
+                        (document.spec as { rules?: IssuancePolicyRules })
+                            .rules ?? {},
+                    ]),
+                ),
+                credentialConfigs: new Map(
+                    credentialDocuments.map((document) => [
+                        resourceId(document),
+                        document.spec as never,
+                    ]),
+                ),
+                issuance: issuanceDocument?.spec,
+                deletedPolicies,
+                deletedCredentialConfigs: deleted("CredentialConfig"),
+                issuanceDeleted: deleted("IssuanceConfig").size > 0,
+            },
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const conflict of conflicts) {
+            block(actions.get(`${conflict.kind}/${conflict.id}`), issues, {
+                severity: "error",
+                code: "ISSUANCE_POLICY_VIOLATION",
+                path: conflict.path,
+                message: conflict.message,
+                resource: { kind: conflict.kind, id: conflict.id },
+            });
+        }
+        return issues;
+    }
+
+    /**
      * IDs of the key chains EUDIPLO manages itself, such as the tenant's
      * encryption key chain. Imports neither change nor delete them.
      */
@@ -1595,6 +1712,7 @@ export class ConfigBundleService {
             this.webhookEndpoints,
             this.trustLists,
             this.federationTrustAnchors,
+            this.repos.issuancePolicies,
         ];
         const rows = await Promise.all(
             repositories.map((repository) =>
@@ -2107,6 +2225,15 @@ export class ConfigBundleService {
             ).map((item) => item.id),
         );
         load(
+            "IssuancePolicy",
+            (
+                await this.repos.issuancePolicies.find({
+                    where: { tenantId },
+                    select: { id: true },
+                })
+            ).map((item) => item.id),
+        );
+        load(
             "TrustList",
             (
                 await this.trustLists.find({
@@ -2144,6 +2271,7 @@ export class ConfigBundleService {
             presentationconfigid: "PresentationConfig",
             webhookendpointid: "WebhookEndpoint",
             attributeproviderid: "AttributeProvider",
+            policyid: "IssuancePolicy",
             trustlistid: "TrustList",
         };
         const arrayReferenceFields: Record<string, ConfigResourceKind> = {
@@ -2444,6 +2572,9 @@ export class ConfigBundleService {
                     fields: sanitizeClaimFields(entity.fields ?? []).fields,
                     attributeProviderId: entity.attributeProviderId,
                     webhookEndpointId: entity.webhookEndpointId,
+                    // Only when set, so that exports of configurations
+                    // without a policy stay as they were
+                    policyId: entity.policyId ?? undefined,
                     vct: entity.vct,
                     keyBinding: entity.keyBinding,
                     keyChainId: entity.keyChainId ?? undefined,
@@ -2509,6 +2640,15 @@ export class ConfigBundleService {
                     entityId: entity.entityId,
                     description: entity.description ?? undefined,
                     jwks: entity.jwks,
+                };
+            // The version is the instance's own revision count, not part
+            // of the document: an import of changed rules starts a new one.
+            case "IssuancePolicy":
+                return {
+                    id: entity.id,
+                    oid: entity.oid,
+                    description: entity.description ?? undefined,
+                    rules: entity.rules,
                 };
             default:
                 throw new Error(
@@ -3135,6 +3275,12 @@ export class ConfigBundleService {
                     id,
                 });
                 break;
+            case "IssuancePolicy":
+                entity = await this.repos.issuancePolicies.findOneBy({
+                    tenantId,
+                    id,
+                });
+                break;
             case "TrustList": {
                 entity = await this.trustLists.findOneBy({ tenantId, id });
                 return entity ? { ...trustListConfig(entity), id } : undefined;
@@ -3224,6 +3370,13 @@ export class ConfigBundleService {
             case "FederationTrustAnchor":
                 return (
                     (await this.federationTrustAnchors.countBy({
+                        tenantId,
+                        id,
+                    })) > 0
+                );
+            case "IssuancePolicy":
+                return (
+                    (await this.repos.issuancePolicies.countBy({
                         tenantId,
                         id,
                     })) > 0

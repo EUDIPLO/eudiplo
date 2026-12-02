@@ -202,7 +202,7 @@ describe("Issuance - deferred credential request encryption", () => {
         return current.body as Record<string, unknown>;
     }
 
-    test("answers an encrypted request of a pending transaction with issuance_pending", async () => {
+    test("answers an encrypted request of a pending transaction with HTTP 202", async () => {
         const { issuerMetadata, accessToken, transactionId } =
             await prepareDeferredTransaction();
 
@@ -213,8 +213,47 @@ describe("Issuance - deferred credential request encryption", () => {
             await encrypt(issuerMetadata, { transaction_id: transactionId }),
         );
 
-        expect(response.status).toBe(400);
-        expect(response.body).toMatchObject({ error: "issuance_pending" });
+        expect(response.status).toBe(202);
+        expect(response.headers["content-type"]).toMatch(/^application\/json/);
+        expect(response.body).toMatchObject({
+            transaction_id: transactionId,
+            interval: expect.any(Number),
+        });
+    });
+
+    // Section 9.2: the response is encrypted "regardless of the content".
+    test("encrypts the pending response when the request asks for it", async () => {
+        const { issuerMetadata, accessToken, transactionId } =
+            await prepareDeferredTransaction();
+        const { privateKey, parameters } = await responseEncryption("wallet");
+
+        const response = await postDeferred(
+            issuerMetadata,
+            accessToken,
+            "application/jwt",
+            await encrypt(issuerMetadata, {
+                transaction_id: transactionId,
+                credential_response_encryption: parameters,
+            }),
+        );
+
+        expect(response.status).toBe(202);
+        expect(response.headers["content-type"]).toMatch(/^application\/jwt/);
+        const { plaintext } = await compactDecrypt(response.text, privateKey);
+        expect(JSON.parse(new TextDecoder().decode(plaintext))).toMatchObject({
+            transaction_id: transactionId,
+            interval: expect.any(Number),
+        });
+
+        // The pending answer does not use up the transaction.
+        await complete(transactionId, "Berlin");
+        const retry = await postDeferred(
+            issuerMetadata,
+            accessToken,
+            "application/json",
+            { transaction_id: transactionId },
+        );
+        expect(retry.status).toBe(200);
     });
 
     test.each(["A128GCM", "A256GCM"])(
@@ -498,6 +537,42 @@ describe("Issuance - deferred credential request encryption", () => {
         expect(response.body).toMatchObject({
             error: "invalid_encryption_parameters",
         });
+        const retry = await postDeferred(
+            issuerMetadata,
+            accessToken,
+            "application/jwt",
+            await encrypt(issuerMetadata, {
+                transaction_id: transactionId,
+                credential_response_encryption: parameters,
+            }),
+        );
+        expect(retry.status).toBe(200);
+    });
+
+    test("rejects an unusable response encryption key while pending and keeps the transaction", async () => {
+        const { issuerMetadata, accessToken, transactionId } =
+            await prepareDeferredTransaction();
+        const { parameters } = await responseEncryption();
+        const { x: _x, y: _y, ...jwkWithoutPoint } = parameters.jwk;
+
+        const response = await postDeferred(
+            issuerMetadata,
+            accessToken,
+            "application/jwt",
+            await encrypt(issuerMetadata, {
+                transaction_id: transactionId,
+                credential_response_encryption: {
+                    ...parameters,
+                    jwk: jwkWithoutPoint,
+                },
+            }),
+        );
+
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({
+            error: "invalid_encryption_parameters",
+        });
+        await complete(transactionId, "Berlin");
         const retry = await postDeferred(
             issuerMetadata,
             accessToken,

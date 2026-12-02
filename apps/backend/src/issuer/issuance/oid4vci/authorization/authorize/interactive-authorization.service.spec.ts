@@ -373,6 +373,7 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
     });
 
     it("gives a second presentation step a new verifier session", async () => {
+        const updateForTenant = vi.fn();
         const execute = vi.fn().mockResolvedValue(undefined);
         const createRequest = vi.fn().mockResolvedValue({ uri: "request" });
         const { handle, authSessionRepository } = interactiveAuthorization(
@@ -394,7 +395,10 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
                     getForTenant: presentation(
                         { status: "completed" },
                         { status: "completed" },
+                        // The issuance session the step is recorded on.
+                        { completedPresentationConfigIds: null },
                     ),
+                    updateForTenant,
                 },
                 oid4vpService: { getResponse: vi.fn(), createRequest },
                 createSession: { execute },
@@ -406,6 +410,11 @@ describe("InteractiveAuthorizationService openid4vp_presentation step", () => {
         ).resolves.toMatchObject({
             status: "require_interaction",
             type: "openid4vp_presentation",
+        });
+        // The verified step is recorded on the issuance session, for an
+        // issuance policy that requires the presentation.
+        expect(updateForTenant).toHaveBeenCalledWith("tenant-1", "offer-1", {
+            completedPresentationConfigIds: ["pid"],
         });
         const [{ id: nextPresentationSessionId }] = execute.mock.calls[0];
         expect(nextPresentationSessionId).not.toBe("presentation-1");

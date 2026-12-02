@@ -3,6 +3,13 @@ import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { CredentialConfiguration } from "./credential-configuration.js";
 
+/** An issuance policy in the version a credential is issued under. */
+export interface AppliedIssuancePolicy {
+    id: string;
+    version: number;
+    oid: string;
+}
+
 export interface CredentialIssuanceContext {
     credentialConfiguration: CredentialConfiguration;
     /**
@@ -18,6 +25,12 @@ export interface CredentialIssuanceContext {
     issuanceSetId?: string;
     /** Wallet unit attestation that attested `holderKey`, if any. */
     walletUnit?: WalletUnitReference;
+    /**
+     * The configuration's issuance policy in the version that applies: the
+     * format adds its OID to the credential (`credential_policy_oid`) and
+     * records the policy with the credential's evidence.
+     */
+    issuancePolicy?: AppliedIssuancePolicy;
 }
 
 export interface CredentialIssuerFormat {

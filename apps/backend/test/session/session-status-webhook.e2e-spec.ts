@@ -110,6 +110,9 @@ describe("Session status webhook", () => {
             timeout: 10_000,
         });
         expect(bodies[0]).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "session.fetched",
             status: "fetched",
             session: sessionId,

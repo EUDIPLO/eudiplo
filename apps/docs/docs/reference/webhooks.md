@@ -5,7 +5,7 @@ description: Webhook payloads, configuration, authentication and delivery semant
 
 # Webhooks
 
-EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it did with an issued credential, when an operator cancels a session and when credentials are revoked with their wallet unit. On request, it also reports when a wallet fetched a session and when a session expired. This page is the reference for these payloads, for where webhooks are configured, and for how they are delivered. Claim requests during issuance use a different contract, described in the [attribute provider API](attribute-provider-api.md).
+EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it did with an issued credential, when an operator cancels a session and when credentials are revoked with their wallet unit. On request, it also reports when a wallet fetched a session, when a session expired and when the status of issued credentials changed. This page is the reference for these payloads, for where webhooks are configured, and for how they are delivered. Claim requests during issuance use a different contract, described in the [attribute provider API](attribute-provider-api.md).
 
 ## Overview
 
@@ -16,6 +16,7 @@ EUDIPLO sends a webhook when a presentation ends, when a wallet reports what it 
 | [Cancellation](#cancellation-webhook)       | An operator cancelled a pending session                                                           | The session's webhook: inline `webhook` of the presentation request, otherwise the endpoint of the offer or presentation configuration |
 | [Wallet unit revocation](#wallet-unit-revocation-webhook) | EUDIPLO revoked credentials because their wallet unit attestation was revoked | `webhookEndpointId` of the credential configuration, otherwise of the offer while the session exists |
 | [Session status](webhook-events.md#session-status-webhook)   | A wallet fetched the session, or the session expired; only when the webhook [lists the event](webhook-events.md#choose-the-events) | The session's webhook, as for cancellation |
+| [Credential status](webhook-events.md#credential-status-webhook) | The status of issued credentials changed, through the API, a bulk revocation or automatically; only when the webhook lists `credentials.status_changed` | `webhookEndpointId` of the credential configuration, otherwise the session's webhook while the session exists |
 
 Each webhook goes to the one URL configured for that flow. Every payload names its event in `type`, and a webhook can [choose the events](webhook-events.md#choose-the-events) it receives.
 
@@ -49,7 +50,7 @@ A webhook endpoint is a reusable, tenant-scoped target, managed under `/api/issu
 | `auth`        | yes      | `{ "type": "none" }` or the `apiKey` object above |
 | `events`      | no       | The [events](webhook-events.md#choose-the-events) sent to this endpoint; without it, the default events. `null` in a `PATCH` goes back to the default |
 
-With `apiKey`, EUDIPLO sends `value` in the header named `headerName`. Webhook requests are not signed, so use HTTPS and check the header. In a tenant folder, write `value` as a secret reference such as `${env:ACME__SHOP_TOKEN}` or `${vault:kv/eudiplo/acme/shop#token}`, which the operator's secret policy grants to the tenant and EUDIPLO reads when the webhook is sent ([Secret references](../operate/secret-references.md)); a `${VAR}` placeholder resolves only if `templates.tenant` of the policy lists the variable, which opens it to every tenant ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)). A webhook in a session request cannot use a reference.
+With `apiKey`, EUDIPLO sends `value` in the header named `headerName`. To let your receiver check that a body comes from EUDIPLO unchanged, give the endpoint a [signing secret](#signatures); webhooks of a presentation request and claim requests are not signed, so use HTTPS and check the header. In a tenant folder, write `value` as a secret reference such as `${env:ACME__SHOP_TOKEN}` or `${vault:kv/eudiplo/acme/shop#token}`, which the operator's secret policy grants to the tenant and EUDIPLO reads when the webhook is sent ([Secret references](../operate/secret-references.md)); a `${VAR}` placeholder resolves only if `templates.tenant` of the policy lists the variable, which opens it to every tenant ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)). A webhook in a session request cannot use a reference.
 
 The API never returns a literal `value`: webhook endpoint and attribute provider responses and session details show `<redacted>` instead. A secret reference is shown as written. Send `<redacted>` back in a `PATCH` to keep the stored key. It is rejected with `400` when no key is stored, and when the same `PATCH` changes `url`: send the key again then, so that it never goes to a new address without you supplying it.
 
@@ -59,14 +60,14 @@ The API never returns a literal `value`: webhook endpoint and attribute provider
 | --------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
 | Presentation request (`POST /api/verifier/offer`) | `webhook`  | Inline object with `url`, `auth` and optional `includeRawTokensFor` and `events`; replaces the configuration's endpoint for this request |
 | Presentation configuration              | `webhookEndpointId` | Default target for presentation results                                                                   |
-| Credential offer (`POST /api/issuer/offer`) | `webhookEndpointId` | Target for the notifications of this issuance session and, without one on the credential configuration, for its wallet unit revocation webhook                                                 |
-| Credential configuration                | `webhookEndpointId` | Target of the wallet unit revocation webhook; notifications only go to the endpoint named in the offer    |
+| Credential offer (`POST /api/issuer/offer`) | `webhookEndpointId` | Target for the notifications of this issuance session and, without one on the credential configuration, for its wallet unit revocation and credential status webhooks                                                 |
+| Credential configuration                | `webhookEndpointId` | Target of the wallet unit revocation and credential status webhooks; notifications only go to the endpoint named in the offer    |
 
-A presentation request keeps the ID of the endpoint; its URL, API key and events are read when a webhook is sent, so changes to the endpoint apply to running sessions, as for notification and cancellation webhooks. A `webhookEndpointId` that does not exist is logged as a warning and no webhook is sent; only the wallet unit revocation webhook then tries the next target.
+A presentation request keeps the ID of the endpoint; its `events` decide when an event is stored, its URL and API key are read at each delivery attempt, so changes to the endpoint apply to running sessions, as for notification and cancellation webhooks. A `webhookEndpointId` that does not exist is logged as a warning and no webhook is sent; only the wallet unit revocation and credential status webhooks then try the next target (the credential status webhook without a warning).
 
 ## Presentation webhook
 
-EUDIPLO sends one `POST` per presentation after the session reached its final status, unless the webhook's `events` leave out `presentation.result`. The payload always contains `type`, `status`, `outcome` and `session`; `credentials` is only present when the presentation succeeded, `reference` only when the request set one.
+EUDIPLO sends a `POST` per presentation after the session reached its final status, unless the webhook's `events` leave out `presentation.result`. The payload always contains `type`, `status`, `outcome` and `session`; `credentials` is only present when the presentation succeeded, `reference` only when the request set one.
 
 **Completed:**
 
@@ -156,7 +157,7 @@ Your webhook may answer with a JSON body containing `redirectUri`. EUDIPLO then 
 { "redirectUri": "https://shop.example.com/checkout/done?order=4711" }
 ```
 
-Other response fields are ignored.
+Other response fields are ignored. Only an answer to the first attempt can change the redirect, and only while the wallet waits for it: a result that is retried later, or that waits behind earlier events of its endpoint, is delivered without changing the redirect ([Delivery](#delivery)).
 
 ## Notification webhook
 
@@ -246,13 +247,124 @@ The response body is ignored.
 
 ## Delivery
 
-- **One attempt.** Each webhook starts with a single `POST` with a JSON body. EUDIPLO does not retry.
-- **Synchronous, except status webhooks.** The wallet's request waits for your webhook, because a presentation webhook can change the redirect. Answer quickly and do slow work afterwards. [Session status webhooks](webhook-events.md#session-status-webhook) are sent after the wallet's request was answered.
-- **Limits.** A delivery, redirects included, ends after 60 seconds, and EUDIPLO reads at most 5 MiB of the answer. A later or larger answer counts as a failed delivery.
-- **Redirects.** EUDIPLO follows up to 5 redirects. Each target must pass the outbound URL policy below; `307` and `308` repeat the `POST`, other redirects continue with a `GET` without body. The API key header is only sent to the origin of the webhook URL, not to a redirect target on another origin.
-- **Presentation failures are best effort.** The session status is final before the webhook is sent. A failed delivery (connection error, non-2xx status, blocked URL) is logged and changes neither the session nor the wallet's result. Use [polling or the event stream](../presentation/receive-results.md) as a fallback.
-- **Cancellation webhooks are best effort.** The session is cancelled before the webhook is sent; a failed delivery is only logged.
-- **Session status webhooks are best effort.** The status is stored before the webhook is sent; a failed delivery is only logged, and a status change is not reported when EUDIPLO stops before it was sent. Per tenant and instance, at most 8 of them are sent at a time and at most 500 more wait; further ones are dropped and logged. So the session cleanup does not send one request per expired session at once, and a slow receiver of one tenant does not hold up the webhooks of others. They can arrive after a later webhook of the same session, for example `session.fetched` after `presentation.result`: order them by `updatedAt` and treat a final status as final.
-- **Wallet unit revocation webhooks are best effort.** The credentials are revoked before the webhook is sent; a failed delivery is only logged and not repeated.
-- **Notification failures are best effort.** EUDIPLO records the event and, for the session's first event, the session status before it sends the webhook. A failed delivery is logged and changes neither the session nor the answer to the wallet. The recorded events stay in `notifications` of the session.
-- **Outbound URL policy.** Webhook URLs must use HTTPS and resolve to public addresses unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allow otherwise. With `OUTBOUND_URL_ALLOWED_HOSTS` set, the host must also be on that list; see [environment variables](environment-variables.md#webhook). A blocked URL counts as a failed delivery.
+Every webhook of this page goes through an outbox: EUDIPLO stores the event, with its body, before it sends it, and sends it until your receiver answers with `2xx`. Claim requests to an [attribute provider](attribute-provider-api.md) are not events and are sent once.
+
+- **Stored first.** The event is stored right after the change it reports was stored (the session status, the notification, the cancellation, the revocation, the credential status change): presentation results and notifications before the wallet's request is answered, the other events right after. Once stored, it survives a restart and is delivered by any instance. The change and the event are not written in one transaction, so a process that stops in the moment between the two loses the event. Events are stored only for webhooks that receive them by their [`events`](webhook-events.md#choose-the-events).
+- **Event envelope.** Every body starts with `event_id`, `sequence` and `occurredAt`, followed by the fields of its webhook, `type` first ([Event envelope](#event-envelope)).
+- **At least once.** A delivery counts when your receiver answers with `2xx`. Anything else (connection error, timeout, other status, a [redirect](#redirect-and-limits) to a blocked URL) is retried with the same `event_id`, so a receiver that processed an event but did not answer in time gets it again. Ignore an `event_id` you already processed.
+- **Retries.** Retries back off exponentially: 10 seconds after the first failure, doubling up to one hour between attempts, with ±20% jitter, for `WEBHOOK_RETRY_WINDOW` (default 72 hours). Each instance looks for due events every `WEBHOOK_DELIVERY_INTERVAL` seconds (default 5); a new event is sent right away. Per tenant, an instance sends at most 8 webhooks at once and a run of the job takes at most 8 targets, tenants taking turns, so further events wait for the next run.
+- **In order.** The events of one webhook endpoint are sent one after the other in `sequence` order: while an event is retried, the later ones of that endpoint wait. The webhook of a presentation request belongs to one session, so its events are ordered per session.
+- **Deleted endpoints.** The waiting events of a deleted webhook endpoint fail at their next attempt (`the webhook endpoint no longer exists`) and are not retried; events held for a paused endpoint that was deleted fail when a new endpoint with the same ID sends its first event, and are deleted with their retention otherwise. Its signing secret and pause are deleted with it, so a new endpoint with the same ID starts unsigned.
+- **Current URL.** Each attempt goes to the URL the endpoint has then, so correcting a wrong URL delivers the waiting events there; a redelivery sends an old event to the current URL too.
+- **Paused endpoints.** When an event of a webhook endpoint is still not delivered at the end of the retry window, it is marked `failed` and the endpoint is paused: new events are stored and wait. [Resume](#pause-and-resume) the endpoint once your receiver works again; its failed and waiting events are then sent in order. A request's webhook is not paused; its events are marked `failed`.
+- **The presentation answer.** The wallet's request waits for the presentation webhook when no earlier event of the same webhook is waiting, because its answer can [change the redirect](#redirect-override). Answer quickly and do slow work afterwards. When the first attempt fails, or earlier events of the endpoint are still waiting, the wallet goes to the configured redirect URI and the result is delivered later. The session's result never depends on the webhook.
+- **The other webhooks** are sent after the request that caused them was answered. Their delivery changes neither the session nor the wallet's answer; the recorded notifications stay in `notifications` of the session.
+- **Retention.** Events are kept for `WEBHOOK_EVENT_RETENTION` (default 7 days), delivered or not and independent of the session retention, so you can read them with the [event API](#event-api) after an outage. An event of a paused endpoint is deleted after that time without being delivered. Events hold the body of the webhook, including the presented credentials of a presentation result, encrypted at rest with the [encryption key](../operate/encryption-keys.md); deleting or anonymizing a session does not delete its events.
+
+### Event envelope
+
+```json
+{
+    "event_id": "5f0d3c1e-7a0b-4a8e-9b51-2c6f1f3e8d42",
+    "sequence": 1287,
+    "occurredAt": "2026-12-01T10:15:30.123Z",
+    "type": "session.cancelled",
+    "status": "cancelled",
+    "session": "a6318799-dff4-4b60-9d1d-58703611bd23",
+    "reference": "order-4711"
+}
+```
+
+| Field        | Description |
+| ------------ | ----------- |
+| `event_id`   | Unique ID of the event; the same in every attempt and in the `webhook-id` header. Use it to drop duplicates. |
+| `sequence`   | Position among all webhook events of the tenant: it grows by one per event, without gaps. A tenant with several webhooks spreads its sequence over them, so the numbers one endpoint receives can skip; the [event API](#event-api) lists them all. |
+| `occurredAt` | When the event was stored (ISO 8601, UTC). |
+
+The fields after them are the payload of the webhook, as described above. The examples above leave the envelope out.
+
+### Signatures
+
+A webhook endpoint with a signing secret signs every delivery as in [Standard Webhooks](https://www.standardwebhooks.com), with three headers:
+
+| Header              | Value |
+| ------------------- | ----- |
+| `webhook-id`        | The `event_id` |
+| `webhook-timestamp` | When this attempt was sent, in seconds since the epoch |
+| `webhook-signature` | `v1,` and the base64 HMAC-SHA256 of `<webhook-id>.<webhook-timestamp>.<body>`, keyed with the base64-decoded part of the secret after `whsec_` |
+
+`webhook-id` and `webhook-timestamp` are sent without a secret too. A receiver checks a delivery like this:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+function verify(secret: string, headers: Record<string, string>, rawBody: string): boolean {
+    const id = headers["webhook-id"];
+    const timestamp = Number(headers["webhook-timestamp"]);
+    // Refuse old deliveries, so that a captured one cannot be replayed.
+    if (Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
+    const key = Buffer.from(secret.slice("whsec_".length), "base64");
+    const expected = Buffer.from(
+        "v1," + createHmac("sha256", key).update(`${id}.${timestamp}.${rawBody}`).digest("base64"),
+    );
+    return headers["webhook-signature"].split(" ").some((candidate) => {
+        const given = Buffer.from(candidate);
+        return given.length === expected.length && timingSafeEqual(given, expected);
+    });
+}
+```
+
+Check the signature over the raw body as received, before parsing it. Standard Webhooks libraries accept the secret as it is.
+
+Generate the secret with `POST /api/issuer/webhook-endpoints/{id}/signing-secret` (`issuance:manage` or `presentation:manage`). The answer holds it once as `signingSecret`; EUDIPLO stores it encrypted and never shows it again. Calling it again replaces the secret at once, so update your receiver right after. The secret is no part of the endpoint's configuration: exports and imports leave it out, and an endpoint without one, such as every endpoint created before this feature, sends unsigned deliveries. `GET /api/issuer/webhook-endpoints/{id}/delivery` shows whether deliveries are signed. The webhook of a presentation request has no secret and is never signed.
+
+In the Web Client, the **Authentication** card of the endpoint (**Integrations → Webhook Endpoints**) says whether deliveries are signed. **Generate signing secret** (or **Rotate signing secret**) asks for confirmation and then shows the new secret once, with a copy button.
+
+### Pause and resume
+
+`GET /api/issuer/webhook-endpoints/{id}/delivery` (`issuance:read` or `presentation:read`) answers whether the endpoint is paused (`pausedAt`, `pauseReason`) and how many of its stored events are `pending`, `delivered` and `failed`. `POST /api/issuer/webhook-endpoints/{id}/resume` (`issuance:manage` or `presentation:manage`) ends the pause and makes the endpoint's failed and waiting events pending again with a new retry window; they are sent in sequence order. It also requeues failed events of an endpoint that is not paused. The new retry window still ends at the event's retention, counted from when it was stored: an event older than `WEBHOOK_EVENT_RETENTION` is already deleted. The audit log records both the new signing secret and the resume.
+
+In the Web Client, the list of webhook endpoints marks a paused endpoint with **Paused**. Its page shows since when and why in a banner, with the event counts and **Resume deliveries**. While the endpoint is not paused, the **Delivery** card shows the counts and offers **Retry failed events** when failed events are stored.
+
+### Event API
+
+`GET /api/webhook-events?after=<sequence>&limit=<n>` returns the tenant's webhook events with a `sequence` greater than `after`, in sequence order, at most `limit` (default 100, up to 500) per page:
+
+```json
+{
+    "events": [
+        {
+            "event_id": "5f0d3c1e-7a0b-4a8e-9b51-2c6f1f3e8d42",
+            "sequence": 1287,
+            "type": "session.cancelled",
+            "occurredAt": "2026-12-01T10:15:30.123Z",
+            "session": "a6318799-dff4-4b60-9d1d-58703611bd23",
+            "reference": "order-4711",
+            "body": { "event_id": "5f0d3c1e-…", "sequence": 1287, "…": "the body the webhook receives" },
+            "delivery": {
+                "status": "delivered",
+                "attempts": 3,
+                "nextAttemptAt": null,
+                "lastAttemptAt": "2026-12-01T10:16:10.512Z",
+                "lastError": "the webhook answered with HTTP 503",
+                "deliveredAt": "2026-12-01T10:16:10.512Z",
+                "webhookEndpointId": "membership-results"
+            }
+        }
+    ],
+    "next": 1287,
+    "hasMore": false
+}
+```
+
+`body` is what the webhook receives and what its signature covers, except that the raw tokens of `includeRawTokensFor` are left out: only the receiver that asked for them gets them. Store the last `sequence` you processed and pass it as `after`; pass `next` to read the following page. `next` can be ahead of the last listed event when events you may not read were skipped. The API reads events as the session API reads sessions: `issuance:offer`, `presentation:request` or `sessions:read`, limited to the session types and configurations the client may read; a client that reads a session type only through `sessions:read` does not get its `session.fetched` events. Add `webhookEndpointId=<id>` for the events of one webhook endpoint and `status=pending|delivered|failed` for one delivery status, for example `?webhookEndpointId=membership-results&status=failed`; `next` then moves over the matching events only. `GET /api/webhook-events/{event_id}` returns one event.
+
+`POST /api/webhook-events/{event_id}/redeliver` sends a stored event again, with the same `event_id` and `sequence`, ahead of the later waiting events of its webhook. It needs the roles that cancel sessions of the event's type and is recorded in the audit log. As for resume, the event is still deleted at the end of its retention. An event of a paused endpoint waits until the endpoint is resumed.
+
+In the Web Client, **View events** on the endpoint's page lists the events stored for that endpoint, oldest first, with their session, delivery state, attempts and last error, and a **Redeliver** button per event. It reads them with `webhookEndpointId`, and with `status` when a delivery state is chosen; **Load more** reads the next page. As with the API, it lists only events of sessions the caller may read, so the counts on the endpoint's page can be higher.
+
+### Redirect and limits
+
+- **Limits.** A delivery, redirects included, ends after 60 seconds, and EUDIPLO reads at most 5 MiB of the answer. A later or larger answer counts as a failed attempt.
+- **Redirects.** EUDIPLO follows up to 5 redirects. Each target must pass the outbound URL policy below; `307` and `308` repeat the `POST`, other redirects continue with a `GET` without body. The API key header and the `webhook-*` headers are only sent to the origin of the webhook URL, not to a redirect target on another origin.
+- **Outbound URL policy.** Webhook URLs must use HTTPS and resolve to public addresses unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allow otherwise. With `OUTBOUND_URL_ALLOWED_HOSTS` set, the host must also be on that list; see [environment variables](environment-variables.md#webhook). A blocked URL counts as a failed attempt.

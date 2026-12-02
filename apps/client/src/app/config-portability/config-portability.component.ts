@@ -491,6 +491,7 @@ export class ConfigPortabilityComponent implements OnInit, PageWithUnsavedChange
       WebhookEndpoint: '/webhook-endpoints',
       TrustList: '/trust-list',
       FederationTrustAnchor: '/federation-trust-anchor',
+      IssuancePolicy: '/issuance-policies',
       StatusList: '/status-lists',
     };
     const base = routesByKind[resource.kind];

@@ -104,6 +104,10 @@ describe("comparable", () => {
         expect(comparable("01/15/1990", ["date"])).toBe("01/15/1990");
     });
 
+    it("leaves a date-time with an invalid time unchanged with `date`", () => {
+        expect(comparable("1990-01-15Tfoo", ["date"])).toBe("1990-01-15Tfoo");
+    });
+
     it("treats null, absent and empty values as missing", () => {
         expect(comparable(undefined, [])).toBeUndefined();
         expect(comparable(null, [])).toBeUndefined();
@@ -184,7 +188,8 @@ describe("evaluateSubjectBinding", () => {
         );
         expect(new SubjectBindingRejected(record)).toMatchObject({
             code: "subject_binding_mismatch",
-            message: "Subject binding mismatch: surname, birth_date",
+            // The wallet sees the outcome only, not which claims differed.
+            message: "Subject binding mismatch",
         });
     });
 
@@ -300,7 +305,7 @@ describe("evaluateSubjectBinding", () => {
         );
     });
 
-    it("reads mDOC element identifiers, which the verifier stores without namespace", () => {
+    it("reads mDOC claims by element identifier, as flattened across namespaces on the session", () => {
         const record = evaluate(
             { surname: "Muller" },
             { fields: [rule.fields[0]] },
@@ -312,6 +317,38 @@ describe("evaluateSubjectBinding", () => {
             ],
         );
         expect(record.outcome).toBe("match");
+    });
+
+    it("follows array indices in claim paths", () => {
+        const field = {
+            presented: ["nationalities", 0],
+            source: ["nationality"],
+        };
+        const presented = [{ id: "pid", values: [{ nationalities: ["DE"] }] }];
+        expect(
+            evaluate({ nationality: "DE" }, { fields: [field] }, presented)
+                .outcome,
+        ).toBe("match");
+        const record = evaluate(
+            { nationality: "DE" },
+            { fields: [{ ...field, presented: ["nationalities", 1] }] },
+            presented,
+        );
+        expect(record.fields[0].result).toBe("missing_presented");
+    });
+
+    it("reads `values` given as one object, and nothing from non-object values", () => {
+        const fields = [rule.fields[0]];
+        expect(
+            evaluate({ surname: "Muller" }, { fields }, [
+                { id: "pid", values: { family_name: "Müller" } },
+            ]).outcome,
+        ).toBe("match");
+        expect(
+            evaluate({ surname: "Muller" }, { fields }, [
+                { id: "pid", values: ["x"] },
+            ]).fields[0].result,
+        ).toBe("missing_presented");
     });
 
     it("does not read inherited properties", () => {

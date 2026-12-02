@@ -165,12 +165,27 @@ describe("Issuance - subject binding", () => {
             credentialConfigurationId: "citizen",
             nonce: nonce.c_nonce,
         });
-        return client.retrieveCredentials({
+        const result = await client.retrieveCredentials({
             accessToken: accessTokenResponse.access_token,
             credentialConfigurationId: "citizen",
             issuerMetadata,
             proofs: { jwt: Array.from({ length: proofCount }, () => jwt) },
         });
+        /** Polls the Deferred Credential Endpoint as the wallet does. */
+        const poll = async (transactionId: string) => {
+            const endpoint =
+                issuerMetadata.credentialIssuer.deferred_credential_endpoint;
+            if (!endpoint) throw new Error("no deferred_credential_endpoint");
+            return request(app.getHttpServer())
+                .post(new URL(endpoint).pathname)
+                .trustLocalhost()
+                .set(
+                    "Authorization",
+                    `Bearer ${accessTokenResponse.access_token}`,
+                )
+                .send({ transaction_id: transactionId });
+        };
+        return { ...result, poll };
     }
 
     async function credentialError(offer: any, proofCount = 1) {
@@ -236,9 +251,8 @@ describe("Issuance - subject binding", () => {
         const error = await credentialError(offer);
         expect(error).toMatchObject({
             error: "credential_request_denied",
-            error_description: "Subject binding mismatch: town",
+            error_description: "Subject binding mismatch",
         });
-        expect(error?.error_description).not.toContain("Berlin");
         expect((await sessionOf(offer)).subjectBindings.citizen).toMatchObject({
             outcome: "mismatch",
             action: "reject",
@@ -308,6 +322,10 @@ describe("Issuance - subject binding", () => {
             claims: { town: "Berlin" },
             session: offer.body.session,
         }).expect(409);
+        // The wallet keeps polling: the transaction is still pending.
+        const pending = await response.poll(transactionId as string);
+        expect(pending.status).toBe(202);
+        expect(pending.body).toMatchObject({ transaction_id: transactionId });
 
         const done = await complete({
             claims: { town: "München" },
@@ -339,8 +357,12 @@ describe("Issuance - subject binding", () => {
             .expect(200);
         expect(failed.body).toMatchObject({
             status: "failed",
-            message: "subject_binding_mismatch: Subject binding mismatch: town",
+            message: "subject_binding_mismatch: Subject binding mismatch",
         });
+        // The wallet learns that the credential will not be issued.
+        const denied = await response.poll(transactionId as string);
+        expect(denied.status).toBe(400);
+        expect(denied.body.error).toBe("credential_request_denied");
     });
 
     test("denies a batch request held for review instead of reporting its proofs as invalid", async () => {

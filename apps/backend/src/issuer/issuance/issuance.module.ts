@@ -7,6 +7,10 @@ import { v4 } from "uuid";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../event-register/ports/event-recorder.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
 import { ChangeSessionState } from "../../session/application/change-session-state.js";
 import { CreateSession } from "../../session/application/create-session.js";
@@ -38,6 +42,10 @@ import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
     type CredentialConfigurationRepository,
 } from "../configuration/credentials/ports/credential-configuration.repository.js";
+import {
+    ISSUANCE_POLICY_LOOKUP,
+    type IssuancePolicyLookup,
+} from "../configuration/credentials/ports/issuance-policy-lookup.js";
 import { IssuanceService } from "../configuration/issuance/issuance.service.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
@@ -77,6 +85,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
 import { AuthorizationModule } from "./oid4vci/authorization/authorization.module.js";
@@ -343,6 +352,17 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 ),
         },
         {
+            provide: ResolveSessionIssuancePolicies,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) => new ResolveSessionIssuancePolicies(configurations, policies),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -350,6 +370,8 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
+                ResolveSessionIssuancePolicies,
+                EVENT_RECORDER,
             ],
             useFactory: (
                 sessions: CreateSession,
@@ -357,6 +379,8 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
+                issuancePolicies: ResolveSessionIssuancePolicies,
+                events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
                     sessions,
@@ -368,6 +392,8 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                         getForTenant: (tenantId) =>
                             issuance.getIssuanceConfiguration(tenantId),
                     },
+                    issuancePolicies,
+                    events,
                 ),
         },
         {
@@ -395,11 +421,16 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
         },
         {
             provide: CheckSubjectBinding,
-            inject: [CREDENTIAL_CONFIGURATION_REPOSITORY, SessionStore],
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                SessionStore,
+                EVENT_RECORDER,
+            ],
             useFactory: (
                 configurations: CredentialConfigurationRepository,
                 sessions: SessionStore,
-            ) => new CheckSubjectBinding(configurations, sessions),
+                events: EventRecorder,
+            ) => new CheckSubjectBinding(configurations, sessions, events),
         },
         {
             provide: CompleteDeferredCredential,
@@ -408,25 +439,30 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
                 CheckSubjectBinding,
+                EVENT_RECORDER,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
                 subjectBinding: CheckSubjectBinding,
+                events: EventRecorder,
             ) =>
                 new CompleteDeferredCredential(
                     transactions,
                     sessions,
                     issuer,
                     subjectBinding,
+                    events,
                 ),
         },
         {
             provide: FailDeferredCredential,
-            inject: [DEFERRED_TRANSACTION_REPOSITORY],
-            useFactory: (transactions: DeferredTransactionRepository) =>
-                new FailDeferredCredential(transactions),
+            inject: [DEFERRED_TRANSACTION_REPOSITORY, EVENT_RECORDER],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                events: EventRecorder,
+            ) => new FailDeferredCredential(transactions, events),
         },
         ResolveDeferredCredentialRetrieval,
         ResolveAuthorizedCredentialConfiguration,
@@ -464,11 +500,16 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
         },
         {
             provide: IssueCredentialsFromProofs,
-            inject: [CREDENTIAL_PROOF_VERIFIER, IssueCredentialsForKeys],
+            inject: [
+                CREDENTIAL_PROOF_VERIFIER,
+                IssueCredentialsForKeys,
+                EVENT_RECORDER,
+            ],
             useFactory: (
                 verifier: CredentialProofVerifier,
                 issuer: IssueCredentialsForKeys,
-            ) => new IssueCredentialsFromProofs(verifier, issuer),
+                events: EventRecorder,
+            ) => new IssueCredentialsFromProofs(verifier, issuer, events),
         },
         {
             provide: HandleCredentialNotification,

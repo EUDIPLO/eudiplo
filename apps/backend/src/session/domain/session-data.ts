@@ -49,6 +49,16 @@ interface SessionTransactionData {
     credential_ids: string[];
     [key: string]: any;
 }
+/**
+ * The issuance policy a credential configuration of the session was issued
+ * under: its ID, the version that applied and the OID the credential carries.
+ */
+export interface SessionIssuancePolicy {
+    credentialConfigurationId: string;
+    policyId: string;
+    version: number;
+    oid: string;
+}
 export interface Notification {
     id: string;
     event?: NotificationEvent;
@@ -125,6 +135,13 @@ export interface SessionData {
     credentialPayload?: SessionOfferRequest;
     /** Plaintext copy of the offered credential configuration ids. */
     credentialConfigurationIds?: string[] | null;
+    /** Issuance policies of the session's credential configurations. */
+    issuancePolicies?: SessionIssuancePolicy[] | null;
+    /**
+     * Presentation configurations whose interactive authorization step the
+     * wallet completed with a verified presentation in this session.
+     */
+    completedPresentationConfigIds?: string[] | null;
     webhookEndpointId?: string;
     notifications: Notification[];
     requestId?: string;

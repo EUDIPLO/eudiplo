@@ -23,6 +23,7 @@ import {
     test,
 } from "vitest";
 import { AppModule } from "../../src/app.module.js";
+import { AuditLogService } from "../../src/audit-log/audit-log.service.js";
 import { KmsConfigService } from "../../src/crypto/key/kms/kms-config.service.js";
 import { KmsProviderRegistry } from "../../src/crypto/key/kms/kms-provider.registry.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
@@ -196,6 +197,15 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         expect(storedTenantConfig().providers[1].vaultToken).toBe(
             TENANT_SECRET,
         );
+
+        // The audit entry names the top-level fields, never a credential.
+        const [entry] = await app
+            .get(AuditLogService)
+            .listByTenant(TENANT_ID, { actionType: ["kms_config_updated"] }, 1);
+        expect(entry.changedFields).toEqual(["defaultProvider", "providers"]);
+        const recorded = JSON.stringify(entry);
+        expect(recorded).not.toContain(TENANT_SECRET);
+        expect(recorded).not.toContain("vaultToken");
     });
 
     test("never returns credentials of the tenant or the global configuration", async () => {
@@ -1397,5 +1407,18 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             ).toEqual(["RESOURCE_DETACHED"]);
             expect(plan.body.applicable).toBe(true);
         });
+    });
+
+    test("records a reset of the tenant KMS configuration", async () => {
+        await request(app.getHttpServer())
+            .delete("/key-chain/providers/config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(204);
+        const entries = await app
+            .get(AuditLogService)
+            .listByTenant(TENANT_ID, { actionType: ["kms_config_reset"] }, 1);
+        expect(entries).toEqual([
+            expect.objectContaining({ actionType: "kms_config_reset" }),
+        ]);
     });
 });

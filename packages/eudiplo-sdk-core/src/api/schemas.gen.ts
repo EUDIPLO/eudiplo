@@ -215,6 +215,171 @@ export const TerminusHealthCheckResultSchema = {
     ]
 } as const;
 
+export const RegisterEventResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        eventId: {
+            type: 'string',
+            description: 'Unique ID of the event (UUID)'
+        },
+        tenantId: {
+            type: 'string'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Position in the tenant\'s register, 1, 2, 3, ... without gaps'
+        },
+        timestamp: {
+            type: 'string',
+            description: 'When the event was recorded, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)'
+        },
+        sessionId: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        reference: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The caller\'s reference of the session (`reference` of the offer request), if any'
+        },
+        type: {
+            type: 'string',
+            description: 'Event type, such as `credential.signed`'
+        },
+        outcome: {
+            enum: [
+                'success',
+                'failure'
+            ],
+            type: 'string'
+        },
+        reason: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        details: {
+            type: [
+                'object',
+                'null'
+            ],
+            additionalProperties: true,
+            description: 'Identifiers, outcomes and digests of the event type'
+        },
+        prevHash: {
+            type: 'string',
+            description: 'Hash of the tenant\'s previous event (hex)'
+        },
+        hash: {
+            type: 'string',
+            description: 'SHA-256 (hex) of the RFC 8785 JSON of all other members of the event'
+        }
+    },
+    required: [
+        'eventId',
+        'tenantId',
+        'sequence',
+        'timestamp',
+        'sessionId',
+        'reference',
+        'type',
+        'outcome',
+        'reason',
+        'details',
+        'prevHash',
+        'hash'
+    ]
+} as const;
+
+export const EventChainProblemDtoSchema = {
+    type: 'object',
+    properties: {
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the event that failed, or the one expected there'
+        },
+        problem: {
+            enum: [
+                'hash_mismatch',
+                'prev_hash_mismatch',
+                'sequence_gap',
+                'tenant_mismatch',
+                'malformed'
+            ],
+            type: 'string'
+        },
+        message: {
+            type: 'string'
+        }
+    },
+    required: [
+        'sequence',
+        'problem',
+        'message'
+    ]
+} as const;
+
+export const EventChainVerificationDtoSchema = {
+    type: 'object',
+    properties: {
+        valid: {
+            type: 'boolean',
+            description: 'Whether every checked event is intact and linked'
+        },
+        count: {
+            type: 'number',
+            description: 'Number of events checked'
+        },
+        firstSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        lastSequence: {
+            type: [
+                'number',
+                'null'
+            ]
+        },
+        firstPrevHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`prevHash` of the first checked event'
+        },
+        headHash: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: '`hash` of the last checked event'
+        },
+        error: {
+            description: 'The first problem found; checking stops there',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/EventChainProblemDto'
+                }
+            ]
+        }
+    },
+    required: [
+        'valid',
+        'count',
+        'firstSequence',
+        'lastSequence',
+        'firstPrevHash',
+        'headHash'
+    ]
+} as const;
+
 export const RoleDtoSchema = {
     type: 'object',
     properties: {
@@ -391,18 +556,34 @@ export const ImportTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -465,18 +646,34 @@ export const SessionStorageConfigSchema = {
     properties: {
         ttlSeconds: {
             type: 'number',
-            description: 'Time-to-live for sessions in seconds. If not set, uses global SESSION_TTL.',
+            description: 'Retention of session claims in seconds: after it, claims, offers, requests and keys are cleared, or the session is deleted in cleanupMode \'full\'. If not set, uses global SESSION_TTL.',
             example: 86400,
             minimum: 60
         },
         cleanupMode: {
             type: 'string',
-            description: 'Cleanup mode: \'full\' deletes everything, \'anonymize\' keeps metadata but removes PII.',
+            description: 'Cleanup mode: \'full\' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; \'anonymize\' never deletes and only clears personal data.',
             enum: [
                 'full',
                 'anonymize'
             ],
             default: 'full'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of evidence: presented credentials and their verification results. If not set, uses SESSION_EVIDENCE_RETENTION, or the TTL. With cleanupMode \'full\' a session is deleted once both its TTL and its evidence retention have passed.',
+            example: 31536000,
+            minimum: 60
+        },
+        logRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of stored session log entries. If not set, uses SESSION_LOG_RETENTION, or keeps them until their session is deleted.',
+            example: 2592000,
+            minimum: 60
+        },
+        keepIssuanceRecords: {
+            type: 'boolean',
+            description: 'Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. If not set, uses SESSION_KEEP_ISSUANCE_RECORDS (default true).'
         }
     }
 } as const;
@@ -731,18 +928,34 @@ export const CreateTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -925,18 +1138,34 @@ export const UpdateTenantDtoSchema = {
             description: 'Optional tenant-specific session storage configuration.',
             properties: {
                 ttlSeconds: {
-                    description: 'Session time-to-live in seconds.',
+                    description: 'Retention of session claims in seconds.',
                     type: 'integer',
                     minimum: 60,
-                    maximum: 9007199254740991
+                    maximum: 3153600000
                 },
                 cleanupMode: {
-                    description: 'Whether to fully delete or anonymize expired sessions.',
+                    description: 'Whether sessions are deleted once their retention ends (\'full\', except kept issuance records and sessions under legal hold) or only anonymized.',
                     type: 'string',
                     enum: [
                         'full',
                         'anonymize'
                     ]
+                },
+                evidenceRetentionSeconds: {
+                    description: 'Retention in seconds of presented credentials and their verification results; unset follows the TTL.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                logRetentionSeconds: {
+                    description: 'Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.',
+                    type: 'integer',
+                    minimum: 60,
+                    maximum: 3153600000
+                },
+                keepIssuanceRecords: {
+                    description: 'Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false
@@ -1054,9 +1283,14 @@ export const AuditLogResponseDtoSchema = {
                 'credential_config_deleted',
                 'status_list_config_updated',
                 'status_list_config_reset',
+                'credential_status_changed',
+                'bulk_revocation_created',
                 'webhook_endpoint_created',
                 'webhook_endpoint_updated',
                 'webhook_endpoint_deleted',
+                'webhook_endpoint_signing_secret_generated',
+                'webhook_endpoint_resumed',
+                'webhook_event_redelivered',
                 'oidc_client_created',
                 'oidc_client_updated',
                 'oidc_client_deleted',
@@ -1069,6 +1303,9 @@ export const AuditLogResponseDtoSchema = {
                 'federation_trust_anchor_created',
                 'federation_trust_anchor_updated',
                 'federation_trust_anchor_deleted',
+                'issuance_policy_created',
+                'issuance_policy_updated',
+                'issuance_policy_deleted',
                 'config_bundle_exported',
                 'config_bundle_imported',
                 'config_client_secret_generated',
@@ -1076,7 +1313,42 @@ export const AuditLogResponseDtoSchema = {
                 'config_resource_reattached',
                 'config_resource_exported',
                 'session_cancelled',
-                'audit_log_pruned'
+                'legal_hold_set',
+                'legal_hold_lifted',
+                'audit_log_pruned',
+                'session_listed',
+                'session_read',
+                'session_logs_read',
+                'session_events_read',
+                'session_credential_status_read',
+                'access_denied',
+                'client_authentication_failed',
+                'key_chain_created',
+                'key_chain_imported',
+                'key_chain_updated',
+                'key_chain_deleted',
+                'key_chain_rotated',
+                'key_chain_retired_key_withdrawn',
+                'trust_list_created',
+                'trust_list_updated',
+                'trust_list_deleted',
+                'client_created',
+                'client_updated',
+                'client_deleted',
+                'client_secret_rotated',
+                'user_created',
+                'user_updated',
+                'user_deleted',
+                'session_config_updated',
+                'session_config_reset',
+                'session_deleted',
+                'status_list_created',
+                'status_list_updated',
+                'status_list_deleted',
+                'kms_config_updated',
+                'kms_config_reset',
+                'cache_cleared',
+                'file_uploaded'
             ],
             type: 'string'
         },
@@ -4433,10 +4705,11 @@ export const WebhookEndpointEntitySchema = {
                     'session.cancelled',
                     'credentials.revoked',
                     'session.fetched',
-                    'session.expired'
+                    'session.expired',
+                    'credentials.status_changed'
                 ]
             },
-            description: 'Events sent to this endpoint. When not set, all except session.fetched and session.expired.'
+            description: 'Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.'
         },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
@@ -4925,7 +5198,7 @@ export const SubjectBindingSchema = {
                                 }
                             ]
                         },
-                        description: 'Path of the claim in the claims the attribute provider returns or the deferred completion sends, for example ["surname"].'
+                        description: 'Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example ["surname"].'
                     },
                     normalize: {
                         description: 'Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.',
@@ -4982,7 +5255,7 @@ export const SubjectBindingSchema = {
     required: [
         'fields'
     ],
-    description: 'Checks that the claims from the attribute provider or a deferred completion belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.',
+    description: 'Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.',
     additionalProperties: false
 } as const;
 
@@ -5640,6 +5913,13 @@ export const CredentialConfigSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         attributeProvider: {
             $ref: '#/components/schemas/AttributeProviderEntity'
         },
@@ -5813,6 +6093,13 @@ export const CredentialConfigCreateSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         webhookEndpointId: {
             type: [
                 'string',
@@ -5976,6 +6263,13 @@ export const CredentialConfigUpdateSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         webhookEndpointId: {
             type: [
                 'string',
@@ -6024,6 +6318,329 @@ export const CredentialConfigUpdateSchema = {
             type: 'number'
         }
     }
+} as const;
+
+export const IssuancePolicyRulesDtoSchema = {
+    type: 'object',
+    properties: {
+        requiredPresentationConfigId: {
+            type: 'string',
+            description: 'Presentation configuration the wallet must complete as an `openid4vp_presentation` step in `iaeActions`.'
+        },
+        walletAttestationRequired: {
+            type: 'boolean',
+            description: 'The issuance configuration must require a wallet attestation at the issuance level and at every enabled authorization server.'
+        },
+        acceptedWalletProviderTrustListIds: {
+            description: 'Managed trust lists (IDs) of the accepted wallet providers.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        keyAttestationRequired: {
+            type: 'boolean',
+            description: 'Credential configurations must set `config.keyAttestationsRequired`.'
+        },
+        acceptedKeyStorageLevels: {
+            description: 'Accepted `key_storage` levels of required key attestations.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        maxCredentialLifetimeSeconds: {
+            type: 'number',
+            description: 'Longest `lifeTime` in seconds of credential configurations under the policy.'
+        },
+        statusManagementRequired: {
+            type: 'boolean',
+            description: 'Credential configurations must set `statusManagement: true`.'
+        },
+        issuanceMode: {
+            enum: [
+                'immediate',
+                'deferred',
+                'deferred-with-approval'
+            ],
+            type: 'string',
+            description: 'How credentials under the policy are issued.'
+        }
+    }
+} as const;
+
+export const IssuancePolicyResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            description: 'Identifier of the policy'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        oid: {
+            type: 'string',
+            description: 'Object identifier of the policy, carried by issued credentials as `credential_policy_oid`',
+            example: '1.3.6.1.4.1.99999.1.1'
+        },
+        description: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Description of the policy'
+        },
+        rules: {
+            $ref: '#/components/schemas/IssuancePolicyRulesDto'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the policy: 1 when created, increased by every change of the OID or the rules',
+            example: 1
+        }
+    },
+    required: [
+        'id',
+        'tenantId',
+        'oid',
+        'rules',
+        'version'
+    ]
+} as const;
+
+export const IssuancePolicyVersionResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        policyId: {
+            type: 'string',
+            description: 'Identifier of the policy'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        version: {
+            type: 'number',
+            description: 'Version number',
+            example: 1
+        },
+        oid: {
+            type: 'string',
+            description: 'Object identifier of this version'
+        },
+        description: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        rules: {
+            $ref: '#/components/schemas/IssuancePolicyRulesDto'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When this version was stored'
+        }
+    },
+    required: [
+        'policyId',
+        'tenantId',
+        'version',
+        'oid',
+        'rules',
+        'createdAt'
+    ]
+} as const;
+
+export const CreateIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            pattern: '^[A-Za-z0-9._-]+$',
+            description: 'Unique identifier of the issuance policy in the tenant.'
+        },
+        oid: {
+            type: 'string',
+            maxLength: 255,
+            pattern: '^[0-2](\\.(0|[1-9]\\d*))+$',
+            description: 'Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 1000
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional description of the policy.'
+        },
+        rules: {
+            type: 'object',
+            properties: {
+                requiredPresentationConfigId: {
+                    description: 'Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.',
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 255
+                },
+                walletAttestationRequired: {
+                    description: 'Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.',
+                    type: 'boolean'
+                },
+                acceptedWalletProviderTrustListIds: {
+                    description: 'Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                keyAttestationRequired: {
+                    description: 'Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.',
+                    type: 'boolean'
+                },
+                acceptedKeyStorageLevels: {
+                    description: 'Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                maxCredentialLifetimeSeconds: {
+                    description: 'Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.',
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                statusManagementRequired: {
+                    description: 'Require status management. A credential configuration under this policy must set `statusManagement: true`.',
+                    type: 'boolean'
+                },
+                issuanceMode: {
+                    description: 'How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.',
+                    type: 'string',
+                    enum: [
+                        'immediate',
+                        'deferred',
+                        'deferred-with-approval'
+                    ]
+                }
+            },
+            additionalProperties: false,
+            description: 'Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.'
+        }
+    },
+    required: [
+        'id',
+        'oid',
+        'rules'
+    ],
+    additionalProperties: false
+} as const;
+
+export const UpdateIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        oid: {
+            type: 'string',
+            maxLength: 255,
+            pattern: '^[0-2](\\.(0|[1-9]\\d*))+$',
+            description: 'Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 1000
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional description of the policy.'
+        },
+        rules: {
+            type: 'object',
+            properties: {
+                requiredPresentationConfigId: {
+                    description: 'Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.',
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 255
+                },
+                walletAttestationRequired: {
+                    description: 'Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.',
+                    type: 'boolean'
+                },
+                acceptedWalletProviderTrustListIds: {
+                    description: 'Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                keyAttestationRequired: {
+                    description: 'Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.',
+                    type: 'boolean'
+                },
+                acceptedKeyStorageLevels: {
+                    description: 'Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                maxCredentialLifetimeSeconds: {
+                    description: 'Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.',
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                statusManagementRequired: {
+                    description: 'Require status management. A credential configuration under this policy must set `statusManagement: true`.',
+                    type: 'boolean'
+                },
+                issuanceMode: {
+                    description: 'How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.',
+                    type: 'string',
+                    enum: [
+                        'immediate',
+                        'deferred',
+                        'deferred-with-approval'
+                    ]
+                }
+            },
+            additionalProperties: false,
+            description: 'Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.'
+        }
+    },
+    additionalProperties: false
 } as const;
 
 export const TrustListRefSchema = {
@@ -9324,6 +9941,233 @@ export const FederationTrustAnchorInUseDtoSchema = {
     ]
 } as const;
 
+export const WebhookEventDeliveryDtoSchema = {
+    type: 'object',
+    properties: {
+        status: {
+            enum: [
+                'pending',
+                'delivered',
+                'failed'
+            ],
+            type: 'string',
+            description: '`pending` until the receiver answers with 2xx (`delivered`) or the retry window ends (`failed`).'
+        },
+        attempts: {
+            type: 'number',
+            description: 'Attempts made so far.'
+        },
+        nextAttemptAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'When the next attempt is due; null when the event is not pending or waits for its paused endpoint.'
+        },
+        lastAttemptAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time'
+        },
+        lastError: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Why the last attempt failed.'
+        },
+        deliveredAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time'
+        },
+        webhookEndpointId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The webhook endpoint the event goes to; null for the webhook of a presentation request.'
+        }
+    },
+    required: [
+        'status',
+        'attempts'
+    ]
+} as const;
+
+export const WebhookEventDtoSchema = {
+    type: 'object',
+    properties: {
+        event_id: {
+            type: 'string',
+            description: 'Unique ID of the event, the same in every delivery (`webhook-id` header).'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Position of the event among the tenant\'s webhook events: increases by one per event, without gaps.'
+        },
+        type: {
+            enum: [
+                'presentation.result',
+                'credential.notification',
+                'session.cancelled',
+                'credentials.revoked',
+                'session.fetched',
+                'session.expired',
+                'credentials.status_changed'
+            ],
+            type: 'string'
+        },
+        occurredAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        session: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        reference: {
+            type: 'string',
+            description: 'The caller reference of the session, when it has one.'
+        },
+        body: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'The body the webhook receives, envelope included, without the raw tokens of `includeRawTokensFor`.'
+        },
+        delivery: {
+            $ref: '#/components/schemas/WebhookEventDeliveryDto'
+        }
+    },
+    required: [
+        'event_id',
+        'sequence',
+        'type',
+        'occurredAt',
+        'body',
+        'delivery'
+    ]
+} as const;
+
+export const WebhookEventPageDtoSchema = {
+    type: 'object',
+    properties: {
+        events: {
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/WebhookEventDto'
+            }
+        },
+        next: {
+            type: 'number',
+            description: 'Pass as `after` for the next page. It can be ahead of the last event of the page when events the caller may not read were skipped.'
+        },
+        hasMore: {
+            type: 'boolean',
+            description: 'Whether more events may follow `next` right now.'
+        }
+    },
+    required: [
+        'events',
+        'next',
+        'hasMore'
+    ]
+} as const;
+
+export const WebhookEndpointEventCountsDtoSchema = {
+    type: 'object',
+    properties: {
+        pending: {
+            type: 'number'
+        },
+        delivered: {
+            type: 'number'
+        },
+        failed: {
+            type: 'number'
+        }
+    },
+    required: [
+        'pending',
+        'delivered',
+        'failed'
+    ]
+} as const;
+
+export const WebhookEndpointDeliveryDtoSchema = {
+    type: 'object',
+    properties: {
+        signed: {
+            type: 'boolean',
+            description: 'Whether deliveries carry a `webhook-signature`, i.e. the endpoint has a signing secret.'
+        },
+        pausedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            format: 'date-time',
+            description: 'Set while deliveries are paused after an event failed for the whole retry window.'
+        },
+        pauseReason: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        events: {
+            description: 'The endpoint\'s stored events per delivery status.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/WebhookEndpointEventCountsDto'
+                }
+            ]
+        }
+    },
+    required: [
+        'signed',
+        'events'
+    ]
+} as const;
+
+export const WebhookSigningSecretDtoSchema = {
+    type: 'object',
+    properties: {
+        signingSecret: {
+            type: 'string',
+            description: 'The new signing secret (`whsec_` and the base64 of 32 bytes). It replaces the old one at once and is not shown again.'
+        }
+    },
+    required: [
+        'signingSecret'
+    ]
+} as const;
+
+export const WebhookEndpointResumeDtoSchema = {
+    type: 'object',
+    properties: {
+        resumed: {
+            type: 'boolean',
+            description: 'Whether the endpoint was paused.'
+        },
+        pending: {
+            type: 'number',
+            description: 'Events of the endpoint that are now pending.'
+        }
+    },
+    required: [
+        'resumed',
+        'pending'
+    ]
+} as const;
+
 export const SubjectBindingFieldRecordDtoSchema = {
     type: 'object',
     properties: {
@@ -9367,11 +10211,11 @@ export const SubjectBindingFieldRecordDtoSchema = {
         },
         presentedDigest: {
             type: 'string',
-            description: 'SHA-256 of the normalised presented value, salted with the session ID (base64url). Absent when the value is missing.'
+            description: 'Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised presented value. Absent when the value is missing.'
         },
         sourceDigest: {
             type: 'string',
-            description: 'SHA-256 of the normalised source value, salted with the session ID (base64url). Absent when the value is missing.'
+            description: 'Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised source value. Absent when the value is missing.'
         }
     },
     required: [
@@ -9436,6 +10280,34 @@ export const SubjectBindingRecordDtoSchema = {
         'action',
         'checkedAt',
         'fields'
+    ]
+} as const;
+
+export const SessionIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Credential configuration the policy applies to.'
+        },
+        policyId: {
+            type: 'string',
+            description: 'ID of the issuance policy.'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the policy that applied when the offer was created or, once a credential was requested, when it was issued.'
+        },
+        oid: {
+            type: 'string',
+            description: 'Policy OID that credentials of this configuration carry as `credential_policy_oid`.'
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'policyId',
+        'version',
+        'oid'
     ]
 } as const;
 
@@ -9568,6 +10440,15 @@ export const SessionOutcomeDtoSchema = {
     required: [
         'result'
     ]
+} as const;
+
+export const SessionDeletionProtectionSchema = {
+    type: 'string',
+    enum: [
+        'legal_hold',
+        'issuance_record'
+    ],
+    description: 'Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.'
 } as const;
 
 export const AuthorizeQueriesSchema = {
@@ -9933,6 +10814,16 @@ export const SessionSchema = {
             ],
             type: 'string'
         },
+        issuancePolicies: {
+            description: 'Issuance policy (ID, version and OID) of each credential configuration\nof the session that references one. Recorded when the offer is created\nand updated with the version that applied when a credential is issued.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/SessionIssuancePolicyDto'
+            }
+        },
         outcome: {
             description: 'Structured outcome (success or failure, who decided it, provenance and\ndiagnostics, per credential). Set when a presentation is answered or a\nwallet sends its first OID4VCI notification; verbose detail stays in\nthe session log only.',
             anyOf: [
@@ -9953,6 +10844,13 @@ export const SessionSchema = {
                 $ref: '#/components/schemas/SubjectBindingRecordDto'
             },
             description: 'Latest subject-binding check per credential configuration ID, without claim values.'
+        },
+        deletionProtection: {
+            type: 'array',
+            description: 'Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.',
+            items: {
+                $ref: '#/components/schemas/SessionDeletionProtection'
+            }
         },
         id: {
             type: 'string',
@@ -10262,7 +11160,7 @@ export const SessionRetentionDtoSchema = {
     properties: {
         ttlSeconds: {
             type: 'number',
-            description: 'Seconds after creation when the maintenance job processes a session'
+            description: 'Seconds after creation when the maintenance job clears the claims of a session'
         },
         cleanupMode: {
             enum: [
@@ -10270,12 +11168,30 @@ export const SessionRetentionDtoSchema = {
                 'anonymize'
             ],
             type: 'string',
-            description: 'full: processed sessions are deleted and no longer counted; anonymize: they are kept with their status and still counted'
+            description: 'full: sessions are deleted and no longer counted once their TTL and evidence retention have passed, except kept issuance records and sessions under legal hold; anonymize: sessions are kept with their status and still counted'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Seconds after creation when presented credentials and their verification results are removed'
+        },
+        logRetentionSeconds: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Seconds after which a session log entry is deleted, counted from the entry; null keeps them until their session is deleted'
+        },
+        keepIssuanceRecords: {
+            type: 'boolean',
+            description: 'Whether issuance sessions whose credentials carry a status are kept (anonymized, never deleted)'
         }
     },
     required: [
         'ttlSeconds',
-        'cleanupMode'
+        'cleanupMode',
+        'evidenceRetentionSeconds',
+        'logRetentionSeconds',
+        'keepIssuanceRecords'
     ]
 } as const;
 
@@ -10470,6 +11386,31 @@ export const SessionLogEntryResponseDtoSchema = {
     ]
 } as const;
 
+export const StatusChangedByDtoSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            enum: [
+                'user',
+                'client',
+                'system'
+            ],
+            type: 'string'
+        },
+        id: {
+            type: 'string',
+            description: 'The user or client ID.'
+        },
+        display: {
+            type: 'string',
+            description: 'The client a user made the change with.'
+        }
+    },
+    required: [
+        'type'
+    ]
+} as const;
+
 export const CredentialStatusDtoSchema = {
     type: 'object',
     properties: {
@@ -10503,6 +11444,37 @@ export const CredentialStatusDtoSchema = {
             type: 'string',
             description: 'When the status value last changed, through POST /api/session/revoke, when activeCredentials revokes a previous credential, when revokeWithWalletUnit revokes it, or when a change of the embedded disclosure policy revokes it (ISO 8601). Absent if it has not changed since issuance, or only changed before this field was recorded.',
             format: 'date-time'
+        },
+        cause: {
+            enum: [
+                'api',
+                'active_credentials',
+                'wallet_unit_revoked',
+                'disclosure_policy_changed',
+                'bulk_revocation'
+            ],
+            type: 'string',
+            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange) or `bulk_revocation`. Absent if the status has not changed since issuance, or only changed before this was recorded.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Reason code of the last status change, one of `STATUS_CHANGE_REASONS`. Automatic changes set `wallet_revoked` (wallet unit), `policy_non_compliance` (disclosure policy) or `other` (replaced by a newer credential). Never published in the status list.'
+        },
+        comment: {
+            type: 'string',
+            description: 'Comment the requester gave with the last status change.'
+        },
+        changedBy: {
+            description: 'Who made the last status change: a `user` (with the client in `display`), a `client`, or `system` for automatic changes.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/StatusChangedByDto'
+                }
+            ]
+        },
+        bulkRevocationId: {
+            type: 'string',
+            description: 'ID of the bulk revocation job that made the last status change.'
         }
     },
     required: [
@@ -10532,6 +11504,18 @@ export const StatusUpdateDtoSchema = {
             minimum: 0,
             maximum: 2,
             description: 'New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
         }
     },
     required: [
@@ -10541,11 +11525,177 @@ export const StatusUpdateDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const StatusUpdateByReferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        reference: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The `reference` given with the offers. Every credential issued for an offer with this reference is updated, also after its session was deleted; for credentials issued before EUDIPLO recorded the reference with the status entry, only the sessions that still exist are found.'
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Optional credential configuration id. If omitted, all credentials linked to the session are updated.',
+            minLength: 1
+        },
+        status: {
+            type: 'integer',
+            minimum: 0,
+            maximum: 2,
+            description: 'New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
+        }
+    },
+    required: [
+        'reference',
+        'status'
+    ],
+    additionalProperties: false
+} as const;
+
+export const StatusChangeResultDtoSchema = {
+    type: 'object',
+    properties: {
+        sessions: {
+            type: 'number',
+            description: 'Sessions the covered credentials were issued in, including deleted ones.'
+        },
+        credentials: {
+            type: 'number',
+            description: 'Credentials (status entries) covered.'
+        },
+        changed: {
+            type: 'number',
+            description: 'Credentials whose status changed; the others had the requested status already.'
+        },
+        sessionIds: {
+            description: 'IDs of the sessions the covered credentials were issued in.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    },
+    required: [
+        'sessions',
+        'credentials',
+        'changed',
+        'sessionIds'
+    ]
+} as const;
+
+export const LegalHoldSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            description: 'ID of the legal hold'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant of the legal hold'
+        },
+        sessionId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The session the hold applies to'
+        },
+        reference: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'The session reference the hold applies to: every session of the tenant with this reference, also sessions created later'
+        },
+        reason: {
+            type: 'string',
+            description: 'Why the hold was set'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When the hold was set'
+        },
+        createdBy: {
+            required: [
+                'type'
+            ],
+            type: 'object',
+            description: 'Who set the hold: `type` (`user`, `client` or `system`) and the `id` of the user or client',
+            properties: {
+                type: {
+                    type: 'string',
+                    enum: [
+                        'user',
+                        'client',
+                        'system'
+                    ]
+                },
+                id: {
+                    type: 'string'
+                }
+            }
+        },
+        tenant: {
+            $ref: '#/components/schemas/TenantEntity'
+        }
+    },
+    required: [
+        'id',
+        'tenantId',
+        'reason',
+        'createdAt'
+    ]
+} as const;
+
+export const CreateLegalHoldDtoSchema = {
+    type: 'object',
+    properties: {
+        sessionId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The session to hold. Name exactly one of sessionId or reference.'
+        },
+        reference: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'The session reference to hold: every session of the tenant with this reference, also sessions created later. Name exactly one of sessionId or reference.'
+        },
+        reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 500,
+            description: 'Why the hold is set, for example a case number. Stored in plaintext with the hold and in the audit log: never put personal data into it.',
+            example: 'case 2026-114'
+        }
+    },
+    required: [
+        'reason'
+    ],
+    additionalProperties: false
+} as const;
+
 export const UpdateSessionConfigDtoSchema = {
     type: 'object',
     properties: {
         ttlSeconds: {
-            description: 'Time-to-live for sessions in seconds. Set to null to use global default.',
+            description: 'Retention of session claims in seconds; see SessionStorageConfig. Set to null to use global default.',
             example: 86400,
             minimum: 60,
             anyOf: [
@@ -10554,7 +11704,7 @@ export const UpdateSessionConfigDtoSchema = {
                         {
                             type: 'integer',
                             minimum: 60,
-                            maximum: 9007199254740991
+                            maximum: 3153600000
                         },
                         {
                             type: 'null'
@@ -10572,8 +11722,61 @@ export const UpdateSessionConfigDtoSchema = {
                 'full',
                 'anonymize'
             ],
-            description: 'Cleanup mode: \'full\' deletes everything, \'anonymize\' keeps metadata but removes PII.',
+            description: 'Cleanup mode: \'full\' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; \'anonymize\' never deletes and only clears personal data.',
             default: 'full'
+        },
+        evidenceRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of evidence: presented credentials and their verification results. Set to null to use the global default (SESSION_EVIDENCE_RETENTION, or the TTL).',
+            example: 31536000,
+            minimum: 60,
+            anyOf: [
+                {
+                    anyOf: [
+                        {
+                            type: 'integer',
+                            minimum: 60,
+                            maximum: 3153600000
+                        },
+                        {
+                            type: 'null'
+                        }
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        logRetentionSeconds: {
+            type: 'number',
+            description: 'Retention in seconds of stored session log entries. Set to null to use the global default (SESSION_LOG_RETENTION, or until the session is deleted).',
+            example: 2592000,
+            minimum: 60,
+            anyOf: [
+                {
+                    anyOf: [
+                        {
+                            type: 'integer',
+                            minimum: 60,
+                            maximum: 3153600000
+                        },
+                        {
+                            type: 'null'
+                        }
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        keepIssuanceRecords: {
+            type: [
+                'boolean',
+                'null'
+            ],
+            description: 'Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. Set to null to use the global default (SESSION_KEEP_ISSUANCE_RECORDS).'
         }
     },
     additionalProperties: false
@@ -10939,6 +12142,172 @@ export const UpdateStatusListDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const CreateBulkRevocationDtoSchema = {
+    type: 'object',
+    properties: {
+        keyChainId: {
+            type: 'string',
+            description: 'Revoke the credentials signed with this key chain, for example after a key compromise. Credentials issued before EUDIPLO recorded the signing key chain with the status entry are not matched; revoke those by credentialConfigurationId.',
+            minLength: 1
+        },
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Revoke the credentials of this credential configuration.',
+            minLength: 1
+        },
+        issuedFrom: {
+            type: 'string',
+            description: 'Revoke only credentials issued at or after this time (ISO 8601). Credentials issued before EUDIPLO recorded the issuance time are not matched by a time range.',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+        },
+        issuedTo: {
+            type: 'string',
+            description: 'Revoke only credentials issued at or before this time (ISO 8601).',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+        },
+        references: {
+            type: 'array',
+            description: 'Revoke the credentials issued for offers with one of these `reference`s. Credentials issued before EUDIPLO recorded the reference with the status entry are not matched; revoke those with POST /api/session/revoke-by-reference.',
+            minItems: 1,
+            maxItems: 1000,
+            items: {
+                type: 'string',
+                minLength: 1,
+                maxLength: 255
+            }
+        },
+        reason: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 64
+        },
+        comment: {
+            type: 'string',
+            description: 'Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.',
+            minLength: 1,
+            maxLength: 500
+        }
+    },
+    required: [
+        'reason'
+    ],
+    description: 'A bulk revocation: every credential of the tenant that matches all given filters and was issued before the job was created is revoked.',
+    additionalProperties: false
+} as const;
+
+export const BulkRevocationFilterDtoSchema = {
+    type: 'object',
+    properties: {
+        keyChainId: {
+            type: 'string'
+        },
+        credentialConfigurationId: {
+            type: 'string'
+        },
+        issuedFrom: {
+            type: 'string',
+            format: 'date-time'
+        },
+        issuedTo: {
+            type: 'string',
+            format: 'date-time'
+        },
+        references: {
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    }
+} as const;
+
+export const BulkRevocationDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string'
+        },
+        state: {
+            enum: [
+                'pending',
+                'running',
+                'completed',
+                'failed'
+            ],
+            type: 'string',
+            description: '`pending` until a worker picks the job up, `running`, then `completed` or `failed`. A job interrupted by a restart is continued by the next worker within a few minutes.'
+        },
+        filter: {
+            $ref: '#/components/schemas/BulkRevocationFilterDto'
+        },
+        reason: {
+            type: 'string'
+        },
+        comment: {
+            type: 'string'
+        },
+        requested: {
+            type: 'number',
+            description: 'Credentials that matched the filter when the job was created.'
+        },
+        processed: {
+            type: 'number',
+            description: 'Matching credentials handled so far. Equals `requested` once the job is completed.'
+        },
+        revoked: {
+            type: 'number',
+            description: 'Credentials this job revoked; the other processed credentials were revoked already.'
+        },
+        published: {
+            type: 'number',
+            description: 'Processed credentials whose status list tokens were signed again right away. Stays 0 when the tenant does not publish on every update (`immediateUpdate: false`); the lists are then signed on the first fetch after their TTL.'
+        },
+        error: {
+            type: 'string',
+            description: 'Why the job failed.'
+        },
+        createdByType: {
+            enum: [
+                'user',
+                'client',
+                'system'
+            ],
+            type: 'string',
+            description: 'Who created the job.'
+        },
+        createdById: {
+            type: 'string'
+        },
+        createdAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        updatedAt: {
+            type: 'string',
+            format: 'date-time'
+        },
+        completedAt: {
+            type: 'string',
+            format: 'date-time'
+        }
+    },
+    required: [
+        'id',
+        'state',
+        'filter',
+        'reason',
+        'requested',
+        'processed',
+        'revoked',
+        'published',
+        'createdByType',
+        'createdAt',
+        'updatedAt'
+    ]
+} as const;
+
 export const CreateWebhookEndpointDtoSchema = {
     type: 'object',
     properties: {
@@ -11027,7 +12396,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 6,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -11037,10 +12406,11 @@ export const CreateWebhookEndpointDtoSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -11145,7 +12515,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 6,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -11155,10 +12525,11 @@ export const UpdateWebhookEndpointDtoSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -12602,6 +13973,7 @@ export const CompleteDeferredDtoSchema = {
         session: {
             type: 'string',
             minLength: 1,
+            maxLength: 256,
             description: 'Session ID the claims are for, as the attribute provider received it. Refused when it is not the transaction\'s session; required when the credential configuration has a subjectBinding rule.',
             example: 'a6318799-dff4-4b60-9d1d-58703611bd23'
         }
@@ -13151,7 +14523,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
-            maxItems: 6,
+            maxItems: 7,
             type: 'array',
             items: {
                 type: 'string',
@@ -13161,10 +14533,11 @@ export const SessionWebhookConfigSchema = {
                     'session.cancelled',
                     'credentials.revoked',
                     'session.fetched',
-                    'session.expired'
+                    'session.expired',
+                    'credentials.status_changed'
                 ]
             },
-            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
         },
         url: {
             type: 'string',
@@ -13254,7 +14627,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
-                    maxItems: 6,
+                    maxItems: 7,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -13264,10 +14637,11 @@ export const PresentationRequestSchema = {
                             'session.cancelled',
                             'credentials.revoked',
                             'session.fetched',
-                            'session.expired'
+                            'session.expired',
+                            'credentials.status_changed'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 }
             },
             additionalProperties: false,
@@ -14711,9 +16085,9 @@ export const ConfigImportRunEntitySchema = {
         },
         status: {
             enum: [
+                'failed',
                 'running',
                 'completed',
-                'failed',
                 'interrupted'
             ],
             type: 'string'
@@ -14776,6 +16150,7 @@ export const ConfigResourceMetadataEntitySchema = {
                 'WebhookEndpoint',
                 'TrustList',
                 'FederationTrustAnchor',
+                'IssuancePolicy',
                 'StatusList'
             ],
             type: 'string'
@@ -14841,6 +16216,7 @@ export const ConfigResourceOwnershipDtoSchema = {
                 'WebhookEndpoint',
                 'TrustList',
                 'FederationTrustAnchor',
+                'IssuancePolicy',
                 'StatusList'
             ],
             type: 'string',

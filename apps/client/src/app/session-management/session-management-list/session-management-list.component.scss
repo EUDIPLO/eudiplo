@@ -152,6 +152,12 @@ table {
   overflow-wrap: anywhere;
 }
 
+.protection-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .type-label {
   display: inline-flex;
   align-items: center;

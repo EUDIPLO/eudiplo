@@ -1,0 +1,270 @@
+<div class="page form-page">
+  <a
+    class="back-link"
+    matButton
+    [title]="isEditMode ? 'Issuance policy ' + policyId : 'Issuance Policies'"
+    [routerLink]="isEditMode ? ['/issuance-policies', policyId] : ['/issuance-policies']"
+  >
+    <mat-icon>arrow_back</mat-icon>
+    {{ isEditMode ? 'Issuance policy ' + policyId : 'Issuance Policies' }}
+  </a>
+
+  @if (isEditMode && policyId) {
+    <app-config-ownership-notice kind="IssuancePolicy" [resourceId]="policyId" />
+  }
+
+  <header class="page-header">
+    <div class="heading">
+      <span class="form-avatar" aria-hidden="true"><mat-icon>policy</mat-icon></span>
+      <div>
+        <h2 #pageHeading tabindex="-1" class="page-title">
+          {{ isEditMode ? 'Edit' : 'Create' }} Issuance Policy
+        </h2>
+        <p>
+          Rules that the credential configs naming the policy, and the issuer settings, must meet.
+          The backend refuses a change that a credential config contradicts.
+        </p>
+      </div>
+    </div>
+  </header>
+
+  @if (loading) {
+    <p class="loading-state"><output>Loading issuance policy…</output></p>
+  } @else if (loadError) {
+    <app-load-error [message]="loadError" (retry)="load()">
+      <a matButton routerLink="/issuance-policies">Back to the list</a>
+    </app-load-error>
+  } @else {
+    <form #formElement [formGroup]="form" (ngSubmit)="onSubmit()">
+      <!-- Each section: what it is for on the left, its fields on the right -->
+      <section class="form-section" aria-labelledby="policy-heading">
+        <div class="section-intro">
+          <h3 id="policy-heading">Policy</h3>
+          <p>
+            An identifier in this tenant, and the OID that every credential issued under the policy
+            carries as <code>credential_policy_oid</code>.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content>
+            <div class="field-stack">
+              <mat-form-field appearance="outline">
+                <mat-label>ID</mat-label>
+                <input matInput formControlName="id" placeholder="e.g., qeaa" />
+                <mat-icon matSuffix>fingerprint</mat-icon>
+                <mat-hint>{{
+                  isEditMode
+                    ? 'The ID cannot be changed.'
+                    : "Unique in this tenant: letters, digits, '.', '_' and '-'"
+                }}</mat-hint>
+                <mat-error>{{ idError }}</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>OID</mat-label>
+                <input matInput formControlName="oid" placeholder="e.g., 1.3.6.1.4.1.99999.1" />
+                <mat-icon matSuffix>tag</mat-icon>
+                <mat-hint>Object identifier of the published policy, in dotted decimal</mat-hint>
+                <mat-error>{{ oidError }}</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Description (optional)</mat-label>
+                <input
+                  matInput
+                  formControlName="description"
+                  placeholder="e.g., Qualified electronic attestations"
+                />
+                <mat-icon matSuffix>description</mat-icon>
+                <mat-error>{{ descriptionError }}</mat-error>
+              </mat-form-field>
+            </div>
+          </mat-card-content>
+        </mat-card>
+      </section>
+
+      <section class="form-section" aria-labelledby="rules-heading" formGroupName="rules">
+        <div class="section-intro">
+          <h3 id="rules-heading">Rules</h3>
+          <p>Every rule is optional: a rule left empty or off restricts nothing.</p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content>
+            <div class="field-stack">
+              @if (canReadPresentationConfigs) {
+                <mat-form-field appearance="outline">
+                  <mat-label>Required presentation</mat-label>
+                  <mat-select formControlName="requiredPresentationConfigId">
+                    <mat-option value="">None</mat-option>
+                    @for (option of presentationConfigOptions; track option.id) {
+                      <mat-option [value]="option.id">{{ option.label }}</mat-option>
+                    }
+                  </mat-select>
+                  <mat-hint
+                    >A credential config under the policy must ask for this verification config as a
+                    presentation step before issuance</mat-hint
+                  >
+                  <mat-error>{{ fieldError('rules.requiredPresentationConfigId') }}</mat-error>
+                </mat-form-field>
+                @if (loadState.presentationConfigs === 'failed') {
+                  <button matButton type="button" (click)="retrySource('presentationConfigs')">
+                    <mat-icon>refresh</mat-icon>
+                    Retry loading verification configs
+                  </button>
+                }
+              } @else {
+                <mat-form-field appearance="outline">
+                  <mat-label>Required presentation (verification config ID)</mat-label>
+                  <input matInput formControlName="requiredPresentationConfigId" />
+                  <mat-hint
+                    >You need the presentation:read role to pick from the verification configs;
+                    enter the ID or leave it empty</mat-hint
+                  >
+                  <mat-error>{{ fieldError('rules.requiredPresentationConfigId') }}</mat-error>
+                </mat-form-field>
+              }
+
+              <div class="toggle-row">
+                <mat-slide-toggle formControlName="walletAttestationRequired"
+                  >Require a wallet attestation</mat-slide-toggle
+                >
+                <p class="field-hint">
+                  The issuer settings must then require one, also at every enabled authorization
+                  server.
+                </p>
+              </div>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Accepted wallet provider trust lists</mat-label>
+                <mat-select formControlName="acceptedWalletProviderTrustListIds" multiple>
+                  @for (option of trustListOptions; track option.id) {
+                    <mat-option [value]="option.id">{{ option.label }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint
+                  >The wallet provider trust lists of the issuer settings must be among
+                  them</mat-hint
+                >
+                <mat-error>{{ fieldError('rules.acceptedWalletProviderTrustListIds') }}</mat-error>
+              </mat-form-field>
+              @if (loadState.trustLists === 'failed') {
+                <button matButton type="button" (click)="retrySource('trustLists')">
+                  <mat-icon>refresh</mat-icon>
+                  Retry loading trust lists
+                </button>
+              }
+
+              <div class="toggle-row">
+                <mat-slide-toggle formControlName="keyAttestationRequired"
+                  >Require a key attestation</mat-slide-toggle
+                >
+                <p class="field-hint">
+                  A credential config under the policy must require key attestations.
+                </p>
+              </div>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Accepted key storage levels</mat-label>
+                <mat-select formControlName="acceptedKeyStorageLevels" multiple>
+                  @for (level of keyStorageLevelOptions; track level.value) {
+                    <mat-option [value]="level.value">{{ level.label }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint
+                  >The key storage levels a credential config requires must be among them</mat-hint
+                >
+                <mat-error>{{ fieldError('rules.acceptedKeyStorageLevels') }}</mat-error>
+              </mat-form-field>
+              @if (keyStorageLevelsUnreachable) {
+                <p class="mode-warning" role="note">
+                  <mat-icon aria-hidden="true">warning</mat-icon>
+                  <span
+                    >A credential config can require only ISO 18045 High or Moderate, so no
+                    credential config can meet these levels. Accept at least one of them.</span
+                  >
+                </p>
+              }
+
+              <mat-form-field appearance="outline">
+                <mat-label>Longest credential lifetime (seconds)</mat-label>
+                <input
+                  matInput
+                  type="number"
+                  min="1"
+                  step="1"
+                  formControlName="maxCredentialLifetimeSeconds"
+                  placeholder="e.g., 31536000"
+                />
+                <mat-icon matSuffix>timer</mat-icon>
+                <mat-hint>A credential config's lifetime must not exceed it</mat-hint>
+                <mat-error>{{ lifetimeError }}</mat-error>
+              </mat-form-field>
+
+              <div class="toggle-row">
+                <mat-slide-toggle formControlName="statusManagementRequired"
+                  >Require status management</mat-slide-toggle
+                >
+                <p class="field-hint">
+                  A credential config under the policy must issue revocable credentials.
+                </p>
+              </div>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Issuance mode</mat-label>
+                <mat-select formControlName="issuanceMode">
+                  <mat-option value="">Not set</mat-option>
+                  @for (mode of issuanceModes; track mode.value) {
+                    <mat-option [value]="mode.value">{{ mode.label }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint>{{ issuanceModeHint }}</mat-hint>
+                <mat-error>{{ fieldError('rules.issuanceMode') }}</mat-error>
+              </mat-form-field>
+              @if (reservedModeChosen) {
+                <p class="mode-warning" role="note">
+                  <mat-icon aria-hidden="true">warning</mat-icon>
+                  <span
+                    >A credential config cannot name a policy with this mode yet: saving it is
+                    refused while one names the policy.</span
+                  >
+                </p>
+              }
+            </div>
+          </mat-card-content>
+        </mat-card>
+      </section>
+
+      <div class="action-bar">
+        @if (isEditMode) {
+          <output class="change-state" [class.dirty]="form.dirty">
+            {{
+              form.dirty
+                ? startsNewVersion
+                  ? 'Unsaved changes · saving starts a new version'
+                  : 'Unsaved changes'
+                : 'No changes'
+            }}
+          </output>
+        }
+        <a
+          matButton
+          [routerLink]="isEditMode ? ['/issuance-policies', policyId] : ['/issuance-policies']"
+          >Cancel</a
+        >
+        <button
+          matButton="filled"
+          type="submit"
+          [disabled]="saving"
+          disabledInteractive
+          [matTooltip]="saveTooltip"
+          appConfigManaged
+          managedKind="IssuancePolicy"
+          [managedResourceId]="policyId || ''"
+        >
+          <mat-icon>{{ isEditMode ? 'save' : 'add' }}</mat-icon>
+          {{ isEditMode ? 'Save Changes' : 'Create Issuance Policy' }}
+        </button>
+      </div>
+    </form>
+  }
+</div>

@@ -34,13 +34,13 @@ export class SubjectBindingFieldRecordDto implements SubjectBindingFieldRecord {
 
     @ApiPropertyOptional({
         description:
-            "SHA-256 of the normalised presented value, salted with the session ID (base64url). Absent when the value is missing.",
+            "Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised presented value. Absent when the value is missing.",
     })
     presentedDigest?: string;
 
     @ApiPropertyOptional({
         description:
-            "SHA-256 of the normalised source value, salted with the session ID (base64url). Absent when the value is missing.",
+            "Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised source value. Absent when the value is missing.",
     })
     sourceDigest?: string;
 }

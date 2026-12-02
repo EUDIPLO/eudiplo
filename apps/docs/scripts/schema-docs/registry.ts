@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { CreateAttributeProviderSchema } from "../../../backend/src/issuer/configuration/attribute-provider/schemas/attribute-provider.schema.js";
+import { CreateIssuancePolicySchema } from "../../../backend/src/issuer/configuration/issuance-policy/schemas/issuance-policy.schema.js";
 import { CredentialConfigCreateSchema } from "../../../backend/src/issuer/configuration/credentials/schemas/credential-config.schema.js";
 import { OfferRequestSchema } from "../../../backend/src/issuer/issuance/oid4vci/dto/offer-request.schema.js";
 import {
@@ -98,6 +99,7 @@ export const schemaDocs: SchemaDoc[] = [
     // One entry of `fields[]`; recursive (`children`), so it gets its own table.
     { name: "credential-field", schema: CredentialConfigCreateSchema.shape.fields.element },
     { name: "offer-request", schema: OfferRequestSchema },
+    { name: "issuance-policy", schema: CreateIssuancePolicySchema },
     {
         name: "attribute-provider",
         schema: CreateAttributeProviderSchema,

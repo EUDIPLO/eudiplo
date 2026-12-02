@@ -290,6 +290,8 @@ describeWithContainers("PostgreSQL status entry allocation", () => {
                 await service.updateStatus(
                     { sessionId: `session-${n}`, status: 1 } as never,
                     "tenant-1",
+                    undefined,
+                    { cause: "api", actor: { type: "system" } },
                 );
             }
             return "ok";

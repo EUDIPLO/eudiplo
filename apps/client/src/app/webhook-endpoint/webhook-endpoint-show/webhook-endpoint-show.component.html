@@ -66,6 +66,38 @@
       </div>
     </mat-card>
 
+    @if (delivery?.pausedAt; as pausedAt) {
+      <!-- Deliveries wait until someone resumes them -->
+      <section class="paused-banner" aria-labelledby="paused-heading">
+        <mat-icon aria-hidden="true">pause_circle</mat-icon>
+        <div class="paused-copy">
+          <h2 id="paused-heading">Deliveries paused</h2>
+          <p>
+            Paused since {{ pausedAt | date: 'medium' }} because
+            {{ delivery?.pauseReason || 'an event failed for the whole retry window' }}. New events
+            wait until you resume.
+          </p>
+          <p class="paused-counts">
+            {{ delivery?.events?.pending }} pending · {{ delivery?.events?.delivered }} delivered ·
+            {{ delivery?.events?.failed }} failed
+          </p>
+        </div>
+        <button
+          matButton="filled"
+          type="button"
+          (click)="resume()"
+          [disabled]="resuming"
+          disabledInteractive
+          [matTooltip]="resuming ? 'Resuming deliveries…' : ''"
+          [attr.aria-busy]="resuming"
+          [appRequiresRole]="writeRoles"
+        >
+          <mat-icon>play_arrow</mat-icon>
+          Resume deliveries
+        </button>
+      </section>
+    }
+
     <div class="content-grid">
       <mat-card appearance="outlined">
         <mat-card-header>
@@ -118,8 +150,123 @@
                 <dd class="muted">Stored encrypted and never shown</dd>
               </div>
             }
+            <div class="detail">
+              <dt>Signed</dt>
+              @if (delivery) {
+                <dd>
+                  {{
+                    delivery.signed
+                      ? 'Yes, with a webhook-signature header'
+                      : 'No, deliveries carry no signature'
+                  }}
+                </dd>
+              } @else if (deliveryError) {
+                <dd class="muted">Unknown: the delivery state could not be loaded</dd>
+              } @else {
+                <dd class="muted">Loading…</dd>
+              }
+            </div>
           </dl>
         </mat-card-content>
+        <mat-card-actions>
+          <button
+            matButton="outlined"
+            type="button"
+            (click)="rotateSigningSecret()"
+            [disabled]="rotatingSecret || !delivery"
+            disabledInteractive
+            [matTooltip]="
+              rotatingSecret
+                ? 'Generating the signing secret…'
+                : delivery
+                  ? ''
+                  : 'Available once the delivery state is loaded, which says whether a secret is replaced'
+            "
+            [attr.aria-busy]="rotatingSecret"
+            [appRequiresRole]="writeRoles"
+          >
+            <mat-icon>key</mat-icon>
+            {{ delivery?.signed ? 'Rotate signing secret' : 'Generate signing secret' }}
+          </button>
+        </mat-card-actions>
+      </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>outbox</mat-icon>
+          <h2 mat-card-title #deliveryHeading tabindex="-1">Delivery</h2>
+          <mat-card-subtitle>The events stored for this endpoint</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          @if (delivery) {
+            <dl class="details">
+              <div class="detail">
+                <dt>State</dt>
+                <dd>
+                  <span
+                    class="badge"
+                    [class.status-warning]="paused"
+                    [class.status-active]="!paused"
+                  >
+                    {{ paused ? 'Paused' : 'Delivering' }}
+                  </span>
+                </dd>
+              </div>
+              <!-- While paused, the banner above shows the counts -->
+              @if (!paused) {
+                <div class="detail">
+                  <dt>Events</dt>
+                  <dd class="event-counts">
+                    {{ delivery.events.pending }} pending ·
+                    {{ delivery.events.delivered }} delivered · {{ delivery.events.failed }} failed
+                  </dd>
+                </div>
+              }
+            </dl>
+          } @else if (deliveryError) {
+            <p class="delivery-error" role="alert">
+              <mat-icon aria-hidden="true">error_outline</mat-icon>
+              <span>{{ deliveryError }}</span>
+            </p>
+          } @else {
+            <mat-spinner diameter="24" aria-label="Loading the delivery state"></mat-spinner>
+          }
+        </mat-card-content>
+        <mat-card-actions>
+          @if (deliveryError) {
+            <button
+              matButton
+              type="button"
+              (click)="retryDelivery()"
+              [disabled]="loadingDelivery"
+              disabledInteractive
+              [attr.aria-busy]="loadingDelivery"
+              [matTooltip]="loadingDelivery ? 'Loading the delivery state…' : ''"
+            >
+              <mat-icon>refresh</mat-icon>
+              Retry
+            </button>
+          }
+          @if (delivery && !paused && delivery.events.failed > 0) {
+            <button
+              matButton="outlined"
+              type="button"
+              (click)="resume()"
+              [disabled]="resuming"
+              disabledInteractive
+              [matTooltip]="resuming ? 'Sending the failed events again…' : ''"
+              [attr.aria-busy]="resuming"
+              [appRequiresRole]="writeRoles"
+            >
+              <mat-icon>replay</mat-icon>
+              Retry failed events
+            </button>
+          }
+          <a matButton routerLink="events" [appRequiresRole]="eventReadRoles" matTooltip="">
+            <mat-icon>list_alt</mat-icon>
+            View events
+          </a>
+        </mat-card-actions>
       </mat-card>
 
       <mat-card appearance="outlined">

@@ -90,6 +90,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
             "KeyChain",
             "AttributeProvider",
             "WebhookEndpoint",
+            "IssuancePolicy",
         ],
         directory: "issuance/credentials",
         sensitivePaths: [],
@@ -126,6 +127,15 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         importPhase: 65,
         dependsOn: ["Tenant"],
         directory: "federation-trust-anchors",
+        sensitivePaths: [],
+    },
+    {
+        // Before the issuance configuration and the credential
+        // configurations, which are checked against the policies they meet.
+        kind: "IssuancePolicy",
+        importPhase: 68,
+        dependsOn: ["Tenant"],
+        directory: "issuance/policies",
         sensitivePaths: [],
     },
     {

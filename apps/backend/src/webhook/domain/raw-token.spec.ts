@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractRawTokenFromSubmission } from "./webhook.utils.js";
+import { extractRawTokenFromSubmission } from "./raw-token.js";
 
 describe("Webhook Utils: extractRawTokenFromSubmission", () => {
     const testId = "pid_credential";

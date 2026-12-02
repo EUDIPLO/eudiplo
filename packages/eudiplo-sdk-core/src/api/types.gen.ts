@@ -94,6 +94,81 @@ export type TerminusHealthCheckResult = {
     };
 };
 
+export type RegisterEventResponseDto = {
+    /**
+     * Unique ID of the event (UUID)
+     */
+    eventId: string;
+    tenantId: string;
+    /**
+     * Position in the tenant's register, 1, 2, 3, ... without gaps
+     */
+    sequence: number;
+    /**
+     * When the event was recorded, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)
+     */
+    timestamp: string;
+    sessionId: string | null;
+    /**
+     * The caller's reference of the session (`reference` of the offer request), if any
+     */
+    reference: string | null;
+    /**
+     * Event type, such as `credential.signed`
+     */
+    type: string;
+    outcome: 'success' | 'failure';
+    reason: string | null;
+    /**
+     * Identifiers, outcomes and digests of the event type
+     */
+    details: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Hash of the tenant's previous event (hex)
+     */
+    prevHash: string;
+    /**
+     * SHA-256 (hex) of the RFC 8785 JSON of all other members of the event
+     */
+    hash: string;
+};
+
+export type EventChainProblemDto = {
+    /**
+     * Sequence of the event that failed, or the one expected there
+     */
+    sequence: number;
+    problem: 'hash_mismatch' | 'prev_hash_mismatch' | 'sequence_gap' | 'tenant_mismatch' | 'malformed';
+    message: string;
+};
+
+export type EventChainVerificationDto = {
+    /**
+     * Whether every checked event is intact and linked
+     */
+    valid: boolean;
+    /**
+     * Number of events checked
+     */
+    count: number;
+    firstSequence: number | null;
+    lastSequence: number | null;
+    /**
+     * `prevHash` of the first checked event
+     */
+    firstPrevHash: string | null;
+    /**
+     * `hash` of the last checked event
+     */
+    headHash: string | null;
+    /**
+     * The first problem found; checking stops there
+     */
+    error?: EventChainProblemDto;
+};
+
 export type RoleDto = {
     /**
      * OAuth2 roles
@@ -182,13 +257,25 @@ export type ImportTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -219,13 +306,25 @@ export type ImportTenantDto = {
 
 export type SessionStorageConfig = {
     /**
-     * Time-to-live for sessions in seconds. If not set, uses global SESSION_TTL.
+     * Retention of session claims in seconds: after it, claims, offers, requests and keys are cleared, or the session is deleted in cleanupMode 'full'. If not set, uses global SESSION_TTL.
      */
     ttlSeconds?: number;
     /**
-     * Cleanup mode: 'full' deletes everything, 'anonymize' keeps metadata but removes PII.
+     * Cleanup mode: 'full' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; 'anonymize' never deletes and only clears personal data.
      */
     cleanupMode?: 'full' | 'anonymize';
+    /**
+     * Retention in seconds of evidence: presented credentials and their verification results. If not set, uses SESSION_EVIDENCE_RETENTION, or the TTL. With cleanupMode 'full' a session is deleted once both its TTL and its evidence retention have passed.
+     */
+    evidenceRetentionSeconds?: number;
+    /**
+     * Retention in seconds of stored session log entries. If not set, uses SESSION_LOG_RETENTION, or keeps them until their session is deleted.
+     */
+    logRetentionSeconds?: number;
+    /**
+     * Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. If not set, uses SESSION_KEEP_ISSUANCE_RECORDS (default true).
+     */
+    keepIssuanceRecords?: boolean;
 };
 
 export type StatusListConfig = {
@@ -349,13 +448,25 @@ export type CreateTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -447,13 +558,25 @@ export type UpdateTenantDto = {
      */
     sessionConfig?: {
         /**
-         * Session time-to-live in seconds.
+         * Retention of session claims in seconds.
          */
         ttlSeconds?: number;
         /**
-         * Whether to fully delete or anonymize expired sessions.
+         * Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.
          */
         cleanupMode?: 'full' | 'anonymize';
+        /**
+         * Retention in seconds of presented credentials and their verification results; unset follows the TTL.
+         */
+        evidenceRetentionSeconds?: number;
+        /**
+         * Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.
+         */
+        logRetentionSeconds?: number;
+        /**
+         * Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.
+         */
+        keepIssuanceRecords?: boolean;
     };
     /**
      * Optional tenant-specific status list defaults.
@@ -506,7 +629,7 @@ export type UpdateDefaultAccessKeyChainDto = {
 export type AuditLogResponseDto = {
     id: string;
     tenantId: string;
-    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned';
+    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
     actorType: 'user' | 'client' | 'system';
     actorId?: string;
     actorDisplay?: string;
@@ -1863,9 +1986,9 @@ export type WebhookEndpointEntity = {
     url: string;
     auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
     /**
-     * Events sent to this endpoint. When not set, all except session.fetched and session.expired.
+     * Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
     tenant: TenantEntity;
 };
 
@@ -2073,7 +2196,7 @@ export type EmbeddedDisclosurePolicy = {
 };
 
 /**
- * Checks that the claims from the attribute provider or a deferred completion belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.
+ * Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.
  */
 export type SubjectBinding = {
     /**
@@ -2089,7 +2212,7 @@ export type SubjectBinding = {
          */
         presented: Array<string | number>;
         /**
-         * Path of the claim in the claims the attribute provider returns or the deferred completion sends, for example ["surname"].
+         * Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example ["surname"].
          */
         source: Array<string | number>;
         /**
@@ -2373,6 +2496,12 @@ export type CredentialConfig = {
      * Optional: if set, claims will be fetched from this provider during issuance.
      */
     attributeProviderId?: string | null;
+    /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    policyId?: string | null;
     attributeProvider?: AttributeProviderEntity;
     /**
      * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
@@ -2462,6 +2591,12 @@ export type CredentialConfigCreate = {
      */
     attributeProviderId?: string | null;
     /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    policyId?: string | null;
+    /**
      * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
      * Not used for notifications: they go to the webhook endpoint of the offer.
      */
@@ -2547,6 +2682,12 @@ export type CredentialConfigUpdate = {
      */
     attributeProviderId?: string | null;
     /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    policyId?: string | null;
+    /**
      * Receives the wallet unit revocation webhook (`revokeWithWalletUnit`).
      * Not used for notifications: they go to the webhook endpoint of the offer.
      */
@@ -2589,6 +2730,190 @@ export type CredentialConfigUpdate = {
      */
     sdJwtTrustFormat?: 'federation' | 'x5c' | null;
     lifeTime?: number;
+};
+
+export type IssuancePolicyRulesDto = {
+    /**
+     * Presentation configuration the wallet must complete as an `openid4vp_presentation` step in `iaeActions`.
+     */
+    requiredPresentationConfigId?: string;
+    /**
+     * The issuance configuration must require a wallet attestation at the issuance level and at every enabled authorization server.
+     */
+    walletAttestationRequired?: boolean;
+    /**
+     * Managed trust lists (IDs) of the accepted wallet providers.
+     */
+    acceptedWalletProviderTrustListIds?: Array<string>;
+    /**
+     * Credential configurations must set `config.keyAttestationsRequired`.
+     */
+    keyAttestationRequired?: boolean;
+    /**
+     * Accepted `key_storage` levels of required key attestations.
+     */
+    acceptedKeyStorageLevels?: Array<string>;
+    /**
+     * Longest `lifeTime` in seconds of credential configurations under the policy.
+     */
+    maxCredentialLifetimeSeconds?: number;
+    /**
+     * Credential configurations must set `statusManagement: true`.
+     */
+    statusManagementRequired?: boolean;
+    /**
+     * How credentials under the policy are issued.
+     */
+    issuanceMode?: 'immediate' | 'deferred' | 'deferred-with-approval';
+};
+
+export type IssuancePolicyResponseDto = {
+    /**
+     * Identifier of the policy
+     */
+    id: string;
+    /**
+     * Tenant identifier
+     */
+    tenantId: string;
+    /**
+     * Object identifier of the policy, carried by issued credentials as `credential_policy_oid`
+     */
+    oid: string;
+    /**
+     * Description of the policy
+     */
+    description?: string | null;
+    rules: IssuancePolicyRulesDto;
+    /**
+     * Version of the policy: 1 when created, increased by every change of the OID or the rules
+     */
+    version: number;
+};
+
+export type IssuancePolicyVersionResponseDto = {
+    /**
+     * Identifier of the policy
+     */
+    policyId: string;
+    /**
+     * Tenant identifier
+     */
+    tenantId: string;
+    /**
+     * Version number
+     */
+    version: number;
+    /**
+     * Object identifier of this version
+     */
+    oid: string;
+    description?: string | null;
+    rules: IssuancePolicyRulesDto;
+    /**
+     * When this version was stored
+     */
+    createdAt: string;
+};
+
+export type CreateIssuancePolicyDto = {
+    /**
+     * Unique identifier of the issuance policy in the tenant.
+     */
+    id: string;
+    /**
+     * Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.
+     */
+    oid: string;
+    /**
+     * Optional description of the policy.
+     */
+    description?: string | null;
+    /**
+     * Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.
+     */
+    rules: {
+        /**
+         * Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.
+         */
+        requiredPresentationConfigId?: string;
+        /**
+         * Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.
+         */
+        walletAttestationRequired?: boolean;
+        /**
+         * Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.
+         */
+        acceptedWalletProviderTrustListIds?: Array<string>;
+        /**
+         * Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.
+         */
+        keyAttestationRequired?: boolean;
+        /**
+         * Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.
+         */
+        acceptedKeyStorageLevels?: Array<string>;
+        /**
+         * Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.
+         */
+        maxCredentialLifetimeSeconds?: number;
+        /**
+         * Require status management. A credential configuration under this policy must set `statusManagement: true`.
+         */
+        statusManagementRequired?: boolean;
+        /**
+         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.
+         */
+        issuanceMode?: 'immediate' | 'deferred' | 'deferred-with-approval';
+    };
+};
+
+export type UpdateIssuancePolicyDto = {
+    /**
+     * Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.
+     */
+    oid?: string;
+    /**
+     * Optional description of the policy.
+     */
+    description?: string | null;
+    /**
+     * Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.
+     */
+    rules?: {
+        /**
+         * Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.
+         */
+        requiredPresentationConfigId?: string;
+        /**
+         * Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.
+         */
+        walletAttestationRequired?: boolean;
+        /**
+         * Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.
+         */
+        acceptedWalletProviderTrustListIds?: Array<string>;
+        /**
+         * Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.
+         */
+        keyAttestationRequired?: boolean;
+        /**
+         * Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.
+         */
+        acceptedKeyStorageLevels?: Array<string>;
+        /**
+         * Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.
+         */
+        maxCredentialLifetimeSeconds?: number;
+        /**
+         * Require status management. A credential configuration under this policy must set `statusManagement: true`.
+         */
+        statusManagementRequired?: boolean;
+        /**
+         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.
+         */
+        issuanceMode?: 'immediate' | 'deferred' | 'deferred-with-approval';
+    };
 };
 
 export type TrustListRef = {
@@ -4206,6 +4531,108 @@ export type FederationTrustAnchorInUseDto = {
     references: Array<FederationTrustAnchorReferenceDto>;
 };
 
+export type WebhookEventDeliveryDto = {
+    /**
+     * `pending` until the receiver answers with 2xx (`delivered`) or the retry window ends (`failed`).
+     */
+    status: 'pending' | 'delivered' | 'failed';
+    /**
+     * Attempts made so far.
+     */
+    attempts: number;
+    /**
+     * When the next attempt is due; null when the event is not pending or waits for its paused endpoint.
+     */
+    nextAttemptAt?: string | null;
+    lastAttemptAt?: string | null;
+    /**
+     * Why the last attempt failed.
+     */
+    lastError?: string | null;
+    deliveredAt?: string | null;
+    /**
+     * The webhook endpoint the event goes to; null for the webhook of a presentation request.
+     */
+    webhookEndpointId?: string | null;
+};
+
+export type WebhookEventDto = {
+    /**
+     * Unique ID of the event, the same in every delivery (`webhook-id` header).
+     */
+    event_id: string;
+    /**
+     * Position of the event among the tenant's webhook events: increases by one per event, without gaps.
+     */
+    sequence: number;
+    type: 'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed';
+    occurredAt: string;
+    session?: string | null;
+    /**
+     * The caller reference of the session, when it has one.
+     */
+    reference?: string;
+    /**
+     * The body the webhook receives, envelope included, without the raw tokens of `includeRawTokensFor`.
+     */
+    body: {
+        [key: string]: unknown;
+    };
+    delivery: WebhookEventDeliveryDto;
+};
+
+export type WebhookEventPageDto = {
+    events: Array<WebhookEventDto>;
+    /**
+     * Pass as `after` for the next page. It can be ahead of the last event of the page when events the caller may not read were skipped.
+     */
+    next: number;
+    /**
+     * Whether more events may follow `next` right now.
+     */
+    hasMore: boolean;
+};
+
+export type WebhookEndpointEventCountsDto = {
+    pending: number;
+    delivered: number;
+    failed: number;
+};
+
+export type WebhookEndpointDeliveryDto = {
+    /**
+     * Whether deliveries carry a `webhook-signature`, i.e. the endpoint has a signing secret.
+     */
+    signed: boolean;
+    /**
+     * Set while deliveries are paused after an event failed for the whole retry window.
+     */
+    pausedAt?: string | null;
+    pauseReason?: string | null;
+    /**
+     * The endpoint's stored events per delivery status.
+     */
+    events: WebhookEndpointEventCountsDto;
+};
+
+export type WebhookSigningSecretDto = {
+    /**
+     * The new signing secret (`whsec_` and the base64 of 32 bytes). It replaces the old one at once and is not shown again.
+     */
+    signingSecret: string;
+};
+
+export type WebhookEndpointResumeDto = {
+    /**
+     * Whether the endpoint was paused.
+     */
+    resumed: boolean;
+    /**
+     * Events of the endpoint that are now pending.
+     */
+    pending: number;
+};
+
 export type SubjectBindingFieldRecordDto = {
     /**
      * Claim path in the presented credential.
@@ -4220,11 +4647,11 @@ export type SubjectBindingFieldRecordDto = {
      */
     result: 'match' | 'mismatch' | 'missing_presented' | 'missing_source';
     /**
-     * SHA-256 of the normalised presented value, salted with the session ID (base64url). Absent when the value is missing.
+     * Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised presented value. Absent when the value is missing.
      */
     presentedDigest?: string;
     /**
-     * SHA-256 of the normalised source value, salted with the session ID (base64url). Absent when the value is missing.
+     * Keyed digest (HMAC-SHA-256 as in the event register: key derived from the encryption key, input prefixed with the tenant ID) of the base64url SHA-256 of the session ID, a zero byte and the normalised source value. Absent when the value is missing.
      */
     sourceDigest?: string;
 };
@@ -4255,6 +4682,25 @@ export type SubjectBindingRecordDto = {
      */
     checkedAt: string;
     fields: Array<SubjectBindingFieldRecordDto>;
+};
+
+export type SessionIssuancePolicyDto = {
+    /**
+     * Credential configuration the policy applies to.
+     */
+    credentialConfigurationId: string;
+    /**
+     * ID of the issuance policy.
+     */
+    policyId: string;
+    /**
+     * Version of the policy that applied when the offer was created or, once a credential was requested, when it was issued.
+     */
+    version: number;
+    /**
+     * Policy OID that credentials of this configuration carry as `credential_policy_oid`.
+     */
+    oid: string;
 };
 
 export type VerificationProvenanceDto = {
@@ -4345,6 +4791,16 @@ export type SessionOutcomeDto = {
      */
     credentials?: Array<SessionOutcomeCredentialDto>;
 };
+
+/**
+ * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+ */
+export const SessionDeletionProtection = { LEGAL_HOLD: 'legal_hold', ISSUANCE_RECORD: 'issuance_record' } as const;
+
+/**
+ * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+ */
+export type SessionDeletionProtection = typeof SessionDeletionProtection[keyof typeof SessionDeletionProtection];
 
 export type AuthorizeQueries = {
     issuer_state?: string;
@@ -4487,6 +4943,12 @@ export type Session = {
      */
     status: 'active' | 'fetched' | 'completed' | 'expired' | 'failed' | 'cancelled';
     /**
+     * Issuance policy (ID, version and OID) of each credential configuration
+     * of the session that references one. Recorded when the offer is created
+     * and updated with the version that applied when a credential is issued.
+     */
+    issuancePolicies?: Array<SessionIssuancePolicyDto> | null;
+    /**
      * Structured outcome (success or failure, who decided it, provenance and
      * diagnostics, per credential). Set when a presentation is answered or a
      * wallet sends its first OID4VCI notification; verbose detail stays in
@@ -4499,6 +4961,10 @@ export type Session = {
     subjectBindings?: {
         [key: string]: SubjectBindingRecordDto;
     } | null;
+    /**
+     * Why the session cannot be deleted: `legal_hold` while a legal hold names the session or its reference, `issuance_record` for an issuance session whose credentials carry a status while the tenant keeps issuance records. Empty when it can be deleted.
+     */
+    deletionProtection?: Array<SessionDeletionProtection>;
     /**
      * Unique identifier for the session.
      */
@@ -4764,13 +5230,25 @@ export type PaginatedSessionResponseDto = {
 
 export type SessionRetentionDto = {
     /**
-     * Seconds after creation when the maintenance job processes a session
+     * Seconds after creation when the maintenance job clears the claims of a session
      */
     ttlSeconds: number;
     /**
-     * full: processed sessions are deleted and no longer counted; anonymize: they are kept with their status and still counted
+     * full: sessions are deleted and no longer counted once their TTL and evidence retention have passed, except kept issuance records and sessions under legal hold; anonymize: sessions are kept with their status and still counted
      */
     cleanupMode: 'full' | 'anonymize';
+    /**
+     * Seconds after creation when presented credentials and their verification results are removed
+     */
+    evidenceRetentionSeconds: number;
+    /**
+     * Seconds after which a session log entry is deleted, counted from the entry; null keeps them until their session is deleted
+     */
+    logRetentionSeconds: number | null;
+    /**
+     * Whether issuance sessions whose credentials carry a status are kept (anonymized, never deleted)
+     */
+    keepIssuanceRecords: boolean;
 };
 
 export type SessionStatusCountsDto = {
@@ -4885,6 +5363,18 @@ export type SessionLogEntryResponseDto = {
     };
 };
 
+export type StatusChangedByDto = {
+    type: 'user' | 'client' | 'system';
+    /**
+     * The user or client ID.
+     */
+    id?: string;
+    /**
+     * The client a user made the change with.
+     */
+    display?: string;
+};
+
 export type CredentialStatusDto = {
     /**
      * Credential configuration the credential was issued for.
@@ -4910,6 +5400,26 @@ export type CredentialStatusDto = {
      * When the status value last changed, through POST /api/session/revoke, when activeCredentials revokes a previous credential, when revokeWithWalletUnit revokes it, or when a change of the embedded disclosure policy revokes it (ISO 8601). Absent if it has not changed since issuance, or only changed before this field was recorded.
      */
     statusUpdatedAt?: string;
+    /**
+     * What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange) or `bulk_revocation`. Absent if the status has not changed since issuance, or only changed before this was recorded.
+     */
+    cause?: 'api' | 'active_credentials' | 'wallet_unit_revoked' | 'disclosure_policy_changed' | 'bulk_revocation';
+    /**
+     * Reason code of the last status change, one of `STATUS_CHANGE_REASONS`. Automatic changes set `wallet_revoked` (wallet unit), `policy_non_compliance` (disclosure policy) or `other` (replaced by a newer credential). Never published in the status list.
+     */
+    reason?: string;
+    /**
+     * Comment the requester gave with the last status change.
+     */
+    comment?: string;
+    /**
+     * Who made the last status change: a `user` (with the client in `display`), a `client`, or `system` for automatic changes.
+     */
+    changedBy?: StatusChangedByDto;
+    /**
+     * ID of the bulk revocation job that made the last status change.
+     */
+    bulkRevocationId?: string;
 };
 
 export type StatusUpdateDto = {
@@ -4925,17 +5435,129 @@ export type StatusUpdateDto = {
      * New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.
      */
     status: number;
+    /**
+     * Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.
+     */
+    reason?: string;
+    /**
+     * Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.
+     */
+    comment?: string;
+};
+
+export type StatusUpdateByReferenceDto = {
+    /**
+     * The `reference` given with the offers. Every credential issued for an offer with this reference is updated, also after its session was deleted; for credentials issued before EUDIPLO recorded the reference with the status entry, only the sessions that still exist are found.
+     */
+    reference: string;
+    /**
+     * Optional credential configuration id. If omitted, all credentials linked to the session are updated.
+     */
+    credentialConfigurationId?: string;
+    /**
+     * New credential status: 0 = valid, 1 = revoked, 2 = suspended. The value must fit every status list the credentials use: suspension needs lists with at least 2 bits per entry, otherwise the request is rejected with 400 and no status is changed.
+     */
+    status: number;
+    /**
+     * Why the status is changed: one of the reason codes of `STATUS_CHANGE_REASONS` (default: subject_request, subscriber_request, attribute_invalid, source_changed, fraud, security_compromise, policy_non_compliance, wallet_revoked, legal_requirement, other); another code is rejected with 400. Stored with every changed entry together with the requesting client or user, reported in the audit log and the `credentials.status_changed` event, never published in the status list.
+     */
+    reason?: string;
+    /**
+     * Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.
+     */
+    comment?: string;
+};
+
+export type StatusChangeResultDto = {
+    /**
+     * Sessions the covered credentials were issued in, including deleted ones.
+     */
+    sessions: number;
+    /**
+     * Credentials (status entries) covered.
+     */
+    credentials: number;
+    /**
+     * Credentials whose status changed; the others had the requested status already.
+     */
+    changed: number;
+    /**
+     * IDs of the sessions the covered credentials were issued in.
+     */
+    sessionIds: Array<string>;
+};
+
+export type LegalHold = {
+    /**
+     * ID of the legal hold
+     */
+    id: string;
+    /**
+     * Tenant of the legal hold
+     */
+    tenantId: string;
+    /**
+     * The session the hold applies to
+     */
+    sessionId?: string | null;
+    /**
+     * The session reference the hold applies to: every session of the tenant with this reference, also sessions created later
+     */
+    reference?: string | null;
+    /**
+     * Why the hold was set
+     */
+    reason: string;
+    /**
+     * When the hold was set
+     */
+    createdAt: string;
+    /**
+     * Who set the hold: `type` (`user`, `client` or `system`) and the `id` of the user or client
+     */
+    createdBy?: {
+        type: 'user' | 'client' | 'system';
+        id?: string;
+    };
+    tenant?: TenantEntity;
+};
+
+export type CreateLegalHoldDto = {
+    /**
+     * The session to hold. Name exactly one of sessionId or reference.
+     */
+    sessionId?: string;
+    /**
+     * The session reference to hold: every session of the tenant with this reference, also sessions created later. Name exactly one of sessionId or reference.
+     */
+    reference?: string;
+    /**
+     * Why the hold is set, for example a case number. Stored in plaintext with the hold and in the audit log: never put personal data into it.
+     */
+    reason: string;
 };
 
 export type UpdateSessionConfigDto = {
     /**
-     * Time-to-live for sessions in seconds. Set to null to use global default.
+     * Retention of session claims in seconds; see SessionStorageConfig. Set to null to use global default.
      */
     ttlSeconds?: number | null | null;
     /**
-     * Cleanup mode: 'full' deletes everything, 'anonymize' keeps metadata but removes PII.
+     * Cleanup mode: 'full' deletes a session once both its TTL and its evidence retention have passed, except kept issuance records and sessions under legal hold; 'anonymize' never deletes and only clears personal data.
      */
     cleanupMode?: 'full' | 'anonymize';
+    /**
+     * Retention in seconds of evidence: presented credentials and their verification results. Set to null to use the global default (SESSION_EVIDENCE_RETENTION, or the TTL).
+     */
+    evidenceRetentionSeconds?: number | null | null;
+    /**
+     * Retention in seconds of stored session log entries. Set to null to use the global default (SESSION_LOG_RETENTION, or until the session is deleted).
+     */
+    logRetentionSeconds?: number | null | null;
+    /**
+     * Keep issuance records: issuance sessions whose credentials carry a status cannot be deleted, and the retention job only anonymizes them. Set to null to use the global default (SESSION_KEEP_ISSUANCE_RECORDS).
+     */
+    keepIssuanceRecords?: boolean | null;
 };
 
 export type StatusListImportDto = {
@@ -5068,6 +5690,84 @@ export type UpdateStatusListDto = {
     keyChainId?: string | null | null;
 };
 
+/**
+ * A bulk revocation: every credential of the tenant that matches all given filters and was issued before the job was created is revoked.
+ */
+export type CreateBulkRevocationDto = {
+    /**
+     * Revoke the credentials signed with this key chain, for example after a key compromise. Credentials issued before EUDIPLO recorded the signing key chain with the status entry are not matched; revoke those by credentialConfigurationId.
+     */
+    keyChainId?: string;
+    /**
+     * Revoke the credentials of this credential configuration.
+     */
+    credentialConfigurationId?: string;
+    /**
+     * Revoke only credentials issued at or after this time (ISO 8601). Credentials issued before EUDIPLO recorded the issuance time are not matched by a time range.
+     */
+    issuedFrom?: string;
+    /**
+     * Revoke only credentials issued at or before this time (ISO 8601).
+     */
+    issuedTo?: string;
+    /**
+     * Revoke the credentials issued for offers with one of these `reference`s. Credentials issued before EUDIPLO recorded the reference with the status entry are not matched; revoke those with POST /api/session/revoke-by-reference.
+     */
+    references?: Array<string>;
+    reason: string;
+    /**
+     * Free text about the change, stored and reported like `reason`. Do not put personal data here that the audit log must not keep.
+     */
+    comment?: string;
+};
+
+export type BulkRevocationFilterDto = {
+    keyChainId?: string;
+    credentialConfigurationId?: string;
+    issuedFrom?: string;
+    issuedTo?: string;
+    references?: Array<string>;
+};
+
+export type BulkRevocationDto = {
+    id: string;
+    /**
+     * `pending` until a worker picks the job up, `running`, then `completed` or `failed`. A job interrupted by a restart is continued by the next worker within a few minutes.
+     */
+    state: 'pending' | 'running' | 'completed' | 'failed';
+    filter: BulkRevocationFilterDto;
+    reason: string;
+    comment?: string;
+    /**
+     * Credentials that matched the filter when the job was created.
+     */
+    requested: number;
+    /**
+     * Matching credentials handled so far. Equals `requested` once the job is completed.
+     */
+    processed: number;
+    /**
+     * Credentials this job revoked; the other processed credentials were revoked already.
+     */
+    revoked: number;
+    /**
+     * Processed credentials whose status list tokens were signed again right away. Stays 0 when the tenant does not publish on every update (`immediateUpdate: false`); the lists are then signed on the first fetch after their TTL.
+     */
+    published: number;
+    /**
+     * Why the job failed.
+     */
+    error?: string;
+    /**
+     * Who created the job.
+     */
+    createdByType: 'user' | 'client' | 'system';
+    createdById?: string;
+    createdAt: string;
+    updatedAt: string;
+    completedAt?: string;
+};
+
 export type CreateWebhookEndpointDto = {
     /**
      * Unique webhook endpoint identifier.
@@ -5112,7 +5812,7 @@ export type CreateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
 };
 
 export type UpdateWebhookEndpointDto = {
@@ -5159,7 +5859,7 @@ export type UpdateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
 };
 
 export type AuthenticationMethodNone = {
@@ -6167,9 +6867,9 @@ export type SessionWebhookConfig = {
      */
     includeRawTokensFor?: Array<string>;
     /**
-     * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+     * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'>;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
     /**
      * The URL to which the webhook will send notifications.
      */
@@ -6218,9 +6918,9 @@ export type PresentationRequest = {
          */
         includeRawTokensFor?: Array<string>;
         /**
-         * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+         * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
          */
-        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired'>;
+        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
     };
     /**
      * Optional transaction data to include in the OID4VP request.
@@ -6948,7 +7648,7 @@ export type ConfigImportRunEntity = {
     tenantId: string;
     mode: string;
     planFingerprint: string | null;
-    status: 'running' | 'completed' | 'failed' | 'interrupted';
+    status: 'failed' | 'running' | 'completed' | 'interrupted';
     activeTenant: string | null;
     operations: Array<{
         [key: string]: unknown;
@@ -6960,7 +7660,7 @@ export type ConfigImportRunEntity = {
 
 export type ConfigResourceMetadataEntity = {
     tenantId: string;
-    kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+    kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
     resourceId: string;
     ownership: 'unmanaged' | 'file-managed' | 'detached';
     generation: number;
@@ -6975,7 +7675,7 @@ export type ConfigResourceOwnershipDto = {
     /**
      * Resource kind, as in the config bundle format
      */
-    kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+    kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
     /**
      * Resource ID, or the singleton ID such as `issuance`
      */
@@ -7054,6 +7754,83 @@ export type AppControllerGetFrontendConfigResponses = {
 };
 
 export type AppControllerGetFrontendConfigResponse = AppControllerGetFrontendConfigResponses[keyof AppControllerGetFrontendConfigResponses];
+
+export type EventRegisterControllerListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events of this session
+         */
+        sessionId?: string;
+        /**
+         * Only events of these types. Repeat the parameter for several.
+         */
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed'>;
+        /**
+         * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
+         */
+        afterSequence?: number;
+        /**
+         * Maximum number of events (1–1000, default 100)
+         */
+        limit?: number;
+    };
+    url: '/api/events';
+};
+
+export type EventRegisterControllerListResponses = {
+    200: Array<RegisterEventResponseDto>;
+};
+
+export type EventRegisterControllerListResponse = EventRegisterControllerListResponses[keyof EventRegisterControllerListResponses];
+
+export type EventRegisterControllerVerifyData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events recorded at or after this time (ISO 8601 with offset). Without it, the range starts at the tenant's first stored event.
+         */
+        from?: string;
+        /**
+         * Only events recorded at or before this time (ISO 8601 with offset). Without it, the range ends at the tenant's last event.
+         */
+        to?: string;
+    };
+    url: '/api/events/verify';
+};
+
+export type EventRegisterControllerVerifyResponses = {
+    200: EventChainVerificationDto;
+};
+
+export type EventRegisterControllerVerifyResponse = EventRegisterControllerVerifyResponses[keyof EventRegisterControllerVerifyResponses];
+
+export type EventRegisterControllerExportData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only events recorded at or after this time (ISO 8601 with offset). Without it, the range starts at the tenant's first stored event.
+         */
+        from?: string;
+        /**
+         * Only events recorded at or before this time (ISO 8601 with offset). Without it, the range ends at the tenant's last event.
+         */
+        to?: string;
+    };
+    url: '/api/events/export';
+};
+
+export type EventRegisterControllerExportResponses = {
+    /**
+     * JSON Lines: the manifest, then one event per line
+     */
+    200: string;
+};
+
+export type EventRegisterControllerExportResponse = EventRegisterControllerExportResponses[keyof EventRegisterControllerExportResponses];
 
 export type AuthControllerGetOAuth2TokenData = {
     body: ClientCredentialsDto;
@@ -7249,11 +8026,11 @@ export type AuditLogControllerGetAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'webhook_endpoint' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'audit_log';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -7303,11 +8080,11 @@ export type AuditLogControllerSearchAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'audit_log_pruned'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'webhook_endpoint' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'audit_log';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -8260,6 +9037,169 @@ export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponse = CredentialConfigControllerUpdateCredentialConfigurationResponses[keyof CredentialConfigControllerUpdateCredentialConfigurationResponses];
 
+export type IssuancePolicyControllerGetAllData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/issuer/policies';
+};
+
+export type IssuancePolicyControllerGetAllResponses = {
+    200: Array<IssuancePolicyResponseDto>;
+};
+
+export type IssuancePolicyControllerGetAllResponse = IssuancePolicyControllerGetAllResponses[keyof IssuancePolicyControllerGetAllResponses];
+
+export type IssuancePolicyControllerCreateData = {
+    body: CreateIssuancePolicyDto;
+    path?: never;
+    query?: never;
+    url: '/api/issuer/policies';
+};
+
+export type IssuancePolicyControllerCreateErrors = {
+    /**
+     * Credential configurations that already reference the ID, or the issuance configuration, contradict the rules; the message names each rule
+     */
+    400: unknown;
+    /**
+     * The ID is taken
+     */
+    409: unknown;
+};
+
+export type IssuancePolicyControllerCreateResponses = {
+    201: IssuancePolicyResponseDto;
+};
+
+export type IssuancePolicyControllerCreateResponse = IssuancePolicyControllerCreateResponses[keyof IssuancePolicyControllerCreateResponses];
+
+export type IssuancePolicyControllerDeleteData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/policies/{id}';
+};
+
+export type IssuancePolicyControllerDeleteErrors = {
+    /**
+     * Issuance policy not found
+     */
+    404: unknown;
+    /**
+     * Credential configurations still reference the policy
+     */
+    409: unknown;
+};
+
+export type IssuancePolicyControllerDeleteResponses = {
+    /**
+     * Issuance policy deleted
+     */
+    204: void;
+};
+
+export type IssuancePolicyControllerDeleteResponse = IssuancePolicyControllerDeleteResponses[keyof IssuancePolicyControllerDeleteResponses];
+
+export type IssuancePolicyControllerGetByIdData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/policies/{id}';
+};
+
+export type IssuancePolicyControllerGetByIdErrors = {
+    /**
+     * Issuance policy not found
+     */
+    404: unknown;
+};
+
+export type IssuancePolicyControllerGetByIdResponses = {
+    200: IssuancePolicyResponseDto;
+};
+
+export type IssuancePolicyControllerGetByIdResponse = IssuancePolicyControllerGetByIdResponses[keyof IssuancePolicyControllerGetByIdResponses];
+
+export type IssuancePolicyControllerUpdateData = {
+    body: UpdateIssuancePolicyDto;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/policies/{id}';
+};
+
+export type IssuancePolicyControllerUpdateErrors = {
+    /**
+     * A credential configuration referencing the policy, or the issuance configuration, contradicts the new rules; the message names each rule
+     */
+    400: unknown;
+    /**
+     * Issuance policy not found
+     */
+    404: unknown;
+    /**
+     * A concurrent change stored the same version first
+     */
+    409: unknown;
+};
+
+export type IssuancePolicyControllerUpdateResponses = {
+    200: IssuancePolicyResponseDto;
+};
+
+export type IssuancePolicyControllerUpdateResponse = IssuancePolicyControllerUpdateResponses[keyof IssuancePolicyControllerUpdateResponses];
+
+export type IssuancePolicyControllerGetVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/policies/{id}/versions';
+};
+
+export type IssuancePolicyControllerGetVersionsErrors = {
+    /**
+     * No version of this policy ID
+     */
+    404: unknown;
+};
+
+export type IssuancePolicyControllerGetVersionsResponses = {
+    200: Array<IssuancePolicyVersionResponseDto>;
+};
+
+export type IssuancePolicyControllerGetVersionsResponse = IssuancePolicyControllerGetVersionsResponses[keyof IssuancePolicyControllerGetVersionsResponses];
+
+export type IssuancePolicyControllerGetVersionData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/issuer/policies/{id}/versions/{version}';
+};
+
+export type IssuancePolicyControllerGetVersionErrors = {
+    /**
+     * Version not found
+     */
+    404: unknown;
+};
+
+export type IssuancePolicyControllerGetVersionResponses = {
+    200: IssuancePolicyVersionResponseDto;
+};
+
+export type IssuancePolicyControllerGetVersionResponse = IssuancePolicyControllerGetVersionResponses[keyof IssuancePolicyControllerGetVersionResponses];
+
 export type PresentationManagementControllerConfigurationData = {
     body?: never;
     path?: never;
@@ -8828,6 +9768,164 @@ export type FederationTrustAnchorControllerUpdateResponses = {
 
 export type FederationTrustAnchorControllerUpdateResponse = FederationTrustAnchorControllerUpdateResponses[keyof FederationTrustAnchorControllerUpdateResponses];
 
+export type WebhookEventControllerListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Return the events whose sequence is greater than this: 0 for the first page, `next` of the previous page afterwards.
+         */
+        after?: number;
+        /**
+         * Most events per page.
+         */
+        limit?: number;
+        /**
+         * Only the events of this webhook endpoint. `next` then moves over this endpoint's events only.
+         */
+        webhookEndpointId?: string;
+        /**
+         * Only events in this delivery status, for example `failed`.
+         */
+        status?: 'pending' | 'delivered' | 'failed';
+    };
+    url: '/api/webhook-events';
+};
+
+export type WebhookEventControllerListResponses = {
+    200: WebhookEventPageDto;
+};
+
+export type WebhookEventControllerListResponse = WebhookEventControllerListResponses[keyof WebhookEventControllerListResponses];
+
+export type WebhookEventControllerGetData = {
+    body?: never;
+    path: {
+        /**
+         * The event_id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/webhook-events/{id}';
+};
+
+export type WebhookEventControllerGetErrors = {
+    /**
+     * No such event the caller may read
+     */
+    404: unknown;
+};
+
+export type WebhookEventControllerGetResponses = {
+    200: WebhookEventDto;
+};
+
+export type WebhookEventControllerGetResponse = WebhookEventControllerGetResponses[keyof WebhookEventControllerGetResponses];
+
+export type WebhookEventControllerRedeliverData = {
+    body?: never;
+    path: {
+        /**
+         * The event_id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/webhook-events/{id}/redeliver';
+};
+
+export type WebhookEventControllerRedeliverErrors = {
+    /**
+     * No such event the caller may redeliver
+     */
+    404: unknown;
+};
+
+export type WebhookEventControllerRedeliverResponses = {
+    /**
+     * The event is pending again
+     */
+    202: WebhookEventDto;
+};
+
+export type WebhookEventControllerRedeliverResponse = WebhookEventControllerRedeliverResponses[keyof WebhookEventControllerRedeliverResponses];
+
+export type WebhookEndpointDeliveryControllerDeliveryData = {
+    body?: never;
+    path: {
+        /**
+         * The webhook endpoint ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}/delivery';
+};
+
+export type WebhookEndpointDeliveryControllerDeliveryErrors = {
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointDeliveryControllerDeliveryResponses = {
+    200: WebhookEndpointDeliveryDto;
+};
+
+export type WebhookEndpointDeliveryControllerDeliveryResponse = WebhookEndpointDeliveryControllerDeliveryResponses[keyof WebhookEndpointDeliveryControllerDeliveryResponses];
+
+export type WebhookEndpointDeliveryControllerRotateSigningSecretData = {
+    body?: never;
+    path: {
+        /**
+         * The webhook endpoint ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}/signing-secret';
+};
+
+export type WebhookEndpointDeliveryControllerRotateSigningSecretErrors = {
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointDeliveryControllerRotateSigningSecretResponses = {
+    200: WebhookSigningSecretDto;
+};
+
+export type WebhookEndpointDeliveryControllerRotateSigningSecretResponse = WebhookEndpointDeliveryControllerRotateSigningSecretResponses[keyof WebhookEndpointDeliveryControllerRotateSigningSecretResponses];
+
+export type WebhookEndpointDeliveryControllerResumeData = {
+    body?: never;
+    path: {
+        /**
+         * The webhook endpoint ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/webhook-endpoints/{id}/resume';
+};
+
+export type WebhookEndpointDeliveryControllerResumeErrors = {
+    /**
+     * Webhook endpoint not found
+     */
+    404: unknown;
+};
+
+export type WebhookEndpointDeliveryControllerResumeResponses = {
+    200: WebhookEndpointResumeDto;
+};
+
+export type WebhookEndpointDeliveryControllerResumeResponse = WebhookEndpointDeliveryControllerResumeResponses[keyof WebhookEndpointDeliveryControllerResumeResponses];
+
 export type SessionControllerGetAllSessionsData = {
     body?: never;
     path?: never;
@@ -8931,6 +10029,13 @@ export type SessionControllerDeleteSessionData = {
     };
     query?: never;
     url: '/api/session/{id}';
+};
+
+export type SessionControllerDeleteSessionErrors = {
+    /**
+     * The session is under legal hold, or it is an issuance record the tenant keeps; nothing was changed
+     */
+    409: unknown;
 };
 
 export type SessionControllerDeleteSessionResponses = {
@@ -9058,7 +10163,7 @@ export type SessionControllerRevokeAllData = {
 
 export type SessionControllerRevokeAllErrors = {
     /**
-     * The status does not fit the status list's bits per entry
+     * The status does not fit the status list's bits per entry, or the reason is not one of `STATUS_CHANGE_REASONS`
      */
     400: unknown;
     /**
@@ -9080,11 +10185,107 @@ export type SessionControllerRevokeAllResponses = {
 
 export type SessionControllerRevokeAllResponse = SessionControllerRevokeAllResponses[keyof SessionControllerRevokeAllResponses];
 
+export type SessionControllerRevokeByReferenceData = {
+    body: StatusUpdateByReferenceDto;
+    path?: never;
+    query?: never;
+    url: '/api/session/revoke-by-reference';
+};
+
+export type SessionControllerRevokeByReferenceErrors = {
+    /**
+     * The status does not fit the status list's bits per entry, or the reason is not one of `STATUS_CHANGE_REASONS`
+     */
+    400: unknown;
+    /**
+     * The token has neither credentials:status nor issuance:manage
+     */
+    403: unknown;
+    /**
+     * No status entry for the reference, one of a credential configuration outside the client's limits, more than 1000 entries, or a revoked credential would be reinstated or suspended; nothing is changed
+     */
+    409: unknown;
+};
+
+export type SessionControllerRevokeByReferenceResponses = {
+    200: StatusChangeResultDto;
+};
+
+export type SessionControllerRevokeByReferenceResponse = SessionControllerRevokeByReferenceResponses[keyof SessionControllerRevokeByReferenceResponses];
+
+export type LegalHoldControllerListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/legal-hold';
+};
+
+export type LegalHoldControllerListResponses = {
+    200: Array<LegalHold>;
+};
+
+export type LegalHoldControllerListResponse = LegalHoldControllerListResponses[keyof LegalHoldControllerListResponses];
+
+export type LegalHoldControllerCreateData = {
+    body: CreateLegalHoldDto;
+    path?: never;
+    query?: never;
+    url: '/api/legal-hold';
+};
+
+export type LegalHoldControllerCreateErrors = {
+    /**
+     * No session with this sessionId in the tenant
+     */
+    404: unknown;
+};
+
+export type LegalHoldControllerCreateResponses = {
+    201: LegalHold;
+};
+
+export type LegalHoldControllerCreateResponse = LegalHoldControllerCreateResponses[keyof LegalHoldControllerCreateResponses];
+
+export type LegalHoldControllerLiftData = {
+    body?: never;
+    path: {
+        /**
+         * The legal hold ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/legal-hold/{id}';
+};
+
+export type LegalHoldControllerLiftErrors = {
+    /**
+     * No legal hold with this ID in the tenant
+     */
+    404: unknown;
+};
+
+export type LegalHoldControllerLiftResponses = {
+    /**
+     * Legal hold lifted
+     */
+    204: void;
+};
+
+export type LegalHoldControllerLiftResponse = LegalHoldControllerLiftResponses[keyof LegalHoldControllerLiftResponses];
+
 export type SessionConfigControllerResetConfigData = {
     body?: never;
     path?: never;
     query?: never;
     url: '/api/session-config';
+};
+
+export type SessionConfigControllerResetConfigErrors = {
+    /**
+     * `keepIssuanceRecords` is stored and the caller lacks `tenant:admin`
+     */
+    403: unknown;
 };
 
 export type SessionConfigControllerResetConfigResponses = {
@@ -9117,6 +10318,13 @@ export type SessionConfigControllerUpdateConfigData = {
     path?: never;
     query?: never;
     url: '/api/session-config';
+};
+
+export type SessionConfigControllerUpdateConfigErrors = {
+    /**
+     * The request changes `keepIssuanceRecords` without `tenant:admin`
+     */
+    403: unknown;
 };
 
 export type SessionConfigControllerUpdateConfigResponses = {
@@ -9309,6 +10517,81 @@ export type StatusListManagementControllerUpdateListResponses = {
 };
 
 export type StatusListManagementControllerUpdateListResponse = StatusListManagementControllerUpdateListResponses[keyof StatusListManagementControllerUpdateListResponses];
+
+export type BulkRevocationControllerListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/bulk-revocations';
+};
+
+export type BulkRevocationControllerListResponses = {
+    200: Array<BulkRevocationDto>;
+};
+
+export type BulkRevocationControllerListResponse = BulkRevocationControllerListResponses[keyof BulkRevocationControllerListResponses];
+
+export type BulkRevocationControllerCreateData = {
+    body: CreateBulkRevocationDto;
+    path?: never;
+    query?: never;
+    url: '/api/bulk-revocations';
+};
+
+export type BulkRevocationControllerCreateErrors = {
+    /**
+     * No filter given, an invalid time range, or a reason not in `STATUS_CHANGE_REASONS`
+     */
+    400: unknown;
+    /**
+     * Another bulk revocation of the tenant is pending or running
+     */
+    409: unknown;
+};
+
+export type BulkRevocationControllerCreateResponses = {
+    202: BulkRevocationDto;
+};
+
+export type BulkRevocationControllerCreateResponse = BulkRevocationControllerCreateResponses[keyof BulkRevocationControllerCreateResponses];
+
+export type BulkRevocationControllerGetData = {
+    body?: never;
+    path: {
+        /**
+         * The job ID
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/bulk-revocations/{id}';
+};
+
+export type BulkRevocationControllerGetErrors = {
+    /**
+     * No such job in the tenant, or one the client may not see
+     */
+    404: unknown;
+};
+
+export type BulkRevocationControllerGetResponses = {
+    200: BulkRevocationDto;
+};
+
+export type BulkRevocationControllerGetResponse = BulkRevocationControllerGetResponses[keyof BulkRevocationControllerGetResponses];
+
+export type StatusChangeReasonsControllerListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/status-change-reasons';
+};
+
+export type StatusChangeReasonsControllerListResponses = {
+    200: Array<string>;
+};
+
+export type StatusChangeReasonsControllerListResponse = StatusChangeReasonsControllerListResponses[keyof StatusChangeReasonsControllerListResponses];
 
 export type WebhookEndpointControllerGetAllData = {
     body?: never;
@@ -10073,7 +11356,7 @@ export type ConfigPortabilityControllerResourcesResponse = ConfigPortabilityCont
 export type ConfigPortabilityControllerResourcesOfKindData = {
     body?: never;
     path: {
-        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
     };
     query?: never;
     url: '/api/config-bundles/resources/{kind}';
@@ -10099,7 +11382,7 @@ export type ConfigPortabilityControllerResourcesOfKindResponse = ConfigPortabili
 export type ConfigPortabilityControllerExportDocumentData = {
     body?: never;
     path: {
-        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
         /**
          * Resource ID
          */
@@ -10156,7 +11439,7 @@ export type ConfigPortabilityControllerDetachResponse = ConfigPortabilityControl
 export type ConfigPortabilityControllerPlanReattachData = {
     body?: never;
     path: {
-        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
         /**
          * Resource ID
          */
@@ -10192,7 +11475,7 @@ export type ConfigPortabilityControllerPlanReattachResponse = ConfigPortabilityC
 export type ConfigPortabilityControllerReattachData = {
     body?: never;
     path: {
-        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'StatusList';
+        kind: 'Tenant' | 'Client' | 'KmsConfig' | 'KeyChain' | 'KeyChainDefaults' | 'IssuanceConfig' | 'CredentialConfig' | 'PresentationConfig' | 'AttributeProvider' | 'WebhookEndpoint' | 'TrustList' | 'FederationTrustAnchor' | 'IssuancePolicy' | 'StatusList';
         /**
          * Resource ID
          */
