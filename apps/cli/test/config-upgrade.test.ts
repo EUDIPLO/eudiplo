@@ -249,7 +249,7 @@ describe("config upgrade", () => {
             JSON.parse(await readFile(join(source, "info.json"), "utf8")),
         ).toEqual({ name: "Example" });
     });
-    it("upgrades a v1 client file to v3, keeping roles that need no addition", async () => {
+    it("upgrades a v1 client file to v4, keeping roles that need no addition", async () => {
         const { cwd, context, output } = await setup();
         const source = join(cwd, "client-folder");
         await mkdir(join(source, "clients"), { recursive: true });
@@ -281,7 +281,7 @@ describe("config upgrade", () => {
             ),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v3/ClientConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -343,7 +343,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${file}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("Client", 3));
+        expect(result.$schema).toBe(schemaUrl("Client", 4));
         expect(result.spec).toEqual({
             clientId: "shop",
             roles: ["issuance:offer"],
@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 7));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 8));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,7 +706,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 7));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 8));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
     });
 
@@ -886,7 +886,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 7));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 8));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {

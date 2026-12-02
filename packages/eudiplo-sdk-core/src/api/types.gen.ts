@@ -173,7 +173,7 @@ export type RoleDto = {
     /**
      * OAuth2 roles
      */
-    role: 'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export';
+    role: 'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export';
 };
 
 export type ClientCredentialsDto = {
@@ -377,7 +377,7 @@ export type ClientEntity = {
     /**
      * Roles assigned to the client
      */
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
      * List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.
      */
@@ -442,7 +442,7 @@ export type CreateTenantDto = {
     /**
      * Roles of the tenant's admin client `<id>-admin`, which also gets clients:manage. They are all that client can grant, unless they include tenant:admin. Without roles, or with an empty list, no admin client is created.
      */
-    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
      * Optional tenant-specific session storage configuration.
      */
@@ -629,7 +629,7 @@ export type UpdateDefaultAccessKeyChainDto = {
 export type AuditLogResponseDto = {
     id: string;
     tenantId: string;
-    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
+    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
     actorType: 'user' | 'client' | 'system';
     actorId?: string;
     actorDisplay?: string;
@@ -690,7 +690,7 @@ export type UpdateClientDto = {
     /**
      * Optional replacement roles for the client.
      */
-    roles?: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
      * Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.
      */
@@ -717,7 +717,7 @@ export type CreateClientDto = {
     /**
      * Roles assigned to the client. At least one role is required.
      */
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     /**
      * Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.
      */
@@ -733,7 +733,7 @@ export type ManagedUserDto = {
     username: string;
     email?: string;
     enabled: boolean;
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     tenantId?: string;
     /**
      * One-time temporary password returned only on user creation.
@@ -744,14 +744,14 @@ export type ManagedUserDto = {
 export type CreateUserDto = {
     username: string;
     email?: string;
-    roles: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     enabled?: boolean;
 };
 
 export type UpdateUserDto = {
     username?: string;
     email?: string;
-    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
     enabled?: boolean;
     password?: string;
 };
@@ -2234,6 +2234,16 @@ export type SubjectBinding = {
     onIncomplete?: 'issue' | 'defer' | 'reject';
 };
 
+/**
+ * Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request.
+ */
+export type DeferredApprovalRule = {
+    /**
+     * Require two approvals by different people. The second approver may not be the person who created the offer.
+     */
+    fourEyes?: boolean;
+};
+
 export type FieldDisplayDto = {
     /**
      * Display name
@@ -2484,6 +2494,13 @@ export type CredentialConfig = {
      * the attribute provider response has to carry the session ID.
      */
     subjectBinding?: SubjectBinding | null;
+    /**
+     * Approval of every credential before it is issued: issuance is deferred
+     * (OID4VCI 1.0 Section 9) and the dataset waits until a person with
+     * `issuance:approve` approves it, or two different people with
+     * `fourEyes`. Null when credentials are issued without approval.
+     */
+    approval?: DeferredApprovalRule | null;
     id: string;
     description?: string | null;
     /**
@@ -2582,6 +2599,13 @@ export type CredentialConfigCreate = {
      * the attribute provider response has to carry the session ID.
      */
     subjectBinding?: SubjectBinding | null;
+    /**
+     * Approval of every credential before it is issued: issuance is deferred
+     * (OID4VCI 1.0 Section 9) and the dataset waits until a person with
+     * `issuance:approve` approves it, or two different people with
+     * `fourEyes`. Null when credentials are issued without approval.
+     */
+    approval?: DeferredApprovalRule | null;
     id: string;
     description?: string | null;
     fields: Array<ClaimFieldDefinitionDto>;
@@ -2673,6 +2697,13 @@ export type CredentialConfigUpdate = {
      * the attribute provider response has to carry the session ID.
      */
     subjectBinding?: SubjectBinding | null;
+    /**
+     * Approval of every credential before it is issued: issuance is deferred
+     * (OID4VCI 1.0 Section 9) and the dataset waits until a person with
+     * `issuance:approve` approves it, or two different people with
+     * `fourEyes`. Null when credentials are issued without approval.
+     */
+    approval?: DeferredApprovalRule | null;
     id?: string;
     description?: string | null;
     fields?: Array<ClaimFieldDefinitionDto>;
@@ -2862,7 +2893,7 @@ export type CreateIssuancePolicyDto = {
          */
         statusManagementRequired?: boolean;
         /**
-         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.
+         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`, and a credential configuration with `approval`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` requires `approval` on the credential configuration, so every credential waits for a person with issuance:approve.
          */
         issuanceMode?: 'immediate' | 'deferred' | 'deferred-with-approval';
     };
@@ -2910,7 +2941,7 @@ export type UpdateIssuancePolicyDto = {
          */
         statusManagementRequired?: boolean;
         /**
-         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.
+         * How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`, and a credential configuration with `approval`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` requires `approval` on the credential configuration, so every credential waits for a person with issuance:approve.
          */
         issuanceMode?: 'immediate' | 'deferred' | 'deferred-with-approval';
     };
@@ -5110,6 +5141,12 @@ export type Session = {
      */
     vp_nonce?: string;
     /**
+     * Who created the credential offer: `user:<subject>` or
+     * `client:<client ID>`. The four-eyes rule of deferred issuance with
+     * approval keeps this person from giving the second approval.
+     */
+    createdBy?: string | null;
+    /**
      * Client ID used in the OID4VP authorization request.
      */
     clientId?: string;
@@ -6511,6 +6548,170 @@ export type OfferResponse = {
     session: string;
 };
 
+export type DeferredApprovalDto = {
+    /**
+     * Who approved: `user:<subject>` or `client:<client ID>`
+     */
+    approver: string;
+    /**
+     * Display name of the approver
+     */
+    approverDisplay?: string;
+    /**
+     * When the approval was given (ISO 8601)
+     */
+    approvedAt: string;
+    /**
+     * The dataset digest that was approved
+     */
+    datasetDigest: string;
+};
+
+export type DeferredChecksDto = {
+    /**
+     * A key proof was verified, or the configuration needs none
+     */
+    keyProof: 'verified' | 'not_required';
+    /**
+     * The key proof carried a verified key attestation
+     */
+    keyAttestation: 'verified' | 'none';
+    /**
+     * The token request carried an accepted wallet attestation
+     */
+    walletAttestation: 'verified' | 'none';
+    /**
+     * A presentation, for example of a PID, was verified during issuance
+     */
+    presentation: 'verified' | 'none';
+};
+
+export type DeferredTransactionDto = {
+    /**
+     * The transaction ID the wallet polls with
+     */
+    transactionId: string;
+    /**
+     * The issuance session of the transaction
+     */
+    sessionId: string;
+    /**
+     * The requested credential configuration
+     */
+    credentialConfigurationId: string;
+    status: 'pending' | 'ready' | 'retrieved' | 'expired' | 'failed' | 'rejected';
+    /**
+     * Whether the transaction holds a dataset that still needs approvals
+     */
+    awaitingApproval: boolean;
+    /**
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     */
+    datasetDigest?: string | null;
+    /**
+     * Approvals needed: 0 (no approval), 1, or 2 (four eyes)
+     */
+    approvalsRequired: number;
+    approvals: Array<DeferredApprovalDto>;
+    checks?: DeferredChecksDto | null;
+    rejectionReason?: 'identity_not_verified' | 'attributes_not_verified' | 'subject_mismatch' | 'policy_violation' | 'suspected_fraud' | 'other' | null;
+    /**
+     * Explanation recorded with the rejection
+     */
+    rejectionText?: string | null;
+    /**
+     * Who rejected: `user:<subject>` or `client:<client ID>`
+     */
+    decidedBy?: string | null;
+    /**
+     * Error sent to the wallet for a failed transaction
+     */
+    errorMessage?: string | null;
+    createdAt: string;
+    expiresAt: string;
+};
+
+export type DeferredTransactionPageDto = {
+    items: Array<DeferredTransactionDto>;
+    /**
+     * Number of transactions matching the filters
+     */
+    total: number;
+};
+
+export type DeferredTransactionDetailDto = {
+    /**
+     * The transaction ID the wallet polls with
+     */
+    transactionId: string;
+    /**
+     * The issuance session of the transaction
+     */
+    sessionId: string;
+    /**
+     * The requested credential configuration
+     */
+    credentialConfigurationId: string;
+    status: 'pending' | 'ready' | 'retrieved' | 'expired' | 'failed' | 'rejected';
+    /**
+     * Whether the transaction holds a dataset that still needs approvals
+     */
+    awaitingApproval: boolean;
+    /**
+     * SHA-256 (base64url) of the canonical dataset: configuration, claims and holder key. Approve with this value.
+     */
+    datasetDigest?: string | null;
+    /**
+     * Approvals needed: 0 (no approval), 1, or 2 (four eyes)
+     */
+    approvalsRequired: number;
+    approvals: Array<DeferredApprovalDto>;
+    checks?: DeferredChecksDto | null;
+    rejectionReason?: 'identity_not_verified' | 'attributes_not_verified' | 'subject_mismatch' | 'policy_violation' | 'suspected_fraud' | 'other' | null;
+    /**
+     * Explanation recorded with the rejection
+     */
+    rejectionText?: string | null;
+    /**
+     * Who rejected: `user:<subject>` or `client:<client ID>`
+     */
+    decidedBy?: string | null;
+    /**
+     * Error sent to the wallet for a failed transaction
+     */
+    errorMessage?: string | null;
+    createdAt: string;
+    expiresAt: string;
+    /**
+     * The claims to be issued once approved; null while the transaction waits for claims or after it was decided
+     */
+    claims?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * The latest subject-binding check of this credential configuration on the session, without claim values. With the action `defer`, the claims wait for approval because of it.
+     */
+    subjectBinding?: SubjectBindingRecordDto | null;
+};
+
+export type ApproveDeferredDto = {
+    /**
+     * The `datasetDigest` of the transaction the approver reviewed. The approval is refused with 409 when the dataset changed since.
+     */
+    datasetDigest: string;
+};
+
+export type RejectDeferredDto = {
+    /**
+     * Coded reason of the rejection. The wallet receives `credential_request_denied` with a fixed description of the reason.
+     */
+    reason: 'identity_not_verified' | 'attributes_not_verified' | 'subject_mismatch' | 'policy_violation' | 'suspected_fraud' | 'other';
+    /**
+     * Optional explanation, recorded with the decision in the audit log. Not sent to the wallet.
+     */
+    text?: string;
+};
+
 export type CompleteDeferredDto = {
     /**
      * Claims to include in the credential. The structure should match the credential configuration's expected claims.
@@ -6532,7 +6733,7 @@ export type DeferredOperationResponse = {
     /**
      * The new status of the transaction
      */
-    status: 'pending' | 'ready' | 'retrieved' | 'expired' | 'failed';
+    status: 'pending' | 'ready' | 'retrieved' | 'expired' | 'failed' | 'rejected';
     /**
      * Optional message
      */
@@ -7766,7 +7967,7 @@ export type EventRegisterControllerListData = {
         /**
          * Only events of these types. Repeat the parameter for several.
          */
-        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed'>;
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed'>;
         /**
          * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
          */
@@ -8026,11 +8227,11 @@ export type AuditLogControllerGetAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -8080,11 +8281,11 @@ export type AuditLogControllerSearchAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -10749,6 +10950,122 @@ export type CredentialOfferControllerGetOfferResponses = {
 
 export type CredentialOfferControllerGetOfferResponse = CredentialOfferControllerGetOfferResponses[keyof CredentialOfferControllerGetOfferResponses];
 
+export type DeferredControllerListData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only transactions in this status
+         */
+        status?: 'pending' | 'ready' | 'retrieved' | 'expired' | 'failed' | 'rejected';
+        /**
+         * Only pending transactions whose dataset waits for approval (`true`); not combined with `status`
+         */
+        awaitingApproval?: boolean;
+        /**
+         * Only transactions of this credential configuration
+         */
+        credentialConfigurationId?: string;
+        /**
+         * Only transactions created at least this many seconds ago
+         */
+        minAgeSeconds?: number;
+        /**
+         * Only transactions created at most this many seconds ago
+         */
+        maxAgeSeconds?: number;
+        /**
+         * Page number (1-based)
+         */
+        page?: number;
+        /**
+         * Number of transactions per page
+         */
+        pageSize?: number;
+    };
+    url: '/api/issuer/deferred';
+};
+
+export type DeferredControllerListResponses = {
+    200: DeferredTransactionPageDto;
+};
+
+export type DeferredControllerListResponse = DeferredControllerListResponses[keyof DeferredControllerListResponses];
+
+export type DeferredControllerGetData = {
+    body?: never;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/issuer/deferred/{transactionId}';
+};
+
+export type DeferredControllerGetErrors = {
+    /**
+     * No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
+     */
+    404: unknown;
+};
+
+export type DeferredControllerGetResponses = {
+    200: DeferredTransactionDetailDto;
+};
+
+export type DeferredControllerGetResponse = DeferredControllerGetResponses[keyof DeferredControllerGetResponses];
+
+export type DeferredControllerApproveData = {
+    body: ApproveDeferredDto;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/issuer/deferred/{transactionId}/approve';
+};
+
+export type DeferredControllerApproveErrors = {
+    /**
+     * No pending transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
+     */
+    404: unknown;
+    /**
+     * The caller approved this transaction already, created the offer and would give the second approval, or has a token that names neither a user nor a client; the digest is not the one of the current dataset; the transaction holds no dataset that waits for approval or changed concurrently; or the credential would outlive its signing certificate (the approval is withdrawn)
+     */
+    409: unknown;
+};
+
+export type DeferredControllerApproveResponses = {
+    200: DeferredTransactionDto;
+};
+
+export type DeferredControllerApproveResponse = DeferredControllerApproveResponses[keyof DeferredControllerApproveResponses];
+
+export type DeferredControllerRejectData = {
+    body: RejectDeferredDto;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/issuer/deferred/{transactionId}/reject';
+};
+
+export type DeferredControllerRejectErrors = {
+    /**
+     * No pending transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs
+     */
+    404: unknown;
+    /**
+     * The transaction was decided concurrently, or the token names neither a user nor a client
+     */
+    409: unknown;
+};
+
+export type DeferredControllerRejectResponses = {
+    200: DeferredTransactionDto;
+};
+
+export type DeferredControllerRejectResponse = DeferredControllerRejectResponses[keyof DeferredControllerRejectResponses];
+
 export type DeferredControllerCompleteDeferredData = {
     body: CompleteDeferredDto;
     path: {
@@ -10771,14 +11088,14 @@ export type DeferredControllerCompleteDeferredErrors = {
      */
     404: unknown;
     /**
-     * The credential would be valid longer than its signing certificate chain, or the subjectBinding check of the claims ended in the action defer. The transaction stays pending.
+     * The transaction changed at the same moment (retry), or the credential would be valid longer than its signing certificate chain. The transaction stays pending.
      */
     409: unknown;
 };
 
 export type DeferredControllerCompleteDeferredResponses = {
     /**
-     * Transaction completed, or marked as failed when the attestations' status maintenance period ended or the subjectBinding check rejected the claims
+     * Transaction completed; marked as failed when the attestations' status maintenance period ended or the subjectBinding check rejected the claims; or still pending with the claims waiting for approval, when the credential configuration requires approval or the subjectBinding check deferred them
      */
     200: DeferredOperationResponse;
 };

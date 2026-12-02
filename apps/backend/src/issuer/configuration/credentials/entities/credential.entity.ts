@@ -22,6 +22,7 @@ import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-e
 import { ActiveCredentialPolicy } from "../dto/active-credential-policy.dto.js";
 import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
+import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
 import { SubjectBinding } from "../dto/subject-binding.dto.js";
 import {
@@ -363,4 +364,14 @@ export class CredentialConfig {
     @ApiPropertyOptional({ type: () => SubjectBinding, nullable: true })
     @Column("json", { nullable: true })
     subjectBinding?: SubjectBinding | null;
+
+    /**
+     * Approval of every credential before it is issued: issuance is deferred
+     * (OID4VCI 1.0 Section 9) and the dataset waits until a person with
+     * `issuance:approve` approves it, or two different people with
+     * `fourEyes`. Null when credentials are issued without approval.
+     */
+    @ApiPropertyOptional({ type: () => DeferredApprovalRule, nullable: true })
+    @Column("json", { nullable: true })
+    approval?: DeferredApprovalRule | null;
 }

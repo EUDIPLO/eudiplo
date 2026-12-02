@@ -53,7 +53,7 @@ Every rule is optional; a rule that is not set restricts nothing.
 | `acceptedKeyStorageLevels` | require key attestations whose `config.keyAttestationsRequired.key_storage` names one or more of these levels and no other |
 | `maxCredentialLifetimeSeconds` | set `lifeTime` to at most this many seconds |
 | `statusManagementRequired` | set `statusManagement: true`, so that its credentials can be revoked |
-| `issuanceMode` | `deferred`: have an `attributeProviderId`, whose answer defers issuance ([Deferred issuance](deferred-issuance.md)). `immediate`: nothing on save; a credential request that would be deferred is refused with `credential_request_denied`, whether the attribute provider defers or a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds it for review. `deferred-with-approval` is reserved for an approval step that EUDIPLO does not have yet; no credential configuration can reference a policy with it |
+| `issuanceMode` | `deferred`: have an `attributeProviderId`, whose answer defers issuance ([Deferred issuance](deferred-issuance.md)). `immediate`: have no [`approval`](deferred-issuance.md#approve-before-issuance); a credential request that would be deferred is refused with `credential_request_denied`, whether the attribute provider defers or a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds it for review. `deferred-with-approval`: have [`approval`](deferred-issuance.md#approve-before-issuance), so every credential waits for a person with `issuance:approve`. The policy does not require the four-eyes rule; set `approval.fourEyes` on the credential configuration |
 
 Two rules check the [issuance configuration](issuance-configuration.md) of the tenant instead, as soon as a credential configuration references the policy. A tenant without a stored issuance configuration is checked with the defaults, which require no wallet attestation:
 
@@ -119,7 +119,7 @@ Policies are part of the configuration format as the kind `IssuancePolicy` (fold
 
 ```json
 {
-  "$schema": "https://eudiplo.dev/schemas/v1/IssuancePolicyConfigFile.schema.json",
+  "$schema": "https://eudiplo.dev/schemas/v2/IssuancePolicyConfigFile.schema.json",
   "spec": {
     "id": "qeaa",
     "oid": "1.3.6.1.4.1.99999.1.1",

@@ -17,6 +17,7 @@ const roleSet: Record<Role, true> = {
   'audit:read': true,
   'clients:manage': true,
   'credentials:status': true,
+  'issuance:approve': true,
   'issuance:manage': true,
   'issuance:offer': true,
   'issuance:read': true,

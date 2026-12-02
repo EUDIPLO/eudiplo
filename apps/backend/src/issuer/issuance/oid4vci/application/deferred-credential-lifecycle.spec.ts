@@ -1,19 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { SubjectBindingRejected } from "../../../configuration/credentials/domain/subject-binding.js";
+import { DeferredTransactionChanged } from "../domain/deferred-approval.js";
 import { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 import type {
     DeferredCredentialIssuer,
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
-import {
-    CompleteDeferredCredential,
-    DeferredCompletionHeldForReview,
-} from "./complete-deferred-credential.js";
+import { CompleteDeferredCredential } from "./complete-deferred-credential.js";
 import { FailDeferredCredential } from "./fail-deferred-credential.js";
+import { IssueDeferredCredential } from "./issue-deferred-credential.js";
+
+/** Completion of a configuration without approval, as before #1748. */
+function completeWith(
+    repository: Pick<DeferredTransactionRepository, "findPending"> &
+        Partial<DeferredTransactionRepository>,
+    sessions: { getForTenant: (...args: never[]) => unknown },
+    issuer: DeferredCredentialIssuer,
+    subjectBinding: Pick<CheckSubjectBinding, "execute"> = noSubjectBinding,
+    events: EventRecorder = NO_EVENTS,
+): CompleteDeferredCredential {
+    return new CompleteDeferredCredential(
+        repository as DeferredTransactionRepository,
+        sessions as never,
+        {
+            approvalFor: async () => null,
+            assertClaimsValid: async () => undefined,
+        },
+        new IssueDeferredCredential(
+            repository as DeferredTransactionRepository,
+            sessions as never,
+            issuer,
+            events,
+        ),
+        subjectBinding,
+        events,
+    );
+}
 
 const noSubjectBinding = { execute: vi.fn(async () => undefined) };
 
@@ -57,16 +88,13 @@ describe("deferred credential lifecycle", () => {
         };
         const sessions = { getForTenant: vi.fn(async () => session) };
 
-        const result = await new CompleteDeferredCredential(
-            repository,
-            sessions,
-            issuer,
-            noSubjectBinding,
-        ).execute({
-            tenantId: "tenant-1",
-            transactionId: "transaction-1",
-            claims: { given_name: "Ada" },
-        });
+        const result = await completeWith(repository, sessions, issuer).execute(
+            {
+                tenantId: "tenant-1",
+                transactionId: "transaction-1",
+                claims: { given_name: "Ada" },
+            },
+        );
 
         expect(result?.status).toBe(DeferredTransactionStatus.Ready);
         expect(issuer.issue).toHaveBeenCalledWith(
@@ -81,6 +109,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             "credential-jwt",
+            0,
         );
     });
 
@@ -99,7 +128,7 @@ describe("deferred credential lifecycle", () => {
             issue: vi.fn(async () => "unbound-jwt"),
         };
 
-        await new CompleteDeferredCredential(
+        await completeWith(
             { findPending: vi.fn(async () => unbound), markReady },
             { getForTenant: vi.fn(async () => session) },
             issuer,
@@ -122,6 +151,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             "unbound-jwt",
+            0,
         );
     });
 
@@ -137,7 +167,7 @@ describe("deferred credential lifecycle", () => {
             markReady: vi.fn(),
             markFailed: vi.fn(),
         };
-        const result = await new CompleteDeferredCredential(
+        const result = await completeWith(
             repository,
             { getForTenant: vi.fn() },
             issuer,
@@ -171,7 +201,7 @@ describe("deferred credential lifecycle", () => {
             }),
         };
 
-        const result = await new CompleteDeferredCredential(
+        const result = await completeWith(
             repository,
             { getForTenant: vi.fn(async () => ({}) as SessionData) },
             issuer,
@@ -187,6 +217,7 @@ describe("deferred credential lifecycle", () => {
             "tenant-1",
             "transaction-1",
             expect.stringContaining("key_storage_status.exp"),
+            0,
         );
         expect(repository.markReady).not.toHaveBeenCalled();
     });
@@ -212,7 +243,7 @@ describe("deferred credential lifecycle", () => {
         };
 
         await expect(
-            new CompleteDeferredCredential(
+            completeWith(
                 repository,
                 { getForTenant: vi.fn(async () => ({}) as SessionData) },
                 issuer,
@@ -276,7 +307,7 @@ describe("deferred credential lifecycle", () => {
             };
 
             await expect(
-                new CompleteDeferredCredential(
+                completeWith(
                     repository,
                     { getForTenant: vi.fn() },
                     issuer,
@@ -327,6 +358,7 @@ describe("deferred completion subject binding", () => {
                 ...transaction,
                 status: DeferredTransactionStatus.Failed,
             })),
+            storeDataset: vi.fn(async () => true),
         };
         const issuer: DeferredCredentialIssuer = {
             issue: vi.fn(async () => "credential-jwt"),
@@ -334,7 +366,7 @@ describe("deferred completion subject binding", () => {
         return {
             repository,
             issuer,
-            useCase: new CompleteDeferredCredential(
+            useCase: completeWith(
                 repository,
                 { getForTenant: vi.fn(async () => session) },
                 issuer,
@@ -406,11 +438,12 @@ describe("deferred completion subject binding", () => {
             "tenant-1",
             "transaction-1",
             "subject_binding_mismatch: Subject binding mismatch",
+            0,
         );
         expect(f.issuer.issue).not.toHaveBeenCalled();
     });
 
-    it("keeps the transaction pending when the check defers", async () => {
+    it("holds the claims for approval when the check defers", async () => {
         const binding = {
             execute: vi.fn(async () => ({
                 ...record,
@@ -419,14 +452,22 @@ describe("deferred completion subject binding", () => {
             })),
         };
         const f = fixture(binding);
-        await expect(
-            f.useCase.execute({
-                tenantId: "tenant-1",
-                transactionId: "transaction-1",
-                claims: {},
-                session: "session-1",
+        const result = await f.useCase.execute({
+            tenantId: "tenant-1",
+            transactionId: "transaction-1",
+            claims: { surname: "Doe" },
+            session: "session-1",
+        });
+        expect(result?.status).toBe(DeferredTransactionStatus.Pending);
+        expect(f.repository.storeDataset).toHaveBeenCalledWith(
+            "tenant-1",
+            "transaction-1",
+            0,
+            expect.objectContaining({
+                claims: { surname: "Doe" },
+                approvalsRequired: 1,
             }),
-        ).rejects.toBeInstanceOf(DeferredCompletionHeldForReview);
+        );
         expect(f.repository.markFailed).not.toHaveBeenCalled();
         expect(f.issuer.issue).not.toHaveBeenCalled();
     });
@@ -450,7 +491,7 @@ describe("deferred credential lifecycle in the event register", () => {
 
     it("records a completed transaction", async () => {
         const events = recorder();
-        await new CompleteDeferredCredential(
+        await completeWith(
             {
                 findPending: vi.fn(async () => transaction),
                 markReady: vi.fn(async () => transaction),
@@ -476,7 +517,7 @@ describe("deferred credential lifecycle in the event register", () => {
 
     it("records a transaction that failed because the attestations ended", async () => {
         const events = recorder();
-        await new CompleteDeferredCredential(
+        await completeWith(
             {
                 findPending: vi.fn(async () => transaction),
                 markReady: vi.fn(),
@@ -510,7 +551,7 @@ describe("deferred credential lifecycle in the event register", () => {
             .fn()
             .mockResolvedValueOnce(transaction)
             .mockResolvedValueOnce(null);
-        const useCase = new CompleteDeferredCredential(
+        const useCase = completeWith(
             {
                 findPending: vi.fn(async () => transaction),
                 markReady: vi.fn(),
@@ -555,12 +596,14 @@ describe("deferred credential lifecycle in the event register", () => {
             details,
         });
         // No longer pending (failed in parallel): nothing more is recorded.
-        await useCase.execute(input);
+        await expect(useCase.execute(input)).rejects.toBeInstanceOf(
+            DeferredTransactionChanged,
+        );
         expect(events.recordQuietly).toHaveBeenCalledOnce();
     });
 
     it("completes a transaction whose caller names its session when there is no rule", async () => {
-        const result = await new CompleteDeferredCredential(
+        const result = await completeWith(
             {
                 findPending: vi.fn(async () => transaction),
                 markReady: vi.fn(async () => ({

@@ -80,13 +80,34 @@ describe("credentialConfigViolations", () => {
         expect(violation.message).toContain("iso_18045_basic");
     });
 
-    it("refuses a policy with an approval step for now", () => {
+    it("requires approval under deferred-with-approval", () => {
         expect(
             credentialConfigViolations(
                 { issuanceMode: "deferred-with-approval" },
                 compliant,
             ).map((violation) => violation.rule),
         ).toEqual(["issuanceMode"]);
+        expect(
+            credentialConfigViolations(
+                { issuanceMode: "deferred-with-approval" },
+                { ...compliant, approval: {} },
+            ),
+        ).toEqual([]);
+    });
+
+    it("refuses approval under immediate issuance", () => {
+        expect(
+            credentialConfigViolations(
+                { issuanceMode: "immediate" },
+                { ...compliant, approval: { fourEyes: true } },
+            ).map((violation) => violation.rule),
+        ).toEqual(["issuanceMode"]);
+        expect(
+            credentialConfigViolations(
+                { issuanceMode: "immediate" },
+                compliant,
+            ),
+        ).toEqual([]);
     });
 
     it("refuses a field in the policy namespace of mDOCs", () => {

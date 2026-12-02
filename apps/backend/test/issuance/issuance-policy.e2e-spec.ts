@@ -459,4 +459,61 @@ describe("Issuance policies (e2e)", () => {
         );
         await api().delete(`/issuer/policies/${walletPolicy}`).expect(204);
     });
+
+    test("requires approval under deferred-with-approval and refuses it under immediate", async () => {
+        const config = (id: string, policy: string, approval?: object) => ({
+            id,
+            keyChainId,
+            policyId: policy,
+            config: { format: "dc+sd-jwt", display: [] },
+            fields: [],
+            ...(approval ? { approval } : {}),
+        });
+        await api()
+            .post("/issuer/policies", {
+                id: "approved-issuance",
+                oid: "1.3.6.1.4.1.99999.7",
+                rules: { issuanceMode: "deferred-with-approval" },
+            })
+            .expect(201);
+        await api()
+            .post("/issuer/policies", {
+                id: "immediate-issuance",
+                oid: "1.3.6.1.4.1.99999.8",
+                rules: { issuanceMode: "immediate" },
+            })
+            .expect(201);
+        try {
+            const missing = await api()
+                .post(
+                    "/issuer/credentials",
+                    config("needs-approval", "approved-issuance"),
+                )
+                .expect(400);
+            expect(missing.body.message).toContain(
+                "issuanceMode: issuanceMode deferred-with-approval needs approval",
+            );
+            await api()
+                .post(
+                    "/issuer/credentials",
+                    config("needs-approval", "approved-issuance", {
+                        fourEyes: true,
+                    }),
+                )
+                .expect(201);
+            const immediate = await api()
+                .post(
+                    "/issuer/credentials",
+                    config("no-approval", "immediate-issuance", {}),
+                )
+                .expect(400);
+            expect(immediate.body.message).toContain(
+                "issuanceMode immediate does not allow approval",
+            );
+        } finally {
+            await api().delete("/issuer/credentials/needs-approval");
+            await api().delete("/issuer/policies/approved-issuance");
+            await api().delete("/issuer/policies/immediate-issuance");
+        }
+    });
 });

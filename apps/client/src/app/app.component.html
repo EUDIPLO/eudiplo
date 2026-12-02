@@ -298,6 +298,19 @@
               </a>
             }
 
+            @if (hasRole(['issuance:approve', 'issuance:offer'])) {
+              <a
+                mat-list-item
+                [routerLink]="['/deferred-issuance']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>pending_actions</mat-icon>
+                <span matListItemTitle>Deferred Issuance</span>
+              </a>
+            }
+
             @if (hasRole('issuance:read')) {
               <a
                 mat-list-item

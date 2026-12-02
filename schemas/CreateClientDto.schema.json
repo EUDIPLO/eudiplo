@@ -29,6 +29,7 @@
           "presentation:read",
           "issuance:manage",
           "issuance:offer",
+          "issuance:approve",
           "issuance:read",
           "clients:manage",
           "users:manage",

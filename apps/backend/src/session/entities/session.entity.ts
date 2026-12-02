@@ -292,6 +292,14 @@ export class Session {
     vp_nonce?: string;
 
     /**
+     * Who created the credential offer: `user:<subject>` or
+     * `client:<client ID>`. The four-eyes rule of deferred issuance with
+     * approval keeps this person from giving the second approval.
+     */
+    @Column("varchar", { nullable: true })
+    createdBy?: string | null;
+
+    /**
      * Client ID used in the OID4VP authorization request.
      */
     @Column("varchar", { nullable: true })

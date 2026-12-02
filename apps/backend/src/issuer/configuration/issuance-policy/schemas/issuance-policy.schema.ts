@@ -55,7 +55,7 @@ const IssuancePolicyRulesSchema = z
             .enum(ISSUANCE_MODES)
             .optional()
             .describe(
-                "How credentials are issued: `immediate` refuses a credential request whose attribute provider defers issuance; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.",
+                "How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`, and a credential configuration with `approval`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` requires `approval` on the credential configuration, so every credential waits for a person with issuance:approve.",
             ),
     })
     .strict()

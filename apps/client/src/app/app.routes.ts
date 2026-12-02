@@ -31,6 +31,7 @@ import { clientRoutes, tenantRoutes } from './tenants/tenants.routes';
 import { trustListRoutes } from './trust-list/trust-list.routes';
 import { federationTrustAnchorRoutes } from './federation-trust-anchor/federation-trust-anchor.routes';
 import { userRoutes } from './users/users.routes';
+import { deferredIssuanceRoutes } from './deferred-issuance/deferred-issuance.routes';
 
 export const routes: Routes = [
   {
@@ -119,6 +120,13 @@ export const routes: Routes = [
   },
 
   // Issuance routes
+  {
+    // Pending deferred issuance: approvers decide, integrations that complete it read
+    path: 'deferred-issuance',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: ['issuance:approve', 'issuance:offer'] },
+    children: deferredIssuanceRoutes,
+  },
   {
     path: 'issuance-config',
     canActivate: [AuthGuard, RoleGuard],

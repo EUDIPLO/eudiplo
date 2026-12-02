@@ -247,13 +247,14 @@ describe('IssuancePolicyEditComponent', () => {
     expect(component.descriptionError).toBe('Use at most 1000 characters');
   });
 
-  it('warns that a credential config cannot name a policy with approval yet', async () => {
+  it('explains that approval mode needs approval on the credential config', () => {
     const { component, fixture } = render({}, {});
     component.form.controls.rules.controls.issuanceMode.setValue('deferred-with-approval');
     fixture.detectChanges();
 
-    expect(component.reservedModeChosen).toBe(true);
-    expect((fixture.nativeElement as HTMLElement).querySelector('[role="note"]')).not.toBeNull();
+    expect(component.issuanceModeHint).toContain(
+      'Requires approval on the credential configuration'
+    );
   });
 
   it('asks for the presentation config ID as text without presentation:read', () => {

@@ -95,6 +95,7 @@ import {
     checkCredentialRequestJweHeader,
     InvalidCredentialRequestEncryption,
 } from "./domain/credential-request-encryption.js";
+import { approvalsRequired } from "./domain/deferred-approval.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import { OfferRequestDto, OfferResponse } from "./dto/offer-request.dto.js";
@@ -184,9 +185,14 @@ export class Oid4vciService {
     async createOffer(
         tenantId: string,
         body: OfferRequestDto,
+        createdBy?: string,
     ): Promise<OfferResponse> {
         try {
-            return await this.createCredentialOffer.execute(tenantId, body);
+            return await this.createCredentialOffer.execute(
+                tenantId,
+                body,
+                createdBy,
+            );
         } catch (error) {
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
@@ -744,6 +750,15 @@ export class Oid4vciService {
             sessionId: session.id,
             reference: session.reference ?? null,
         };
+        // A configuration that requires approval defers every credential;
+        // the resolved claims wait as the dataset to approve.
+        const approvalRule = claimsResult?.deferred
+            ? null
+            : await this.credentialsService.approvalFor(
+                  tenantId,
+                  credentialConfigurationId,
+              );
+
         await this.events.record({
             ...eventSubject,
             type: "credential.requested",
@@ -751,25 +766,44 @@ export class Oid4vciService {
                 credentialConfigurationId,
                 proofType,
                 proofCount,
-                deferred: Boolean(claimsResult?.deferred),
+                deferred: Boolean(claimsResult?.deferred || approvalRule),
             },
         });
 
         try {
+            // The dataset an approver reviews is checked against the
+            // configuration first, as issuance would check it.
+            const approvalClaims = approvalRule
+                ? (claimsResult?.claims ??
+                  (await this.credentialsService.defaultClaims(
+                      tenantId,
+                      credentialConfigurationId,
+                  )))
+                : undefined;
+            if (approvalRule) {
+                await this.credentialsService.validateClaimsForCredential(
+                    credentialConfigurationId,
+                    approvalClaims as Record<string, unknown>,
+                    tenantId,
+                );
+            }
             // Check if the webhook indicated deferred issuance
             // A deferred transaction holds one key: a batch request held
-            // for review by the subject-binding check is denied instead of
-            // reporting its valid proofs as invalid (OID4VCI 1.0 8.3.1.2).
+            // for review by the subject-binding check or for approval is
+            // denied instead of reporting its valid proofs as invalid
+            // (OID4VCI 1.0 8.3.1.2).
             if (
-                claimsResult?.heldForReview &&
+                (claimsResult?.heldForReview || approvalRule) &&
                 (parsedProofs?.values.length ?? 0) > 1
             ) {
                 throw new CredentialRequestException(
                     "credential_request_denied",
-                    "The credential is held for review and can only be deferred for a single key proof",
+                    approvalRule
+                        ? "The credential needs approval and can only be deferred for a single key proof"
+                        : "The credential is held for review and can only be deferred for a single key proof",
                 );
             }
-            if (claimsResult?.deferred) {
+            if (claimsResult?.deferred || approvalRule) {
                 // Deliberately not routed through the credential error mapper
                 // below; only authorization-server errors are translated.
                 return this.deferredCredentialService
@@ -780,10 +814,22 @@ export class Oid4vciService {
                         },
                         session,
                         tenantId,
-                        interval: claimsResult.interval,
+                        interval: claimsResult?.deferred
+                            ? claimsResult.interval
+                            : undefined,
                         issuanceSetId,
                         keyAttestationsRequired,
                         revokeWithWalletUnit,
+                        approval: approvalRule
+                            ? {
+                                  claims: approvalClaims as Record<
+                                      string,
+                                      unknown
+                                  >,
+                                  approvalsRequired:
+                                      approvalsRequired(approvalRule),
+                              }
+                            : undefined,
                     })
                     .catch((error: unknown) => {
                         throw toHttpError(error);

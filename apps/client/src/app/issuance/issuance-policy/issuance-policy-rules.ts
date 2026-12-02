@@ -23,7 +23,7 @@ export const ISSUANCE_MODES: readonly { value: IssuanceMode; label: string; hint
   {
     value: 'immediate',
     label: 'Immediate',
-    hint: 'A credential request whose attribute provider defers issuance is refused.',
+    hint: 'A credential request that would be deferred is refused; credential configurations may not require approval.',
   },
   {
     value: 'deferred',
@@ -33,7 +33,7 @@ export const ISSUANCE_MODES: readonly { value: IssuanceMode; label: string; hint
   {
     value: 'deferred-with-approval',
     label: 'Deferred with approval',
-    hint: 'Reserved for an approval step: no credential configuration can name a policy with this mode yet.',
+    hint: 'Requires approval on the credential configuration: every credential waits for a person with the issuance:approve role.',
   },
 ];
 

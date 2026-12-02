@@ -35,6 +35,8 @@ export class CreateCredentialOffer {
     async execute(
         tenantId: string,
         request: SessionOfferRequest,
+        /** Who creates the offer: `user:<subject>` or `client:<client ID>`. */
+        createdBy?: string,
     ): Promise<{ session: string; uri: string }> {
         const id = this.newId();
         // The wallet names the session with this reference, never with its ID:
@@ -85,6 +87,7 @@ export class CreateCredentialOffer {
             credentialConfigurationIds: request.credentialConfigurationIds,
             ...(issuancePolicies?.length ? { issuancePolicies } : {}),
             reference: request.reference,
+            createdBy,
             // The offer carries the code; the lookup column only its hash.
             authorization_code:
                 authorizationCode && hashAuthorizationCode(authorizationCode),

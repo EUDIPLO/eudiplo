@@ -1,4 +1,3 @@
-import type { Jwk } from "@owf/jose";
 import {
     type ConfigAllowList,
     configAllowListAllows,
@@ -6,21 +5,24 @@ import {
 import {
     type EventRecorder,
     NO_EVENTS,
-    type RecordEventInput,
 } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
-import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
 import {
     assertSourceSession,
     SubjectBindingRejected,
-    subjectBindingReason,
 } from "../../../configuration/credentials/domain/subject-binding.js";
+import {
+    approvalsRequired,
+    DeferredTransactionChanged,
+    datasetDigest,
+} from "../domain/deferred-approval.js";
+import type { DeferredApprovalSettings } from "../ports/deferred-approval.ports.js";
 import type {
-    DeferredCredentialIssuer,
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import type { IssueDeferredCredential } from "./issue-deferred-credential.js";
 
 export interface CompleteDeferredCredentialInput {
     tenantId: string;
@@ -41,24 +43,23 @@ export interface CompleteDeferredCredentialInput {
 }
 
 /**
- * The subject-binding check of the completed claims ended in `defer`: the
- * transaction stays pending for a review.
+ * Completes a pending transaction with its claims. The claims are checked
+ * against the subject-binding rule first: `reject` fails the transaction,
+ * `defer` holds the claims for review. When the credential configuration
+ * requires approval, or the claims are held for review, they are stored as
+ * the dataset to approve and the transaction stays pending; any approvals
+ * given for an earlier dataset are dropped. Otherwise the credential is
+ * issued.
  */
-export class DeferredCompletionHeldForReview extends Error {
-    constructor(reason: string) {
-        super(`${reason}. The transaction stays pending for review.`);
-        this.name = "DeferredCompletionHeldForReview";
-    }
-}
-
 export class CompleteDeferredCredential {
     constructor(
         private readonly transactions: Pick<
             DeferredTransactionRepository,
-            "findPending" | "markReady" | "markFailed"
+            "findPending" | "storeDataset" | "markFailed"
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
-        private readonly issuer: DeferredCredentialIssuer,
+        private readonly approvalSettings: DeferredApprovalSettings,
+        private readonly issue: Pick<IssueDeferredCredential, "execute">,
         private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
@@ -83,16 +84,6 @@ export class CompleteDeferredCredential {
             transaction.tenantId,
             transaction.sessionId,
         );
-        const event = {
-            tenantId: transaction.tenantId,
-            sessionId: transaction.sessionId,
-            reference: session.reference ?? null,
-            details: {
-                transactionId: input.transactionId,
-                credentialConfigurationId:
-                    transaction.credentialConfigurationId,
-            },
-        };
         // Claims for another session are refused before they are compared;
         // the transaction stays pending.
         assertSourceSession(session.id, input.session, false);
@@ -110,69 +101,90 @@ export class CompleteDeferredCredential {
             // The wallet learns that the credential will not be issued.
             if (error instanceof SubjectBindingRejected)
                 return this.fail(
-                    input,
-                    event,
+                    transaction,
+                    session.reference ?? null,
                     `${error.code}: ${error.message}`,
                 );
             throw error;
         }
-        if (record?.action === "defer")
-            throw new DeferredCompletionHeldForReview(
-                subjectBindingReason(record),
-            );
-        let credential: string;
-        try {
-            credential = await this.issuer.issue(
-                transaction.credentialConfigurationId,
-                (transaction.holderCnf as Jwk | null) ?? undefined,
-                session,
-                input.claims,
-                transaction.issuanceSetId ?? undefined,
-                transaction.walletUnit ?? undefined,
-            );
-        } catch (error) {
-            // The status maintenance period of the attestations ended while
-            // the transaction was pending: the credential can no longer be
-            // issued, so the wallet is told (OID4VCI 1.0 Section 9.3).
-            if (error instanceof CredentialLifetimeExhausted)
-                return this.fail(input, event, error.message);
-            throw error;
-        }
 
-        const ready = await this.transactions.markReady(
+        const rule = await this.approvalSettings.approvalFor(
+            transaction.tenantId,
+            transaction.credentialConfigurationId,
+        );
+        // A transaction deferred for approval keeps needing it, even if the
+        // configuration dropped the rule in between; claims the
+        // subject-binding check held for review need at least one approval.
+        // Once claims were held, later claims need approval too.
+        const required = Math.max(
+            rule ? approvalsRequired(rule) : 0,
+            transaction.approvalsRequired ?? 0,
+            record?.action === "defer" ? 1 : 0,
+        );
+        if (required === 0)
+            return this.issue.execute(transaction, input.claims);
+
+        // Checked now rather than at the last approval, so approvers only
+        // review data that can be issued.
+        await this.approvalSettings.assertClaimsValid(
+            transaction.tenantId,
+            transaction.credentialConfigurationId,
+            input.claims,
+        );
+        const digest = datasetDigest({
+            credentialConfigurationId: transaction.credentialConfigurationId,
+            claims: input.claims,
+            holderCnf: transaction.holderCnf,
+        });
+        const stored = await this.transactions.storeDataset(
             input.tenantId,
             input.transactionId,
-            credential,
+            transaction.revision ?? 0,
+            {
+                claims: input.claims,
+                datasetDigest: digest,
+                approvalsRequired: required,
+            },
         );
-        if (ready)
-            await this.events.recordQuietly({
-                ...event,
-                type: "deferred.completed",
-            });
-        return ready;
+        if (!stored) throw new DeferredTransactionChanged();
+        const updated = await this.transactions.findPending(
+            input.tenantId,
+            input.transactionId,
+        );
+        // Decided or expired right after the dataset was stored.
+        if (!updated) throw new DeferredTransactionChanged();
+        return updated;
     }
 
     /**
-     * Marks the transaction failed and records that, unless it was no longer
-     * pending. The wallet receives `reason` (OID4VCI 1.0 Section 9.3).
+     * Marks the transaction failed and records that, unless it changed in
+     * the meantime. The wallet receives `reason` (OID4VCI 1.0 Section 9.3).
      */
     private async fail(
-        input: CompleteDeferredCredentialInput,
-        event: Omit<RecordEventInput, "type">,
+        transaction: DeferredTransactionData,
+        reference: string | null,
         reason: string,
-    ): Promise<DeferredTransactionData | null> {
+    ): Promise<DeferredTransactionData> {
         const failed = await this.transactions.markFailed(
-            input.tenantId,
-            input.transactionId,
+            transaction.tenantId,
+            transaction.transactionId,
             reason,
+            transaction.revision ?? 0,
         );
-        if (failed)
-            await this.events.recordQuietly({
-                ...event,
-                type: "deferred.failed",
-                outcome: "failure",
-                reason,
-            });
+        if (!failed) throw new DeferredTransactionChanged();
+        await this.events.recordQuietly({
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            reference,
+            type: "deferred.failed",
+            outcome: "failure",
+            reason,
+            details: {
+                transactionId: transaction.transactionId,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+            },
+        });
         return failed;
     }
 }

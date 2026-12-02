@@ -289,7 +289,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
 
   /**
    * The policies to choose from; the stored one stays an option while the list misses it. A
-   * policy in approval mode cannot be named by a credential config yet, so it shows disabled.
+   * policy in approval mode says so: the configuration then needs approval.
    */
   get issuancePolicyOptions(): { id: string; label: string; disabled: boolean }[] {
     const options = this.issuancePolicies.map((policy) => {
@@ -297,8 +297,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       const approval = policy.rules?.issuanceMode === 'deferred-with-approval';
       return {
         id: policy.id,
-        label: `${name} · OID ${policy.oid}${approval ? ' (approval mode, cannot be named yet)' : ''}`,
-        disabled: approval,
+        label: `${name} · OID ${policy.oid}${approval ? ' (requires approval)' : ''}`,
+        disabled: false,
       };
     });
     const selected = this.form.get('policyId')?.value;
@@ -458,6 +458,9 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       // Key attestation requirements (per-credential, HAIP compliance)
       keyAttestationEnabled: new FormControl(false),
       revokeWithWalletUnit: new FormControl(false),
+      // Deferred issuance with approval: every credential waits for an approver
+      approvalRequired: new FormControl(false),
+      approvalFourEyes: new FormControl(false),
       keyStorageTypes: new FormControl<string[]>([]),
       userAuthenticationTypes: new FormControl<string[]>([]),
       proofTypesSupported: new FormControl<('attestation' | 'jwt')[]>(
@@ -923,6 +926,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       statusManagement: normalizedConfig.statusManagement ?? true,
       activeCredentialsEnabled: normalizedConfig.activeCredentials?.enabled ?? false,
       revokeWithWalletUnit: normalizedConfig.revokeWithWalletUnit ?? false,
+      approvalRequired: !!normalizedConfig.approval,
+      approvalFourEyes: !!normalizedConfig.approval?.fourEyes,
       attributeProviderId: normalizedConfig.attributeProviderId || '',
       webhookEndpointId: normalizedConfig.webhookEndpointId || '',
       policyId: normalizedConfig.policyId || '',
@@ -1617,6 +1622,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     // Single Active Credential or Revoke with Wallet Unit is on, which require it.
     formValue.statusManagement = !!this.form.get('statusManagement')?.value;
     formValue.revokeWithWalletUnit = !!formValue.revokeWithWalletUnit;
+    // null clears the rule on update
+    formValue.approval = formValue.approvalRequired
+      ? { fourEyes: !!formValue.approvalFourEyes }
+      : null;
 
     formValue.fields = this.buildFieldsPayload(formValue.fields || []);
     // Optional, as in the API; null clears a description on update.
@@ -1693,6 +1702,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     delete formValue.credentialReusePolicyReissueTriggerUnused;
     delete formValue.credentialReusePolicyReissueTriggerLifetimeLeft;
     delete formValue.activeCredentialsEnabled;
+    delete formValue.approvalRequired;
+    delete formValue.approvalFourEyes;
 
     return formValue;
   }

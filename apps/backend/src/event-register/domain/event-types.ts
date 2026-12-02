@@ -35,9 +35,13 @@ const EVENT_TYPES = {
     "deferred.pending":
         "Issuance was deferred; the wallet received a transaction ID. Details: `transactionId`, `credentialConfigurationId`.",
     "deferred.completed":
-        "The operator completed a deferred transaction; its credential is ready for the wallet. Details: `transactionId`, `credentialConfigurationId`.",
+        "The credential of a deferred transaction was issued, by the operator's completion or its last approval; it is ready for the wallet. Details: `transactionId`, `credentialConfigurationId`.",
     "deferred.failed":
         "A deferred transaction failed: the operator marked it failed or its credential could no longer be issued. Details: `transactionId`, `credentialConfigurationId`; `reason` says why.",
+    "deferred.approved":
+        "A person with `issuance:approve` approved the dataset of a deferred transaction; the approval that completes the required number issues the credential (`deferred.completed`). Details: `transactionId`, `credentialConfigurationId`, `datasetDigest`, `approvalsGiven`, `approvalsRequired`. The approver is in the audit log.",
+    "deferred.rejected":
+        "A person with `issuance:approve` rejected a deferred transaction; the wallet receives `credential_request_denied`. Outcome `failure`. Details: `transactionId`, `credentialConfigurationId`, `datasetDigest` when the transaction held a dataset, `reason` (the rejection code). The approver and the free text are in the audit log.",
     "deferred.delivered":
         "The wallet fetched the credential of a deferred transaction. Details: `transactionId`, `credentialConfigurationId`, `credentialDigests`.",
     "notification.received":

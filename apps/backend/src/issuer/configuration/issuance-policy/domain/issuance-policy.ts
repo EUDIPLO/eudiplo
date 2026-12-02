@@ -75,6 +75,7 @@ export interface PolicyCredentialSettings {
         keyAttestationsRequired?: { key_storage?: string[] } | null;
     } | null;
     fields?: readonly unknown[] | null;
+    approval?: { fourEyes?: boolean | null } | null;
 }
 
 interface WalletProviderTrustListReference {
@@ -199,11 +200,18 @@ function issuanceModeViolation(
                 "issuanceMode deferred needs an attributeProviderId: the attribute provider's answer defers issuance",
         };
     }
-    if (rules.issuanceMode === "deferred-with-approval") {
+    if (rules.issuanceMode === "deferred-with-approval" && !config.approval) {
         return {
             rule: "issuanceMode",
             message:
-                "issuanceMode deferred-with-approval needs an approval step, which this version of EUDIPLO does not have yet",
+                "issuanceMode deferred-with-approval needs approval: every credential waits for a person with issuance:approve",
+        };
+    }
+    if (rules.issuanceMode === "immediate" && config.approval) {
+        return {
+            rule: "issuanceMode",
+            message:
+                "issuanceMode immediate does not allow approval, which defers every credential",
         };
     }
     return undefined;

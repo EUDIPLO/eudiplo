@@ -26,6 +26,7 @@ from the time of each entry):
 | Audit log | The tenant [audit log](logging.md#audit-log) | `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` | none: only the operator sets it |
 | Webhook events | Bodies of [webhook events](../reference/webhooks.md#delivery), presented credentials included | `WEBHOOK_EVENT_RETENTION` (7 days); events of a session under legal hold are kept | none |
 | Credential status changes | Who changed the status of an issued credential, when and why ([Revocation](../issuance/revocation.md#reasons-and-requester)) | kept without limit | none |
+| Deferred transactions | The claims waiting for [approval](../issuance/deferred-issuance.md#recorded-decisions) (encrypted, removed once the transaction is decided), the approvers and the rejection text; the session's `createdBy` (who created the offer) stays with the session | deleted 24 hours after the transaction was created | none |
 | Event register | The hash-chained [event register](../concepts/event-register.md#retention) of issuance steps | kept without limit: deleting events would break the hash chain | none |
 
 `SESSION_CLEANUP_MODE` (tenant: `cleanupMode`) decides what happens to the

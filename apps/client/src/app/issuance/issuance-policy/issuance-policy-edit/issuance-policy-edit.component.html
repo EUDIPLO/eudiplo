@@ -220,15 +220,6 @@
                 <mat-hint>{{ issuanceModeHint }}</mat-hint>
                 <mat-error>{{ fieldError('rules.issuanceMode') }}</mat-error>
               </mat-form-field>
-              @if (reservedModeChosen) {
-                <p class="mode-warning" role="note">
-                  <mat-icon aria-hidden="true">warning</mat-icon>
-                  <span
-                    >A credential config cannot name a policy with this mode yet: saving it is
-                    refused while one names the policy.</span
-                  >
-                </p>
-              }
             </div>
           </mat-card-content>
         </mat-card>

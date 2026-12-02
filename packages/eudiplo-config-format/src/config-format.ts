@@ -39,7 +39,7 @@ import {
 
 export const CONFIG_FORMATS = {
     Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
-    Client: { slug: "client", file: "ClientConfigFile", version: 3 },
+    Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
     KeyChainDefaults: {
@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 7,
+        version: 8,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -81,7 +81,7 @@ export const CONFIG_FORMATS = {
     IssuancePolicy: {
         slug: "issuance-policy",
         file: "IssuancePolicyConfigFile",
-        version: 1,
+        version: 2,
     },
     StatusList: {
         slug: "status-list",
@@ -211,6 +211,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("approval" in spec) return 8;
         if ("subjectBinding" in spec) return 7;
         if ("policyId" in spec) return 6;
         return hasClaimFieldFormat(spec.fields) ? 5 : 1;
@@ -1106,6 +1107,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         },
     },
     {
+        id: "client-v4-issuance-approve",
+        kind: "Client",
+        from: 3,
+        to: 4,
+        // v4 only accepts the role issuance:approve (approval of deferred
+        // issuance): a v3 spec is a valid v4 spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "kms-config-v2-algorithms",
         kind: "KmsConfig",
         from: 1,
@@ -1244,6 +1254,26 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 7,
         // v7 only adds the optional `subjectBinding` rule: a v6 spec is a
         // valid v7 spec, and configurations without it issue as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v8-approval",
+        kind: "CredentialConfig",
+        from: 7,
+        to: 8,
+        // v8 only adds the optional `approval` (deferred issuance with
+        // approval): a v7 spec is a valid v8 spec whose credentials are
+        // issued without approval, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "issuance-policy-v2-approval-mode",
+        kind: "IssuancePolicy",
+        from: 1,
+        to: 2,
+        // v2 lets a credential configuration name a policy with
+        // `issuanceMode: deferred-with-approval`, which then needs
+        // `approval`. A v1 spec is a valid v2 spec with the same meaning.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

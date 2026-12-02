@@ -194,6 +194,7 @@ describe("Oid4vciService credential request error mapping", () => {
             resolveAuthorizedCredentialConfiguration:
                 new ResolveAuthorizedCredentialConfiguration(),
             credentialsService: {
+                approvalFor: vi.fn().mockResolvedValue(null),
                 getProofRequirementsForCredentialConfig: vi
                     .fn()
                     .mockResolvedValue({

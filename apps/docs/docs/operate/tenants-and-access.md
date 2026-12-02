@@ -147,10 +147,12 @@ jobs it created. Updating a credential configuration outside
 `allowedIssuanceConfigs` with `revokeOnDisclosurePolicyChange=true` answers
 `403` and changes nothing
 ([details](../issuance/credential-configuration.md#revoke-credentials-when-the-policy-changes)).
-Completing or failing a deferred credential
-(`POST /api/issuer/deferred/:transactionId/complete` and `/fail`) of a
+Completing, failing, approving or rejecting a deferred credential
+(`POST /api/issuer/deferred/:transactionId/complete`, `/fail`, `/approve` and
+`/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
-transaction pending. The lists do not limit reading the configurations
+transaction pending; the list (`GET /api/issuer/deferred`) leaves such
+transactions out. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand
@@ -189,6 +191,10 @@ a wallet redeems or answers them with, such as the offer and request URIs and
 the transaction code. Changing credential status
 (`POST /api/session/revoke`) needs `credentials:status` or `issuance:manage`.
 
+In the web client, **Deferred Issuance** lists the deferred transactions, opening
+on those that wait for approval, with `issuance:offer` or `issuance:approve`; approving and rejecting needs
+`issuance:approve`.
+
 In the web client, **New Issuance** needs `issuance:offer`, which also reads
 the credential configurations, the issuer settings and the attribute providers
 its form uses. **New Verification** needs `presentation:request`. The
@@ -202,6 +208,7 @@ Typical role sets:
 | Caller                                   | Roles                                                         |
 | ---------------------------------------- | ------------------------------------------------------------- |
 | Your application backend                 | `issuance:offer`, `presentation:request`; also `credentials:status` if it revokes or suspends credentials |
+| Reviewer who approves deferred credentials | `issuance:approve`                                   |
 | Support staff who look up sessions and revoke credentials | `sessions:read`, `credentials:status`        |
 | Auditor                                  | `audit:read`, `sessions:read`, and `issuance:read` or `presentation:read` to see the configurations |
 | Key custodian                            | `keys:manage`; `keys:export` to also export private keys and change the KMS settings |

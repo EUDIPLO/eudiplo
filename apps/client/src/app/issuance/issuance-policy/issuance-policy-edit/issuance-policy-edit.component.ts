@@ -294,11 +294,6 @@ export class IssuancePolicyEditComponent implements OnInit, PageWithUnsavedChang
     );
   }
 
-  /** True when the chosen mode cannot be named by a credential configuration yet. */
-  get reservedModeChosen(): boolean {
-    return this.form.controls.rules.controls.issuanceMode.value === 'deferred-with-approval';
-  }
-
   /**
    * The rules as the backend takes them: a rule left empty is left out. A switch that is off
    * keeps an explicit `false` the stored policy had, so an unchanged form does not change the

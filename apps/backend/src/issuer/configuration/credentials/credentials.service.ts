@@ -49,7 +49,9 @@ import {
     type TypedCredentialConfig,
     toCredentialConfigurationSupported,
 } from "./types/credential-config-types.js";
+import { buildClaims } from "./utils/derive.js";
 import { buildClaimsMetadata, mdocDefaultNamespace } from "./utils/index.js";
+import type { ClaimFieldDefinition } from "./utils/types.js";
 
 /**
  * Service for managing credentials and their configurations.
@@ -369,6 +371,41 @@ export class CredentialsService {
                 config.config.keyAttestationsRequired ?? undefined,
             revokeWithWalletUnit: config.revokeWithWalletUnit === true,
         };
+    }
+
+    /**
+     * The approval rule of a credential configuration; null when its
+     * credentials are issued without approval or it does not exist.
+     */
+    async approvalFor(
+        tenantId: string,
+        credentialConfigurationId: string,
+    ): Promise<{ fourEyes?: boolean } | null> {
+        const config =
+            await this.credentialConfigurationRepository.findForTenant(
+                tenantId,
+                credentialConfigurationId,
+            );
+        return config?.approval ?? null;
+    }
+
+    /**
+     * The claims a credential of the configuration gets when no claims were
+     * resolved for it: those built from its fields, as issuance builds them.
+     */
+    async defaultClaims(
+        tenantId: string,
+        credentialConfigurationId: string,
+    ): Promise<Record<string, unknown>> {
+        const config =
+            await this.credentialConfigurationRepository.getForTenant(
+                tenantId,
+                credentialConfigurationId,
+            );
+        return buildClaims(config.fields as ClaimFieldDefinition[]) as Record<
+            string,
+            unknown
+        >;
     }
 
     /**

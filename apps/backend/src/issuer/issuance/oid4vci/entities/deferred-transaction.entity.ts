@@ -7,7 +7,13 @@ import {
     UpdateDateColumn,
 } from "typeorm";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
+import { EncryptedJsonTransformer } from "../../../../platform/data-encryption/index.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
+import type {
+    DeferredApproval,
+    DeferredRejectionReason,
+} from "../domain/deferred-approval.js";
+import type { DeferredChecks } from "../domain/deferred-checks.js";
 import { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 
 /**
@@ -102,6 +108,62 @@ export class DeferredTransactionEntity {
      */
     @Column("text", { nullable: true })
     errorMessage?: string | null;
+
+    /**
+     * The claims to be issued once the transaction is approved: set when the
+     * credential configuration requires approval, either when the
+     * transaction is created or by `complete`. Null for a transaction that
+     * waits for claims from an external system. Encrypted at rest, like the
+     * claims of the session.
+     */
+    @Column("text", { nullable: true, transformer: EncryptedJsonTransformer })
+    claims?: Record<string, unknown> | null;
+
+    /**
+     * SHA-256 digest (base64url) of the canonical dataset: credential
+     * configuration, claims and holder key. An approval names it, so the
+     * data cannot change between review and approval.
+     */
+    @Column("varchar", { nullable: true })
+    datasetDigest?: string | null;
+
+    /**
+     * Approvals needed before the credential is issued: 0 (no approval),
+     * 1, or 2 with the four-eyes rule. Taken from the credential
+     * configuration when the dataset is stored.
+     */
+    @Column("int", { default: 0 })
+    approvalsRequired!: number;
+
+    /** Approvals given so far. */
+    @Column("json", { nullable: true })
+    approvals?: DeferredApproval[] | null;
+
+    /**
+     * Incremented on every approval and dataset change; an update names the
+     * revision it read, so concurrent approvals cannot both count.
+     */
+    @Column("int", { default: 0 })
+    revision!: number;
+
+    /** Outcome of the checks before the transaction was deferred. */
+    @Column("json", { nullable: true })
+    checks?: DeferredChecks | null;
+
+    /** Coded reason of a rejection. */
+    @Column("varchar", { nullable: true })
+    rejectionReason?: DeferredRejectionReason | null;
+
+    /**
+     * Free text the approver gave with a rejection. Recorded only; the
+     * wallet receives the description of `rejectionReason`.
+     */
+    @Column("text", { nullable: true })
+    rejectionText?: string | null;
+
+    /** Who rejected the transaction: `user:<subject>` or `client:<client ID>`. */
+    @Column("varchar", { nullable: true })
+    decidedBy?: string | null;
 
     /**
      * The timestamp when the deferred transaction was created.

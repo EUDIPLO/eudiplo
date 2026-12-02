@@ -15,6 +15,7 @@ import { App } from "supertest/types";
 import type { Repository } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import type { SubjectBinding } from "../../src/issuer/configuration/credentials/dto/subject-binding.dto.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
@@ -55,7 +56,9 @@ describe("Issuance - subject binding", () => {
     });
 
     beforeAll(async () => {
-        ctx = await setupIssuanceTestApp();
+        ctx = await setupIssuanceTestApp({
+            extraRoles: [Role.IssuanceApprove],
+        });
         app = ctx.app;
         authToken = ctx.authToken;
         clientId = ctx.clientId;
@@ -317,20 +320,51 @@ describe("Issuance - subject binding", () => {
             session: "another-session",
         }).expect(400);
         await complete({ claims: { town: "München" } }).expect(400);
-        // Still a mismatch: held for review again.
-        await complete({
+        // Still a mismatch: the claims wait for approval.
+        const held = await complete({
             claims: { town: "Berlin" },
             session: offer.body.session,
-        }).expect(409);
+        }).expect(200);
+        expect(held.body.status).toBe("pending");
+        const queued = await request(app.getHttpServer())
+            .get(`/issuer/deferred/${transactionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(queued.body).toMatchObject({
+            awaitingApproval: true,
+            approvalsRequired: 1,
+            claims: { town: "Berlin" },
+            subjectBinding: {
+                stage: "deferred_completion",
+                outcome: "mismatch",
+                action: "defer",
+            },
+        });
         // The wallet keeps polling: the transaction is still pending.
         const pending = await response.poll(transactionId as string);
         expect(pending.status).toBe(202);
         expect(pending.body).toMatchObject({ transaction_id: transactionId });
 
-        const done = await complete({
+        // Matching claims after a hold still wait for approval: the held
+        // transaction keeps needing it.
+        const corrected = await complete({
             claims: { town: "München" },
             session: offer.body.session,
         }).expect(200);
+        expect(corrected.body.status).toBe("pending");
+        const current = await request(app.getHttpServer())
+            .get(`/issuer/deferred/${transactionId}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(current.body.claims).toEqual({ town: "München" });
+        const done = await request(app.getHttpServer())
+            .post(`/issuer/deferred/${transactionId}/approve`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({ datasetDigest: current.body.datasetDigest })
+            .expect(200);
         expect(done.body.status).toBe("ready");
         expect((await sessionOf(offer)).subjectBindings.citizen).toMatchObject({
             stage: "deferred_completion",

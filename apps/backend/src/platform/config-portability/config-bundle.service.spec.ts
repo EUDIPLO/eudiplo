@@ -324,6 +324,19 @@ describe("ConfigBundleService issuance export", () => {
                 subjectBinding: null,
             }),
         ).not.toHaveProperty("subjectBinding", null);
+        // The approval rule survives an export, so a re-import keeps it.
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                approval: { fourEyes: true },
+            }).approval,
+        ).toEqual({ fourEyes: true });
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                approval: null,
+            }).approval,
+        ).toBeUndefined();
     });
 });
 

@@ -9,6 +9,7 @@ export const IMPLIED_ROLES: Readonly<Record<string, readonly string[]>> = {
     "tenants:manage": ["tenant:admin"],
     "tenant:admin": [
         "issuance:manage",
+        "issuance:approve",
         "presentation:manage",
         "clients:manage",
         "users:manage",
@@ -19,6 +20,7 @@ export const IMPLIED_ROLES: Readonly<Record<string, readonly string[]>> = {
     ],
     "issuance:manage": ["issuance:offer", "credentials:status"],
     "issuance:offer": ["issuance:read"],
+    "issuance:approve": ["issuance:read"],
     "issuance:read": [],
     "presentation:manage": ["presentation:request"],
     "presentation:request": ["presentation:read"],

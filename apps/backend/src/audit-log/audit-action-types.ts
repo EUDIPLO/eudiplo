@@ -47,6 +47,8 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     config_resource_reattached: "config_resource",
     config_resource_exported: "config_resource",
     session_cancelled: "session",
+    deferred_transaction_approved: "deferred_transaction",
+    deferred_transaction_rejected: "deferred_transaction",
     legal_hold_set: "legal_hold",
     legal_hold_lifted: "legal_hold",
     audit_log_pruned: "audit_log",

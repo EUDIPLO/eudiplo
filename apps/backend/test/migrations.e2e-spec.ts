@@ -39,6 +39,7 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
+import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
@@ -1464,6 +1465,71 @@ describe("Migration tests", () => {
         "AddSubjectBinding1787900000000 (session)",
         new AddSubjectBinding1787900000000(),
         "subjectBindings",
+    );
+
+    describeNullableColumn(
+        "AddDeferredApproval1788000000000",
+        new AddDeferredApproval1788000000000(),
+        {
+            table: "deferred_transaction_entity",
+            column: "revision",
+            entities: async () => {
+                const [
+                    { DeferredTransactionEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/issuance/oid4vci/entities/deferred-transaction.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [DeferredTransactionEntity, TenantEntity, ClientEntity];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "deferred_transaction_entity" ("transactionId", "tenantId", "sessionId", "credentialConfigurationId", "status", "interval", "expiresAt") VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', 't', '7c9e6679-7425-40de-944b-e07fc1f90ae8', 'pid', 'pending', 5, '2030-01-01 00:00:00')`,
+            ],
+            row: `"transactionId" = '7c9e6679-7425-40de-944b-e07fc1f90ae7'`,
+            defaultValue: { sqlite: 0, postgres: 0 },
+            // An existing transaction needs no approval and holds no dataset.
+            afterUp: async (dataSource) => {
+                const [row] = await dataSource.query(
+                    `SELECT "approvalsRequired", "datasetDigest", "claims", "rejectionReason" FROM "deferred_transaction_entity"`,
+                );
+                expect(row).toEqual({
+                    approvalsRequired: 0,
+                    datasetDigest: null,
+                    claims: null,
+                    rejectionReason: null,
+                });
+            },
+        },
+    );
+
+    // The same migration also adds the approval rule of a credential
+    // configuration and who created an offer.
+    describeNullableColumn(
+        "AddDeferredApproval1788000000000 (credential_config.approval)",
+        new AddDeferredApproval1788000000000(),
+        {
+            table: "credential_config",
+            column: "approval",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            // An existing configuration issues without approval.
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableSessionColumn(
+        "AddDeferredApproval1788000000000 (session.createdBy)",
+        new AddDeferredApproval1788000000000(),
+        "createdBy",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

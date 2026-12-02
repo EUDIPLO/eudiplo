@@ -65,18 +65,18 @@ rejects versions newer than its own.
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
 | `Tenant`             | `TenantConfigFile`            | 5               | yes       |
-| `Client`             | `ClientConfigFile`            | 3               |           |
+| `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 7               |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
 | `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
-| `IssuancePolicy`     | `IssuancePolicyConfigFile`    | 1               |           |
+| `IssuancePolicy`     | `IssuancePolicyConfigFile`    | 2               |           |
 | `StatusList`         | `StatusListConfigFile`        | 1               |           |
 
 IssuanceConfig v2 and PresentationConfig v2 and v3 were introduced with EUDIPLO
@@ -250,8 +250,15 @@ files.
 `subjectBinding`, a
 [check that the claims belong to the presented person](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person).
 The v6 to v7 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
-with 11.0.
+credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 files.
+
+**CredentialConfig v8**, also with EUDIPLO 11.0, adds the optional `approval`:
+every credential waits until a person with `issuance:approve` approves it
+([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
+The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
+`approval` can name a policy with `issuanceMode: deferred-with-approval`.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -327,6 +334,10 @@ every configuration in 10.x, with the warning
 `CLIENT_EMPTY_ALLOW_LIST_REMOVED`
 ([empty allow-lists](../upgrade/10.x-to-11.0.md#integrators-and-operators-empty-client-allow-lists-allow-no-configuration)).
 10.x cannot read v3 files.
+
+**Client v4**, also with EUDIPLO 11.0, accepts the role `issuance:approve`
+([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
+The v3 to v4 step changes nothing. 10.x cannot read v4 files.
 
 **KmsConfig v2** came with EUDIPLO 10.0 as well. It adds the optional
 `algorithms` and `defaultAlgorithm` of a provider, which limit the
