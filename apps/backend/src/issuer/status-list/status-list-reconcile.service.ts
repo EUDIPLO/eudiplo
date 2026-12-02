@@ -229,7 +229,7 @@ export class StatusListReconcileService implements OnApplicationBootstrap {
             ...new Set([...view.latest.keys(), ...view.issued.keys()]),
         ]
             .filter((id) => !stored.has(id))
-            .sort();
+            .sort((a, b) => a.localeCompare(b));
 
         const reports: ListReconcileReport[] = [];
         for (const list of lists) {

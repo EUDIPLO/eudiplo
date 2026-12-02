@@ -13,6 +13,18 @@ export interface ConfigResourceRouteMatch {
     crossTenant?: boolean;
 }
 
+/**
+ * Routes under a config resource's path that write no config resource:
+ * bundle operations, and reconciling, which changes status values, not a
+ * status list's configuration.
+ */
+function isNotAConfigWrite(method: string, path: string): boolean {
+    return (
+        path.includes("/config-bundles") ||
+        (method === "POST" && /\/status-lists\/reconcile\/?$/.test(path))
+    );
+}
+
 @Injectable()
 export class ConfigResourceRouteService {
     match(
@@ -20,10 +32,7 @@ export class ConfigResourceRouteService {
         path: string,
         body?: Record<string, unknown>,
     ): ConfigResourceRouteMatch | undefined {
-        if (path.includes("/config-bundles")) return undefined;
-        // Changes status values, not a status list's configuration.
-        if (method === "POST" && /\/status-lists\/reconcile\/?$/.test(path))
-            return undefined;
+        if (isNotAConfigWrite(method, path)) return undefined;
 
         const tenantItem = /\/tenant\/([^/]+)\/?$/.exec(path);
         if (tenantItem) {

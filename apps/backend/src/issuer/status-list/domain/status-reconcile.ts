@@ -97,34 +97,15 @@ export function planListReconcile(
         outOfRange: [],
     };
     const named = new Set<number>([...issuedIndexes, ...latest.keys()]);
-    for (const index of named) {
-        if (!Number.isInteger(index) || index < 0) continue;
-        if (index >= list.elements.length) plan.outOfRange.push(index);
-    }
+    const inList = (index: number) =>
+        Number.isInteger(index) && index >= 0 && index < list.elements.length;
+    plan.outOfRange.push(
+        ...[...named].filter(
+            (index) => Number.isInteger(index) && index >= 0 && !inList(index),
+        ),
+    );
     for (const [index, event] of latest) {
-        if (index < 0 || index >= list.elements.length) continue;
-        const listStatus = list.elements[index] ?? STATUS_VALID;
-        if (listStatus === event.status) continue;
-        if (
-            statusValueFits(event.status, list.bits) &&
-            reconcileTransitionAllowed(listStatus, event.status)
-        ) {
-            plan.reapply.push({
-                index,
-                listStatus,
-                status: event.status,
-                sequence: event.sequence,
-                source: event.source ?? "register",
-            });
-        } else {
-            plan.kept.push({
-                index,
-                listStatus,
-                registerStatus: event.status,
-                sequence: event.sequence,
-                source: event.source ?? "register",
-            });
-        }
+        if (inList(index)) planEntry(plan, list, index, event);
     }
     const free = new Set(list.stack);
     for (const index of named) {
@@ -135,6 +116,38 @@ export function planListReconcile(
     plan.reserve.sort((a, b) => a - b);
     plan.outOfRange.sort((a, b) => a - b);
     return plan;
+}
+
+/** Put one entry whose register status differs from the list into the plan. */
+function planEntry(
+    plan: ListReconcilePlan,
+    list: { elements: readonly number[]; bits: number },
+    index: number,
+    event: RegisterEntryStatus,
+): void {
+    const listStatus = list.elements[index] ?? STATUS_VALID;
+    if (listStatus === event.status) return;
+    const source = event.source ?? "register";
+    if (
+        statusValueFits(event.status, list.bits) &&
+        reconcileTransitionAllowed(listStatus, event.status)
+    ) {
+        plan.reapply.push({
+            index,
+            listStatus,
+            status: event.status,
+            sequence: event.sequence,
+            source,
+        });
+    } else {
+        plan.kept.push({
+            index,
+            listStatus,
+            registerStatus: event.status,
+            sequence: event.sequence,
+            source,
+        });
+    }
 }
 
 /** Whether a plan changes the stored list. */

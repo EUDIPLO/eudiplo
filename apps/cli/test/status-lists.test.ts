@@ -284,8 +284,8 @@ describe("eudiplo status-lists reconcile", () => {
 
         expect(code).toBe(0);
         expect(context.fetch).toHaveBeenCalledTimes(3);
-        expect((body(0).exportedChanges as unknown[]).length).toBe(20_000);
-        expect((body(1).exportedChanges as unknown[]).length).toBe(1);
+        expect(body(0).exportedChanges as unknown[]).toHaveLength(20_000);
+        expect(body(1).exportedChanges as unknown[]).toHaveLength(1);
         expect(body(2).exportedIssued).toEqual([
             {
                 uri: "u/status-list/list-1",

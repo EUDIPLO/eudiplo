@@ -23,10 +23,10 @@ import { EVENT_REGISTER_READER } from "./ports/event-register-reader.js";
 import { StatusChangeReasonsController } from "./status-change-reasons.controller.js";
 import { StatusListController } from "./status-list.controller.js";
 import { StatusListService } from "./status-list.service.js";
-import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 import { StatusListConfigController } from "./status-list-config.controller.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
 import { StatusListManagementController } from "./status-list-management.controller.js";
+import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 import { STATUS_LIST_SETTINGS } from "./status-list-settings.js";
 import { SubjectKeyService } from "./subject-key.service.js";
 

@@ -63,13 +63,13 @@ import {
     statusChangedEvents,
 } from "./domain/status-change.js";
 import {
-    type ReapplyEntry,
-    reconcileTransitionAllowed,
-} from "./domain/status-reconcile.js";
-import {
     StatusListSigningCertificateExpired,
     statusListTokenExpiry,
 } from "./domain/status-list-token-expiry.js";
+import {
+    type ReapplyEntry,
+    reconcileTransitionAllowed,
+} from "./domain/status-reconcile.js";
 import {
     assertStatusTransitionAllowed,
     assertStatusValueFits,
