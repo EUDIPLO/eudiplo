@@ -38,7 +38,7 @@ import {
 } from "../validate/secret-policy.js";
 
 /** A grant the files need: `<scope>.<source>` gets `pattern`. */
-export interface SuggestedGrant {
+interface SuggestedGrant {
     /** `instance` or `tenants.<id>`. */
     scope: string;
     source: "env" | "vault";
@@ -48,13 +48,13 @@ export interface SuggestedGrant {
 }
 
 /** A variable `templates.tenant` must list for a `${VAR}` placeholder. */
-export interface SuggestedTemplate {
+interface SuggestedTemplate {
     variable: string;
     files: string[];
 }
 
 /** A `${VAR}` placeholder in a secret field, better written as a reference. */
-export interface SuggestedRewrite {
+interface SuggestedRewrite {
     file: string;
     path: string;
     placeholder: string;
@@ -62,7 +62,7 @@ export interface SuggestedRewrite {
 }
 
 /** Something a grant cannot fix. */
-export interface SecretPolicyProblem {
+interface SecretPolicyProblem {
     file: string;
     path?: string;
     message: string;

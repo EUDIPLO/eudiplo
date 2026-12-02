@@ -26,11 +26,10 @@ export { CLOUD_CREDENTIAL_VARIABLES };
 export type ConfigFileScope = "global" | "tenant" | "tenant-kms";
 
 /**
- * Which configuration files may name a variable EUDIPLO declares
- * ({@link PlaceholderScope}), and who may not name it
- * ({@link settingRefusal}); shared with the CLI.
+ * Which configuration files may name a variable EUDIPLO declares; shared
+ * with the CLI.
  */
-export { type PlaceholderScope, settingRefusal };
+export type { PlaceholderScope };
 
 const PLACEHOLDER_SCOPES: readonly PlaceholderScope[] = [
     "none",
