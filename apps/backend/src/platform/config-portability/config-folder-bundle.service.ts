@@ -58,8 +58,7 @@ import { CLIENT_MANAGED_BY_IDENTITY_PROVIDER } from "./idp-managed-clients.js";
  * tenant folder cannot be imported. The startup import logs its `message` as
  * "Failed to import tenant".
  */
-interface ConfigFolderInvalidResponse {
-    code: "CONFIG_FOLDER_INVALID";
+interface ConfigFolderInvalidFile {
     /**
      * `<file>: <reason>`; for blocking issues, each as the startup import
      * logs it: `<code> in <kind>/<id> at <path>: <message>`.
@@ -76,6 +75,18 @@ interface ConfigFolderInvalidResponse {
      * kind or has an unresolved placeholder.
      */
     issues: ConfigMigrationIssue[];
+}
+
+/**
+ * Every file of the folder that cannot be imported, so that the operator
+ * fixes them all before the next start instead of one per start. `file` and
+ * `issues` are those of the first of them, kept for callers of the answer
+ * that names one file; `message` names every file.
+ */
+interface ConfigFolderInvalidResponse extends ConfigFolderInvalidFile {
+    code: "CONFIG_FOLDER_INVALID";
+    /** Every file that cannot be imported, in the order they were read. */
+    files: ConfigFolderInvalidFile[];
 }
 
 /** A file whose migration stopped with required inputs or errors. */
@@ -307,6 +318,8 @@ export class ConfigFolderBundleService {
     ): ConfigBundle {
         const documents: ConfigDocument[] = [];
         const warnings: ConfigMigrationIssue[] = [];
+        const invalid: ConfigFolderInvalidFile[] = [];
+        let firstError: unknown;
 
         for (const resource of folderResources) {
             for (const filePath of this.resourceFiles(tenantRoot, resource)) {
@@ -318,10 +331,13 @@ export class ConfigFolderBundleService {
                     documents.push(document);
                     warnings.push(...issues);
                 } catch (error) {
-                    throw invalidFile(tenantRoot, filePath, error);
+                    // Read on: the operator fixes every file in one go.
+                    firstError ??= error;
+                    invalid.push(invalidFile(tenantRoot, filePath, error));
                 }
             }
         }
+        if (invalid.length > 0) throw invalidFolder(invalid, firstError);
 
         const assets = this.loadAssets(tenantRoot);
         const resources = documents.map((document) => ({
@@ -478,24 +494,36 @@ export class ConfigFolderBundleService {
 }
 
 /**
- * A file of the tenant folder cannot be imported. The operator fixes the file,
- * so the API answers `400`, not `500`; the startup import logs the message.
+ * Files of the tenant folder cannot be imported. The operator fixes them, so
+ * the API answers `400`, not `500`; the startup import logs the message.
  */
+function invalidFolder(
+    invalid: ConfigFolderInvalidFile[],
+    cause: unknown,
+): BadRequestException {
+    const response: ConfigFolderInvalidResponse = {
+        code: "CONFIG_FOLDER_INVALID",
+        ...invalid[0],
+        message: invalid.map(({ message }) => message).join(" | "),
+        files: invalid,
+    };
+    return new BadRequestException(response, { cause });
+}
+
 function invalidFile(
     tenantRoot: string,
     filePath: string,
     error: unknown,
-): BadRequestException {
+): ConfigFolderInvalidFile {
     const file = relative(tenantRoot, filePath).split(sep).join("/");
-    const invalid = (reason: string, issues: ConfigMigrationIssue[]) => {
-        const response: ConfigFolderInvalidResponse = {
-            code: "CONFIG_FOLDER_INVALID",
-            message: `${file}: ${reason}`,
-            file,
-            issues,
-        };
-        return new BadRequestException(response, { cause: error });
-    };
+    const invalid = (
+        reason: string,
+        issues: ConfigMigrationIssue[],
+    ): ConfigFolderInvalidFile => ({
+        message: `${file}: ${reason}`,
+        file,
+        issues,
+    });
     // Its message names the file, which the response names already.
     if (error instanceof BareConfigFileError)
         return invalid(error.issue.message, [error.issue]);
