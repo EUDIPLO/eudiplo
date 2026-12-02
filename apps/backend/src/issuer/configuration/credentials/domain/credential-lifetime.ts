@@ -19,7 +19,8 @@ export interface CredentialLifetime {
 
 interface LifetimeConfiguration {
     lifeTime?: number | null;
-    config: { format: string };
+    /** Absent only in partial configurations, which are not mDOC. */
+    config?: { format: string };
 }
 
 const MSO_MDOC = "mso_mdoc";
@@ -35,7 +36,7 @@ function configuredLifetime(
     if (configuration.lifeTime) {
         return { seconds: configuration.lifeTime, source: "configuration" };
     }
-    if (configuration.config.format === MSO_MDOC) {
+    if (configuration.config?.format === MSO_MDOC) {
         return { seconds: DEFAULT_MDOC_LIFETIME_SECONDS, source: "default" };
     }
     return {};

@@ -1,5 +1,4 @@
 import { sanitizeClaimConstraints } from "@eudiplo/config-format/claim-constraints.js";
-import { mdocDefaultNamespace } from "@eudiplo/config-format/mdoc-image-elements.js";
 import type {
     ClaimDisplayInfo,
     ClaimFieldDefinition,
