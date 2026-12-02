@@ -54,6 +54,7 @@ import type { SessionData as Session } from "../../session/domain/session-data.j
 import { parseX509Certificate } from "../../shared/utils/x509-certificate-cache.js";
 import type { AttestationKind } from "../../trust/domain/attestation-status-claims.js";
 import type { CredentialConfiguration } from "../configuration/credentials/domain/credential-configuration.js";
+import type { IssuedStatusEntry } from "./domain/issued-status-entry.js";
 import {
     automaticStatusChange,
     type ChangedEntryMapping,
@@ -827,6 +828,56 @@ export class StatusListService implements OnApplicationBootstrap {
                 },
             },
         };
+    }
+
+    /**
+     * Release status entries allocated for credentials that were not
+     * issued: their signing failed, or the request failed before the signed
+     * credential was delivered. The entry's mapping and its wallet unit
+     * links are deleted, so it is not listed, revoked or exported as a
+     * credential. Its index is retired, not returned to the free indexes:
+     * no index is ever in two credentials, even when a signing service
+     * signed and only its answer was lost. Only entries of `session` are
+     * released. Never throws; a failure is logged, and the entry then stays
+     * allocated like a credential that was issued.
+     */
+    async releaseUnissuedEntries(
+        session: Pick<Session, "tenantId" | "id">,
+        entries: readonly IssuedStatusEntry[],
+    ): Promise<void> {
+        if (entries.length === 0) return;
+        try {
+            await this.dataSource.transaction(async (manager) => {
+                for (const entry of entries) {
+                    const mapping = await manager.findOne(StatusMapping, {
+                        where: {
+                            tenantId: session.tenantId,
+                            sessionId: session.id,
+                            list: entry.uri,
+                            index: entry.idx,
+                        },
+                    });
+                    if (!mapping) continue;
+                    await manager.delete(StatusMapping, {
+                        tenantId: mapping.tenantId,
+                        sessionId: mapping.sessionId,
+                        statusListId: mapping.statusListId,
+                        index: mapping.index,
+                        credentialConfigurationId:
+                            mapping.credentialConfigurationId,
+                    });
+                    await manager.delete(CredentialWalletUnit, {
+                        tenantId: mapping.tenantId,
+                        statusListId: mapping.statusListId,
+                        index: mapping.index,
+                    });
+                }
+            });
+        } catch (error) {
+            this.logger.error(
+                `[${session.tenantId}] Could not release ${entries.length} status entries of session ${session.id} whose credentials were not issued; they stay allocated: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
     }
 
     /**

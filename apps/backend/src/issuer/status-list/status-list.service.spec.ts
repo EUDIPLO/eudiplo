@@ -7,6 +7,7 @@ import { MAX_STATUS_LIST_CAPACITY } from "../../shared/domain/status-list-capaci
 import type { StatusChangeContext } from "./domain/status-change.js";
 import { StatusListValuesOutOfRange } from "./domain/status-value.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
+import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
 import { StatusListService } from "./status-list.service.js";
@@ -31,6 +32,7 @@ describe("StatusListService SQLite concurrency", () => {
                 StatusListEntity,
                 StatusMapping,
                 ActiveCredentialSlot,
+                CredentialWalletUnit,
             ],
             synchronize: true,
         });
@@ -55,7 +57,7 @@ describe("StatusListService SQLite concurrency", () => {
             orchestrator as never,
             dataSource.getRepository(ActiveCredentialSlot),
             {} as never,
-            {} as never,
+            dataSource.getRepository(CredentialWalletUnit),
         );
 
         await dataSource.getRepository(TenantEntity).save({
@@ -188,6 +190,84 @@ describe("StatusListService SQLite concurrency", () => {
             .findBy({ tenantId: "tenant-1", statusListId: "list-1" });
         expect(mappings.map((m) => m.index)).not.toContain(list.stack[0]);
         expect(mappings).toHaveLength(1);
+    });
+
+    describe("releasing the entries of credentials that were not issued", () => {
+        const session = { id: "session-1", tenantId: "tenant-1" } as never;
+
+        async function allocate(sessionId = "session-1") {
+            const { status } = await service.createEntry(
+                { id: sessionId, tenantId: "tenant-1" } as never,
+                "config-1",
+            );
+            return status.status_list;
+        }
+
+        test("deletes the mapping and its wallet unit links, and retires the index", async () => {
+            const entry = await allocate();
+            await dataSource.getRepository(CredentialWalletUnit).insert({
+                tenantId: "tenant-1",
+                statusListId: "list-1",
+                index: entry.idx,
+                attestationKind: "key",
+                sessionId: "session-1",
+                credentialConfigurationId: "config-1",
+                walletUnitStatusUri: "https://wp.example/status",
+                walletUnitStatusIdx: 3,
+                walletUnitCertificates: [],
+            });
+
+            await service.releaseUnissuedEntries(session, [entry]);
+
+            expect(
+                await dataSource.getRepository(StatusMapping).find(),
+            ).toEqual([]);
+            expect(
+                await dataSource.getRepository(CredentialWalletUnit).find(),
+            ).toEqual([]);
+            const list = await dataSource
+                .getRepository(StatusListEntity)
+                .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
+            // Not given to another credential.
+            expect(list.stack).not.toContain(entry.idx);
+            expect(list.stack).toHaveLength(1);
+        });
+
+        test("leaves the entries of other sessions alone", async () => {
+            const other = await allocate("session-2");
+
+            await service.releaseUnissuedEntries(session, [other]);
+
+            const mappings = await dataSource
+                .getRepository(StatusMapping)
+                .find();
+            expect(mappings).toHaveLength(1);
+            expect(mappings[0]).toMatchObject({
+                sessionId: "session-2",
+                index: other.idx,
+            });
+        });
+
+        test("never throws; a failed release is logged", async () => {
+            const entry = await allocate();
+            vi.spyOn(dataSource, "transaction").mockRejectedValue(
+                new Error("database down"),
+            );
+            const logged = vi
+                .spyOn(
+                    (service as unknown as { logger: { error: () => void } })
+                        .logger,
+                    "error",
+                )
+                .mockImplementation(() => undefined);
+
+            await expect(
+                service.releaseUnissuedEntries(session, [entry]),
+            ).resolves.toBeUndefined();
+            expect(logged).toHaveBeenCalledWith(
+                expect.stringContaining("database down"),
+            );
+        });
     });
 
     test("allocates an entry without unsupported pessimistic locks", async () => {

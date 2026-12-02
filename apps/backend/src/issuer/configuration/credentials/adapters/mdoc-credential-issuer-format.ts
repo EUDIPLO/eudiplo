@@ -26,6 +26,7 @@ export class MdocCredentialIssuerFormat implements CredentialIssuerFormat {
             issuancePolicy: context.issuancePolicy,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
+            issuedStatusEntries: context.issuedStatusEntries,
         });
     }
 }

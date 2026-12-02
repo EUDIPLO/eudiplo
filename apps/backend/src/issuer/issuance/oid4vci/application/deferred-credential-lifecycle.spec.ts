@@ -39,6 +39,7 @@ function completeWith(
             repository as DeferredTransactionRepository,
             sessions as never,
             issuer,
+            { releaseUnissuedEntries: async () => undefined },
             events,
         ),
         subjectBinding,
@@ -104,12 +105,49 @@ describe("deferred credential lifecycle", () => {
             { given_name: "Ada" },
             undefined,
             transaction.walletUnit,
+            [],
         );
         expect(markReady).toHaveBeenCalledWith(
             "tenant-1",
             "transaction-1",
             "credential-jwt",
             0,
+        );
+    });
+
+    it("releases the status entry of a credential that could not be stored", async () => {
+        const entry = { uri: "https://issuer/status-management/l1", idx: 3 };
+        const release = {
+            releaseUnissuedEntries: vi.fn(async () => undefined),
+        };
+        const session = {
+            id: "session-1",
+            tenantId: "tenant-1",
+        } as SessionData;
+        const issuer: DeferredCredentialIssuer = {
+            issue: vi.fn(async (...args: unknown[]) => {
+                (args[6] as unknown[]).push(entry);
+                return "credential-jwt";
+            }),
+        };
+        // Rejected at the same moment: the credential is not stored.
+        const markReady = vi.fn(async () => null);
+        const useCase = new IssueDeferredCredential(
+            {
+                markReady,
+                markFailed: vi.fn(),
+            } as unknown as DeferredTransactionRepository,
+            { getForTenant: vi.fn(async () => session) } as never,
+            issuer,
+            release,
+        );
+
+        await expect(
+            useCase.execute(transaction, { given_name: "Ada" }),
+        ).rejects.toBeInstanceOf(DeferredTransactionChanged);
+        expect(release.releaseUnissuedEntries).toHaveBeenCalledExactlyOnceWith(
+            session,
+            [entry],
         );
     });
 
@@ -146,6 +184,7 @@ describe("deferred credential lifecycle", () => {
             {},
             undefined,
             undefined,
+            [],
         );
         expect(markReady).toHaveBeenCalledWith(
             "tenant-1",

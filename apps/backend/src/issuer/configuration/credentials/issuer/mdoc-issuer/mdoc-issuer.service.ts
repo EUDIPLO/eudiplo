@@ -24,6 +24,7 @@ import {
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
 import { parseX509Certificate } from "../../../../../shared/utils/x509-certificate-cache.js";
 import { mdocContext } from "../../../../../verifier/presentations/mdoc-context.js";
+import type { IssuedStatusEntry } from "../../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
 import {
@@ -31,6 +32,7 @@ import {
     MDOC_POLICY_NAMESPACE,
 } from "../../../issuance-policy/domain/issuance-policy.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
+import { signWithStatusEntry } from "../../application/sign-with-status-entry.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
 import {
@@ -62,6 +64,8 @@ export interface MdocIssueOptions {
     walletUnit?: WalletUnitReference;
     /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /** Receives the status entry of the signed credential, if it has one. */
+    issuedStatusEntries?: IssuedStatusEntry[];
 }
 
 /**
@@ -238,44 +242,50 @@ export class MdocIssuerService {
             }
         }
 
-        // Sign the mDOC
-        const signSpec: Parameters<typeof issuer.sign>[0] = {
-            signingKey: CoseKey.fromJwk(privateKey as Jwk),
-            certificates: certificateChain,
-            algorithm: SignatureAlgorithm[signingAlg],
-            digestAlgorithm: "SHA-256",
-            deviceKeyInfo: {
-                deviceKey: DeviceKey.fromJwk(deviceKey),
-            },
-            validityInfo: { signed, validFrom, validUntil },
-            status,
-        };
-        const encoded = await signWithEvidence(
-            this.events,
-            {
-                session,
-                credentialConfigurationId: credentialConfiguration.id,
-                format: "mso_mdoc",
-                configuration: credentialConfiguration,
-                issuancePolicy: options.issuancePolicy,
-                payload: {
-                    docType,
-                    claims,
-                    deviceKey,
+        const statusEntry = status?.statusList;
+        const encoded = await signWithStatusEntry(
+            this.statusListService,
+            session,
+            statusEntry,
+            options.issuedStatusEntries,
+            () => {
+                // Sign the mDOC
+                const signSpec: Parameters<typeof issuer.sign>[0] = {
+                    signingKey: CoseKey.fromJwk(privateKey as Jwk),
+                    certificates: certificateChain,
+                    algorithm: SignatureAlgorithm[signingAlg],
+                    digestAlgorithm: "SHA-256",
+                    deviceKeyInfo: {
+                        deviceKey: DeviceKey.fromJwk(deviceKey),
+                    },
                     validityInfo: { signed, validFrom, validUntil },
-                    status: status ?? null,
-                },
-                statusList: status?.statusList
-                    ? {
-                          uri: status.statusList.uri,
-                          index: status.statusList.idx,
-                      }
-                    : undefined,
-                keyChainId: certificate.keyId,
-                kmsProvider: keyChain.kmsProvider,
-                algorithm: signingAlg,
+                    status,
+                };
+                return signWithEvidence(
+                    this.events,
+                    {
+                        session,
+                        credentialConfigurationId: credentialConfiguration.id,
+                        format: "mso_mdoc",
+                        configuration: credentialConfiguration,
+                        issuancePolicy: options.issuancePolicy,
+                        payload: {
+                            docType,
+                            claims,
+                            deviceKey,
+                            validityInfo: { signed, validFrom, validUntil },
+                            status: status ?? null,
+                        },
+                        statusList: statusEntry
+                            ? { uri: statusEntry.uri, index: statusEntry.idx }
+                            : undefined,
+                        keyChainId: certificate.keyId,
+                        kmsProvider: keyChain.kmsProvider,
+                        algorithm: signingAlg,
+                    },
+                    async () => (await issuer.sign(signSpec)).encodedForOid4Vci,
+                );
             },
-            async () => (await issuer.sign(signSpec)).encodedForOid4Vci,
         );
 
         this.logger.debug(

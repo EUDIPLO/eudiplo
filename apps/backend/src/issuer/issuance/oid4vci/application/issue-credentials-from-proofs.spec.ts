@@ -43,6 +43,7 @@ describe("IssueCredentialsFromProofs", () => {
             session,
             claims: { name: "Ada" },
             issuanceSetId: "set-1",
+            issuedStatusEntries: undefined,
         });
         expect(onIssued).toHaveBeenCalledTimes(2);
         expect(onIssued).toHaveBeenCalledWith("credential-jwt".length);
@@ -101,6 +102,46 @@ describe("IssueCredentialsFromProofs", () => {
                 onIssued,
             }),
         ).rejects.toThrow("issuer failed");
+        expect(onIssued).not.toHaveBeenCalled();
+    });
+
+    it("leaves the status entries of a batch's signed credentials to the caller when a later one fails, and reports none", async () => {
+        const onIssued = vi.fn();
+        const first = { uri: "https://issuer/status/1", idx: 7 };
+        const execute = vi
+            .fn()
+            .mockImplementationOnce(
+                async (input: { issuedStatusEntries: unknown[] }) => {
+                    input.issuedStatusEntries.push(first);
+                    return ["credential-1"];
+                },
+            )
+            .mockRejectedValueOnce(new Error("signing failed"));
+        const useCase = new IssueCredentialsFromProofs(
+            {
+                prepare: vi.fn().mockResolvedValue({
+                    verify: vi
+                        .fn()
+                        .mockResolvedValue({ holderKeys: [{ kid: "holder" }] }),
+                }),
+            } as unknown as CredentialProofVerifier,
+            { execute } as any,
+        );
+        const issuedStatusEntries: unknown[] = [];
+
+        await expect(
+            useCase.execute({
+                proofs: { values: ["proof-1", "proof-2"], proofType: "jwt" },
+                session,
+                credentialConfigurationId: "config-1",
+                issuanceSetId: "set-1",
+                trustLists: [],
+                keyAttestationStatusCheckMode: RevocationCheckMode.BestEffort,
+                issuedStatusEntries: issuedStatusEntries as never,
+                onIssued,
+            }),
+        ).rejects.toThrow("signing failed");
+        expect(issuedStatusEntries).toEqual([first]);
         expect(onIssued).not.toHaveBeenCalled();
     });
 
@@ -307,6 +348,7 @@ describe("IssueCredentialsFromProofs", () => {
             session,
             claims: { name: "Ada" },
             issuanceSetId: "set-1",
+            issuedStatusEntries: undefined,
             walletUnit: undefined,
         });
         expect(onIssued).toHaveBeenCalledOnce();

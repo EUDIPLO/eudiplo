@@ -1,5 +1,6 @@
 import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type {
     DeferredApproval,
@@ -155,5 +156,7 @@ export interface DeferredCredentialIssuer {
         claims: Record<string, unknown>,
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
+        /** See `CredentialBatchIssuer.issue`. */
+        issuedStatusEntries?: IssuedStatusEntry[],
     ): Promise<string>;
 }

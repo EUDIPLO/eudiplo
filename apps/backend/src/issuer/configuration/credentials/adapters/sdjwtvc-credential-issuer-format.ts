@@ -29,6 +29,7 @@ export class SdjwtvcCredentialIssuerFormat implements CredentialIssuerFormat {
             federationTrustChain: context.federationTrustChain,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
+            issuedStatusEntries: context.issuedStatusEntries,
         });
     }
 }
