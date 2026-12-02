@@ -128,7 +128,9 @@
               <div class="detail">
                 <dt>Checked</dt>
                 <dd>
-                  {{ binding.stage === 'deferred_completion' ? 'At completion' : 'At the request' }},
+                  {{
+                    binding.stage === 'deferred_completion' ? 'At completion' : 'At the request'
+                  }},
                   {{ binding.checkedAt | date: 'medium' }}
                 </dd>
               </div>

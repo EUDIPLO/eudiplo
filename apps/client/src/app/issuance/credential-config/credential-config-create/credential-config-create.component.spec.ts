@@ -641,8 +641,7 @@ describe('CredentialConfigCreateComponent', () => {
       { id: 'qeaa', label: 'qeaa · OID 1.3.6.1.4.1.99999.1', disabled: false },
       {
         id: 'approved',
-        label:
-          'Approved issuance (approved) · OID 1.3.6.1.4.1.99999.2 (requires approval)',
+        label: 'Approved issuance (approved) · OID 1.3.6.1.4.1.99999.2 (requires approval)',
         disabled: false,
       },
       // The stored policy stays an option while the list misses it.

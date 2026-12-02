@@ -252,7 +252,9 @@ describe('IssuancePolicyEditComponent', () => {
     component.form.controls.rules.controls.issuanceMode.setValue('deferred-with-approval');
     fixture.detectChanges();
 
-    expect(component.issuanceModeHint).toContain('Requires approval on the credential configuration');
+    expect(component.issuanceModeHint).toContain(
+      'Requires approval on the credential configuration'
+    );
   });
 
   it('asks for the presentation config ID as text without presentation:read', () => {
