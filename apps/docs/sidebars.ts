@@ -125,6 +125,7 @@ const sidebars: SidebarsConfig = {
         // Standards and wallets.
         'reference/protocols',
         'reference/wallet-compatibility',
+        'reference/qeaa-profile',
         // The management API and the payloads EUDIPLO sends or expects.
         'reference/api',
         'reference/webhooks',
