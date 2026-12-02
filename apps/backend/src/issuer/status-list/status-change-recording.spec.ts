@@ -82,6 +82,7 @@ describe("StatusListService status change recording", () => {
                 statusCapacity: 4,
                 statusBits: 2,
                 statusChangeReasons: ["fraud", "other"],
+                reconcileOnStartup: false,
             },
             {} as never,
             {} as never,

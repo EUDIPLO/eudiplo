@@ -86,6 +86,7 @@ Every status change records, with each credential it changes, its reason code, t
 | `active_credentials` | `other` | [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject) revoked a previous credential |
 | `wallet_unit_revoked` | `wallet_revoked` | [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit) revoked it |
 | `disclosure_policy_changed` | `policy_non_compliance` | a [change of the embedded disclosure policy](credential-configuration.md#revoke-credentials-when-the-policy-changes) revoked it |
+| `reconcile` | the reason of the re-applied change (dropped when `STATUS_CHANGE_REASONS` no longer lists it) | [reconciling the status lists](../operate/database.md#reconcile-status-lists-after-a-restore) re-applied a change that a database restore had undone; recorded as `system` at startup and as the caller for `POST /api/status-lists/reconcile` |
 
 Every change of a credential's status, requested or automatic, writes one `credential_status_changed` entry per session and credential type (per session, credential type and status list for bulk revocations and disclosure-policy changes, which work one list at a time) to the [audit log](../operate/logging.md#audit-log), with the old and new status, cause, reason, comment, the status list entries, and when the status list was published again. It is also sent as the [`credentials.status_changed` webhook event](../reference/webhook-events.md#credential-status-webhook) to webhooks that list it, which lets your backend inform the holder. A change that sets the value a credential already has is not recorded.
 
@@ -188,14 +189,16 @@ The JWT has `typ: statuslist+jwt` and the signing certificate in `x5c`; its payl
 
 ## Manage status lists
 
-EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. Changes require `issuance:manage`, reading lists `issuance:read`, and the publication history `audit:read`.
+EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. Changes require `issuance:manage` (reconciling also `credentials:status`), reading lists `issuance:read`, and the publication history `audit:read`.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/status-lists`, `GET /api/status-lists/{listId}` | List status lists with `bits`, `capacity`, `usedEntries`, `availableEntries`, `uri` and token `expiresAt`. |
+| `GET /api/status-lists`, `GET /api/status-lists/{listId}` | List status lists with `bits`, `capacity`, `usedEntries`, `availableEntries`, `uri` (the URI SD-JWT VCs reference), `cwtUri` (the one mDOCs reference; the same unless the list is served from the publication target), token `expiresAt` and `publication` (state of the push to the publication target: `pending`, `publishedAt`, `attempts`, `retryAt`, `error`). `usedEntries` includes the indexes of credentials whose signing failed, which are retired ([When signing fails](../operate/kms.md#when-signing-fails)). |
 | `POST /api/status-lists` | Create a list: `credentialConfigurationId` (bind it to one type; omit for a shared list), `keyChainId` (signing key: a `statusList` or `attestation` key chain; default: the tenant's status list key, else its attestation key), `bits` (1, 2, 4 or 8), `capacity` (1000 to 1,000,000). |
 | `PATCH /api/status-lists/{listId}` | Change `credentialConfigurationId` or `keyChainId` (`null` resets to shared or default). `bits` and `capacity` are fixed. |
-| `DELETE /api/status-lists/{listId}` | Delete an unused list. Lists with entries answer `409`. |
+| `DELETE /api/status-lists/{listId}` | Delete an unused list. Lists with entries of credentials answer `409`; retired indexes of credentials that were not issued do not count. |
+| `POST /api/status-lists/reconcile` | Re-apply revocations and suspensions from the event register, for example after a database restore; see [Reconcile status lists after a restore](../operate/database.md#reconcile-status-lists-after-a-restore). |
+| `GET`, `PUT`, `DELETE /api/status-list-config/publication` | The tenant's [publication target](#publish-status-lists-outside-eudiplo). |
 | `GET /api/status-lists/{listId}/publications` | The list's [publication history](#publication-history), newest first. Query: `limit` (1–100, default 20), `beforeSequence` (pass the `sequence` of the last entry of the previous page). Needs `audit:read`, like the event register it reads. |
 | `GET`, `PUT`, `DELETE /api/status-list-config` | Tenant defaults: `capacity` (100 to 1,000,000), `bits`, `ttl` (minimum 60 seconds), `immediateUpdate`, `enableAggregation`. `PUT` replaces the whole object; omitted fields fall back to the environment defaults. `DELETE` resets to them. |
 
@@ -218,3 +221,50 @@ This searches the newest 100 publications. For an older token, read on with `bef
 `GET /api/status-lists/{listId}/publications` reads the history of a list that still exists. The events stay in the register after a list is deleted; read them with `GET /api/events?type=status_list.published` (role `audit:read`). In the web client, the status list page shows the history under **Publication History** to callers with `audit:read`, with the digests and the number of status changes of each publication. Tokens published before 11.0 have no record.
 
 To keep only one valid credential per person, combine status management with [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject). To revoke credentials when the wallet provider revokes the wallet unit they were issued to, set [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit).
+
+## Publish status lists outside EUDIPLO
+
+Verifiers fetch a status list token from the `uri` in the credential. By default that is EUDIPLO's [public endpoint](#public-endpoints), so verifiers depend on EUDIPLO being reachable; a CDN in front of it only caches the token for its `ttl`. With a publication target, EUDIPLO also pushes every signed token to object storage, where verifiers can fetch it while EUDIPLO is down or under load.
+
+The target belongs to the tenant and applies to all of its status lists. Today it is S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph and others). Set it with `PUT /api/status-list-config/publication` (role `issuance:manage`), or as `statusListPublication` in the tenant's `info.json` ([Configuration as code](../operate/configuration-as-code.md)):
+
+```json
+{
+    "type": "s3",
+    "endpoint": "https://s3.eu-central-1.amazonaws.com",
+    "region": "eu-central-1",
+    "bucket": "acme-status",
+    "prefix": "status-lists/",
+    "accessKeyId": "AKIA…",
+    "secretAccessKey": "${vault:kv/eudiplo/acme/status-bucket#secret}",
+    "publicBaseUrl": "https://status.acme.example"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `endpoint` | The S3 API. It is checked against the [outbound URL policy](../reference/webhooks.md#redirect-and-limits) when stored and on every push, and every connection checks the address it resolves to, so it cannot reach a private address unless `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` allows it. `http:` needs `OUTBOUND_URL_ALLOW_HTTP`. |
+| `region`, `bucket` | Where the objects go. |
+| `prefix` | Key prefix: empty, or path segments ending in `/`; default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` (`application/statuslist+jwt`) and `<prefix><list ID>.cwt` (`application/statuslist+cwt`), with `Cache-Control: public, max-age=<seconds>`: half the `ttl`, when the token is renewed, or less if the token expires sooner. |
+| `forcePathStyle` | `true` for most S3-compatible servers. |
+| `accessKeyId`, `secretAccessKey` | Credentials that may write the objects. Give them `s3:PutObject` on the prefix only. The secret is write-only: responses show `<redacted>`, sending `<redacted>` keeps it while `endpoint` and `bucket` stay the same, and it is encrypted at rest. With a secret policy, it can be a [secret reference](../operate/secret-references.md) (field `Tenant:statusListPublication.secretAccessKey`); an [export](../reference/config-bundle-format.md#exported-secrets) writes a reference instead of a stored value. |
+| `publicBaseUrl` | Optional HTTPS URL under which the bucket's objects are public, for example a CDN or the bucket's website endpoint, so that `<publicBaseUrl>/<key>` serves an object. Setting or changing it through the API needs `tenant:admin`: it decides which server answers for the status of every new credential. While lists are served from the target, so does changing `endpoint` or `bucket`. See below. |
+
+### What is pushed, and when
+
+- Every time a list's tokens are signed: when the list is created, after a status change with `immediateUpdate`, and when its tokens are renewed.
+- Nobody fetches a published list from EUDIPLO, which would sign it on demand, so EUDIPLO signs the tokens of every list again once half their `ttl` is over and pushes them. The copy at the target never expires while EUDIPLO runs. Without `immediateUpdate`, a status change reaches the target with that renewal, at the latest after half the `ttl` and the next sweep (every 15 seconds).
+- After the target is set or changed to write somewhere else (endpoint, bucket or prefix), every list is pushed again.
+- EUDIPLO keeps serving every list at its own endpoint as before.
+
+A push always sends the newest tokens, read from the database, so a failed push never loses an update. It is retried with exponential backoff from 30 seconds up to one hour; setting the target again retries at once. Only one instance pushes a list at a time, so an older token never overwrites a newer one. The list's `publication` field shows the state; removing the target clears it. The first failure since the last successful push, and the push that ends a series of failures, are recorded in the [event register](../reference/event-register.md#event-types) (`status_list.pushed`, outcome `failure` or `success`) and in the [audit log](../operate/logging.md#audit-log) (`status_list_publication_failed`, `status_list_publication_recovered`, by the system); the retries in between are logged as warnings. Changes of the target are audited as `status_list_publication_updated` and `status_list_publication_removed`.
+
+### Serve status lists from the target
+
+With `publicBaseUrl`, status lists **created afterwards** carry URIs at the target, once their first tokens were pushed there; a list whose first push fails, or whose imported ID has characters other than letters, digits, `.`, `_` and `-`, is served from EUDIPLO instead, and the log says why. Creating such a list (`POST /api/status-lists`, an import, or a full list during issuance) waits for that first push. A list whose ID has other characters is never pushed. The URIs are `<publicBaseUrl>/<prefix><list ID>.jwt` for SD-JWT VCs and `<publicBaseUrl>/<prefix><list ID>.cwt` for mDOCs. Object storage serves one object per URL and ignores the `Accept` header, so the two formats have two URIs. Each token's `sub` is its URI, as the Token Status List specification requires, and the aggregation endpoint lists both.
+
+:::warning[A list keeps its URI]
+The URI of a list is part of every credential issued with it. Lists that exist when you set `publicBaseUrl` keep EUDIPLO's URI; their tokens are pushed too, but name EUDIPLO's URI as `sub`, so the copy at the target is a backup, not what verifiers fetch. A list created with a target URI keeps it, also when `publicBaseUrl` changes later: the old URL must go on serving it. For the same reason, while a list's URI points to the target, `DELETE /api/status-list-config/publication` answers `409`, and so does a `PUT` or a configuration bundle that changes `publicBaseUrl` or `prefix` (moving to another endpoint or bucket behind the same URL is allowed: copy the objects first). A startup import of `info.json` skips this check: pushes of such lists then fail and are recorded as described above. A target in `info.json` whose endpoint the outbound URL policy refuses, or whose secret reference the secret policy refuses, keeps the whole file from being applied (for a new tenant, from being created); the log says why. Removing `statusListPublication` from `info.json` leaves the stored target in place; use the API to remove it.
+:::
+
+The `aggregation_uri` in the tokens and the aggregation endpoint stay on EUDIPLO.

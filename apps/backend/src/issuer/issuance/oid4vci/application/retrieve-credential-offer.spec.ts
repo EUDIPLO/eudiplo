@@ -149,4 +149,19 @@ describe("RetrieveCredentialOffer", () => {
             offer,
         );
     });
+
+    it("refuses an offer that names a configuration disabled after it was created, without consuming it", async () => {
+        const { repository } = setup();
+        const disabledAmong = vi.fn().mockResolvedValue(["pid"]);
+        const useCase = new RetrieveCredentialOffer(
+            repository,
+            { allowMultipleConsumption: false },
+            { disabledAmong },
+        );
+        await expect(
+            useCase.execute("tenant-a", "wallet-nonce-a"),
+        ).rejects.toBeInstanceOf(CredentialOfferNotFound);
+        expect(disabledAmong).toHaveBeenCalledWith("tenant-a", ["pid"]);
+        expect(repository.consumeCredentialOffer).not.toHaveBeenCalled();
+    });
 });

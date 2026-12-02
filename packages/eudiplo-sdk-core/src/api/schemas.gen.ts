@@ -636,6 +636,68 @@ export const ImportTenantDtoSchema = {
                 }
             },
             additionalProperties: false
+        },
+        statusListPublication: {
+            description: 'Optional target the tenant\'s status list tokens are pushed to after every update.',
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 's3',
+                            description: 'S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).'
+                        },
+                        endpoint: {
+                            type: 'string',
+                            description: 'URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.'
+                        },
+                        region: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Region of the bucket, for example eu-central-1.'
+                        },
+                        bucket: {
+                            type: 'string',
+                            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$',
+                            description: 'Bucket the tokens are written to.'
+                        },
+                        prefix: {
+                            description: 'Key prefix of the objects, ending in `/`. Default `status-lists/`. A list\'s tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.',
+                            type: 'string',
+                            pattern: '^(?:[A-Za-z0-9!_.*\'()-]+\\/)*$'
+                        },
+                        forcePathStyle: {
+                            description: 'Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.',
+                            type: 'boolean'
+                        },
+                        accessKeyId: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Access key ID of the credentials that may write the objects.'
+                        },
+                        secretAccessKey: {
+                            type: 'string',
+                            minLength: 1,
+                            description: 'Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.'
+                        },
+                        publicBaseUrl: {
+                            description: 'HTTPS URL under which the bucket\'s objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.',
+                            type: 'string'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'endpoint',
+                        'region',
+                        'bucket',
+                        'accessKeyId',
+                        'secretAccessKey'
+                    ],
+                    additionalProperties: false,
+                    description: 'Push status list tokens to S3-compatible object storage.'
+                }
+            ]
         }
     },
     description: 'Payload used when importing tenant metadata from config files.',
@@ -1286,6 +1348,10 @@ export const AuditLogResponseDtoSchema = {
                 'credential_config_deleted',
                 'status_list_config_updated',
                 'status_list_config_reset',
+                'status_list_publication_updated',
+                'status_list_publication_removed',
+                'status_list_publication_failed',
+                'status_list_publication_recovered',
                 'credential_status_changed',
                 'bulk_revocation_created',
                 'webhook_endpoint_created',
@@ -1350,6 +1416,7 @@ export const AuditLogResponseDtoSchema = {
                 'status_list_created',
                 'status_list_updated',
                 'status_list_deleted',
+                'status_list_reconciled',
                 'kms_config_updated',
                 'kms_config_reset',
                 'cache_cleared',
@@ -5926,6 +5993,16 @@ export const ActiveCredentialPolicySchema = {
 export const CredentialConfigSchema = {
     type: 'object',
     properties: {
+        version: {
+            type: 'number',
+            description: 'Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.',
+            example: 1
+        },
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -6115,6 +6192,7 @@ export const CredentialConfigSchema = {
         }
     },
     required: [
+        'version',
         'config',
         'id',
         'tenant',
@@ -6122,9 +6200,50 @@ export const CredentialConfigSchema = {
     ]
 } as const;
 
+export const CredentialConfigVersionResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigId: {
+            type: 'string',
+            description: 'ID of the credential configuration'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        version: {
+            type: 'number',
+            description: 'Version number',
+            example: 1
+        },
+        content: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'The versioned fields of the configuration in this version: every field of the configuration except id, description, disabled, schemaMeta and webhookEndpointId; unset fields are left out.'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When this version was stored'
+        }
+    },
+    required: [
+        'credentialConfigId',
+        'tenantId',
+        'version',
+        'content',
+        'createdAt'
+    ]
+} as const;
+
 export const CredentialConfigCreateSchema = {
     type: 'object',
     properties: {
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -6306,6 +6425,11 @@ export const CredentialConfigCreateSchema = {
 export const CredentialConfigUpdateSchema = {
     type: 'object',
     properties: {
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -10476,6 +10600,25 @@ export const SessionIssuancePolicyDtoSchema = {
     ]
 } as const;
 
+export const SessionCredentialConfigVersionDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'ID of the credential configuration.'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the credential configuration when the offer was created or, once a credential of it was issued, the version it was issued under. Each version is readable under /issuer/credentials/{id}/versions/{version}.',
+            example: 1
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'version'
+    ]
+} as const;
+
 export const VerificationProvenanceDtoSchema = {
     type: 'object',
     properties: {
@@ -11002,6 +11145,16 @@ export const SessionSchema = {
             ],
             items: {
                 $ref: '#/components/schemas/SessionIssuancePolicyDto'
+            }
+        },
+        credentialConfigVersions: {
+            description: 'Version of each credential configuration of the session. Recorded when\nthe offer is created and updated with the version a credential was\nissued under, also when it is issued later (deferred).',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/SessionCredentialConfigVersionDto'
             }
         },
         credentialLifetimes: {
@@ -11648,10 +11801,11 @@ export const CredentialStatusDtoSchema = {
                 'active_credentials',
                 'wallet_unit_revoked',
                 'disclosure_policy_changed',
-                'bulk_revocation'
+                'bulk_revocation',
+                'reconcile'
             ],
             type: 'string',
-            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange) or `bulk_revocation`. Absent if the status has not changed since issuance, or only changed before this was recorded.'
+            description: 'What caused the last status change: `api` (POST /api/session/revoke or /api/session/revoke-by-reference), `active_credentials` (a newer credential replaced it), `wallet_unit_revoked` (revokeWithWalletUnit), `disclosure_policy_changed` (revokeOnDisclosurePolicyChange), `bulk_revocation` or `reconcile` (re-applied from the event register after a database restore). Absent if the status has not changed since issuance, or only changed before this was recorded.'
         },
         reason: {
             type: 'string',
@@ -12149,6 +12303,106 @@ export const UpdateStatusListConfigDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const StatusListPublicationTargetDtoSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            type: 'string',
+            const: 's3',
+            description: 'S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).'
+        },
+        endpoint: {
+            type: 'string',
+            description: 'URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.'
+        },
+        region: {
+            type: 'string',
+            minLength: 1,
+            description: 'Region of the bucket, for example eu-central-1.'
+        },
+        bucket: {
+            type: 'string',
+            pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$',
+            description: 'Bucket the tokens are written to.'
+        },
+        prefix: {
+            description: 'Key prefix of the objects, ending in `/`. Default `status-lists/`. A list\'s tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.',
+            type: 'string',
+            pattern: '^(?:[A-Za-z0-9!_.*\'()-]+\\/)*$'
+        },
+        forcePathStyle: {
+            description: 'Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.',
+            type: 'boolean'
+        },
+        accessKeyId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Access key ID of the credentials that may write the objects.'
+        },
+        secretAccessKey: {
+            type: 'string',
+            minLength: 1,
+            description: 'Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.'
+        },
+        publicBaseUrl: {
+            description: 'HTTPS URL under which the bucket\'s objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.',
+            type: 'string'
+        }
+    },
+    required: [
+        'type',
+        'endpoint',
+        'region',
+        'bucket',
+        'accessKeyId',
+        'secretAccessKey'
+    ],
+    description: 'Push status list tokens to S3-compatible object storage.',
+    additionalProperties: false
+} as const;
+
+export const StatusListPublicationStateDtoSchema = {
+    type: 'object',
+    properties: {
+        pending: {
+            type: 'boolean',
+            description: 'Whether the list\'s current tokens still have to be pushed to the publication target.'
+        },
+        publishedAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'When the tokens were last pushed.',
+            format: 'date-time'
+        },
+        attempts: {
+            type: 'number',
+            description: 'Failed pushes since the last successful one.',
+            example: 0
+        },
+        retryAt: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'When a failed push is tried again.',
+            format: 'date-time'
+        },
+        error: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Why the last push failed; null after a successful one.'
+        }
+    },
+    required: [
+        'pending',
+        'attempts'
+    ]
+} as const;
+
 export const StatusListResponseDtoSchema = {
     type: 'object',
     properties: {
@@ -12206,8 +12460,21 @@ export const StatusListResponseDtoSchema = {
         },
         uri: {
             type: 'string',
-            description: 'The public URI for this status list',
-            example: 'https://example.com/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000'
+            description: 'The URI credentials reference for this status list: EUDIPLO\'s endpoint, or the JWT at the publication target for a list created while the target had a publicBaseUrl.',
+            example: 'https://example.com/issuers/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000'
+        },
+        cwtUri: {
+            type: 'string',
+            description: 'The URI mDOC credentials reference for the CWT. The same as uri unless the list is served from the publication target.',
+            example: 'https://status.example.com/status-lists/550e8400-e29b-41d4-a716-446655440000.cwt'
+        },
+        publication: {
+            description: 'State of the push of the list\'s tokens to the tenant\'s publication target. Without a target, pending stays true and nothing is pushed.',
+            allOf: [
+                {
+                    $ref: '#/components/schemas/StatusListPublicationStateDto'
+                }
+            ]
         },
         createdAt: {
             format: 'date-time',
@@ -12233,6 +12500,8 @@ export const StatusListResponseDtoSchema = {
         'usedEntries',
         'availableEntries',
         'uri',
+        'cwtUri',
+        'publication',
         'createdAt'
     ]
 } as const;
@@ -12403,6 +12672,303 @@ export const CreateStatusListDtoSchema = {
         }
     },
     additionalProperties: false
+} as const;
+
+export const ReconcileStatusListsDtoSchema = {
+    type: 'object',
+    properties: {
+        dryRun: {
+            type: 'boolean',
+            description: 'Report what would be re-applied without changing a status list.'
+        },
+        expectedHead: {
+            type: 'object',
+            description: '`lastSequence` and `headHash` from the manifest of an event register export taken before the restore (`eudiplo events export`). When the register no longer holds that event with that hash, it was restored as well and `registerBehind` says so. Requires `tenant:admin`.',
+            properties: {
+                sequence: {
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                hash: {
+                    type: 'string',
+                    pattern: '^[0-9a-f]{64}$'
+                }
+            },
+            required: [
+                'sequence',
+                'hash'
+            ],
+            additionalProperties: false
+        },
+        exportTenantId: {
+            type: 'string',
+            description: '`tenantId` from the manifest of the export `exportedChanges` and `exportedIssued` come from; must be the caller\'s tenant.',
+            minLength: 1
+        },
+        exportedChanges: {
+            type: 'array',
+            description: 'The latest `credential.status_changed` event per entry from an export of the register taken before the restore, for a register that was restored as well. Merged with the stored register by `timestamp`; the later event of an entry wins. Like the register\'s own events, they are only re-applied toward a final state. A `reason` not in `STATUS_CHANGE_REASONS` is dropped. Requires `tenant:admin`: EUDIPLO cannot verify an export.',
+            maxItems: 20000,
+            items: {
+                type: 'object',
+                properties: {
+                    statusListId: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    },
+                    index: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 9007199254740991
+                    },
+                    status: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 255
+                    },
+                    sequence: {
+                        type: 'integer',
+                        minimum: 1,
+                        maximum: 9007199254740991
+                    },
+                    timestamp: {
+                        type: 'string',
+                        format: 'date-time',
+                        pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+                    },
+                    reason: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 64
+                    }
+                },
+                required: [
+                    'statusListId',
+                    'index',
+                    'status',
+                    'sequence',
+                    'timestamp'
+                ],
+                additionalProperties: false
+            }
+        },
+        exportedIssued: {
+            type: 'array',
+            description: 'The status list entries (`statusList` `uri` and `index`, and the event\'s `timestamp`) of the `credential.prepared` events of that export: indexes of credentials issued after the backup, taken off the free entries. Requires `tenant:admin`.',
+            maxItems: 20000,
+            items: {
+                type: 'object',
+                properties: {
+                    uri: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 2048
+                    },
+                    index: {
+                        type: 'integer',
+                        minimum: 0,
+                        maximum: 9007199254740991
+                    },
+                    timestamp: {
+                        type: 'string',
+                        format: 'date-time',
+                        pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$'
+                    }
+                },
+                required: [
+                    'uri',
+                    'index',
+                    'timestamp'
+                ],
+                additionalProperties: false
+            }
+        }
+    },
+    description: 'Reconcile the tenant\'s status lists with the event register, for example after a database restore.',
+    additionalProperties: false
+} as const;
+
+export const RegisterBehindFindingDtoSchema = {
+    type: 'object',
+    properties: {
+        reason: {
+            enum: [
+                'expected_head_missing',
+                'expected_head_mismatch',
+                'status_changes_not_in_register',
+                'published_token_not_in_register'
+            ],
+            type: 'string'
+        },
+        message: {
+            type: 'string'
+        }
+    },
+    required: [
+        'reason',
+        'message'
+    ]
+} as const;
+
+export const ReapplyEntryDtoSchema = {
+    type: 'object',
+    properties: {
+        index: {
+            type: 'number'
+        },
+        previousStatus: {
+            type: 'number',
+            description: 'The status the list held.'
+        },
+        status: {
+            type: 'number',
+            description: 'The status re-applied from the register.'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the `credential.status_changed` event in the register.'
+        },
+        source: {
+            enum: [
+                'register',
+                'export'
+            ],
+            type: 'string',
+            description: '`register` for an event of the stored register, `export` for one of `exportedChanges`.'
+        }
+    },
+    required: [
+        'index',
+        'previousStatus',
+        'status',
+        'sequence',
+        'source'
+    ]
+} as const;
+
+export const KeptDifferenceDtoSchema = {
+    type: 'object',
+    properties: {
+        index: {
+            type: 'number'
+        },
+        listStatus: {
+            type: 'number'
+        },
+        registerStatus: {
+            type: 'number'
+        },
+        sequence: {
+            type: 'number'
+        },
+        source: {
+            enum: [
+                'register',
+                'export'
+            ],
+            type: 'string'
+        }
+    },
+    required: [
+        'index',
+        'listStatus',
+        'registerStatus',
+        'sequence',
+        'source'
+    ]
+} as const;
+
+export const ListReconcileReportDtoSchema = {
+    type: 'object',
+    properties: {
+        statusListId: {
+            type: 'string'
+        },
+        uri: {
+            type: 'string'
+        },
+        reapplied: {
+            description: 'Revocations and suspensions re-applied (with `dryRun`: that would be).',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ReapplyEntryDto'
+            }
+        },
+        kept: {
+            description: 'Differences left as they are because they would not move the entry toward a final state, such as a reinstatement or a change of a revoked entry.',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/KeptDifferenceDto'
+            }
+        },
+        reserved: {
+            type: 'number',
+            description: 'Free indexes of credentials issued after the backup, taken off the list\'s free entries so they are not handed out again.'
+        },
+        outOfRange: {
+            description: 'Indexes the register names that the stored list does not have.',
+            type: 'array',
+            items: {
+                type: 'number'
+            }
+        },
+        published: {
+            type: 'boolean',
+            description: 'Whether the list\'s tokens were signed again.'
+        }
+    },
+    required: [
+        'statusListId',
+        'uri',
+        'reapplied',
+        'kept',
+        'reserved',
+        'outOfRange',
+        'published'
+    ]
+} as const;
+
+export const ReconcileStatusListsResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        dryRun: {
+            type: 'boolean'
+        },
+        registerBehind: {
+            description: 'Empty unless the register looks older than the status lists. Then it cannot re-apply the changes it lacks: re-apply them from an export taken before the restore (`exportedChanges`, `exportedIssued`).',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/RegisterBehindFindingDto'
+            }
+        },
+        lists: {
+            description: 'The lists that differ from the register.',
+            type: 'array',
+            items: {
+                $ref: '#/components/schemas/ListReconcileReportDto'
+            }
+        },
+        missingLists: {
+            description: 'Status lists the register names that are not stored.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        reapplied: {
+            type: 'number',
+            description: 'Entries re-applied in all lists.'
+        }
+    },
+    required: [
+        'dryRun',
+        'registerBehind',
+        'lists',
+        'missingLists',
+        'reapplied'
+    ]
 } as const;
 
 export const UpdateStatusListDtoSchema = {

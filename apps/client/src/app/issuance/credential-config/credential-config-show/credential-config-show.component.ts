@@ -26,7 +26,7 @@ import { StatusListManagementService } from '../../../status-list-management/sta
 import { ConfigDocumentService } from '../../../config-portability/config-document.service';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
-import { getApiErrorMessage } from '../../../utils/error-message';
+import { getApiErrorMessage, hasHttpStatus } from '../../../utils/error-message';
 import { openErrorSnackBar } from '../../../utils/error-snackbar';
 import { LoadErrorComponent } from '../../../common/load-error.component';
 import { walletDisplayEntries } from '../../../utils/display-entries';
@@ -34,6 +34,7 @@ import { CLAIM_FORMAT_LABELS, claimFormatOf } from '../../../utils/claim-formats
 import { confirmAndDelete } from '../../../common/confirm-delete';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
+import { CredentialConfigVersionsComponent } from '../credential-config-versions/credential-config-versions.component';
 
 interface ClaimFieldRow {
   key: string;
@@ -72,6 +73,7 @@ interface SchemaPathInfo {
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    CredentialConfigVersionsComponent,
   ],
   templateUrl: './credential-config-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -87,6 +89,16 @@ export class CredentialConfigShowComponent implements OnInit {
   statusListId: string | undefined;
   /** True while the configuration is deleted; Delete waits for it. */
   deleting = false;
+  /** Index of the Versions tab, which `?tab=versions` opens, such as from a session. */
+  static readonly VERSIONS_TAB = 4;
+  /** The tab the page opens with. */
+  initialTab = 0;
+  /** The version `?version=` asks to open in the Versions tab. */
+  requestedVersion: number | undefined;
+  /** Set when the configuration does not exist (any more); its stored versions still show. */
+  deletedId = '';
+  /** True while the configuration is disabled or enabled; the action waits for it. */
+  togglingDisabled = false;
 
   constructor(
     private readonly credentialConfigService: CredentialConfigService,
@@ -252,8 +264,14 @@ export class CredentialConfigShowComponent implements OnInit {
 
   loadConfig(): void {
     const configId = this.route.snapshot.paramMap.get('id');
+    if (this.route.snapshot.queryParamMap?.get('tab') === 'versions') {
+      this.initialTab = CredentialConfigShowComponent.VERSIONS_TAB;
+      const version = Number(this.route.snapshot.queryParamMap.get('version'));
+      this.requestedVersion = Number.isInteger(version) && version > 0 ? version : undefined;
+    }
     if (configId) {
       this.loadError = '';
+      this.deletedId = '';
       this.credentialConfigService.getConfig(configId).then(
         (config) => {
           this.config = config;
@@ -264,6 +282,9 @@ export class CredentialConfigShowComponent implements OnInit {
         (error) => {
           console.error('Load error:', error);
           this.loadError = getApiErrorMessage(error, 'Failed to load credential config');
+          if (hasHttpStatus(error, 404)) {
+            this.deletedId = configId;
+          }
         }
       );
     }
@@ -299,6 +320,47 @@ export class CredentialConfigShowComponent implements OnInit {
     });
     if (deleted) {
       void this.router.navigate(['../'], { relativeTo: this.route });
+    }
+  }
+
+  /**
+   * Disables or enables the configuration after the caller confirmed it. A second click while
+   * the request runs does nothing. A refused request (403) also reaches the role-change notice
+   * through the API client.
+   */
+  async toggleDisabled(): Promise<void> {
+    const config = this.config;
+    if (!config || this.togglingDisabled) {
+      return;
+    }
+    const disable = !config.disabled;
+    const question = disable
+      ? `Disable credential config "${config.id}"? New offers of it are refused and it is left out of the issuer metadata. Open offers can no longer be redeemed and refresh tokens of sessions that include it are refused. Wallets that already hold an access token, deferred transactions and status changes of issued credentials keep working.`
+      : `Enable credential config "${config.id}"? It can be offered again and is published in the issuer metadata.`;
+    if (!confirm(question)) {
+      return;
+    }
+    this.togglingDisabled = true;
+    try {
+      this.config = await this.credentialConfigService.setDisabled(config.id, disable);
+      this.snackBar.open(
+        disable ? 'Credential config disabled' : 'Credential config enabled',
+        'Close',
+        { duration: 3000 }
+      );
+    } catch (error) {
+      console.error('Disable/enable error:', error);
+      openErrorSnackBar(
+        this.snackBar,
+        getApiErrorMessage(
+          error,
+          disable
+            ? 'Failed to disable the credential config'
+            : 'Failed to enable the credential config'
+        )
+      );
+    } finally {
+      this.togglingDisabled = false;
     }
   }
 

@@ -61,6 +61,11 @@ export interface SessionIssuancePolicy {
     version: number;
     oid: string;
 }
+/** The version of a credential configuration a session issued under. */
+export interface SessionCredentialConfigVersion {
+    credentialConfigurationId: string;
+    version: number;
+}
 export interface Notification {
     id: string;
     event?: NotificationEvent;
@@ -141,6 +146,8 @@ export interface SessionData {
     credentialConfigurationIds?: string[] | null;
     /** Issuance policies of the session's credential configurations. */
     issuancePolicies?: SessionIssuancePolicy[] | null;
+    /** Versions of the session's credential configurations. */
+    credentialConfigVersions?: SessionCredentialConfigVersion[] | null;
     /**
      * Credential lifetime in seconds per credential configuration ID, as the
      * offer set it (`credentialLifetimeSeconds`). Every credential of the

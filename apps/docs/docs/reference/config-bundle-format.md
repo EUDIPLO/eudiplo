@@ -64,7 +64,7 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
+| `Tenant`             | `TenantConfigFile`            | 6               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
@@ -256,11 +256,20 @@ credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 f
 every credential waits until a person with `issuance:approve` approves it
 ([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
 The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+credential configuration file with `approval` as v8. 10.x cannot read v8 files.
+
+**IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
 
 **CredentialConfig v9**, also with EUDIPLO 11.0, adds the claim field format `byte`: a base64 or base64url value that mDOC issuance encodes as a byte string. In an mDOC configuration, the image data elements (`portrait` and `signature_usual_mark` of the mDL, `portrait` of `org.iso.23220.1` and the PID) require it. The v8 to v9 step sets `format: "byte"` on such a `string` field without a format, nested fields of objects included, with the warning `MDOC_IMAGE_FORMAT_BYTE`, and stops on one typed otherwise (`MDOC_IMAGE_FORMAT_BYTE`, required input). A bare file with a `byte` field is wrapped as v9. 10.x cannot read v9 files. See [Images](../issuance/claims.md#images).
+
+**CredentialConfig v10**, also with EUDIPLO 11.0, adds the optional `disabled`:
+new offers of the configuration are refused and it is left out of the issuer
+metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
+The v9 to v10 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `disabled` as v10. 10.x cannot read v10 files.
+The configuration's version is instance state and not part of the document.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -305,6 +314,12 @@ access tokens of authorization servers without `token.signingKeyId`
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
+
+**Tenant v6** comes with EUDIPLO 11.0. It adds the optional
+`statusListPublication`, the target status list tokens are pushed to
+([Publish status lists outside EUDIPLO](../issuance/revocation.md#publish-status-lists-outside-eudiplo)).
+A v5 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
+`info.json` with the field as v6; 10.x cannot read v6 files.
 
 **Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
 fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
@@ -382,7 +397,7 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ├── kms.json                    global KMS providers
 ├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
-    ├── info.json               Tenant (name, description, session and status-list defaults)
+    ├── info.json               Tenant (name, description, session and status-list defaults, status list publication target)
     ├── kms.json                tenant KMS providers, merged over the global file
     ├── key-chain-defaults.json KeyChainDefaults (default key chains: access, authorizationServer)
     ├── clients/<id>.json
@@ -437,7 +452,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -543,7 +558,18 @@ A file that names a refused variable is rejected, with every value of
 tenant fails, also when the file is the tenant's `kms.json`, which in addition
 is not loaded for key operations
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
-Other tenants continue. The log names the file and the variable:
+Other tenants continue. The log names, in one start, every file of the tenant
+folder that cannot be read: a refused or unset variable, a placeholder in an
+identifier of a tenant `kms.json`
+([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), no
+JSON, no document envelope or an upgrade that needs input. Per file it lists
+every placeholder in an identifier, every refused variable and, unless
+`CONFIG_VARIABLE_STRICT` is `ignore` or `false`, every unset one (with those
+values, the unset ones are logged as warnings), separated by semicolons within
+a file and by ` | ` between files. A resource the plan blocks once every file
+reads is reported by the plan at a later start. `info.json` is applied before
+the other files and is not part of this
+message:
 
 ```text
 [acme] Failed to import tenant: clients/shop-backend.json: ${SHOP_BACKEND_SECRET} is not available to tenants, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as ${env:SHOP_BACKEND_SECRET} or ${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list SHOP_BACKEND_SECRET in templates.tenant of the secret policy

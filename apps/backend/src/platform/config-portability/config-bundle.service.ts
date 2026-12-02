@@ -400,7 +400,10 @@ export class ConfigBundleService {
     }
 
     async exportBundle(tenantId: string): Promise<ConfigBundle> {
-        const tenant = await this.tenants.findOneByOrFail({ id: tenantId });
+        const tenant = {
+            ...(await this.tenants.findOneByOrFail({ id: tenantId })),
+            statusListPublication: await this.statusListPublication(tenantId),
+        };
         const requirements: ConfigBundleRequirement[] = [];
         const warnings: ConfigMigrationIssue[] = [];
         const documents: ConfigDocument[] = [];
@@ -2594,6 +2597,10 @@ export class ConfigBundleService {
                     // without them keep the content of an earlier CredentialConfig export
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
+                    // Only when disabled (CredentialConfig v10), so that
+                    // exports of enabled configurations stay v9 content. The
+                    // version is instance state and never exported.
+                    disabled: entity.disabled ? true : undefined,
                 };
             case "PresentationConfig":
                 return {
@@ -2659,12 +2666,25 @@ export class ConfigBundleService {
         }
     }
 
+    /**
+     * The tenant's status list publication target, which a plain load of
+     * the tenant leaves out (`select: false`).
+     */
+    private async statusListPublication(tenantId: string) {
+        const row = await this.tenants.findOne({
+            select: { id: true, statusListPublication: true },
+            where: { id: tenantId },
+        });
+        return row?.statusListPublication ?? null;
+    }
+
     private tenantSpec(tenant: Record<string, any>): Record<string, unknown> {
         return {
             name: tenant.name,
             description: tenant.description ?? undefined,
             sessionConfig: tenant.sessionConfig ?? undefined,
             statusListConfig: tenant.statusListConfig ?? undefined,
+            statusListPublication: tenant.statusListPublication ?? undefined,
         };
     }
 
@@ -3214,6 +3234,9 @@ export class ConfigBundleService {
         switch (kind) {
             case "Tenant": {
                 entity = await this.tenants.findOneBy({ id: tenantId });
+                if (entity)
+                    entity.statusListPublication =
+                        await this.statusListPublication(tenantId);
                 return entity ? this.tenantSpec(entity) : undefined;
             }
             case "Client": {

@@ -13,8 +13,10 @@ import {
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import {
+    checkKmsConfig,
     type KmsConfig,
     type KmsProviderConfig,
+    kmsConfigIssuesException,
     parseRawKmsConfig,
     parseResolvedKmsConfig,
 } from "../schemas/kms-config.schema.js";
@@ -103,13 +105,8 @@ export class KmsConfigService {
      */
     resolveTenantConfig(input: unknown, source: string): KmsConfig {
         // Before anything is resolved: an identifier comes back from the API.
-        const identifiers = findKmsIdentifierPlaceholderIssues(input);
-        if (identifiers.length > 0) {
-            throw createValidationException(
-                identifiers,
-                `${source}: ${identifiers.map((issue) => issue.message).join("; ")}`,
-            );
-        }
+        const identifiers = this.identifierPlaceholderException(input, source);
+        if (identifiers) throw identifiers;
         const resolved = parseResolvedKmsConfig(
             input,
             source,
@@ -126,6 +123,26 @@ export class KmsConfigService {
             );
         }
         return resolved;
+    }
+
+    /**
+     * The `400` for a tenant configuration with a placeholder in an
+     * identifier, or undefined without one. It fails before a value is read,
+     * and names every such placeholder with every refused and unset variable
+     * and the schema's issues, which may not accept such an identifier.
+     */
+    private identifierPlaceholderException(input: unknown, source: string) {
+        const identifiers = findKmsIdentifierPlaceholderIssues(input);
+        if (identifiers.length === 0) return undefined;
+        const { schema, variables } = checkKmsConfig(
+            input,
+            this.refuseInTenantFile,
+        );
+        return kmsConfigIssuesException(source, [
+            ...identifiers,
+            ...variables,
+            ...schema,
+        ]);
     }
 
     private readonly refuseInTenantFile = (name: string) =>

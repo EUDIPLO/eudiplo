@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigImportService } from "./config-import.service.js";
 
@@ -116,6 +117,63 @@ describe("ConfigImportService.replacePlaceholders", () => {
             }
         },
     );
+
+    it("names refused and missing variables of a file in one error in strict mode", () => {
+        let message = "";
+        try {
+            createService(
+                { CONFIG_VARIABLE_STRICT: "skip" },
+                { tenant: ["SHOP_*"] },
+            ).replacePlaceholders({
+                url: "${SHOP_URL}",
+                token: "${SHOP_TOKEN}",
+                key: "${MASTER_SECRET}",
+                hook: "${WEBHOOK_KEY}",
+            });
+            expect.unreachable("expected the file to fail");
+        } catch (error) {
+            message = (error as Error).message;
+        }
+        expect(message).toMatch(/\$\{MASTER_SECRET\} names a setting/);
+        expect(message).toMatch(/\$\{WEBHOOK_KEY\} is not available/);
+        expect(message).toMatch(/\/url: Unresolved placeholder \$\{SHOP_URL\}/);
+        expect(message).toMatch(
+            /\/token: Unresolved placeholder \$\{SHOP_TOKEN\}/,
+        );
+        // A refused variable is reported as refused, not also as unset.
+        expect(message).not.toMatch(/Unresolved placeholder \$\{MASTER_SECRET/);
+        expect(message).not.toMatch(/Unresolved placeholder \$\{WEBHOOK_KEY/);
+        expect(message).not.toMatch(/do-not-leak|webhook-key/);
+    });
+
+    it("names only the refused variables when CONFIG_VARIABLE_STRICT=ignore, and warns about the unset ones", () => {
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+        try {
+            expect(() =>
+                createService(
+                    { CONFIG_VARIABLE_STRICT: "ignore" },
+                    { tenant: ["SHOP_*"] },
+                ).replacePlaceholders({
+                    url: "${SHOP_URL}",
+                    key: "${MASTER_SECRET}",
+                }),
+            ).toThrow(
+                /^\$\{MASTER_SECRET\} names a setting of EUDIPLO itself[^;]*$/,
+            );
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringMatching(
+                    /^\/url: Unresolved placeholder \$\{SHOP_URL\}/,
+                ),
+            );
+            expect(warn).not.toHaveBeenCalledWith(
+                expect.stringMatching(/MASTER_SECRET/),
+            );
+        } finally {
+            warn.mockRestore();
+        }
+    });
 
     it("reads $${ in a tenant file as the text ${ and no variable", () => {
         expect(

@@ -1,6 +1,7 @@
 import type { SessionCleanupMode } from "../../../session/domain/session-retention.js";
 import { NotFoundError } from "../../../shared/domain/not-found-error.js";
 import type { ClientData } from "../../client/domain/client-data.js";
+import type { StatusListPublication } from "../schemas/status-list-publication.schema.js";
 
 /**
  * The tenant's key chain per usage type, used where no configuration names
@@ -44,6 +45,11 @@ export interface TenantData {
         enableAggregation?: boolean;
     } | null;
     defaultKeyChains?: DefaultKeyChains | null;
+    /**
+     * Written by imports only; never read back into tenant data, so it
+     * cannot reach a response or an audit entry.
+     */
+    statusListPublication?: StatusListPublication | null;
     clients?: ClientData[];
 }
 export type TenantUpdate = Partial<Omit<TenantData, "id" | "clients">>;

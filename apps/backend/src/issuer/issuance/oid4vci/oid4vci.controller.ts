@@ -27,7 +27,10 @@ import type { Request, Response } from "express";
 import { CredentialNotificationNotFound } from "./application/record-credential-notification.js";
 import { DeferredCredentialRequestDto } from "./dto/deferred-credential-request.dto.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
-import { CredentialRequestException } from "./exceptions/index.js";
+import {
+    CredentialIssuerServerError,
+    CredentialRequestException,
+} from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciService } from "./oid4vci.service.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
@@ -92,7 +95,12 @@ export class Oid4vciController {
             (err) => {
                 console.log(err);
                 // Re-throw if already a spec-compliant CredentialRequestException
-                if (err instanceof CredentialRequestException) {
+                // ... or the issuer's own failure, such as a failed signing
+                // call, which the wallet may send again.
+                if (
+                    err instanceof CredentialRequestException ||
+                    err instanceof CredentialIssuerServerError
+                ) {
                     throw err;
                 }
                 // A decryption failure on the issuer's side (key lookup or

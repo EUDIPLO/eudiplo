@@ -337,6 +337,21 @@ describe("ConfigBundleService issuance export", () => {
                 approval: null,
             }).approval,
         ).toBeUndefined();
+        // disabled only when true; the version is instance state.
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                disabled: true,
+                version: 3,
+            }),
+        ).toMatchObject({ disabled: true });
+        const enabled = canonicalEntitySpec.call(service, "CredentialConfig", {
+            ...credentialConfig,
+            disabled: false,
+            version: 3,
+        });
+        expect(enabled.disabled).toBeUndefined();
+        expect(enabled).not.toHaveProperty("version");
     });
 });
 

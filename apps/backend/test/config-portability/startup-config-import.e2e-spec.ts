@@ -2005,8 +2005,7 @@ describe("startup configuration reconciliation", () => {
         );
 
         try {
-            const expected = {
-                code: "CONFIG_FOLDER_INVALID",
+            const legacyFile = {
                 message: expect.stringMatching(
                     /^trust-lists\/legacy\.json: TRUST_LIST_CONTACT_URI_MISSING in TrustList\/legacy at \/spec\/entities\/0\/info\/contactUri: /,
                 ),
@@ -2025,6 +2024,11 @@ describe("startup configuration reconciliation", () => {
                         resource: { kind: "TrustList", id: "legacy" },
                     }),
                 ],
+            };
+            const expected = {
+                code: "CONFIG_FOLDER_INVALID",
+                ...legacyFile,
+                files: [legacyFile],
             };
             // The startup import fails the tenant, so the client is not applied.
             await expect(
@@ -2076,7 +2080,7 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
-    it("answers a reattach plan with 400 BARE_CONFIG_FILE for a bare presentation file", async () => {
+    it("answers a reattach plan with 400 BARE_CONFIG_FILE for every bare presentation file", async () => {
         const appConfig = app.get(ConfigService);
         const http = app.getHttpServer();
         const tenantId = "reattach-bare-file";
@@ -2109,6 +2113,10 @@ describe("startup configuration reconciliation", () => {
         const tenantFolder = join(runtimeFolder, "config", tenantId);
         mkdirSync(join(tenantFolder, "presentation"), { recursive: true });
         writeFileSync(
+            join(tenantFolder, "presentation", "y.json"),
+            JSON.stringify({ id: "y", dcql_query: { credentials: [] } }),
+        );
+        writeFileSync(
             join(tenantFolder, "presentation", "x.json"),
             JSON.stringify({
                 id: "x",
@@ -2134,10 +2142,9 @@ describe("startup configuration reconciliation", () => {
                 .expect(400);
             const message =
                 "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
-            expect(plan.body).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                message: `presentation/x.json: ${message}`,
-                file: "presentation/x.json",
+            const bareFile = (file: string) => ({
+                message: `${file}: ${message}`,
+                file,
                 issues: [
                     {
                         severity: "error",
@@ -2145,6 +2152,16 @@ describe("startup configuration reconciliation", () => {
                         path: "",
                         message,
                     },
+                ],
+            });
+            // Both files, so that one start or plan shows every file to fix.
+            expect(plan.body).toEqual({
+                code: "CONFIG_FOLDER_INVALID",
+                ...bareFile("presentation/x.json"),
+                message: `presentation/x.json: ${message} | presentation/y.json: ${message}`,
+                files: [
+                    bareFile("presentation/x.json"),
+                    bareFile("presentation/y.json"),
                 ],
             });
         } finally {

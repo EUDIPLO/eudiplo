@@ -120,7 +120,8 @@ passwords):
 | Users | `user_created`, `user_updated`, `user_deleted` |
 | Session retention settings | `session_config_updated`, `session_config_reset` |
 | Sessions | `session_deleted` |
-| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted` |
+| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
+| Status list publication target | `status_list_publication_updated`, `status_list_publication_removed` (the target before and after, its literal secret access key as `<redacted>`); by the system, `status_list_publication_failed` and `status_list_publication_recovered` for the first failed push of a list and the push that ends the failures ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) |
 | KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |

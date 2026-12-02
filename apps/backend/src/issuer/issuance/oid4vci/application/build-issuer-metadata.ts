@@ -37,9 +37,16 @@ export class BuildIssuerMetadata {
         private readonly publicUrl: string,
     ) {}
 
+    /**
+     * @param options.includeDisabled - Also list disabled credential
+     * configurations. Only for checking requests of existing sessions (the
+     * credential, deferred and notification endpoints): the published
+     * metadata leaves them out.
+     */
     async execute(
         tenantId: string,
         issuer: MetadataFactory,
+        { includeDisabled = false }: { includeDisabled?: boolean } = {},
     ): Promise<IssuerMetadataResult> {
         const credential_issuer = `${this.publicUrl}/issuers/${tenantId}`;
         const config = await this.issuanceConfigs.getForTenant(tenantId);
@@ -60,7 +67,9 @@ export class BuildIssuerMetadata {
         const credentialIssuer = issuer.createCredentialIssuerMetadata({
             credential_issuer,
             credential_configurations_supported:
-                await this.sources.credentialConfigurationsSupported(tenantId),
+                await this.sources.credentialConfigurationsSupported(tenantId, {
+                    includeDisabled,
+                }),
             credential_endpoint: `${credential_issuer}/vci/credential`,
             deferred_credential_endpoint: `${credential_issuer}/vci/deferred_credential`,
             authorization_servers: issuers,

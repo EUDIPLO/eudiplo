@@ -55,6 +55,7 @@ import {
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
+import { StatusListService } from "../status-list/status-list.service.js";
 import { ConfiguredEntityConfigurationSources } from "./federation-entity/adapters/configured-entity-configuration-sources.js";
 import { PublishEntityConfiguration } from "./federation-entity/application/publish-entity-configuration.js";
 import { FederationEntityController } from "./federation-entity/federation-entity.controller.js";
@@ -99,6 +100,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialConfigVersions } from "./oid4vci/application/resolve-session-credential-config-versions.js";
 import { ResolveSessionCredentialLifetimes } from "./oid4vci/application/resolve-session-credential-lifetimes.js";
 import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
@@ -159,6 +161,10 @@ import {
     type DeferredTransactionEvents,
 } from "./oid4vci/ports/deferred-transaction-events.js";
 import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+} from "./oid4vci/ports/disabled-credential-configurations.js";
+import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
 } from "./oid4vci/ports/issuer-metadata-sources.js";
@@ -183,6 +189,7 @@ const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
 interface OfferSessionResolvers {
     issuancePolicies: ResolveSessionIssuancePolicies;
     credentialLifetimes: ResolveSessionCredentialLifetimes;
+    credentialConfigVersions: ResolveSessionCredentialConfigVersions;
 }
 
 @Module({
@@ -215,13 +222,25 @@ interface OfferSessionResolvers {
     providers: [
         {
             provide: RetrieveCredentialOffer,
-            inject: [SessionStore, ConfigService],
-            useFactory: (sessions: SessionStore, config: ConfigService) =>
-                new RetrieveCredentialOffer(sessions, {
-                    allowMultipleConsumption: config.getOrThrow<boolean>(
-                        "ISSUER_MULTI_CONSUMPTION",
-                    ),
-                }),
+            inject: [
+                SessionStore,
+                ConfigService,
+                DISABLED_CREDENTIAL_CONFIGURATIONS,
+            ],
+            useFactory: (
+                sessions: SessionStore,
+                config: ConfigService,
+                disabled: DisabledCredentialConfigurations,
+            ) =>
+                new RetrieveCredentialOffer(
+                    sessions,
+                    {
+                        allowMultipleConsumption: config.getOrThrow<boolean>(
+                            "ISSUER_MULTI_CONSUMPTION",
+                        ),
+                    },
+                    disabled,
+                ),
         },
         {
             provide: RecordCredentialNotification,
@@ -412,13 +431,18 @@ interface OfferSessionResolvers {
             inject: [
                 ResolveSessionIssuancePolicies,
                 ResolveSessionCredentialLifetimes,
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
             ],
             useFactory: (
                 issuancePolicies: ResolveSessionIssuancePolicies,
                 credentialLifetimes: ResolveSessionCredentialLifetimes,
+                configurations: CredentialConfigurationRepository,
             ): OfferSessionResolvers => ({
                 issuancePolicies,
                 credentialLifetimes,
+                // Refuses offers of disabled configurations.
+                credentialConfigVersions:
+                    new ResolveSessionCredentialConfigVersions(configurations),
             }),
         },
         {
@@ -441,6 +465,7 @@ interface OfferSessionResolvers {
                 {
                     issuancePolicies,
                     credentialLifetimes,
+                    credentialConfigVersions,
                 }: OfferSessionResolvers,
                 events: EventRecorder,
             ) =>
@@ -456,6 +481,7 @@ interface OfferSessionResolvers {
                     },
                     issuancePolicies,
                     credentialLifetimes,
+                    credentialConfigVersions,
                     events,
                 ),
         },
@@ -535,6 +561,7 @@ interface OfferSessionResolvers {
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
+                StatusListService,
                 EVENT_RECORDER,
                 DEFERRED_TRANSACTION_EVENTS,
             ],
@@ -542,6 +569,7 @@ interface OfferSessionResolvers {
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
+                statusEntries: StatusListService,
                 events: EventRecorder,
                 transactionEvents: DeferredTransactionEvents,
             ) =>
@@ -549,6 +577,7 @@ interface OfferSessionResolvers {
                     transactions,
                     sessions,
                     issuer,
+                    statusEntries,
                     events,
                     transactionEvents,
                 ),

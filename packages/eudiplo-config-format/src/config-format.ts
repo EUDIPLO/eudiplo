@@ -42,7 +42,7 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 6 },
     Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
@@ -59,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 9,
+        version: 10,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -191,8 +191,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
  * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
- * which CredentialConfig v7 added, or the claim field format `byte`, which
- * CredentialConfig v9 added, and a trust list with an entity whose
+ * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
+ * added, the claim field format `byte`, which CredentialConfig v9 added, or
+ * `disabled`, which CredentialConfig v10 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -218,6 +219,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("disabled" in spec) return 10;
         if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
         if ("approval" in spec) return 8;
         if ("subjectBinding" in spec) return 7;
@@ -236,6 +238,7 @@ export function bareFileVersion(
         return "allowedOrigins" in spec || hasTrustListFormat(spec) ? 4 : 1;
     }
     if (kind === "Tenant") {
+        if ("statusListPublication" in spec) return 6;
         if ("defaultKeyChains" in spec) return 3;
         return "defaultAccessKeyChainId" in spec ? 2 : 1;
     }
@@ -1225,6 +1228,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
+        id: "tenant-v6-status-list-publication",
+        kind: "Tenant",
+        from: 5,
+        to: 6,
+        // v6 only adds the optional statusListPublication: a v5 spec is a
+        // valid v6 spec, whose status lists stay served by EUDIPLO alone.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "webhook-endpoint-v2-events",
         kind: "WebhookEndpoint",
         from: 1,
@@ -1340,6 +1352,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     credentialConfigV8ToV9,
+    {
+        id: "credential-config-v10-disabled",
+        kind: "CredentialConfig",
+        from: 9,
+        to: 10,
+        // v10 only adds the optional `disabled` flag: a v9 spec is a valid v10
+        // spec of an enabled configuration, as before.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "issuance-policy-v2-approval-mode",
         kind: "IssuancePolicy",

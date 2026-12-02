@@ -3,13 +3,18 @@ import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ClientEntity } from "../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
+import { initializeEncryptionTransformer } from "../../platform/data-encryption/encrypted-column.transformer.js";
 import { MAX_STATUS_LIST_CAPACITY } from "../../shared/domain/status-list-capacity.js";
 import type { StatusChangeContext } from "./domain/status-change.js";
 import { StatusListValuesOutOfRange } from "./domain/status-value.js";
 import { ActiveCredentialSlot } from "./entities/active-credential-slot.entity.js";
+import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
-import { StatusListService } from "./status-list.service.js";
+import {
+    STATUS_LIST_TOKENS_SIGNED,
+    StatusListService,
+} from "./status-list.service.js";
 
 /** A status change through the API, by a client. */
 const API_CHANGE: StatusChangeContext = {
@@ -31,6 +36,7 @@ describe("StatusListService SQLite concurrency", () => {
                 StatusListEntity,
                 StatusMapping,
                 ActiveCredentialSlot,
+                CredentialWalletUnit,
             ],
             synchronize: true,
         });
@@ -55,7 +61,7 @@ describe("StatusListService SQLite concurrency", () => {
             orchestrator as never,
             dataSource.getRepository(ActiveCredentialSlot),
             {} as never,
-            {} as never,
+            dataSource.getRepository(CredentialWalletUnit),
         );
 
         await dataSource.getRepository(TenantEntity).save({
@@ -203,6 +209,84 @@ describe("StatusListService SQLite concurrency", () => {
             .findBy({ tenantId: "tenant-1", statusListId: "list-1" });
         expect(mappings.map((m) => m.index)).not.toContain(list.stack[0]);
         expect(mappings).toHaveLength(1);
+    });
+
+    describe("releasing the entries of credentials that were not issued", () => {
+        const session = { id: "session-1", tenantId: "tenant-1" } as never;
+
+        async function allocate(sessionId = "session-1") {
+            const { status } = await service.createEntry(
+                { id: sessionId, tenantId: "tenant-1" } as never,
+                "config-1",
+            );
+            return status.status_list;
+        }
+
+        test("deletes the mapping and its wallet unit links, and retires the index", async () => {
+            const entry = await allocate();
+            await dataSource.getRepository(CredentialWalletUnit).insert({
+                tenantId: "tenant-1",
+                statusListId: "list-1",
+                index: entry.idx,
+                attestationKind: "key",
+                sessionId: "session-1",
+                credentialConfigurationId: "config-1",
+                walletUnitStatusUri: "https://wp.example/status",
+                walletUnitStatusIdx: 3,
+                walletUnitCertificates: [],
+            });
+
+            await service.releaseUnissuedEntries(session, [entry]);
+
+            expect(
+                await dataSource.getRepository(StatusMapping).find(),
+            ).toEqual([]);
+            expect(
+                await dataSource.getRepository(CredentialWalletUnit).find(),
+            ).toEqual([]);
+            const list = await dataSource
+                .getRepository(StatusListEntity)
+                .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
+            // Not given to another credential.
+            expect(list.stack).not.toContain(entry.idx);
+            expect(list.stack).toHaveLength(1);
+        });
+
+        test("leaves the entries of other sessions alone", async () => {
+            const other = await allocate("session-2");
+
+            await service.releaseUnissuedEntries(session, [other]);
+
+            const mappings = await dataSource
+                .getRepository(StatusMapping)
+                .find();
+            expect(mappings).toHaveLength(1);
+            expect(mappings[0]).toMatchObject({
+                sessionId: "session-2",
+                index: other.idx,
+            });
+        });
+
+        test("never throws; a failed release is logged", async () => {
+            const entry = await allocate();
+            vi.spyOn(dataSource, "transaction").mockRejectedValue(
+                new Error("database down"),
+            );
+            const logged = vi
+                .spyOn(
+                    (service as unknown as { logger: { error: () => void } })
+                        .logger,
+                    "error",
+                )
+                .mockImplementation(() => undefined);
+
+            await expect(
+                service.releaseUnissuedEntries(session, [entry]),
+            ).resolves.toBeUndefined();
+            expect(logged).toHaveBeenCalledWith(
+                expect.stringContaining("database down"),
+            );
+        });
     });
 
     test("allocates an entry without unsupported pessimistic locks", async () => {
@@ -1537,5 +1621,234 @@ describe("StatusListService SQLite concurrency", () => {
                 0, 0, 0, 1,
             ]);
         });
+    });
+});
+
+describe("StatusListService with a publication target", () => {
+    let dataSource: DataSource;
+    let service: StatusListService;
+    const emit = vi.fn();
+
+    beforeEach(async () => {
+        initializeEncryptionTransformer({
+            encrypt: (value: string) => `enc:${value}`,
+            decrypt: (value: string) => value.slice(4),
+            isEncrypted: (value: string) => value.startsWith("enc:"),
+        } as never);
+        dataSource = new DataSource({
+            type: "better-sqlite3",
+            database: ":memory:",
+            entities: [
+                ClientEntity,
+                TenantEntity,
+                StatusListEntity,
+                StatusMapping,
+                ActiveCredentialSlot,
+            ],
+            synchronize: true,
+        });
+        await dataSource.initialize();
+        emit.mockReset();
+        service = new StatusListService(
+            {
+                publicUrl: "https://issuer.example",
+                statusCapacity: 4,
+                statusBits: 1,
+            } as never,
+            {} as never,
+            {} as never,
+            dataSource,
+            dataSource.getRepository(StatusMapping),
+            dataSource.getRepository(StatusListEntity),
+            dataSource.getRepository(TenantEntity),
+            {} as never,
+            {} as never,
+            { register: vi.fn() } as never,
+            dataSource.getRepository(ActiveCredentialSlot),
+            {} as never,
+            {} as never,
+            undefined,
+            undefined,
+            undefined,
+            { emit } as never,
+        );
+        await dataSource.getRepository(TenantEntity).save({
+            id: "tenant-1",
+            name: "Tenant 1",
+            status: "active",
+            statusListPublication: {
+                type: "s3",
+                endpoint: "https://s3.example",
+                region: "eu-central-1",
+                bucket: "status",
+                prefix: "sl/",
+                accessKeyId: "AKIA",
+                secretAccessKey: "secret",
+                publicBaseUrl: "https://status.example",
+            },
+        });
+    });
+
+    afterEach(async () => {
+        await dataSource.destroy();
+    });
+
+    /** Signs with fake keys, recording what the CWT was signed for. */
+    function fakeSigning() {
+        const signStatusListCwt = vi.fn().mockResolvedValue(Uint8Array.of(1));
+        Object.assign(service as object, {
+            statusListConfigService: {
+                getEffectiveConfig: vi.fn().mockResolvedValue({
+                    ttl: 300,
+                    enableAggregation: false,
+                }),
+            },
+            certService: {
+                find: vi.fn().mockResolvedValue({
+                    keyId: "status-list-key",
+                    crt: [],
+                }),
+                getLeafCertBase64: vi.fn().mockReturnValue(["MAA="]),
+                validityEnd: vi.fn().mockReturnValue(undefined),
+            },
+            keyChainService: {
+                getSigningAlg: vi.fn().mockResolvedValue("ES256"),
+                getPublicKey: vi.fn().mockResolvedValue({ kty: "EC" }),
+                signBytes: vi.fn().mockResolvedValue(Uint8Array.of(1)),
+            },
+            signStatusListCwt,
+        });
+        return signStatusListCwt;
+    }
+
+    test("a new list gets URIs at the target, and its tokens name them", async () => {
+        const signStatusListCwt = fakeSigning();
+        service.registerFirstPush(async () => true);
+        await service.processStatusListConfig("tenant-1", {
+            id: "list-x",
+            capacity: 100,
+        });
+        const list = await dataSource
+            .getRepository(StatusListEntity)
+            .findOneByOrFail({ tenantId: "tenant-1", id: "list-x" });
+        expect(list.uri).toBe("https://status.example/sl/list-x.jwt");
+        expect(list.cwtUri).toBe("https://status.example/sl/list-x.cwt");
+        expect(list.publicationPending).toBe(true);
+
+        const payload = JSON.parse(
+            Buffer.from(list.jwt!.split(".")[1], "base64url").toString(),
+        );
+        expect(payload.sub).toBe("https://status.example/sl/list-x.jwt");
+        expect(signStatusListCwt.mock.calls[0][3].subject).toBe(
+            "https://status.example/sl/list-x.cwt",
+        );
+        // The first tokens go out through the first push; renewals emit.
+        expect(emit).not.toHaveBeenCalled();
+        await service.renewTokens("tenant-1", "list-x");
+        expect(emit).toHaveBeenCalledWith(STATUS_LIST_TOKENS_SIGNED, {
+            tenantId: "tenant-1",
+            listId: "list-x",
+        });
+
+        const session = { id: "session-1", tenantId: "tenant-1" } as never;
+        const jwtEntry = await service.createEntry(session, "config-1");
+        expect(jwtEntry.status.status_list.uri).toBe(
+            "https://status.example/sl/list-x.jwt",
+        );
+        const cwtEntry = await service.createEntry(
+            session,
+            "config-1",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            "cwt",
+        );
+        expect(cwtEntry.status.status_list.uri).toBe(
+            "https://status.example/sl/list-x.cwt",
+        );
+        // Status changes report the URI each credential carries.
+        const recorded = await dataSource
+            .getRepository(StatusMapping)
+            .find({ where: { statusListId: "list-x" } });
+        expect(recorded.map((mapping) => mapping.list).sort()).toEqual([
+            "https://status.example/sl/list-x.cwt",
+            "https://status.example/sl/list-x.jwt",
+        ]);
+        expect(await service.getStatusListUris("tenant-1")).toEqual([
+            "https://status.example/sl/list-x.jwt",
+            "https://status.example/sl/list-x.cwt",
+        ]);
+    });
+
+    test("a new list keeps the target URIs only when its first tokens were pushed", async () => {
+        fakeSigning();
+        const stackDuringPush: number[] = [];
+        const firstPush = vi.fn(async (tenantId: string, listId: string) => {
+            // No credential may take an index while the URI can change.
+            const list = await service.getListById(tenantId, listId);
+            stackDuringPush.push(list.stack.length);
+            return firstPushResult;
+        });
+        let firstPushResult = true;
+        service.registerFirstPush(firstPush);
+        await service.processStatusListConfig("tenant-1", {
+            id: "pushed",
+            capacity: 100,
+        });
+        expect(firstPush).toHaveBeenCalledWith("tenant-1", "pushed");
+        // The first signing is pushed by firstPush, not by the event.
+        expect(emit).not.toHaveBeenCalled();
+        expect((await service.getListById("tenant-1", "pushed")).uri).toBe(
+            "https://status.example/sl/pushed.jwt",
+        );
+
+        firstPushResult = false;
+        await service.processStatusListConfig("tenant-1", {
+            id: "unpushed",
+            capacity: 100,
+        });
+        const list = await service.getListById("tenant-1", "unpushed");
+        expect(list.uri).toBeNull();
+        expect(list.cwtUri).toBeNull();
+        const payload = JSON.parse(
+            Buffer.from(list.jwt!.split(".")[1], "base64url").toString(),
+        );
+        expect(payload.sub).toBe(
+            "https://issuer.example/issuers/tenant-1/status-management/status-list/unpushed",
+        );
+        expect(stackDuringPush).toEqual([0, 0]);
+        expect(list.stack).toHaveLength(100);
+        expect(
+            (await service.getListById("tenant-1", "pushed")).stack,
+        ).toHaveLength(100);
+    });
+
+    test("an ID that cannot name an object keeps EUDIPLO's URI", async () => {
+        fakeSigning();
+        await service.processStatusListConfig("tenant-1", {
+            id: "a/../b",
+            capacity: 100,
+        });
+        expect(
+            (await service.getListById("tenant-1", "a/../b")).uri,
+        ).toBeNull();
+    });
+
+    test("an existing list keeps EUDIPLO's URI for both formats", async () => {
+        await dataSource.getRepository(StatusListEntity).save({
+            id: "old",
+            tenantId: "tenant-1",
+            elements: [0],
+            stack: [0],
+            bits: 1,
+        });
+        const list = await service.getListById("tenant-1", "old");
+        const own =
+            "https://issuer.example/issuers/tenant-1/status-management/status-list/old";
+        expect(service.listUri(list, "jwt")).toBe(own);
+        expect(service.listUri(list, "cwt")).toBe(own);
+        expect(await service.getStatusListUris("tenant-1")).toEqual([own]);
     });
 });

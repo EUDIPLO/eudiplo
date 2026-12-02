@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionOfferRequest } from "../../../../session/domain/session-data.js";
+import { CredentialConfigurationDisabled } from "../../../configuration/credentials/domain/credential-configuration.js";
 import { hashAuthorizationCode } from "../authorization/domain/token-grant-rules.js";
 import { CreateCredentialOffer } from "./create-credential-offer.js";
 
@@ -44,6 +45,13 @@ function fixture(offerLifetimeSeconds?: number | null) {
                     lifetimes,
             ),
     };
+    const credentialConfigVersions = {
+        execute: vi
+            .fn()
+            .mockResolvedValue([
+                { credentialConfigurationId: "pid", version: 3 },
+            ]),
+    };
     const ids = vi
         .fn()
         .mockReturnValueOnce("session")
@@ -57,6 +65,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
         ids,
         issuanceConfigs,
         credentialLifetimes,
+        credentialConfigVersions,
         useCase: new CreateCredentialOffer(
             { execute },
             { updateForTenant: update },
@@ -66,6 +75,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             issuanceConfigs,
             { execute: vi.fn().mockResolvedValue([]) },
             credentialLifetimes,
+            credentialConfigVersions,
         ),
     };
 }
@@ -256,6 +266,7 @@ describe("CreateCredentialOffer", () => {
             f.issuanceConfigs,
             { execute },
             { execute: vi.fn().mockResolvedValue(undefined) },
+            f.credentialConfigVersions,
             {
                 record,
                 recordQuietly: vi.fn(),
@@ -300,6 +311,7 @@ describe("CreateCredentialOffer", () => {
             f.issuanceConfigs,
             { execute: vi.fn().mockResolvedValue([]) },
             f.credentialLifetimes,
+            f.credentialConfigVersions,
             { record, recordQuietly: vi.fn(), keyedDigest: vi.fn() } as never,
         );
         await useCase.execute("tenant", {
@@ -326,6 +338,7 @@ describe("CreateCredentialOffer", () => {
             without.issuanceConfigs,
             { execute: vi.fn().mockResolvedValue([]) },
             without.credentialLifetimes,
+            without.credentialConfigVersions,
             {
                 record: plain,
                 recordQuietly: vi.fn(),
@@ -335,5 +348,66 @@ describe("CreateCredentialOffer", () => {
         expect(plain.mock.calls[0][0].details).not.toHaveProperty(
             "credentialLifetimeSeconds",
         );
+    });
+
+    it("records the version of each offered configuration on the session and in offer.created", async () => {
+        const f = fixture();
+        const record = vi.fn();
+        const useCase = new CreateCredentialOffer(
+            { execute: f.execute },
+            { updateForTenant: f.update },
+            {
+                execute: vi.fn().mockResolvedValue({
+                    issuer: "https://as.example",
+                    sessionServerId: "selected",
+                }),
+            },
+            f.protocol,
+            f.ids,
+            f.issuanceConfigs,
+            { execute: vi.fn().mockResolvedValue([]) },
+            f.credentialLifetimes,
+            f.credentialConfigVersions,
+            {
+                record,
+                recordQuietly: vi.fn(),
+                keyedDigest: vi.fn(),
+            } as never,
+        );
+        await useCase.execute("tenant", request);
+        expect(f.credentialConfigVersions.execute).toHaveBeenCalledWith(
+            "tenant",
+            ["pid"],
+        );
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({
+                credentialConfigVersions: [
+                    { credentialConfigurationId: "pid", version: 3 },
+                ],
+            }),
+        );
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "offer.created",
+                details: expect.objectContaining({
+                    credentialConfigVersions: [
+                        { credentialConfigurationId: "pid", version: 3 },
+                    ],
+                }),
+            }),
+        );
+    });
+
+    it("refuses an offer of a disabled configuration before storing anything", async () => {
+        const f = fixture();
+        f.credentialConfigVersions.execute.mockRejectedValue(
+            new CredentialConfigurationDisabled(["pid"]),
+        );
+        await expect(f.useCase.execute("tenant", request)).rejects.toThrow(
+            "Credential configuration 'pid' is disabled and cannot be offered",
+        );
+        expect(f.execute).not.toHaveBeenCalled();
+        expect(f.update).not.toHaveBeenCalled();
+        expect(f.protocol.encode).not.toHaveBeenCalled();
     });
 });

@@ -300,7 +300,8 @@ export class ConfigImportService {
         }
         // The resolver reads a variable only for a placeholder it found, so
         // the policy sees exactly the names the file uses.
-        const refused = new Set<string>();
+        // Variable name to the reason it is refused.
+        const refused = new Map<string, string>();
         const env = new Proxy(process.env, {
             get: (target, name) => {
                 if (typeof name !== "string") return undefined;
@@ -310,7 +311,7 @@ export class ConfigImportService {
                     this.templatePolicy?.tenant,
                 );
                 if (reason === undefined) return target[name];
-                refused.add(reason);
+                refused.set(name, reason);
                 return undefined;
             },
         });
@@ -319,16 +320,17 @@ export class ConfigImportService {
             env,
             scope === "tenant-kms" ? "none" : escapes,
         );
-        // In every mode: a refused variable is not a missing one.
-        if (refused.size > 0) throw new Error([...refused].join("; "));
-        if (strict && result.issues.length)
+        const missing = result.issues
+            // A refused variable reads as unset; it is reported as refused.
+            .filter((issue) => !refused.has(issue.variable))
+            .map((issue) => `${issue.path}: ${issue.message}`);
+        // A refused variable fails the file in every mode, a missing one only
+        // in strict mode. Both are named at once, so one start shows all.
+        if (!strict) for (const message of missing) this.logger.warn(message);
+        if (refused.size > 0 || (strict && missing.length > 0))
             throw new Error(
-                result.issues
-                    .map((issue) => `${issue.path}: ${issue.message}`)
-                    .join("; "),
+                [...refused.values(), ...(strict ? missing : [])].join("; "),
             );
-        for (const issue of result.issues)
-            this.logger.warn(`${issue.path}: ${issue.message}`);
         return result.value;
     }
 
