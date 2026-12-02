@@ -1264,6 +1264,20 @@ export type RotationPolicyResponseDto = {
     nextRotationAt?: string;
 };
 
+/**
+ * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+ */
+export type CredentialHeadersDto = {
+    /**
+     * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+     */
+    x5u?: boolean;
+    /**
+     * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+     */
+    thumbprint?: boolean;
+};
+
 export type KeyChainResponseDto = {
     /**
      * Unique identifier for the key chain.
@@ -1321,6 +1335,10 @@ export type KeyChainResponseDto = {
      * Rotation policy configuration.
      */
     rotationPolicy: RotationPolicyResponseDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither. Absent when none is set.
+     */
+    credentialHeaders?: CredentialHeadersDto;
     /**
      * Timestamp when the key chain was created.
      */
@@ -1410,6 +1428,10 @@ export type KeyChainExportDto = {
      * Rotation policy.
      */
     rotationPolicy?: ExportRotationPolicyDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto;
 };
 
 export type KeyChainCsrResponseDto = {
@@ -1471,6 +1493,19 @@ export type KeyChainCreateDto = {
          * Certificate validity period in days for generated leaf certificates.
          */
         certValidityDays?: number;
+    };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
     };
 };
 
@@ -1606,6 +1641,19 @@ export type KeyChainImportDto = {
          */
         certValidityDays?: number;
     };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type RotationPolicyUpdateDto = {
@@ -1649,6 +1697,19 @@ export type KeyChainUpdateDto = {
      * Active certificate chain in PEM format, leaf first, for example the certificate an external CA issued for a CSR from `GET /api/key-chain/{id}/csr`. The leaf must hold the public key of the active key, and each further certificate must have issued the one before it.
      */
     activeCertificate?: string;
+    /**
+     * Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type KeyChainReferenceDto = {
@@ -2441,6 +2502,9 @@ export type KeyChainEntity = {
     retiredKeys?: Array<{
         [key: string]: unknown;
     }> | null;
+    credentialHeaders?: {
+        [key: string]: unknown;
+    } | null;
     createdAt: string;
     /**
      * The timestamp when the key chain was last updated.

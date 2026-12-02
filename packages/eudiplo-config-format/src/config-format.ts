@@ -41,7 +41,7 @@ export const CONFIG_FORMATS = {
     Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
     Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
-    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
+    KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
     KeyChainDefaults: {
         slug: "key-chain-defaults",
         file: "KeyChainDefaultsConfigFile",
@@ -172,7 +172,8 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * ({@link bareConfigFileIssue}). The version is v1,
  * except a key chain with `type`, which KeyChain v2 added and which the bare
  * key chain export writes (v3 for usage type `federation`, which KeyChain v3
- * added, v4 for `authorizationServer`, which KeyChain v4 added), and a KMS configuration with a provider that sets
+ * added, v4 for `authorizationServer`, which KeyChain v4 added, v5 for
+ * `credentialHeaders`, which KeyChain v5 added), and a KMS configuration with a provider that sets
  * `algorithms` or `defaultAlgorithm`, which KmsConfig v2 added and which the
  * tenant `kms.json` is saved as, key chain defaults
  * with `authorizationServer`, which KeyChainDefaults v2 added, and a tenant
@@ -199,6 +200,7 @@ export function bareFileVersion(
     spec: Record<string, unknown>,
 ): number {
     if (kind === "KeyChain") {
+        if ("credentialHeaders" in spec) return 5;
         if (spec.usageType === "authorizationServer") return 4;
         if (spec.usageType === "federation") return 3;
         return "type" in spec ? 2 : 1;
@@ -1212,6 +1214,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 4,
         // v4 only adds the usage type `authorizationServer`: a v3 spec is a valid v4
         // spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "key-chain-v5-credential-headers",
+        kind: "KeyChain",
+        from: 4,
+        to: 5,
+        // v5 only adds the optional `credentialHeaders`: a v4 spec is a valid
+        // v5 spec, whose credentials keep the headers they had.
         migrate: (spec) => ({ spec }),
     },
     {

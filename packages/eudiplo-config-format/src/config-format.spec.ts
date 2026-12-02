@@ -184,7 +184,7 @@ describe("portable schema identity and migrations", () => {
         ).toContain("Unknown property: verifierKeyPem");
     });
 
-    it("upgrades a v1 key chain to v4 unchanged", () => {
+    it("upgrades a v1 key chain to v5 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("KeyChain", 1),
             metadata: { generation: 2 },
@@ -200,8 +200,9 @@ describe("portable schema identity and migrations", () => {
             "key-chain-v2-type",
             "key-chain-v3-federation-usage",
             "key-chain-v4-authorization-server-usage",
+            "key-chain-v5-credential-headers",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("KeyChain", 4));
+        expect(result.document.$schema).toBe(schemaUrl("KeyChain", 5));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         expect(
@@ -245,6 +246,26 @@ describe("portable schema identity and migrations", () => {
         expect(issues(3).length).toBeGreaterThan(0);
         expect(issues(4)).toEqual([]);
         expect(bareFileVersion("KeyChain", spec)).toBe(4);
+    });
+
+    it("accepts credentialHeaders only from KeyChain v5 on", () => {
+        const spec = {
+            id: "issuer",
+            usageType: "attestation",
+            keySource: { type: "regenerate" },
+            credentialHeaders: { x5u: true, thumbprint: true },
+        };
+        const issues = (version: number) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("KeyChain", version),
+                    metadata: { generation: 1 },
+                    spec,
+                }),
+            );
+        expect(issues(4).length).toBeGreaterThan(0);
+        expect(issues(5)).toEqual([]);
+        expect(bareFileVersion("KeyChain", spec)).toBe(5);
     });
 
     it("accepts the federation entity fields only from IssuanceConfig v5 on", () => {

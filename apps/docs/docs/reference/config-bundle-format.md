@@ -67,7 +67,7 @@ rejects versions newer than its own.
 | `Tenant`             | `TenantConfigFile`            | 5               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
+| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
@@ -278,6 +278,12 @@ for the key chains that sign access tokens
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
 type `authorizationServer` as v4 (as 10.x read it).
+
+**KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
+`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
+A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
+chain file with `credentialHeaders` as v5.
 
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key

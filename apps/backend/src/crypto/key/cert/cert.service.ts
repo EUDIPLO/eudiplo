@@ -9,6 +9,16 @@ import { ConfigService } from "@nestjs/config";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
 import { certificateChainValidityEnd } from "../domain/certificate-validity.js";
+import {
+    COSE_CHAIN_SUFFIX,
+    certificateChainUrl,
+    certificateThumbprint,
+    joseCredentialHeaders,
+    pemToBase64Der,
+    presentedChain,
+    servedCertificateChain,
+} from "../domain/credential-headers.js";
+import { retiredKeysOf } from "../domain/retired-keys.js";
 import { KeyChainUpdateDto } from "../dto/key-chain-update.dto.js";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import { KeyChainService } from "../key-chain.service.js";
@@ -160,21 +170,80 @@ export class CertService {
      * as the trailing certificate in the active chain, it is removed.
      */
     getCertChain(cert: CertificateInfo): string[] {
-        const chain = cert.crt.map((pem) => this.toBase64Der(pem));
-        const rootPem = cert.keyChain?.rootCertificate;
+        return presentedChain(cert.crt, cert.keyChain?.rootCertificate).map(
+            (pem) => this.toBase64Der(pem),
+        );
+    }
 
-        if (!rootPem) {
-            return chain;
-        }
+    /**
+     * The JOSE headers that the key chain's `credentialHeaders` add to a
+     * credential signed with `x5c`, the chain {@link getCertChain} gives:
+     * `x5u` and `x5t#S256` of the leaf.
+     */
+    credentialJoseHeaders(
+        cert: CertificateInfo,
+        x5c: string[],
+    ): { x5u?: string; "x5t#S256"?: string } {
+        return joseCredentialHeaders(
+            cert.keyChain?.credentialHeaders,
+            x5c,
+            (thumbprint) =>
+                certificateChainUrl(
+                    this.configService.getOrThrow<string>("PUBLIC_URL"),
+                    cert.tenantId,
+                    cert.keyId,
+                    thumbprint,
+                ),
+        );
+    }
 
-        const rootBase64 = this.toBase64Der(rootPem);
-        const lastIndex = chain.length - 1;
+    /**
+     * The URL of the COSE_X509 chain that the `x5u` of an mDOC signed with
+     * the leaf `leafDer` names (RFC 9360, label 35).
+     */
+    coseChainUrl(cert: CertificateInfo, leafDer: Uint8Array): string {
+        return `${certificateChainUrl(
+            this.configService.getOrThrow<string>("PUBLIC_URL"),
+            cert.tenantId,
+            cert.keyId,
+            certificateThumbprint(Buffer.from(leafDer).toString("base64")),
+        )}${COSE_CHAIN_SUFFIX}`;
+    }
 
-        if (lastIndex >= 0 && chain[lastIndex] === rootBase64) {
-            const withoutRoot = chain.slice(0, -1);
-            return withoutRoot.length > 0 ? withoutRoot : chain;
-        }
-
+    /**
+     * The PEM chain, leaf first, that an `x5u` header points at: the chain of
+     * the attestation key chain's active key or of one of its unexpired
+     * retired keys whose leaf has the `x5t#S256` thumbprint, as credentials
+     * present it. Served for every attestation key chain, whether or not it
+     * sets `credentialHeaders.x5u` now, so that turning the header off does
+     * not break what was issued with it; certificates are public, and the
+     * thumbprint names one.
+     * @throws NotFoundException when no such chain exists
+     */
+    async publishedCertificateChain(
+        tenantId: string,
+        keyChainId: string,
+        thumbprint: string,
+    ): Promise<string[]> {
+        const notFound = new NotFoundException(
+            "No certificate chain with this thumbprint",
+        );
+        const keyChain = await this.keyChainService
+            .getEntity(tenantId, keyChainId)
+            .catch((error: unknown) => {
+                if (error instanceof NotFoundException) return undefined;
+                throw error;
+            });
+        if (keyChain?.usageType !== KeyUsageType.Attestation) throw notFound;
+        const chain = servedCertificateChain(
+            {
+                activeCertificate: keyChain.activeCertificate,
+                rootCertificate: keyChain.rootCertificate,
+                retiredKeys: retiredKeysOf(keyChain),
+            },
+            thumbprint,
+        );
+        if (!chain) throw notFound;
         return chain;
     }
 
@@ -362,10 +431,7 @@ export class CertService {
             return Buffer.from(x509Cert.rawData).toString("base64");
         } catch {
             // If parsing fails, try to extract base64 from PEM directly
-            return pem
-                .replace("-----BEGIN CERTIFICATE-----", "")
-                .replace("-----END CERTIFICATE-----", "")
-                .replace(/\s/g, "");
+            return pemToBase64Der(pem);
         }
     }
 }

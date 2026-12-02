@@ -1,10 +1,13 @@
 import * as x509 from "@peculiar/x509";
 import { beforeAll, describe, expect, it } from "vitest";
+import { KeyChainEntity } from "../../crypto/key/entities/key-chain.entity.js";
 import {
     appliedKeyChainType,
     externalKeyIds,
     internalChainProblems,
     isInternalChainWithPrivateKeys,
+    keyChainSettingsColumns,
+    keyChainSettingsSpec,
 } from "./key-chain-document.js";
 
 const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
@@ -256,5 +259,32 @@ describe("appliedKeyChainType", () => {
             appliedKeyChainType({ keySource, activeCertificate: "leaf" }),
         ).toBe("internalChain");
         expect(appliedKeyChainType({ keySource })).toBe("standalone");
+    });
+});
+
+describe("credential headers of key chain documents", () => {
+    it("stores only the headers that are set, null without any", () => {
+        expect(
+            keyChainSettingsColumns({
+                credentialHeaders: { x5u: true, thumbprint: true },
+            }).credentialHeaders,
+        ).toEqual({ x5u: true, thumbprint: true });
+        expect(
+            keyChainSettingsColumns({ credentialHeaders: { x5u: false } })
+                .credentialHeaders,
+        ).toBeNull();
+        expect(keyChainSettingsColumns({}).credentialHeaders).toBeNull();
+    });
+
+    it("writes the stored headers into exports and plans, nothing for null", () => {
+        const entity = Object.assign(new KeyChainEntity(), {
+            rotationEnabled: false,
+            credentialHeaders: { thumbprint: true },
+        });
+        expect(keyChainSettingsSpec(entity).credentialHeaders).toEqual({
+            thumbprint: true,
+        });
+        entity.credentialHeaders = null;
+        expect(keyChainSettingsSpec(entity).credentialHeaders).toBeUndefined();
     });
 });

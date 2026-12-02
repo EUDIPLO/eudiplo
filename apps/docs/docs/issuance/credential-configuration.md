@@ -102,7 +102,7 @@ Images use `uri`. To host them in EUDIPLO, see [Object storage](../operate/objec
 ## 5. Set the lifetime and signing key
 
 - `lifeTime` (seconds) sets the expiry. A request whose credential would be valid longer than the signing certificate chain is refused; the expiry is not shortened ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). SD-JWT VCs without `lifeTime` have no `exp`, unless `revokeWithWalletUnit` bounds it. mDOCs without `lifeTime` default to one year, cut short where the signing certificate chain ends earlier. Issuance and expiry times are rounded to the hour so that credentials of one batch cannot be linked by their timestamps. With `revokeWithWalletUnit`, the expiry also ends before the status maintenance period of the wallet and key attestations ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
-- `keyChainId` selects the signing key chain. Without it, the tenant's default attestation key chain signs the credential.
+- `keyChainId` selects the signing key chain. Without it, the tenant's default attestation key chain signs the credential. The key chain also decides whether credentials carry `x5u` and the certificate thumbprint besides the certificate chain ([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
 - `policyId` (optional) binds the configuration to an [issuance policy](issuance-policies.md): its rules, such as a maximum `lifeTime` or required status management, are checked when the configuration is saved, and its credentials carry the policy OID.
 
 ## 6. Enable revocation
