@@ -3,6 +3,10 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
 import type {
@@ -31,6 +35,7 @@ export class CompleteDeferredCredential {
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly issuer: DeferredCredentialIssuer,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     async execute(
@@ -53,6 +58,16 @@ export class CompleteDeferredCredential {
             transaction.tenantId,
             transaction.sessionId,
         );
+        const event = {
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            reference: session.reference ?? null,
+            details: {
+                transactionId: input.transactionId,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+            },
+        };
         let credential: string;
         try {
             credential = await this.issuer.issue(
@@ -68,19 +83,33 @@ export class CompleteDeferredCredential {
             // the transaction was pending: the credential can no longer be
             // issued, so the wallet is told (OID4VCI 1.0 Section 9.3).
             if (error instanceof CredentialLifetimeExhausted) {
-                return this.transactions.markFailed(
+                const failed = await this.transactions.markFailed(
                     input.tenantId,
                     input.transactionId,
                     error.message,
                 );
+                if (failed)
+                    await this.events.recordQuietly({
+                        ...event,
+                        type: "deferred.failed",
+                        outcome: "failure",
+                        reason: error.message,
+                    });
+                return failed;
             }
             throw error;
         }
 
-        return this.transactions.markReady(
+        const ready = await this.transactions.markReady(
             input.tenantId,
             input.transactionId,
             credential,
         );
+        if (ready)
+            await this.events.recordQuietly({
+                ...event,
+                type: "deferred.completed",
+            });
+        return ready;
     }
 }

@@ -113,7 +113,11 @@ describe("Session list filters and search", () => {
         expect(await stats(authToken)).toEqual({
             issuance: oneActive,
             presentation: oneActive,
-            retention: { ttlSeconds: expect.any(Number), cleanupMode: "full" },
+            retention: expect.objectContaining({
+                ttlSeconds: expect.any(Number),
+                cleanupMode: "full",
+                keepIssuanceRecords: true,
+            }),
         });
 
         const verifierToken = await clientToken(
@@ -124,7 +128,11 @@ describe("Session list filters and search", () => {
         );
         expect(await stats(verifierToken)).toEqual({
             presentation: oneActive,
-            retention: { ttlSeconds: expect.any(Number), cleanupMode: "full" },
+            retention: expect.objectContaining({
+                ttlSeconds: expect.any(Number),
+                cleanupMode: "full",
+                keepIssuanceRecords: true,
+            }),
         });
 
         const config = app.get(ConfigService);
@@ -188,9 +196,26 @@ describe("Session list filters and search", () => {
             await sessionConfig()
                 .send({ ttlSeconds: 7200, cleanupMode: "anonymize" })
                 .expect(200);
+            await sessionConfig()
+                .send({
+                    evidenceRetentionSeconds: 31536000,
+                    logRetentionSeconds: 600,
+                })
+                .expect(200);
             expect(await retention()).toEqual({
                 ttlSeconds: 7200,
                 cleanupMode: "anonymize",
+                evidenceRetentionSeconds: 31536000,
+                logRetentionSeconds: 600,
+                keepIssuanceRecords: defaults.defaultKeepIssuanceRecords,
+            });
+            // null resets one field to the default, the others stay.
+            await sessionConfig()
+                .send({ logRetentionSeconds: null })
+                .expect(200);
+            expect(await retention()).toMatchObject({
+                evidenceRetentionSeconds: 31536000,
+                logRetentionSeconds: defaults.defaultLogRetentionSeconds,
             });
         } finally {
             await request(app.getHttpServer())
@@ -203,6 +228,11 @@ describe("Session list filters and search", () => {
         expect(await retention()).toEqual({
             ttlSeconds: defaults.defaultTtlSeconds,
             cleanupMode: defaults.defaultCleanupMode,
+            evidenceRetentionSeconds:
+                defaults.defaultEvidenceRetentionSeconds ??
+                defaults.defaultTtlSeconds,
+            logRetentionSeconds: defaults.defaultLogRetentionSeconds,
+            keepIssuanceRecords: defaults.defaultKeepIssuanceRecords,
         });
     });
 

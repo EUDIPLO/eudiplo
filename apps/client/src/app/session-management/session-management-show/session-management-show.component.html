@@ -437,6 +437,24 @@
             </div>
           }
 
+          @if (protectionLabel(session); as protection) {
+            <div class="info-item">
+              <dt>Deletion</dt>
+              <dd>
+                This session cannot be deleted.
+                @if (session.deletionProtection?.includes('legal_hold')) {
+                  It is under legal hold: a tenant administrator lifts the hold with
+                  <code>DELETE /api/legal-hold/&#123;hold ID&#125;</code>, and
+                  <code>GET /api/legal-hold</code> lists the holds.
+                }
+                @if (session.deletionProtection?.includes('issuance_record')) {
+                  It is kept as an issuance record: cleanup only anonymizes it, so its credentials
+                  stay revocable.
+                }
+              </dd>
+            </div>
+          }
+
           <div class="info-item">
             <dt>Created</dt>
             <dd>{{ formatDate(session.createdAt) }}</dd>

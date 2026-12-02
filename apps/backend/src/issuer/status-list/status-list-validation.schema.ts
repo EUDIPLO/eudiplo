@@ -1,5 +1,6 @@
 import Joi from "joi";
 import { MAX_STATUS_LIST_CAPACITY } from "../../shared/domain/status-list-capacity.js";
+import { DEFAULT_STATUS_CHANGE_REASONS } from "./domain/status-change.js";
 
 export const STATUS_LIST_VALIDATION_SCHEMA = Joi.object({
     STATUS_CAPACITY: Joi.number()
@@ -47,4 +48,11 @@ export const STATUS_LIST_VALIDATION_SCHEMA = Joi.object({
             "Interval in seconds at which the status lists of wallet unit attestations are checked, for credential configurations with revokeWithWalletUnit. A credential is revoked once its wallet unit is. 0 turns the check off. A fetched status list is reused for its ttl (5 minutes without one), at most one hour and not past its exp.",
         )
         .meta({ group: "status", order: 60 }),
+    STATUS_CHANGE_REASONS: Joi.string()
+        .pattern(/^[a-z][a-z0-9_]{0,63}(,[a-z][a-z0-9_]{0,63})*$/)
+        .default(DEFAULT_STATUS_CHANGE_REASONS.join(","))
+        .description(
+            "Comma-separated reason codes a status change (POST /api/session/revoke, revoke by reference, bulk revocation) may carry, lower case with digits and underscores. A request with another reason is rejected with 400. The reason is stored with the status entry and reported in the audit log and the credentials.status_changed event, never in the status list.",
+        )
+        .meta({ group: "status", order: 70 }),
 });

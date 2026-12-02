@@ -146,7 +146,11 @@ describe("IssueCredential", () => {
             expect(f.issue.mock.calls[0][0].claims).toEqual({
                 name: "resolved",
             });
-            expect(f.issue.mock.calls[0][0].policyOid).toBe("1.2.3.4");
+            expect(f.issue.mock.calls[0][0].issuancePolicy).toEqual({
+                id: "qeaa",
+                version: 3,
+                oid: "1.2.3.4",
+            });
         });
 
         it("uses the version the session recorded, also when the policy changed since", async () => {
@@ -160,7 +164,11 @@ describe("IssueCredential", () => {
                 },
             ];
             await f.useCase.execute(f.command);
-            expect(f.issue.mock.calls[0][0].policyOid).toBe("1.2.3.4");
+            expect(f.issue.mock.calls[0][0].issuancePolicy).toEqual({
+                id: "qeaa",
+                version: 2,
+                oid: "1.2.3.4",
+            });
         });
 
         it("refuses to issue when the referenced policy is gone, also when the session recorded it", async () => {

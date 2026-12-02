@@ -24,18 +24,34 @@
       "type": "object",
       "properties": {
         "ttlSeconds": {
-          "description": "Session time-to-live in seconds.",
+          "description": "Retention of session claims in seconds.",
           "type": "integer",
           "minimum": 60,
-          "maximum": 9007199254740991
+          "maximum": 3153600000
         },
         "cleanupMode": {
-          "description": "Whether to fully delete or anonymize expired sessions.",
+          "description": "Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.",
           "type": "string",
           "enum": [
             "full",
             "anonymize"
           ]
+        },
+        "evidenceRetentionSeconds": {
+          "description": "Retention in seconds of presented credentials and their verification results; unset follows the TTL.",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3153600000
+        },
+        "logRetentionSeconds": {
+          "description": "Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3153600000
+        },
+        "keepIssuanceRecords": {
+          "description": "Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false

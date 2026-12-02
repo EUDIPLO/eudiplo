@@ -1,0 +1,84 @@
+import { digestOf } from "../../../../event-register/domain/digest.js";
+import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
+import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { AppliedIssuancePolicy } from "../domain/credential-issuer-format.js";
+
+export interface CredentialSigningEvidence {
+    session: Pick<SessionData, "id" | "tenantId" | "reference">;
+    credentialConfigurationId: string;
+    format: string;
+    /** The credential configuration as applied; only its digest is recorded. */
+    configuration: unknown;
+    /** The issuance policy the credential is issued under, if any. */
+    issuancePolicy?: AppliedIssuancePolicy;
+    /** What the issuer signs, before signing; only its digest is recorded. */
+    payload: unknown;
+    statusList?: { uri: string; index: number };
+    keyChainId: string;
+    kmsProvider?: string;
+    algorithm: string;
+}
+
+/**
+ * Sign a credential with its evidence in the event register: the digests of
+ * the payload and the configuration before signing (`credential.prepared`),
+ * then the signing call's outcome (`credential.signed`). A failed record of
+ * the evidence before signing stops the issuance; a failed signature is
+ * recorded and rethrown.
+ */
+export async function signWithEvidence(
+    events: EventRecorder,
+    evidence: CredentialSigningEvidence,
+    sign: () => Promise<string>,
+): Promise<string> {
+    const subject = {
+        tenantId: evidence.session.tenantId,
+        sessionId: evidence.session.id,
+        reference: evidence.session.reference ?? null,
+    };
+    const common = {
+        credentialConfigurationId: evidence.credentialConfigurationId,
+        format: evidence.format,
+    };
+    await events.record({
+        ...subject,
+        type: "credential.prepared",
+        details: {
+            ...common,
+            payloadDigest: await events.keyedDigest(
+                evidence.session.tenantId,
+                evidence.payload,
+            ),
+            configurationDigest: digestOf(evidence.configuration),
+            statusList: evidence.statusList ?? null,
+            ...(evidence.issuancePolicy
+                ? { issuancePolicy: evidence.issuancePolicy }
+                : {}),
+        },
+    });
+    const signing = {
+        ...common,
+        keyChainId: evidence.keyChainId,
+        kmsProvider: evidence.kmsProvider ?? null,
+        algorithm: evidence.algorithm,
+    };
+    let credential: string;
+    try {
+        credential = await sign();
+    } catch (error) {
+        await events.recordQuietly({
+            ...subject,
+            type: "credential.signed",
+            outcome: "failure",
+            reason: "Signing the credential failed",
+            details: signing,
+        });
+        throw error;
+    }
+    await events.recordQuietly({
+        ...subject,
+        type: "credential.signed",
+        details: { ...signing, credentialDigest: digestOf(credential) },
+    });
+    return credential;
+}

@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBody, ApiConsumes, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited, resultField } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../auth/token.decorator.js";
@@ -42,6 +43,9 @@ export class StorageController {
     })
     @ApiResponse({ status: 200, type: StoredObjectResponseDto })
     @Post()
+    @Audited("file_uploaded", {
+        objectId: resultField("key"),
+    })
     upload(
         @Token() user: TokenPayload,
         @UploadedFile() file: Express.Multer.File,

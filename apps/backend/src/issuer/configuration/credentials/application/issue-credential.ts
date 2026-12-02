@@ -2,6 +2,7 @@ import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import { assertClaimsMatchConfiguration } from "../domain/credential-claims-validation.js";
+import type { AppliedIssuancePolicy } from "../domain/credential-issuer-format.js";
 import type { CredentialConfigurationRepository } from "../ports/credential-configuration.repository.js";
 import type { IssuerFederationContext } from "../ports/credential-generation-context.js";
 import type { IssuancePolicyLookup } from "../ports/issuance-policy-lookup.js";
@@ -45,7 +46,7 @@ export class IssueCredential {
             ) as Record<string, unknown>);
         // Final claims from every source must match the configuration before signing.
         assertClaimsMatchConfiguration(configuration, claims);
-        const policyOid = await this.policyOid(
+        const issuancePolicy = await this.issuancePolicy(
             session,
             credentialConfigurationId,
             configuration.policyId,
@@ -66,22 +67,21 @@ export class IssueCredential {
             walletUnit: command.walletUnit,
             // Added by the format after the claims were validated: no claim
             // source can set it, since a configuration may not define it.
-            ...(policyOid ? { policyOid } : {}),
+            ...(issuancePolicy ? { issuancePolicy } : {}),
         });
     }
 
     /**
-     * The OID of the configuration's issuance policy: the one the session
-     * recorded for it, so that the credential carries the version the
-     * session names also when it is issued later (deferred), else the
-     * current one. A configuration whose policy is gone is not issued, also
+     * The configuration's issuance policy: the version the session recorded
+     * for it, so that the credential carries the version the session names
+     * also when it is issued later (deferred), else the current one. A configuration whose policy is gone is not issued, also
      * when the session recorded it.
      */
-    private async policyOid(
+    private async issuancePolicy(
         session: SessionData,
         credentialConfigurationId: string,
         policyId: string | null | undefined,
-    ): Promise<string | undefined> {
+    ): Promise<AppliedIssuancePolicy | undefined> {
         if (!policyId) return undefined;
         const policy = await this.policies.current(session.tenantId, policyId);
         if (!policy) {
@@ -92,7 +92,9 @@ export class IssueCredential {
                 entry.credentialConfigurationId === credentialConfigurationId &&
                 entry.policyId === policyId,
         );
-        return recorded?.oid ?? policy.oid;
+        return recorded
+            ? { id: policyId, version: recorded.version, oid: recorded.oid }
+            : { id: policy.id, version: policy.version, oid: policy.oid };
     }
 }
 

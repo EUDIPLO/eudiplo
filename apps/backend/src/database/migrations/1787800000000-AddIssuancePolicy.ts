@@ -15,8 +15,8 @@ import {
  * authorization a session completed (`session.completedPresentationConfigIds`). Existing rows get null: configurations
  * without a policy are issued as before.
  */
-export class AddIssuancePolicy1787600000000 implements MigrationInterface {
-    name = "AddIssuancePolicy1787600000000";
+export class AddIssuancePolicy1787800000000 implements MigrationInterface {
+    name = "AddIssuancePolicy1787800000000";
 
     async up(queryRunner: QueryRunner): Promise<void> {
         // Fresh install: the baseline creates the schema from the entities.

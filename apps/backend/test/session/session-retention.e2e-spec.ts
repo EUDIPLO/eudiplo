@@ -1,0 +1,316 @@
+import { INestApplication } from "@nestjs/common";
+import request from "supertest";
+import { App } from "supertest/types";
+import { DataSource } from "typeorm";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
+import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
+import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
+import { Session } from "../../src/session/entities/session.entity.js";
+import { clientToken, setupIssuanceTestApp } from "../utils.js";
+
+const STATUS_CONFIG = "retention-e2e";
+
+describe("Session retention: issuance records and legal holds", () => {
+    let app: INestApplication<App>;
+    let authToken: string;
+    /** A tenant:admin client of the root tenant: sets legal holds. */
+    let adminToken: string;
+
+    const api = () => request(app.getHttpServer());
+    const auth = (token = adminToken) => `Bearer ${token}`;
+
+    async function offer(reference: string): Promise<string> {
+        const { body } = await api()
+            .post("/issuer/offer")
+            .set("Authorization", auth())
+            .send({
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                reference,
+            })
+            .expect(201);
+        return body.session;
+    }
+
+    /** Let the TTL of the session pass and run the retention job. */
+    async function ageAndCleanUp(sessionId: string) {
+        await app
+            .get(DataSource)
+            .getRepository(Session)
+            .update(sessionId, {
+                createdAt: new Date(Date.now() - 400 * 24 * 3600 * 1000),
+            });
+        await app.get(CleanupSessions).execute();
+    }
+
+    const stored = (id: string) =>
+        app.get(DataSource).getRepository(Session).findOneBy({ id });
+
+    beforeAll(async () => {
+        // The root client is a tenant admin: it sets legal holds.
+        ({ app, authToken } = await setupIssuanceTestApp({
+            extraRoles: [Role.TenantAdmin],
+            // As in production: 404 for missing sessions and holds.
+            exceptionFilter: true,
+        }));
+        adminToken = authToken;
+        await api()
+            .post("/status-lists")
+            .set("Authorization", auth())
+            .send({
+                credentialConfigurationId: STATUS_CONFIG,
+                bits: 1,
+                capacity: 1000,
+            })
+            .expect(201);
+    });
+
+    afterAll(async () => {
+        await app?.close();
+    });
+
+    test("keeps an issuance session with status entries: no delete, anonymized after the TTL, still revocable", async () => {
+        const sessionId = await offer("order-record");
+        await app
+            .get(StatusListService)
+            .createEntry(
+                { tenantId: "root", id: sessionId } as never,
+                STATUS_CONFIG,
+            );
+
+        const detail = await api()
+            .get(`/session/${sessionId}`)
+            .set("Authorization", auth())
+            .expect(200);
+        expect(detail.body.deletionProtection).toEqual(["issuance_record"]);
+        const listed = await api()
+            .get("/session?q=order-record")
+            .set("Authorization", auth())
+            .expect(200);
+        expect(listed.body.items[0].deletionProtection).toEqual([
+            "issuance_record",
+        ]);
+
+        const refused = await api()
+            .delete(`/session/${sessionId}`)
+            .set("Authorization", auth())
+            .expect(409);
+        expect(refused.body.message).toMatch(/issuance record is kept/);
+        expect(await stored(sessionId)).not.toBeNull();
+
+        await ageAndCleanUp(sessionId);
+        const anonymized = await stored(sessionId);
+        expect(anonymized).toMatchObject({
+            id: sessionId,
+            reference: "order-record",
+            credentialPayload: null,
+            offer: null,
+        });
+
+        await api()
+            .post("/session/revoke")
+            .set("Authorization", auth())
+            .send({ sessionId, status: 1 })
+            .expect(204);
+        const status = await api()
+            .get(`/session/${sessionId}/credential-status`)
+            .set("Authorization", auth())
+            .expect(200);
+        expect(status.body).toEqual([expect.objectContaining({ status: 1 })]);
+    });
+
+    test("deletes an issuance session without status entries as before", async () => {
+        const sessionId = await offer("order-plain");
+        const detail = await api()
+            .get(`/session/${sessionId}`)
+            .set("Authorization", auth())
+            .expect(200);
+        expect(detail.body.deletionProtection).toEqual([]);
+        await ageAndCleanUp(sessionId);
+        expect(await stored(sessionId)).toBeNull();
+    });
+
+    test("a legal hold on a reference keeps its sessions until it is lifted, and both are audited", async () => {
+        const sessionId = await offer("case-hold");
+        const { body: hold } = await api()
+            .post("/legal-hold")
+            .set("Authorization", auth())
+            .send({ reference: "case-hold", reason: "case 2026-114" })
+            .expect(201);
+        expect(hold).toMatchObject({
+            reference: "case-hold",
+            sessionId: null,
+            reason: "case 2026-114",
+        });
+
+        await api()
+            .delete(`/session/${sessionId}`)
+            .set("Authorization", auth())
+            .expect(409);
+        await ageAndCleanUp(sessionId);
+        const kept = await stored(sessionId);
+        expect(kept?.offer).not.toBeNull();
+        expect(kept?.credentialPayload).not.toBeNull();
+
+        const holds = await api()
+            .get("/legal-hold")
+            .set("Authorization", auth())
+            .expect(200);
+        expect(holds.body.map((h: { id: string }) => h.id)).toContain(hold.id);
+
+        await api()
+            .delete(`/legal-hold/${hold.id}`)
+            .set("Authorization", auth())
+            .expect(204);
+        await api()
+            .delete(`/legal-hold/${hold.id}`)
+            .set("Authorization", auth())
+            .expect(404);
+        await app.get(CleanupSessions).execute();
+        expect(await stored(sessionId)).toBeNull();
+
+        const audit = await api()
+            .get("/admin/audit-logs?objectType=legal_hold")
+            .set("Authorization", auth())
+            .expect(200);
+        expect(
+            audit.body.map((e: { actionType: string }) => e.actionType),
+        ).toEqual(
+            expect.arrayContaining(["legal_hold_set", "legal_hold_lifted"]),
+        );
+    });
+
+    test("a legal hold names one session of the tenant, and exactly one target", async () => {
+        const sessionId = await offer("case-session-hold");
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth())
+            .send({
+                sessionId: "00000000-0000-4000-8000-000000000000",
+                reason: "x",
+            })
+            .expect(404);
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth())
+            .send({ sessionId, reference: "both", reason: "x" })
+            .expect(400);
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth())
+            .send({ sessionId, reason: "x" })
+            .expect(201);
+        const detail = await api()
+            .get(`/session/${sessionId}`)
+            .set("Authorization", auth())
+            .expect(200);
+        expect(detail.body.deletionProtection).toEqual(["legal_hold"]);
+    });
+
+    test("only tenant admins set and lift legal holds", async () => {
+        const offerer = await clientToken(app, authToken, "retention-offerer", [
+            Role.IssuanceOffer,
+        ]);
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth(offerer))
+            .send({ reference: "x", reason: "x" })
+            .expect(403);
+        await api()
+            .get("/legal-hold")
+            .set("Authorization", auth(offerer))
+            .expect(403);
+    });
+
+    test("only tenant admins change keepIssuanceRecords; once off, a record is deleted; changes are audited", async () => {
+        const manager = await clientToken(app, authToken, "retention-manager", [
+            Role.Issuances,
+        ]);
+        await api()
+            .put("/session-config")
+            .set("Authorization", auth(manager))
+            .send({ keepIssuanceRecords: false })
+            .expect(403);
+        // Other retention settings stay with the configuration managers, and
+        // sending the value in effect changes nothing.
+        await api()
+            .put("/session-config")
+            .set("Authorization", auth(manager))
+            .send({ logRetentionSeconds: 86400, keepIssuanceRecords: null })
+            .expect(200);
+        // Nothing about issuance records is stored: a manager may reset.
+        await api()
+            .delete("/session-config")
+            .set("Authorization", auth(manager))
+            .expect(204);
+
+        const sessionId = await offer("order-record-off");
+        await app
+            .get(StatusListService)
+            .createEntry(
+                { tenantId: "root", id: sessionId } as never,
+                STATUS_CONFIG,
+            );
+        try {
+            await api()
+                .put("/session-config")
+                .set("Authorization", auth())
+                .send({ keepIssuanceRecords: false })
+                .expect(200);
+            const detail = await api()
+                .get(`/session/${sessionId}`)
+                .set("Authorization", auth())
+                .expect(200);
+            expect(detail.body.deletionProtection).toEqual([]);
+            await api()
+                .delete(`/session/${sessionId}`)
+                .set("Authorization", auth())
+                .expect(204);
+            expect(await stored(sessionId)).toBeNull();
+            // Removing the stored setting needs tenant:admin as well.
+            await api()
+                .delete("/session-config")
+                .set("Authorization", auth(manager))
+                .expect(403);
+        } finally {
+            await api()
+                .delete("/session-config")
+                .set("Authorization", auth())
+                .expect(204);
+        }
+
+        const audit = await api()
+            .get("/admin/audit-logs?objectType=session_config")
+            .set("Authorization", auth())
+            .expect(200);
+        expect(
+            audit.body.map((e: { actionType: string }) => e.actionType),
+        ).toEqual(
+            expect.arrayContaining([
+                "session_config_updated",
+                "session_config_reset",
+            ]),
+        );
+    });
+
+    test("audit readers list legal holds but cannot change them", async () => {
+        const auditor = await clientToken(app, authToken, "retention-auditor", [
+            Role.AuditRead,
+        ]);
+        await api()
+            .get("/legal-hold")
+            .set("Authorization", auth(auditor))
+            .expect(200);
+        await api()
+            .post("/legal-hold")
+            .set("Authorization", auth(auditor))
+            .send({ reference: "x", reason: "x" })
+            .expect(403);
+        await api()
+            .delete("/legal-hold/00000000-0000-4000-8000-000000000000")
+            .set("Authorization", auth(auditor))
+            .expect(403);
+    });
+});

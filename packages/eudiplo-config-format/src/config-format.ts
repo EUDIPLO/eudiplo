@@ -38,7 +38,7 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 4 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
     Client: { slug: "client", file: "ClientConfigFile", version: 3 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
@@ -1145,6 +1145,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         },
     },
     tenantConfigV3ToV4,
+    {
+        id: "tenant-v5-retention",
+        kind: "Tenant",
+        from: 4,
+        to: 5,
+        // v5 only adds the optional sessionConfig fields
+        // evidenceRetentionSeconds, logRetentionSeconds and
+        // keepIssuanceRecords: a v4 spec is a valid v5 spec, whose tenant
+        // keeps the deployment defaults for them.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "webhook-endpoint-v2-events",
         kind: "WebhookEndpoint",

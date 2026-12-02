@@ -20,6 +20,7 @@ import {
     ApiParam,
     ApiTags,
 } from "@nestjs/swagger";
+import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
@@ -115,6 +116,10 @@ export class StatusListManagementController {
      * Create a new status list.
      */
     @Post()
+    @Audited("status_list_created", {
+        objectId: resultField("id"),
+        bodyFields: true,
+    })
     @ApiOperation({
         summary: "Create a status list",
         description:
@@ -144,6 +149,10 @@ export class StatusListManagementController {
      * Update a status list's configuration.
      */
     @Patch(":listId")
+    @Audited("status_list_updated", {
+        objectId: ({ params }) => params.listId,
+        bodyFields: true,
+    })
     @ApiOperation({
         summary: "Update a status list",
         description:
@@ -178,6 +187,9 @@ export class StatusListManagementController {
      * Only allowed if no credentials are using it.
      */
     @Delete(":listId")
+    @Audited("status_list_deleted", {
+        objectId: ({ params }) => params.listId,
+    })
     @HttpCode(HttpStatus.NO_CONTENT)
     @ApiOperation({
         summary: "Delete a status list",

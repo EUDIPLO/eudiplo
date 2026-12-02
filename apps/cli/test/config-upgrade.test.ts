@@ -1239,7 +1239,7 @@ describe("config upgrade", () => {
             await readFile(join(`${source}.upgraded`, "info.json"), "utf8"),
         );
         expect(result.$schema).toBe(
-            "https://eudiplo.dev/schemas/v4/TenantConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v5/TenantConfigFile.schema.json",
         );
         expect(result.spec).toEqual(spec);
     });
@@ -1273,7 +1273,7 @@ describe("config upgrade", () => {
                 await readFile(join(`${source}.upgraded`, "info.json"), "utf8"),
             );
             expect(result.$schema).toBe(
-                "https://eudiplo.dev/schemas/v4/TenantConfigFile.schema.json",
+                "https://eudiplo.dev/schemas/v5/TenantConfigFile.schema.json",
             );
             expect(result.spec).toEqual({ name: "Example" });
             expect(output.stderr).toContain(

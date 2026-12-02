@@ -218,7 +218,7 @@ describe("MdocIssuerService date claims", () => {
             deviceKey: deviceKey as never,
             session: { tenantId: "tenant" } as SessionData,
             claims: { birth_date: "1964-08-12" },
-            policyOid: "1.2.3.4",
+            issuancePolicy: { id: "qeaa", version: 1, oid: "1.2.3.4" },
         });
         const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded);
         expect(issuerSigned.getPrettyClaims("dev.eudiplo.policy.1")).toEqual({

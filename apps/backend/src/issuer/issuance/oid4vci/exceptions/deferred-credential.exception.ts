@@ -5,42 +5,33 @@ import { HttpException, HttpStatus } from "@nestjs/common";
  * https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-error-r
  */
 export type DeferredCredentialErrorCode =
-    | "issuance_pending"
-    | "invalid_transaction_id";
+    | "invalid_transaction_id"
+    | "credential_request_denied";
 
 /**
- * Exception for OID4VCI Deferred Credential errors.
+ * Exception for OID4VCI Deferred Credential errors (Section 9.3), answered
+ * with HTTP 400:
  *
- * According to the OID4VCI specification (Section 9.3), the response
- * depends on the error type:
+ * - `invalid_transaction_id`: The transaction_id is unknown, belongs to
+ *   another session, has expired or was already used to obtain a Credential.
  *
- * - `issuance_pending`: HTTP 400 - The credential issuance is still pending.
- *   The response includes an optional `interval` field indicating the
- *   minimum amount of time in seconds the Wallet needs to wait before
- *   calling the Deferred Credential Endpoint again.
+ * - `credential_request_denied`: The Credential Issuer can no longer issue
+ *   the Credential (the transaction was marked failed). The Wallet should
+ *   stop polling for this transaction_id.
  *
- * - `invalid_transaction_id`: HTTP 400 - The transaction_id is invalid
- *   (e.g., not found, already used, or expired).
+ * A transaction that is still pending is not an error: Section 9.2 answers it
+ * with HTTP 202, `transaction_id` and `interval`.
  */
 export class DeferredCredentialException extends HttpException {
-    constructor(
-        error: DeferredCredentialErrorCode,
-        errorDescription?: string,
-        interval?: number,
-    ) {
+    constructor(error: DeferredCredentialErrorCode, errorDescription?: string) {
         const response: {
             error: DeferredCredentialErrorCode;
             error_description?: string;
-            interval?: number;
         } = {
             error,
         };
         if (errorDescription) {
             response.error_description = errorDescription;
-        }
-        // Include interval for issuance_pending to tell wallet when to retry
-        if (error === "issuance_pending" && interval !== undefined) {
-            response.interval = interval;
         }
         super(response, HttpStatus.BAD_REQUEST);
     }

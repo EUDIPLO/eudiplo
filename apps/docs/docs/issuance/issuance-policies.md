@@ -105,7 +105,7 @@ The [session](../concepts/sessions.md) records, per credential configuration wit
 ]
 ```
 
-The entry is written when the offer is created and updated to the version that applies when the wallet requests the credential; the credential carries the OID of that entry, also when it is issued later ([deferred](deferred-issuance.md)). A credential configuration whose policy no longer exists is not issued; the wallet gets `credential_request_denied`.
+The [event register](../reference/event-register.md) records the same: `offer.created` names the policy and version of each configuration, and `credential.prepared` the policy, version and OID a credential was signed under. The session entry is written when the offer is created and updated to the version that applies when the wallet requests the credential; the credential carries the OID of that entry, also when it is issued later ([deferred](deferred-issuance.md)). A credential configuration whose policy no longer exists is not issued; the wallet gets `credential_request_denied`.
 
 ## Versions
 

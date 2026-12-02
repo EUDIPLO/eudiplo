@@ -13,20 +13,29 @@ import {
     SESSION_MAINTENANCE_SETTINGS,
     SessionMaintenanceJob,
 } from "./adapters/session-maintenance.job.js";
+import { TypeOrmLegalHoldRepository } from "./adapters/typeorm-legal-hold.repository.js";
 import { TypeOrmSessionRepository } from "./adapters/typeorm-session.repository.js";
 import { TypeOrmSessionRetentionPolicies } from "./adapters/typeorm-session-retention-policies.js";
 import { CancelSession } from "./application/cancel-session.js";
 import { ChangeSessionState } from "./application/change-session-state.js";
 import { CleanupSessions } from "./application/cleanup-sessions.js";
 import { CreateSession } from "./application/create-session.js";
+import { LegalHolds } from "./application/legal-holds.js";
 import { RecordFailedTxCodeAttempt } from "./application/record-failed-tx-code-attempt.js";
 import { ResolveExternalAuthorizationSession } from "./application/resolve-external-authorization-session.js";
 import { SessionStore } from "./application/session-store.js";
+import { type LegalHoldData } from "./domain/legal-hold.js";
 import { SessionCleanupMode } from "./domain/session-retention.js";
+import { LegalHold } from "./entities/legal-hold.entity.js";
 import { Session } from "./entities/session.entity.js";
 import { SessionLogEntry } from "./entities/session-log-entry.entity.js";
+import { LegalHoldController } from "./legal-hold.controller.js";
 import { SessionLoggerService } from "./logging/session-logger.service.js";
 import { SessionLoggingModule } from "./logging/session-logging.module.js";
+import {
+    LEGAL_HOLD_REPOSITORY,
+    type LegalHoldRepository,
+} from "./ports/legal-hold.repository.js";
 import {
     SESSION_REPOSITORY,
     type SessionRepository,
@@ -50,14 +59,33 @@ import { SessionConfigController } from "./session-config.controller.js";
 import { SessionConfigService } from "./session-config.service.js";
 import { SessionEventsController } from "./session-events.controller.js";
 import { SessionEventsService } from "./session-events.service.js";
-import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
+import {
+    retentionDefaults,
+    SESSION_SETTINGS,
+    type SessionSettings,
+} from "./session-settings.js";
+
+/** What the audit log records of a legal hold. */
+function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
+    return {
+        legalHoldId: hold.id,
+        ...(hold.sessionId ? { sessionId: hold.sessionId } : {}),
+        ...(hold.reference ? { reference: hold.reference } : {}),
+        reason: hold.reason,
+    };
+}
 
 /**
  * SessionModule is responsible for managing user sessions.
  */
 @Module({
     imports: [
-        TypeOrmModule.forFeature([Session, TenantEntity, SessionLogEntry]),
+        TypeOrmModule.forFeature([
+            Session,
+            TenantEntity,
+            SessionLogEntry,
+            LegalHold,
+        ]),
         StatusListModule,
         SessionLoggingModule,
         AuthModule,
@@ -113,10 +141,12 @@ import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
                 changeState: ChangeSessionState,
                 settings: SessionSettings,
             ) =>
-                new CleanupSessions(sessions, policies, changeState, {
-                    ttlSeconds: settings.defaultTtlSeconds,
-                    cleanupMode: settings.defaultCleanupMode,
-                }),
+                new CleanupSessions(
+                    sessions,
+                    policies,
+                    changeState,
+                    retentionDefaults(settings),
+                ),
         },
         SessionMaintenanceJob,
         {
@@ -184,6 +214,36 @@ import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
                     },
                 ),
         },
+        {
+            provide: LEGAL_HOLD_REPOSITORY,
+            useClass: TypeOrmLegalHoldRepository,
+        },
+        {
+            provide: LegalHolds,
+            inject: [LEGAL_HOLD_REPOSITORY, SessionStore, AuditLogService],
+            useFactory: (
+                holds: LegalHoldRepository,
+                store: SessionStore,
+                auditLog: AuditLogService,
+            ) =>
+                new LegalHolds(
+                    holds,
+                    store,
+                    ({ action, hold, actor, requestMeta }) =>
+                        auditLog.record({
+                            tenantId: hold.tenantId,
+                            actionType:
+                                action === "set"
+                                    ? "legal_hold_set"
+                                    : "legal_hold_lifted",
+                            actor,
+                            ...(action === "set"
+                                ? { after: legalHoldAuditView(hold) }
+                                : { before: legalHoldAuditView(hold) }),
+                            requestMeta,
+                        }),
+                ),
+        },
         SessionConfigService,
         {
             provide: SESSION_SETTINGS,
@@ -194,6 +254,13 @@ import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
                     config.get<string>("SESSION_CLEANUP_MODE") === "anonymize"
                         ? SessionCleanupMode.Anonymize
                         : SessionCleanupMode.Full,
+                defaultEvidenceRetentionSeconds:
+                    config.get<number>("SESSION_EVIDENCE_RETENTION") ?? null,
+                defaultLogRetentionSeconds:
+                    config.get<number>("SESSION_LOG_RETENTION") ?? null,
+                defaultKeepIssuanceRecords:
+                    config.get<boolean>("SESSION_KEEP_ISSUANCE_RECORDS") ??
+                    true,
             }),
         },
         SessionEventsService,
@@ -208,9 +275,11 @@ import { SESSION_SETTINGS, type SessionSettings } from "./session-settings.js";
         SessionConfigService,
         SessionEventsService,
         SessionLoggingModule,
+        LegalHolds,
     ],
     controllers: [
         SessionController,
+        LegalHoldController,
         SessionConfigController,
         SessionEventsController,
     ],

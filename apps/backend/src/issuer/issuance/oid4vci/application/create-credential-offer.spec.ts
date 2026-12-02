@@ -198,6 +198,7 @@ describe("CreateCredentialOffer", () => {
             },
         ];
         const execute = vi.fn().mockResolvedValue(policies);
+        const record = vi.fn();
         const useCase = new CreateCredentialOffer(
             { execute: f.execute },
             { updateForTenant: f.update },
@@ -211,11 +212,31 @@ describe("CreateCredentialOffer", () => {
             f.ids,
             f.issuanceConfigs,
             { execute },
+            {
+                record,
+                recordQuietly: vi.fn(),
+                keyedDigest: vi.fn(),
+            } as never,
         );
         await useCase.execute("tenant", request);
         expect(execute).toHaveBeenCalledWith("tenant", ["pid"], true);
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({ issuancePolicies: policies }),
+        );
+        // The event register names policy and version per configuration.
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "offer.created",
+                details: expect.objectContaining({
+                    issuancePolicies: [
+                        {
+                            credentialConfigurationId: "pid",
+                            policyId: "qeaa",
+                            version: 1,
+                        },
+                    ],
+                }),
+            }),
         );
     });
 });

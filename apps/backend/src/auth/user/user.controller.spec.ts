@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NOT_CHANGED } from "../../audit-log/audited.decorator.js";
 import { Role } from "../roles/role.enum.js";
 import type { TokenPayload } from "../token.decorator.js";
 import { UserController } from "./user.controller.js";
@@ -138,7 +139,10 @@ describe("UserController role grants", () => {
 
     it("deletes an unknown user as a no-op", async () => {
         users.getUserRoles.mockResolvedValue(undefined);
-        await controller.deleteUser("missing", caller);
+        // No audit entry: the interceptor records nothing for NOT_CHANGED.
+        await expect(controller.deleteUser("missing", caller)).resolves.toBe(
+            NOT_CHANGED,
+        );
         expect(users.removeUser).not.toHaveBeenCalled();
     });
 });

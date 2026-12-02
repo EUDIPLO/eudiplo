@@ -403,6 +403,99 @@ describe('SessionConfigComponent', () => {
     expect(putBodies).toEqual([]);
   });
 
+  it('saves evidence, log and issuance record settings, and null clears a stored one', async () => {
+    const stored = { ttlSeconds: 86400, cleanupMode: 'anonymize', logRetentionSeconds: 600 };
+    responses['GET /api/session-config'] = { status: 200, body: stored };
+    responses['PUT /api/session-config'] = { status: 200, body: stored };
+    vi.stubGlobal('confirm', () => true);
+    const element = await render();
+
+    fixture.componentInstance.configForm.patchValue({
+      evidenceRetentionSeconds: 31536000,
+      logRetentionSeconds: null,
+      keepIssuanceRecords: false,
+    });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.hasChanges).toBe(true);
+    await clickAndWait(element, 'Save Configuration');
+
+    expect(putBodies).toEqual([
+      {
+        ttlSeconds: 86400,
+        cleanupMode: 'anonymize',
+        evidenceRetentionSeconds: 31536000,
+        logRetentionSeconds: null,
+        keepIssuanceRecords: false,
+      },
+    ]);
+  });
+
+  it('asks before issuance records are no longer kept or evidence is removed sooner', async () => {
+    const stored = { cleanupMode: 'anonymize', evidenceRetentionSeconds: 86400 };
+    responses['GET /api/session-config'] = { status: 200, body: stored };
+    responses['PUT /api/session-config'] = { status: 200, body: stored };
+    const confirm = vi.fn<(message?: string) => boolean>(() => false);
+    vi.stubGlobal('confirm', confirm);
+    const element = await render();
+
+    fixture.componentInstance.configForm.patchValue({
+      keepIssuanceRecords: false,
+      evidenceRetentionSeconds: 3600,
+    });
+    button(element, 'Save Configuration').click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
+
+    expect(confirm.mock.lastCall?.[0]).toContain(
+      'Presented credentials and their verification results may be removed sooner.'
+    );
+    expect(confirm.mock.lastCall?.[0]).toContain(
+      'Issuance sessions whose credentials carry a status are no longer kept'
+    );
+    expect(putBodies).toEqual([]);
+  });
+
+  it('leaves the issuance record setting and its Reset to tenant administrators', async () => {
+    grantRoles(['issuance:manage']);
+    const confirm = vi.fn<(message?: string) => boolean>(() => true);
+    vi.stubGlobal('confirm', confirm);
+    responses['GET /api/session-config'] = {
+      status: 200,
+      body: { ttlSeconds: 3600, keepIssuanceRecords: true },
+    };
+    const element = await render();
+
+    expect(fixture.componentInstance.configForm.get('keepIssuanceRecords')?.disabled).toBe(true);
+    expect(fixture.componentInstance.configForm.get('ttlSeconds')?.disabled).toBe(false);
+    expect(element.textContent).toContain('Only a tenant administrator (tenant:admin)');
+    expect(fixture.componentInstance.resetTooltip).toContain('tenant:admin');
+    await fixture.componentInstance.onReset();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(requests).not.toContain('DELETE /api/session-config');
+  });
+
+  it('offers Reset when only a retention setting is stored and lists everything it removes', async () => {
+    const confirm = vi.fn<(message?: string) => boolean>(() => false);
+    vi.stubGlobal('confirm', confirm);
+    responses['GET /api/session-config'] = {
+      status: 200,
+      body: { ttlSeconds: 3600, cleanupMode: 'anonymize', logRetentionSeconds: 600 },
+    };
+    await render();
+    expect(fixture.componentInstance.hasStoredOverride).toBe(true);
+    await fixture.componentInstance.onReset();
+    expect(confirm.mock.lastCall?.[0]).toContain(
+      'the TTL of 1 hour, the evidence, log and issuance record settings and the cleanup mode "Anonymize"'
+    );
+  });
+
+  it('refuses retention periods above 100 years', async () => {
+    responses['GET /api/session-config'] = { status: 200, body: {} };
+    await render();
+    const control = fixture.componentInstance.configForm.get('evidenceRetentionSeconds');
+    control?.setValue(3153600001);
+    expect(control?.hasError('max')).toBe(true);
+  });
+
   it('does not ask for a save that leaves the TTL as it is while cleanup deletes', async () => {
     const stored = { ttlSeconds: 86400, cleanupMode: 'full' };
     responses['GET /api/session-config'] = { status: 200, body: stored };
@@ -508,7 +601,9 @@ describe('SessionConfigComponent', () => {
     fixture.componentInstance.configForm.patchValue({ cleanupMode: 'full' });
     fixture.detectChanges();
     expect(element.querySelectorAll('.info-box.warning')).toHaveLength(1);
-    expect(warning()?.textContent).toContain('Full Delete removes the whole session record.');
+    expect(warning()?.textContent).toContain(
+      'Full Delete removes the whole session record, except issuance records while they are kept.'
+    );
     expect(warning()?.textContent).not.toContain('global default');
 
     fixture.componentInstance.configForm.patchValue({ cleanupMode: 'anonymize' });
@@ -566,8 +661,9 @@ describe('SessionConfigComponent', () => {
     );
     expect(confirm.mock.lastCall?.[0]).toContain(
       'From the next cleanup run, sessions older than SESSION_TTL are cleaned up with ' +
-        'SESSION_CLEANUP_MODE, which can delete them completely. Credentials issued in a ' +
-        'deleted session keep their status'
+        'SESSION_CLEANUP_MODE, which can delete them completely. Issuance sessions whose ' +
+        'credentials carry a status are kept and only anonymized unless ' +
+        'SESSION_KEEP_ISSUANCE_RECORDS is off. Credentials issued in a deleted session keep their status'
     );
     expect(confirm.mock.lastCall?.[0]).toContain(
       'only POST /api/session/revoke with the session ID still can. This cannot be undone.'
@@ -585,6 +681,9 @@ describe('SessionConfigComponent', () => {
     expect(fixture.componentInstance.configForm.value).toEqual({
       ttlSeconds: null,
       cleanupMode: null,
+      evidenceRetentionSeconds: null,
+      logRetentionSeconds: null,
+      keepIssuanceRecords: null,
     });
     expect(fixture.componentInstance.hasStoredCleanupMode).toBe(false);
     expect(element.querySelector('.summary-card')?.textContent).toContain(

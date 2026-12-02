@@ -51,6 +51,8 @@
                 <mat-error>Enter a whole number of seconds</mat-error>
               } @else if (configForm.get('ttlSeconds')?.hasError('min')) {
                 <mat-error>TTL must be at least 60 seconds</mat-error>
+              } @else if (configForm.get('ttlSeconds')?.hasError('max')) {
+                <mat-error>TTL must be at most 100 years (3153600000 seconds)</mat-error>
               }
             </mat-form-field>
 
@@ -97,7 +99,7 @@
                       <span class="option-description">
                         @if (hasStoredCleanupMode) {
                           A stored mode can only be cleared with Reset to Defaults, which also
-                          clears the TTL
+                          clears the TTL and the evidence, log and issuance record settings
                         } @else {
                           Follow SESSION_CLEANUP_MODE of this instance
                         }
@@ -122,7 +124,7 @@
               @if (!hasStoredCleanupMode && configForm.get('cleanupMode')?.value) {
                 <mat-hint>
                   Once saved, only Reset to Defaults returns the mode to the global default, and it
-                  also clears the TTL.
+                  also clears the TTL and the evidence, log and issuance record settings.
                 </mat-hint>
               }
             </mat-form-field>
@@ -131,8 +133,8 @@
               <div class="info-box warning">
                 <mat-icon aria-hidden="true">warning</mat-icon>
                 <span>
-                  <strong>Full Delete</strong> removes the whole session record.
-                  {{ deletedSessionCredentials }}
+                  <strong>Full Delete</strong> removes the whole session record, except issuance
+                  records while they are kept. {{ deletedSessionCredentials }}
                 </span>
               </div>
             } @else if (!configForm.get('cleanupMode')?.value) {
@@ -159,6 +161,89 @@
         </mat-card>
       </section>
 
+      <section class="form-section" aria-labelledby="session-records-heading">
+        <div class="section-intro">
+          <h2 id="session-records-heading">Evidence, Logs and Issuance Records</h2>
+          <p>
+            Keep evidence and records longer than the claims. Empty fields follow the global
+            defaults of this instance. Sessions under legal hold are always kept.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content class="field-stack">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Evidence retention in seconds</mat-label>
+              <input
+                matInput
+                type="number"
+                formControlName="evidenceRetentionSeconds"
+                placeholder="Leave empty for global default"
+              />
+              <mat-hint>
+                Presented credentials and their verification results. Current:
+                {{
+                  formatPeriod(
+                    configForm.get('evidenceRetentionSeconds')?.value,
+                    'SESSION_EVIDENCE_RETENTION of this instance, or the TTL'
+                  )
+                }}
+              </mat-hint>
+              @if (configForm.get('evidenceRetentionSeconds')?.hasError('integer')) {
+                <mat-error>Enter a whole number of seconds</mat-error>
+              } @else if (configForm.get('evidenceRetentionSeconds')?.hasError('min')) {
+                <mat-error>Evidence retention must be at least 60 seconds</mat-error>
+              } @else if (configForm.get('evidenceRetentionSeconds')?.hasError('max')) {
+                <mat-error
+                  >Evidence retention must be at most 100 years (3153600000 seconds)</mat-error
+                >
+              }
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Session log retention in seconds</mat-label>
+              <input
+                matInput
+                type="number"
+                formControlName="logRetentionSeconds"
+                placeholder="Leave empty for global default"
+              />
+              <mat-hint>
+                Current:
+                {{
+                  formatPeriod(
+                    configForm.get('logRetentionSeconds')?.value,
+                    'SESSION_LOG_RETENTION of this instance, or until the session is deleted'
+                  )
+                }}
+              </mat-hint>
+              @if (configForm.get('logRetentionSeconds')?.hasError('integer')) {
+                <mat-error>Enter a whole number of seconds</mat-error>
+              } @else if (configForm.get('logRetentionSeconds')?.hasError('min')) {
+                <mat-error>Log retention must be at least 60 seconds</mat-error>
+              } @else if (configForm.get('logRetentionSeconds')?.hasError('max')) {
+                <mat-error>Log retention must be at most 100 years (3153600000 seconds)</mat-error>
+              }
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic">
+              <mat-label>Issuance records</mat-label>
+              <mat-select formControlName="keepIssuanceRecords" placeholder="Use global default">
+                <mat-option [value]="null">{{ keepIssuanceRecordsLabel(null) }}</mat-option>
+                <mat-option [value]="true">{{ keepIssuanceRecordsLabel(true) }}</mat-option>
+                <mat-option [value]="false">{{ keepIssuanceRecordsLabel(false) }}</mat-option>
+              </mat-select>
+              <mat-hint>
+                Kept issuance sessions whose credentials carry a status cannot be deleted; cleanup
+                only anonymizes them, so their credentials stay revocable.
+                @if (!readOnly && !canChangeIssuanceRecords) {
+                  Only a tenant administrator (tenant:admin) can change this.
+                }
+              </mat-hint>
+            </mat-form-field>
+          </mat-card-content>
+        </mat-card>
+      </section>
+
       <!-- What is stored now, apart from unsaved edits above -->
       @if (currentConfig) {
         <section class="form-section" aria-labelledby="session-current-heading">
@@ -176,6 +261,32 @@
                 <div class="summary-item">
                   <dt>Cleanup Mode</dt>
                   <dd>{{ cleanupModeLabel(currentConfig.cleanupMode) }}</dd>
+                </div>
+                <div class="summary-item">
+                  <dt>Evidence retention</dt>
+                  <dd>
+                    {{
+                      formatPeriod(
+                        currentConfig.evidenceRetentionSeconds,
+                        'Global default (SESSION_EVIDENCE_RETENTION, or the TTL)'
+                      )
+                    }}
+                  </dd>
+                </div>
+                <div class="summary-item">
+                  <dt>Session log retention</dt>
+                  <dd>
+                    {{
+                      formatPeriod(
+                        currentConfig.logRetentionSeconds,
+                        'Global default (SESSION_LOG_RETENTION, or with the session)'
+                      )
+                    }}
+                  </dd>
+                </div>
+                <div class="summary-item">
+                  <dt>Issuance records</dt>
+                  <dd>{{ keepIssuanceRecordsLabel(currentConfig.keepIssuanceRecords) }}</dd>
                 </div>
               </dl>
             </mat-card-content>
@@ -199,7 +310,7 @@
           type="button"
           class="danger"
           (click)="onReset()"
-          [disabled]="isSaving || !hasStoredOverride"
+          [disabled]="isSaving || !hasStoredOverride || resetNeedsTenantAdmin"
           disabledInteractive
           [appRequiresRole]="writeRoles"
           appConfigManaged

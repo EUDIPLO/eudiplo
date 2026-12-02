@@ -7,6 +7,7 @@ import {
 import { Oauth2ServerErrorResponseError } from "@openid4vc/oauth2";
 import { errors as joseErrors } from "jose";
 import { describe, expect, it, vi } from "vitest";
+import { NO_EVENTS } from "../../../event-register/ports/event-recorder.js";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
 import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
@@ -32,6 +33,7 @@ import {
 } from "./domain/authorization-server-errors.js";
 import { InvalidCredentialOffer } from "./domain/credential-offer-errors.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
+import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
 import { CredentialRequestException } from "./exceptions/index.js";
 import { Oid4vciService } from "./oid4vci.service.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
@@ -54,6 +56,7 @@ function service(overrides: Record<string, unknown>): Oid4vciService {
             issuancePolicies: {
                 forConfiguration: vi.fn().mockResolvedValue(undefined),
             },
+            events: NO_EVENTS,
             ...overrides,
         },
     );
@@ -134,6 +137,7 @@ describe("Oid4vciService credential request error mapping", () => {
         metadata?: unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
         issuancePolicy?: unknown;
+        events?: unknown;
     }) {
         const session = {
             id: "session",
@@ -231,8 +235,92 @@ describe("Oid4vciService credential request error mapping", () => {
                     .fn()
                     .mockResolvedValue(overrides.issuancePolicy),
             },
+            ...(overrides.events !== undefined && { events: overrides.events }),
         });
     }
+
+    function recorder() {
+        return {
+            record: vi.fn(async () => undefined),
+            recordQuietly: vi.fn(async () => undefined),
+            keyedDigest: vi.fn(async () => ""),
+        };
+    }
+
+    it("records the request and the delivered credentials", async () => {
+        const events = recorder();
+        await setup({ events }).getCredential(request, "tenant");
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.requested",
+                sessionId: "session",
+                details: expect.objectContaining({
+                    credentialConfigurationId: "pid",
+                    proofType: "jwt",
+                    proofCount: 1,
+                }),
+            }),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.delivered",
+                details: expect.objectContaining({
+                    credentialDigests: [expect.stringMatching(/^sha-256:/)],
+                }),
+            }),
+        );
+    });
+
+    it("records a refused request with the error the wallet receives", async () => {
+        const events = recorder();
+        await rejection(
+            setup({
+                events,
+                issue: vi
+                    .fn()
+                    .mockRejectedValue(
+                        new InvalidCredentialProof("Proof signature invalid"),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                outcome: "failure",
+                reason: "Proof signature invalid",
+                details: {
+                    endpoint: "credential",
+                    credentialConfigurationId: "pid",
+                    error: "invalid_proof",
+                },
+            }),
+        );
+    });
+
+    it("keeps the message of an internal error out of the register", async () => {
+        const events = recorder();
+        await rejection(
+            setup({
+                events,
+                issue: vi
+                    .fn()
+                    .mockRejectedValue(
+                        new (class QueryFailedError extends Error {})(
+                            "db password=secret",
+                        ),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        const rejected = events.recordQuietly.mock.calls
+            .map(([input]) => input as Record<string, unknown>)
+            .find((input) => input.type === "issuance.rejected");
+        expect(JSON.stringify(rejected)).not.toContain("secret");
+        expect(rejected).toMatchObject({
+            outcome: "failure",
+            reason: "Internal error",
+            details: { error: "credential_request_denied" },
+        });
+    });
 
     it("issues a credential when every step succeeds", async () => {
         await expect(
@@ -1317,6 +1405,7 @@ describe("Oid4vciService.getDeferredCredential", () => {
         parse?: (options: Record<string, unknown>) => unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
         metadata?: unknown;
+        content?: DeferredResponseContent;
     }) {
         let decryptJwe:
             | ((
@@ -1330,10 +1419,17 @@ describe("Oid4vciService.getDeferredCredential", () => {
             | undefined;
         const parseOptions: Record<string, unknown>[] = [];
         const createDeferredCredentialResponse = vi.fn(
-            async (options: { credentials: unknown }) => ({
-                deferredCredentialResponse: {
-                    credentials: options.credentials,
-                },
+            async (options: {
+                credentials?: unknown;
+                transactionId?: string;
+                interval?: number;
+            }) => ({
+                deferredCredentialResponse: options.credentials
+                    ? { credentials: options.credentials }
+                    : {
+                          transaction_id: options.transactionId,
+                          interval: options.interval,
+                      },
             }),
         );
         const getDeferredCredential = vi.fn(
@@ -1342,8 +1438,16 @@ describe("Oid4vciService.getDeferredCredential", () => {
                 _transactionId: string,
                 _tenantId: string,
                 _metadata: unknown,
-                buildResponse: (credential: string) => Promise<unknown>,
-            ) => buildResponse("credential-jwt"),
+                buildResponse: (
+                    content: DeferredResponseContent,
+                ) => Promise<unknown>,
+            ) =>
+                buildResponse(
+                    overrides.content ?? {
+                        kind: "ready",
+                        credential: "credential-jwt",
+                    },
+                ),
         );
         const instance = service({
             ...(overrides.metadata !== undefined && {
@@ -1397,6 +1501,7 @@ describe("Oid4vciService.getDeferredCredential", () => {
             deferredCredentialResponse: {
                 credentials: [{ credential: "credential-jwt" }],
             },
+            pending: false,
         });
         expect(parseOptions[0]).toMatchObject({
             contentType: "application/json",
@@ -1431,6 +1536,37 @@ describe("Oid4vciService.getDeferredCredential", () => {
         );
         expect(createDeferredCredentialResponse).toHaveBeenCalledWith({
             credentials: [{ credential: "credential-jwt" }],
+            credentialResponseEncryption,
+        });
+    });
+
+    it("builds the pending response from its transaction_id and interval with the requested encryption parameters", async () => {
+        const credentialResponseEncryption = {
+            jwk: { kty: "EC", alg: "ECDH-ES" },
+            enc: "A128GCM",
+        };
+        const { instance, createDeferredCredentialResponse } = setup({
+            content: { kind: "pending", transactionId: "tx", interval: 30 },
+            parse: () => ({
+                deferredCredentialRequest: {
+                    transaction_id: "tx",
+                    credential_response_encryption:
+                        credentialResponseEncryption,
+                },
+            }),
+        });
+        await expect(
+            instance.getDeferredCredential(
+                { ...plain, contentType: "application/jwt", body: "a.b.c.d.e" },
+                "tenant",
+            ),
+        ).resolves.toEqual({
+            deferredCredentialResponse: { transaction_id: "tx", interval: 30 },
+            pending: true,
+        });
+        expect(createDeferredCredentialResponse).toHaveBeenCalledWith({
+            transactionId: "tx",
+            interval: 30,
             credentialResponseEncryption,
         });
     });

@@ -8,6 +8,10 @@ import {
     typeOfSession,
     withinConfigLimits,
 } from "../domain/session-list.js";
+import type {
+    SessionDeletionProtection,
+    SessionRetentionProtection,
+} from "../domain/session-retention.js";
 import { isOpenForWallet, SessionStatus } from "../domain/session-state.js";
 import {
     MAX_FAILURE_CODES,
@@ -17,13 +21,14 @@ import {
 } from "../domain/session-stats.js";
 import type {
     SessionCredentialOffer,
+    SessionProtectionSubject,
     SessionRepository,
 } from "../ports/session.repository.js";
 import {
     NO_SESSION_CONTEXT,
     type SessionContext,
 } from "../ports/session-context.js";
-import { SessionNotFound } from "./session-errors.js";
+import { SessionDeletionRefused, SessionNotFound } from "./session-errors.js";
 
 /** The repository operations other features may reach; maintenance stays internal. */
 type SessionStoreRepository = Pick<
@@ -32,6 +37,7 @@ type SessionStoreRepository = Pick<
     | "findByIdForInternalFlow"
     | "findForWalletRequest"
     | "findIssuanceForWalletReference"
+    | "findIssuanceIdsByReference"
     | "findIso18013Session"
     | "findByAuthorizationCode"
     | "findByRefreshToken"
@@ -44,6 +50,7 @@ type SessionStoreRepository = Pick<
     | "topFailureCodesForTenant"
     | "lastUpdatedForTenant"
     | "deleteForTenant"
+    | "deletionProtectionFor"
     | "findCredentialOffer"
     | "consumeCredentialOffer"
 >;
@@ -151,6 +158,23 @@ export class SessionStore {
     ): Promise<SessionData> {
         return this.lookup(reference, (value) =>
             this.sessions.findIssuanceForWalletReference(tenantId, value),
+        );
+    }
+
+    /**
+     * IDs of the tenant's issuance sessions whose offer carried `reference`,
+     * at most `limit`; empty for an empty reference.
+     */
+    issuanceIdsByReference(
+        tenantId: string,
+        reference: string,
+        limit: number,
+    ): Promise<string[]> {
+        if (!reference) return Promise.resolve([]);
+        return this.sessions.findIssuanceIdsByReference(
+            tenantId,
+            reference,
+            limit,
         );
     }
 
@@ -277,15 +301,19 @@ export class SessionStore {
     }
 
     /**
-     * Missing sessions, other tenants' sessions and sessions outside `scope`
-     * or `limits` are no-ops.
+     * Delete the session. A missing session, one of another type than
+     * `scope` and one outside `limits` are left untouched without an error;
+     * a session under legal hold, or an issuance record kept by
+     * `protection`, throws {@link SessionDeletionRefused} and is left
+     * untouched as well.
      */
     async deleteForTenant(
         tenantId: string,
         sessionId: string,
+        protection: SessionRetentionProtection,
         scope?: SessionType,
         limits?: SessionConfigLimits,
-    ): Promise<void> {
+    ): Promise<boolean> {
         if (hasConfigLimits(limits)) {
             // The configurations of a session never change, so reading
             // before deleting cannot race.
@@ -294,9 +322,56 @@ export class SessionStore {
                 sessionId,
                 scope,
             );
-            if (!session || !withinConfigLimits(session, limits)) return;
+            if (!session || !withinConfigLimits(session, limits)) return false;
         }
-        return this.sessions.deleteForTenant(tenantId, sessionId, scope);
+        // A hold lifted between a refused delete and the check is retried
+        // once; a protection that appears meanwhile is reported.
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (
+                await this.sessions.deleteForTenant(
+                    tenantId,
+                    sessionId,
+                    scope,
+                    protection,
+                )
+            )
+                return true;
+            const session = await this.sessions.findForTenant(
+                tenantId,
+                sessionId,
+                scope,
+            );
+            if (!session) return false;
+            const reasons =
+                (
+                    await this.sessions.deletionProtectionFor(
+                        tenantId,
+                        [session],
+                        protection,
+                    )
+                ).get(session.id) ?? [];
+            if (reasons.length > 0) throw new SessionDeletionRefused(reasons);
+        }
+        // Still neither deleted nor protected after two attempts: leave it,
+        // as for a session the caller cannot see; a later request retries.
+        return false;
+    }
+
+    /** The sessions with why each may not be deleted (`deletionProtection`, empty when it may). */
+    async withDeletionProtection<T extends SessionProtectionSubject>(
+        tenantId: string,
+        sessions: readonly T[],
+        protection: SessionRetentionProtection,
+    ): Promise<(T & { deletionProtection: SessionDeletionProtection[] })[]> {
+        const reasons = await this.sessions.deletionProtectionFor(
+            tenantId,
+            sessions,
+            protection,
+        );
+        return sessions.map((session) => ({
+            ...session,
+            deletionProtection: reasons.get(session.id) ?? [],
+        }));
     }
 
     /** The offer of the issuance session with this wallet reference. */

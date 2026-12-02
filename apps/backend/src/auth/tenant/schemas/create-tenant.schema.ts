@@ -61,7 +61,7 @@ const TenantConfigMetadataSchema = z
 export const TenantConfigFileSchema = z.union([
     z.strictObject({
         $schema: z.literal(
-            "https://eudiplo.dev/schemas/v4/TenantConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v5/TenantConfigFile.schema.json",
         ),
         metadata: TenantConfigMetadataSchema,
         spec: ImportTenantSchema,

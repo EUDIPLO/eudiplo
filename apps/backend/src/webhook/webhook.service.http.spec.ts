@@ -21,7 +21,6 @@ import {
     stubSecretReferences,
 } from "../../test/secrets/secret-test-sources.js";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
-import type { SessionData } from "../session/domain/session-data.js";
 import { OutboundUrlPolicyService } from "./outbound-url-policy.service.js";
 import { WebhookService } from "./webhook.service.js";
 
@@ -30,6 +29,7 @@ interface ReceivedRequest {
     path: string;
     method: string;
     apiKey?: string | string[];
+    headers: Record<string, unknown>;
     body: string;
 }
 
@@ -45,11 +45,6 @@ describe("WebhookService deliveries", () => {
     let secrets: SecretReferences;
     let vault: StubVaultSource;
 
-    const session = {
-        id: "session-1",
-        tenantId: "tenant-1",
-    } as unknown as SessionData;
-
     function receiver(name: ReceivedRequest["server"]) {
         return (request: IncomingMessage, response: ServerResponse) => {
             const chunks: Buffer[] = [];
@@ -61,6 +56,7 @@ describe("WebhookService deliveries", () => {
                     path,
                     method: request.method ?? "",
                     apiKey: request.headers["x-api-key"],
+                    headers: request.headers,
                     body: Buffer.concat(chunks).toString(),
                 });
                 const redirect = (status: number, location: string) => {
@@ -296,6 +292,28 @@ describe("WebhookService deliveries", () => {
         });
     });
 
+    it("sends an event body as given, with its webhook headers only to the webhook's origin", async () => {
+        const body = '{"event_id":"e-1","type":"session.cancelled"}';
+        const headers = {
+            "webhook-id": "e-1",
+            "webhook-timestamp": "1764583200",
+            "webhook-signature": "v1,abc",
+        };
+
+        await service.post(webhook("/claims"), body, headers);
+        await service.post(webhook("/redirect-other-origin"), body, headers);
+
+        expect(received[0]).toMatchObject({ path: "/claims", body });
+        expect(received[0].headers).toMatchObject({
+            ...headers,
+            "content-type": "application/json",
+            "x-api-key": "secret",
+        });
+        expect(received[2]).toMatchObject({ server: "other", body });
+        expect(received[2].headers).not.toHaveProperty("webhook-signature");
+        expect(received[2].headers).not.toHaveProperty("x-api-key");
+    });
+
     it("does not send the API key to another origin", async () => {
         await claims("/redirect-other-origin");
 
@@ -310,20 +328,11 @@ describe("WebhookService deliveries", () => {
     it.each([
         ["claims webhook", () => claims("/redirect-blocked")],
         [
-            "presentation webhook",
+            "event webhook",
             () =>
-                service.sendWebhook({
-                    webhook: webhook("/redirect-blocked"),
-                    session,
+                service.post(webhook("/redirect-blocked"), "{}", {
+                    "webhook-id": "e-1",
                 }),
-        ],
-        [
-            "cancellation webhook",
-            () =>
-                service.sendSessionCancelledWebhook(
-                    webhook("/redirect-blocked"),
-                    session,
-                ),
         ],
     ])(
         "does not follow a redirect of the %s to a blocked URL",

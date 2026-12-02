@@ -1,7 +1,11 @@
 import type { Session } from '@eudiplo/sdk-core';
 import { describe, expect, it } from 'vitest';
 
-import { DELETED_SESSION_CREDENTIALS, sessionDeleteQuestion } from './session-delete-question';
+import {
+  DELETED_SESSION_CREDENTIALS,
+  deletionProtectionLabel,
+  sessionDeleteQuestion,
+} from './session-delete-question';
 
 const issuance = (id: string, status: Session['status'] = 'completed') =>
   ({ id, status }) as Session;
@@ -51,5 +55,17 @@ describe('sessionDeleteQuestion', () => {
 
     expect(question).toMatch(/^Delete 1 session\?/);
     expect(question).not.toContain(DELETED_SESSION_CREDENTIALS);
+  });
+
+  it('names every deletion protection and the kept sessions of a selection', () => {
+    expect(
+      deletionProtectionLabel({
+        deletionProtection: ['legal_hold', 'issuance_record'],
+      } as Session)
+    ).toBe('Legal hold, Issuance record kept');
+    expect(deletionProtectionLabel({ deletionProtection: [] } as unknown as Session)).toBe('');
+    expect(sessionDeleteQuestion([{ id: 's-1', status: 'completed' } as Session], 1)).toContain(
+      '1 selected session is not deleted'
+    );
   });
 });

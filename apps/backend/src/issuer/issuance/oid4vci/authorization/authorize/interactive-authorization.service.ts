@@ -12,6 +12,12 @@ import {
 import { Jwk } from "@owf/jose";
 import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
+import { ALL_PRESENTATION_CHECKS_PASSED } from "../../../../../event-register/domain/event-types.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import { CreateSession } from "../../../../../session/application/create-session.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
@@ -120,6 +126,8 @@ export class InteractiveAuthorizationService {
         private readonly presentationConfigService: PresentationConfigService,
         @Inject(INTERACTIVE_AUTH_SESSION_REPOSITORY)
         private readonly authSessionRepository: InteractiveAuthSessionRepository,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     /**
@@ -737,6 +745,7 @@ export class InteractiveAuthorizationService {
                     "No presentation was requested for this auth_session",
             };
         }
+        let rejection: string | undefined;
         if (presentation.status !== SessionStatus.Completed) {
             try {
                 await this.oid4vpService.getResponse(
@@ -744,6 +753,8 @@ export class InteractiveAuthorizationService {
                     presentation.walletNonce ?? presentation.id,
                 );
             } catch (error) {
+                rejection =
+                    error instanceof Error ? error.message : String(error);
                 this.logger.warn(
                     `OpenID4VP response for interactive authorization ${authSession.id} was rejected: ${error instanceof Error ? error.message : String(error)}`,
                 );
@@ -753,12 +764,35 @@ export class InteractiveAuthorizationService {
             tenantId,
             authSession.presentationSessionId,
         );
+        const presentationEvent = {
+            tenantId,
+            sessionId: authSession.issuerState ?? null,
+            type: "presentation.verified" as const,
+        };
         if (verified?.status !== SessionStatus.Completed) {
+            await this.events.recordQuietly({
+                ...presentationEvent,
+                outcome: "failure",
+                reason: rejection ?? "The presentation could not be verified",
+                details: {
+                    step: "openid4vp_presentation",
+                    presentationSessionId: presentation.id,
+                },
+            });
             return {
                 error: Oauth2ErrorCodes.AccessDenied,
                 error_description: "The presentation could not be verified",
             };
         }
+        // The verifier accepts a presentation only when every check passed.
+        await this.events.recordQuietly({
+            ...presentationEvent,
+            details: {
+                step: "openid4vp_presentation",
+                presentationSessionId: presentation.id,
+                checks: ALL_PRESENTATION_CHECKS_PASSED,
+            },
+        });
 
         // The verified session counts for this step only: a later step that
         // fails to create its request must not be completed by it.
@@ -1160,6 +1194,13 @@ export class InteractiveAuthorizationService {
                 );
             }
         }
+
+        await this.events.recordQuietly({
+            tenantId: authSession.tenantId,
+            sessionId: authSession.issuerState ?? null,
+            type: "authorization.completed",
+            details: { method: "interactive" },
+        });
 
         return {
             status: "ok",

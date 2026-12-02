@@ -18,12 +18,13 @@ export class SdjwtvcCredentialIssuerFormat implements CredentialIssuerFormat {
             credentialConfiguration: context.credentialConfiguration,
             holderCnf: context.holderKey,
             session: context.session,
-            claims: context.policyOid
+            claims: context.issuancePolicy
                 ? {
                       ...context.claims,
-                      [CREDENTIAL_POLICY_OID_CLAIM]: context.policyOid,
+                      [CREDENTIAL_POLICY_OID_CLAIM]: context.issuancePolicy.oid,
                   }
                 : context.claims,
+            issuancePolicy: context.issuancePolicy,
             federationEntityId: context.federationEntityId,
             federationTrustChain: context.federationTrustChain,
             issuanceSetId: context.issuanceSetId,

@@ -34,6 +34,8 @@ export interface WebhookConfiguration {
 export interface StoredWebhook {
     kind: "WebhookEndpoint" | "AttributeProvider";
     tenantId: string;
+    /** The ID of the endpoint or attribute provider. */
+    id: string;
 }
 
 /**
@@ -42,7 +44,7 @@ export interface StoredWebhook {
  * it is stored and the one when it is sent, so the two cannot differ.
  */
 export function storedWebhookSecretUse(
-    storedAs: StoredWebhook,
+    storedAs: Pick<StoredWebhook, "kind" | "tenantId">,
     url: string,
 ): SecretUse {
     return {
@@ -56,6 +58,7 @@ export function storedWebhookSecretUse(
 export function storedWebhook(
     kind: StoredWebhook["kind"],
     entry: {
+        id: string;
         tenantId: string;
         url: string;
         auth: WebhookConfiguration["auth"];
@@ -66,7 +69,7 @@ export function storedWebhook(
         url: entry.url,
         auth: entry.auth,
         ...(entry.events ? { events: entry.events } : {}),
-        storedAs: { kind, tenantId: entry.tenantId },
+        storedAs: { kind, tenantId: entry.tenantId, id: entry.id },
     };
 }
 

@@ -11,19 +11,18 @@ import {
     type SessionCancelledEvent,
 } from "../session/ports/session-event-publisher.js";
 import { resolveSessionWebhook } from "./application/session-webhook.js";
-import { WebhookService } from "./webhook.service.js";
+import { WebhookEventsService } from "./application/webhook-events.service.js";
 
 /**
- * Reports a cancelled session to its webhook: the webhook passed with a
+ * Records a cancelled session for its webhook: the webhook passed with a
  * presentation request, otherwise the webhook endpoint stored on the session.
- * Best effort: the cancellation is already persisted, so a delivery error is
- * only logged.
+ * The outbox delivers it, with retries; an error while recording is logged.
  */
 @Injectable()
 export class SessionCancellationWebhookListener {
     constructor(
         private readonly sessionStore: SessionStore,
-        private readonly webhooks: WebhookService,
+        private readonly webhooks: WebhookEventsService,
         @Inject(WEBHOOK_ENDPOINT_REPOSITORY)
         private readonly endpoints: Pick<
             WebhookEndpointRepository,
