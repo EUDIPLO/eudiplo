@@ -6,6 +6,7 @@ import {
     Get,
     HttpCode,
     Param,
+    ParseIntPipe,
     Patch,
     Post,
     Query,
@@ -26,6 +27,7 @@ import { createConfigBodyPipe } from "../../../shared/common/zod/zod-schema.util
 import { CredentialConfigService } from "./credential-config/credential-config.service.js";
 import { CredentialConfigCreate } from "./dto/credential-config-create.dto.js";
 import { CredentialConfigUpdate } from "./dto/credential-config-update.dto.js";
+import { CredentialConfigVersionResponseDto } from "./dto/credential-config-version-response.dto.js";
 import { CredentialConfig } from "./entities/credential.entity.js";
 import { CredentialConfigCreateSchema } from "./schemas/credential-config.schema.js";
 
@@ -36,6 +38,7 @@ const readOnly = [
     "attributeProvider",
     "webhookEndpoint",
     "keyChain",
+    "version",
 ];
 
 /**
@@ -61,6 +64,35 @@ export class CredentialConfigController {
     @ApiResponse({ status: 200, type: CredentialConfig })
     getConfigById(@Param("id") id: string, @Token() user: TokenPayload) {
         return this.credentialsService.getById(user.entity!.id, id);
+    }
+
+    @Secured([Role.IssuanceRead])
+    @Get(":id/versions")
+    @ApiOperation({
+        summary: "List every version of a credential configuration",
+        description:
+            "Oldest first. A change of a field that affects issued credentials stores a new version; changes of description, disabled, schemaMeta and webhookEndpointId do not. The versions stay readable after the configuration was deleted, so that the version a session recorded can be looked up.",
+    })
+    @ApiResponse({ status: 200, type: [CredentialConfigVersionResponseDto] })
+    @ApiResponse({
+        status: 404,
+        description: "No version of this credential configuration ID",
+    })
+    getVersions(@Param("id") id: string, @Token() user: TokenPayload) {
+        return this.credentialsService.getVersions(user.entity!.id, id);
+    }
+
+    @Secured([Role.IssuanceRead])
+    @Get(":id/versions/:version")
+    @ApiOperation({ summary: "Get one version of a credential configuration" })
+    @ApiResponse({ status: 200, type: CredentialConfigVersionResponseDto })
+    @ApiResponse({ status: 404, description: "Version not found" })
+    getVersion(
+        @Param("id") id: string,
+        @Param("version", ParseIntPipe) version: number,
+        @Token() user: TokenPayload,
+    ) {
+        return this.credentialsService.getVersion(user.entity!.id, id, version);
     }
 
     @Post()
@@ -90,7 +122,7 @@ export class CredentialConfigController {
     @ApiOperation({
         summary: "Update a credential configuration",
         description:
-            "Updates the fields given in the body; set a field to null to clear it. With `revokeOnDisclosurePolicyChange=true`, an update that adds, changes or deletes `embeddedDisclosurePolicy` first revokes every credential issued under this configuration that has a status list entry, as `POST /session/revoke` would (ARF Annex 2, EDP_11). Credentials without a status entry cannot be revoked. Revocation is final. When revoking fails, the policy is not changed and repeating the request continues the revocation.",
+            "Updates the fields given in the body; set a field to null to clear it. A change of a field that affects issued credentials stores a new version (see GET /issuer/credentials/{id}/versions); `disabled: true` refuses new offers of the configuration and leaves it out of the issuer metadata. With `revokeOnDisclosurePolicyChange=true`, an update that adds, changes or deletes `embeddedDisclosurePolicy` first revokes every credential issued under this configuration that has a status list entry, as `POST /session/revoke` would (ARF Annex 2, EDP_11). Credentials without a status entry cannot be revoked. Revocation is final. When revoking fails, the policy is not changed and repeating the request continues the revocation.",
     })
     @ApiQuery({
         name: "revokeOnDisclosurePolicyChange",
@@ -105,6 +137,11 @@ export class CredentialConfigController {
         status: 400,
         description:
             "The body is invalid, or revokeOnDisclosurePolicyChange is neither true nor false",
+    })
+    @ApiResponse({
+        status: 409,
+        description:
+            "A concurrent change stored the same version first; repeat the request",
     })
     @ApiResponse({
         status: 403,

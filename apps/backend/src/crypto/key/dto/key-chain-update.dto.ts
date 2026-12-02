@@ -1,9 +1,11 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import {
+    CREDENTIAL_HEADERS_DESCRIPTIONS,
     KeyChainUpdateSchema,
     RotationPolicyUpdateSchema,
 } from "../schemas/key-chain.schema.js";
+import { CredentialHeadersDto } from "./key-chain-create.dto.js";
 
 /**
  * DTO for updating rotation policy.
@@ -55,4 +57,10 @@ export class KeyChainUpdateDto extends createZodDto(KeyChainUpdateSchema) {
             "Active certificate chain in PEM format, leaf first, for example the certificate an external CA issued for a CSR from `GET /api/key-chain/{id}/csr`. The leaf must hold the public key of the active key, and each further certificate must have issued the one before it.",
     })
     activeCertificate?: string;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.update,
+        type: CredentialHeadersDto,
+    })
+    credentialHeaders?: CredentialHeadersDto;
 }

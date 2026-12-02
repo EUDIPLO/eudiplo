@@ -393,7 +393,14 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
     return this.session?.issuancePolicies ?? [];
   }
 
-  /** Policies open with issuance:read; without it the policy ID is shown as text. */
+  /** The version of each credential configuration the session was issued under. */
+  credentialConfigVersions(): NonNullable<Session['credentialConfigVersions']> {
+    return this.session?.credentialConfigVersions ?? [];
+  }
+
+  /**
+   * Policies and credential configs open with issuance:read; without it the ID is shown as text.
+   */
   canReadIssuancePolicies(): boolean {
     return this.jwtService.hasRole(ISSUANCE_READ_ROLES);
   }

@@ -24,6 +24,7 @@ import {
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
 import { signingServiceCall } from "../../domain/credential-signing-failed.js";
+import { effectiveCredentialLifetime } from "../../domain/credential-lifetime.js";
 import { hostedVctUrl } from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
@@ -49,6 +50,8 @@ export interface SdJwtVcIssueOptions {
     issuancePolicy?: AppliedIssuancePolicy;
     /** Receives the status entry of the signed credential, if it has one. */
     issuedStatusEntries?: IssuedStatusEntry[];
+    /** Credential lifetime the offer set; only shortens `lifeTime`. */
+    offerLifetimeSeconds?: number;
 }
 
 /**
@@ -108,14 +111,19 @@ export class SdjwtvcIssuerService {
             loadTypeMetadataFormat: true,
         });
 
-        const { issuedAt: iat, expiresAt } = roundedCredentialValidity(
-            credentialConfiguration.lifeTime ?? 0,
+        const lifetime = effectiveCredentialLifetime(
+            credentialConfiguration,
+            options.offerLifetimeSeconds,
         );
-        // Set expiration time if lifeTime is defined, ending before the
-        // status maintenance period of the attestations the credential
-        // follows (which also gives one to a credential without lifeTime).
+        const { issuedAt: iat, expiresAt } = roundedCredentialValidity(
+            lifetime.seconds ?? 0,
+        );
+        // Set expiration time if a lifetime applies (the offer's or
+        // lifeTime), ending before the status maintenance period of the
+        // attestations the credential follows (which also gives one to a
+        // credential without lifetime).
         const boundExp = boundCredentialExpiry(
-            credentialConfiguration.lifeTime ? expiresAt : undefined,
+            lifetime.seconds ? expiresAt : undefined,
             maintenancePeriodEnd(
                 credentialConfiguration.revokeWithWalletUnit,
                 walletUnit,
@@ -132,7 +140,7 @@ export class SdjwtvcIssuerService {
                       boundExp,
                       this.certService.validityEnd(certificate),
                       {
-                          configured: !!credentialConfiguration.lifeTime,
+                          configured: lifetime.seconds !== undefined,
                           keyChainId: certificate.keyId,
                       },
                   );
@@ -197,6 +205,12 @@ export class SdjwtvcIssuerService {
             // Include the presented chain for verification, excluding the
             // configured trust anchor certificate.
             header.x5c = this.certService.getCertChain(certificate);
+            // x5u and x5t#S256 of the leaf, as the key chain sets them; x5c
+            // stays, as HAIP 6.1.1 requires it.
+            Object.assign(
+                header,
+                this.certService.credentialJoseHeaders(certificate, header.x5c),
+            );
         }
 
         // If status management is enabled, create a status entry. Allocated
@@ -237,7 +251,10 @@ export class SdjwtvcIssuerService {
                         credentialConfigurationId: credentialConfiguration.id,
                         format: "dc+sd-jwt",
                         configuration: credentialConfiguration,
+                        configurationVersion:
+                            credentialConfiguration.version ?? 1,
                         issuancePolicy: options.issuancePolicy,
+                        lifetime,
                         payload,
                         statusList: statusList
                             ? { uri: statusList.uri, index: statusList.idx }

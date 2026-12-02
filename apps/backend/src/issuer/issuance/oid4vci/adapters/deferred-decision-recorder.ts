@@ -7,13 +7,18 @@ import type {
     DeferredDecision,
     DeferredDecisionLog,
 } from "../ports/deferred-approval.ports.js";
+import {
+    type DeferredTransactionEvents,
+    NO_DEFERRED_TRANSACTION_EVENTS,
+} from "../ports/deferred-transaction-events.js";
 
 /**
  * Records approvals and rejections of deferred transactions in the tenant's
  * audit log (who decided, when, the dataset digest, the reason and its
  * text) and in its event register (`deferred.approved`,
  * `deferred.rejected`: identifiers, the digest and the reason code only).
- * Claim values are never recorded.
+ * Each decision is also reported to the webhooks. Claim values are never
+ * recorded.
  */
 export class DeferredDecisionRecorder implements DeferredDecisionLog {
     constructor(
@@ -22,6 +27,7 @@ export class DeferredDecisionRecorder implements DeferredDecisionLog {
             EventRecorder,
             "recordQuietly"
         > = NO_EVENTS,
+        private readonly transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
     ) {}
 
     async record(decision: DeferredDecision): Promise<void> {
@@ -73,6 +79,17 @@ export class DeferredDecisionRecorder implements DeferredDecisionLog {
                 ...approvals,
                 ...(decision.reason ? { reason: decision.reason } : {}),
             },
+        });
+        await this.transactionEvents.publish({
+            tenantId: decision.tenantId,
+            sessionId: decision.sessionId,
+            transactionId: decision.transactionId,
+            credentialConfigurationId: decision.credentialConfigurationId,
+            change: decision.decision,
+            changedAt: new Date(),
+            ...(decision.reason ? { reason: decision.reason } : {}),
+            ...(decision.approvals ? { approvals: decision.approvals } : {}),
+            ...(decision.status ? { status: decision.status } : {}),
         });
     }
 }

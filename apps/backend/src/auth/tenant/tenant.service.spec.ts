@@ -51,6 +51,8 @@ describe("TenantService updates", () => {
             {} as never,
             {} as never,
             keyChains as never,
+            {} as never,
+            {} as never,
         );
     });
 
@@ -169,6 +171,8 @@ describe("TenantService setupTenant", () => {
                 } as never,
                 {} as never,
                 { registerTenantSetup: vi.fn() } as never,
+                {} as never,
+                {} as never,
                 {} as never,
                 {} as never,
                 {} as never,

@@ -391,6 +391,72 @@ describe("Read and status roles (e2e)", () => {
             await as(statusOnly).get(`/session/${issuanceSession}`).expect(403);
         });
 
+        test("reconciles the status lists with credentials:status, export input only as tenant:admin", async () => {
+            await as(offerOnly)
+                .post("/status-lists/reconcile", { dryRun: true })
+                .expect(403);
+            await as(statusOnly)
+                .post("/status-lists/reconcile", { dryRun: true })
+                .expect(200);
+            for (const exportInput of [
+                { expectedHead: { sequence: 1, hash: "a".repeat(64) } },
+                {
+                    exportTenantId: "root",
+                    exportedChanges: [
+                        {
+                            statusListId: "any",
+                            index: 0,
+                            status: 1,
+                            sequence: 1,
+                            timestamp: "2026-12-01T10:00:00Z",
+                        },
+                    ],
+                },
+                {
+                    exportTenantId: "root",
+                    exportedIssued: [
+                        {
+                            uri: "https://example/status-list/any",
+                            index: 0,
+                            timestamp: "2026-12-01T10:00:00Z",
+                        },
+                    ],
+                },
+            ]) {
+                const refused = await as(statusOnly)
+                    .post("/status-lists/reconcile", {
+                        dryRun: true,
+                        ...exportInput,
+                    })
+                    .expect(403);
+                expect(refused.body.message).toContain("tenant:admin");
+            }
+
+            // A client limited to some configurations cannot change the
+            // lists of all of them.
+            const client = await as(adminToken)
+                .post("/client", {
+                    clientId: "roles-status-reconcile",
+                    roles: [Role.CredentialStatus],
+                    allowedIssuanceConfigs: [STATUS_CONFIG],
+                })
+                .expect(201);
+            const token = await request(app.getHttpServer())
+                .post("/api/oauth2/token")
+                .send({
+                    client_id: "roles-status-reconcile",
+                    client_secret: client.body.clientSecret,
+                    grant_type: "client_credentials",
+                })
+                .expect(201);
+            const limited = await as(token.body.access_token as string)
+                .post("/status-lists/reconcile", {})
+                .expect(403);
+            expect(limited.body.message).toContain(
+                "A client limited to some credential configurations",
+            );
+        });
+
         test("lets support staff look up a session, suspend its credentials and reinstate them", async () => {
             await as(support).get(`/session/${issuanceSession}`).expect(200);
             for (const status of [2, 0]) {

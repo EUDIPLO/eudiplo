@@ -1,4 +1,5 @@
 import { createPrivateKey, type KeyObject, X509Certificate } from "node:crypto";
+import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import {
     type ImportedKeyChainType,
     importedKeyChainType,
@@ -332,6 +333,7 @@ export function keyChainSettingsColumns(
     | "rotationEnabled"
     | "rotationIntervalDays"
     | "certValidityDays"
+    | "credentialHeaders"
 > {
     const policy = appliedRotationPolicy(spec);
     return {
@@ -339,6 +341,8 @@ export function keyChainSettingsColumns(
         rotationEnabled: policy.enabled,
         rotationIntervalDays: policy.intervalDays ?? (null as any),
         certValidityDays: policy.certValidityDays ?? (null as any),
+        credentialHeaders:
+            normalizedCredentialHeaders(spec.credentialHeaders) ?? null,
     };
 }
 
@@ -355,5 +359,8 @@ export function keyChainSettingsSpec(keyChain: KeyChainEntity) {
             intervalDays: keyChain.rotationIntervalDays ?? undefined,
             certValidityDays: keyChain.certValidityDays ?? undefined,
         },
+        credentialHeaders: normalizedCredentialHeaders(
+            keyChain.credentialHeaders,
+        ),
     };
 }

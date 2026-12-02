@@ -8,21 +8,14 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
- * Without SECRET_POLICY_FILE, EUDIPLO reads secret-policy.json in
- * CONFIG_FOLDER as the secret policy, so its templates.tenant decide what
- * the startup import resolves.
+ * EUDIPLO reads secret-policy.json in CONFIG_FOLDER as the secret policy,
+ * so its templates.tenant decide what the startup import resolves.
  */
-describe("Secret policy in CONFIG_FOLDER while SECRET_POLICY_FILE is unset", () => {
+describe("Secret policy in CONFIG_FOLDER", () => {
     let app: INestApplication;
     let runtimeFolder: string;
     const tenant = "policy-default";
-    const keys = [
-        "CONFIG_FOLDER",
-        "CONFIG_IMPORT_MODE",
-        "FOLDER",
-        "SECRET_POLICY_FILE",
-        "E2E_X",
-    ];
+    const keys = ["CONFIG_FOLDER", "CONFIG_IMPORT_MODE", "FOLDER", "E2E_X"];
     const before = Object.fromEntries(
         keys.map((key) => [key, process.env[key]]),
     );
@@ -65,7 +58,6 @@ describe("Secret policy in CONFIG_FOLDER while SECRET_POLICY_FILE is unset", () 
         });
 
         process.env.E2E_X = "https://hooks.example.com/operator";
-        delete process.env.SECRET_POLICY_FILE;
         Object.assign(process.env, {
             CONFIG_FOLDER: configFolder,
             CONFIG_IMPORT_MODE: "create",
@@ -89,7 +81,7 @@ describe("Secret policy in CONFIG_FOLDER while SECRET_POLICY_FILE is unset", () 
         }
     });
 
-    it("resolves a placeholder that templates.tenant of the default file lists", async () => {
+    it("resolves a placeholder that templates.tenant of the policy lists", async () => {
         const issued = await request(app.getHttpServer())
             .post("/api/oauth2/token")
             .send({

@@ -14,8 +14,14 @@ export class ConfiguredIssuerMetadataSources implements IssuerMetadataSources {
         private readonly encryption: EncryptionService,
     ) {}
 
-    credentialConfigurationsSupported(tenantId: string) {
-        return this.credentials.getCredentialConfigurationSupported(tenantId);
+    credentialConfigurationsSupported(
+        tenantId: string,
+        options?: { includeDisabled?: boolean },
+    ) {
+        return this.credentials.getCredentialConfigurationSupported(
+            tenantId,
+            options,
+        );
     }
 
     async credentialRequestEncryptionKey(

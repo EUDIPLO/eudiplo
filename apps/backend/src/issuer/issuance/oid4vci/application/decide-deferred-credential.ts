@@ -13,6 +13,7 @@ import {
     DeferredTransactionChanged,
     isApproved,
 } from "../domain/deferred-approval.js";
+import type { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 import type {
     DecisionActor,
     DeferredDecisionLog,
@@ -92,7 +93,7 @@ export class ApproveDeferredCredential {
 
         const revision = (transaction.revision ?? 0) + 1;
         const updated = { ...transaction, approvals, revision };
-        const record = () =>
+        const record = (status: DeferredTransactionStatus) =>
             this.decisions.record({
                 tenantId: transaction.tenantId,
                 transactionId: transaction.transactionId,
@@ -108,9 +109,10 @@ export class ApproveDeferredCredential {
                     required: state.approvalsRequired,
                 },
                 requestId: input.requestId,
+                status,
             });
         if (!isApproved({ ...state, approvals })) {
-            await record();
+            await record(updated.status);
             return updated;
         }
         let issued: DeferredTransactionData;
@@ -137,7 +139,7 @@ export class ApproveDeferredCredential {
             );
             throw error;
         }
-        await record();
+        await record(issued.status);
         return issued;
     }
 }

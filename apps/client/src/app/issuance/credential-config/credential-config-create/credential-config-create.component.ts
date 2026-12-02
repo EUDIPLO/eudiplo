@@ -379,6 +379,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     { value: '', label: 'None (text)' },
     { value: 'date', label: CLAIM_FORMAT_LABELS.date },
     { value: 'date-time', label: CLAIM_FORMAT_LABELS['date-time'] },
+    { value: 'byte', label: CLAIM_FORMAT_LABELS.byte },
   ];
 
   // VCT mode: 'string' for simple URI, 'object' for metadata object

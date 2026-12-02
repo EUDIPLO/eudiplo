@@ -36,7 +36,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         dependsOn: [],
         bundlePath: "info.json",
         singletonId: "tenant",
-        sensitivePaths: [],
+        sensitivePaths: ["statusListPublication.secretAccessKey"],
     },
     {
         kind: "Client",

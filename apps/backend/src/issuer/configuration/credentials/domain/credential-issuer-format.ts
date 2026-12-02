@@ -38,6 +38,12 @@ export interface CredentialIssuanceContext {
      * failed signing releases its entry itself.
      */
     issuedStatusEntries?: IssuedStatusEntry[];
+    /**
+     * Credential lifetime in seconds the offer set for this configuration
+     * (`credentialLifetimeSeconds`). It only shortens the configuration's
+     * lifetime: see `effectiveCredentialLifetime`.
+     */
+    offerLifetimeSeconds?: number;
 }
 
 export interface CredentialIssuerFormat {

@@ -143,6 +143,25 @@ describe("CredentialsService proof_types_supported generation", () => {
         };
     };
 
+    it("leaves disabled configurations out of the published metadata, but not out of the one requests are checked against", async () => {
+        listForTenant.mockResolvedValue([
+            buildEntity({}, { id: "enabled" }),
+            buildEntity({}, { id: "off", disabled: true }),
+        ]);
+        expect(
+            Object.keys(
+                await service.getCredentialConfigurationSupported("tenant-1"),
+            ),
+        ).toEqual(["enabled"]);
+        expect(
+            Object.keys(
+                await service.getCredentialConfigurationSupported("tenant-1", {
+                    includeDisabled: true,
+                }),
+            ),
+        ).toEqual(["enabled", "off"]);
+    });
+
     it("names the key chain's algorithm for the credential but accepts every proof algorithm", async () => {
         await expect(
             credentialAlgs(

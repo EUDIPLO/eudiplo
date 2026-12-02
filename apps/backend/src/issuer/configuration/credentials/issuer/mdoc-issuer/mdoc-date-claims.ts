@@ -1,4 +1,5 @@
 import {
+    isBase64Bytes,
     isDateTime,
     isFullDate,
 } from "@eudiplo/config-format/claim-formats.js";
@@ -10,20 +11,24 @@ type Segment = string | number | null;
 
 /**
  * The mDOC value of a claim whose field declares a `format`: a `full-date`
- * (`DateOnly`, CBOR tag 1004, RFC 8943) for `date` and a `tdate` (`Date`,
+ * (`DateOnly`, CBOR tag 1004, RFC 8943) for `date`, a `tdate` (`Date`,
  * CBOR tag 0, which @owf/mdoc writes in UTC with whole seconds as ISO/IEC
- * 18013-5 asks) for `date-time`. Claim validation refuses other strings
- * first; the check here keeps a value that skipped it from being issued as
- * text again or failing as a 500.
+ * 18013-5 asks) for `date-time`, and a byte string (`Uint8Array`, bstr) of
+ * the decoded base64 or base64url for `byte`. Claim validation refuses other
+ * strings first; the check here keeps a value that skipped it from being
+ * issued as text again or failing as a 500.
  * @throws InvalidCredentialClaims naming the claim path, never the value
  */
-function encodeDate(
+function encodeFormatted(
     value: unknown,
     format: FormattedClaimField["format"],
     pointer: string,
 ): unknown {
     if (typeof value !== "string") return value;
-    if (format === "date") {
+    if (format === "byte") {
+        if (isBase64Bytes(value))
+            return new Uint8Array(Buffer.from(value, "base64"));
+    } else if (format === "date") {
         if (isFullDate(value)) return new DateOnly(value);
     } else if (isDateTime(value)) {
         const date = new Date(value);
@@ -80,18 +85,18 @@ function replaceAtPath(
 }
 
 /**
- * Encodes the date claims of `fields` in `target` as mDOC date values, in
- * place. `pathOf` picks the path: the claim path for resolved claims, the
+ * Encodes the claims of `fields` that declare a `format` in `target` as mDOC
+ * date values or byte strings, in place. `pathOf` picks the path: the claim path for resolved claims, the
  * namespace path for the defaults grouped by namespace.
  */
-export function encodeMdocDateClaims(
+export function encodeMdocFormattedClaims(
     target: unknown,
     fields: FormattedClaimField[],
     pathOf: (field: FormattedClaimField) => Segment[],
 ): void {
     for (const field of fields) {
         replaceAtPath(target, pathOf(field), (value, pointer) =>
-            encodeDate(value, field.format, pointer),
+            encodeFormatted(value, field.format, pointer),
         );
     }
 }

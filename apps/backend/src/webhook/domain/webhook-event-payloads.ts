@@ -1,3 +1,5 @@
+import type { DeferralCause } from "../../issuer/issuance/oid4vci/domain/deferred-transaction-event.js";
+import type { DeferredTransactionStatus } from "../../issuer/issuance/oid4vci/domain/deferred-transaction-status.js";
 import type {
     Notification,
     SessionData,
@@ -157,4 +159,40 @@ export function sessionStatusPayload(
         ...referenceOf(session),
         updatedAt: updatedAt.toISOString(),
     };
+}
+
+/** The fields of a `deferred.*` event. */
+export interface DeferredTransactionPayload {
+    type:
+        | typeof WebhookEvent.DeferredPending
+        | typeof WebhookEvent.DeferredCompleted
+        | typeof WebhookEvent.DeferredFailed
+        | typeof WebhookEvent.DeferredApproved
+        | typeof WebhookEvent.DeferredRejected
+        | typeof WebhookEvent.DeferredDelivered;
+    /** The transaction's status after the change. */
+    status: DeferredTransactionStatus;
+    /** The OID4VCI `transaction_id` the wallet received. */
+    transaction_id: string;
+    session: string;
+    reference?: string;
+    credentialConfigurationId: string;
+    cause?: DeferralCause;
+    interval?: number;
+    expiresAt?: string;
+    reason?: string;
+    approvalsGiven?: number;
+    approvalsRequired?: number;
+    changedAt: string;
+}
+
+/**
+ * `deferred.*`: a deferred transaction was created, completed, failed,
+ * approved, rejected or delivered. Identifiers and outcomes only, no claim
+ * values.
+ */
+export function deferredTransactionPayload(
+    change: DeferredTransactionPayload,
+): WebhookEventPayload {
+    return { ...change };
 }
