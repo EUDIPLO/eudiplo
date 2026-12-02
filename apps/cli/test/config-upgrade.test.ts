@@ -1591,8 +1591,43 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 4),
+            $schema: schemaUrl("KeyChain", 5),
             spec: { usageType: "authorizationServer", type: "standalone" },
+        });
+    });
+    it("upgrades a bare key chain export with credentialHeaders to KeyChain v5", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "folder");
+        await mkdir(join(source, "key-chains"), { recursive: true });
+        const key = { kty: "EC", crv: "P-256", x: "x", y: "y", d: "d" };
+        await writeFile(
+            join(source, "key-chains", "attestation.json"),
+            JSON.stringify({
+                id: "attestation",
+                usageType: "attestation",
+                type: "standalone",
+                key,
+                credentialHeaders: { x5u: true, thumbprint: true },
+            }),
+        );
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        expect(
+            JSON.parse(
+                await readFile(
+                    join(
+                        `${source}.upgraded`,
+                        "key-chains",
+                        "attestation.json",
+                    ),
+                    "utf8",
+                ),
+            ),
+        ).toMatchObject({
+            $schema: schemaUrl("KeyChain", 5),
+            spec: {
+                usageType: "attestation",
+                credentialHeaders: { x5u: true, thumbprint: true },
+            },
         });
     });
     it("upgrades a bare federation key chain export to KeyChain v3", async () => {
@@ -1618,7 +1653,7 @@ describe("config upgrade", () => {
                 ),
             ),
         ).toMatchObject({
-            $schema: schemaUrl("KeyChain", 4),
+            $schema: schemaUrl("KeyChain", 5),
             spec: { usageType: "federation", type: "standalone" },
         });
     });

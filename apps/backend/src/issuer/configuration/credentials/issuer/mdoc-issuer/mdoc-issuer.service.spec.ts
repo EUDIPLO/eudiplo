@@ -1,3 +1,4 @@
+import { createHash, verify, X509Certificate } from "node:crypto";
 import { DateOnly, IssuerSigned } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { exportJWK } from "jose";
@@ -37,12 +38,18 @@ function hasTagged(bytes: Uint8Array, prefix: number[], text: string): boolean {
     );
 }
 
+const COSE_CHAIN_URL =
+    "https://issuer.example/issuers/tenant/key-chains/attestation/certificates/t/cose";
+
 describe("MdocIssuerService date claims", () => {
     let service: MdocIssuerService;
     let deviceKey: Record<string, unknown>;
     let certificateNotAfter: Date;
     /** End of the chain when a CA certificate ends before the leaf. */
     let chainEnd: Date | undefined;
+    /** The key chain the issuer reads; tests set its credentialHeaders. */
+    let keyChain: Record<string, unknown>;
+    let leafDer: Uint8Array;
 
     beforeAll(async () => {
         x509.cryptoProvider.set(crypto);
@@ -77,9 +84,12 @@ describe("MdocIssuerService date claims", () => {
                 crt: [certificate.toString("pem")],
             }),
             validityEnd: () => chainEnd ?? certificate.notAfter,
+            coseChainUrl: () => COSE_CHAIN_URL,
         } as unknown as CertService;
+        keyChain = { activeJwk };
+        leafDer = new Uint8Array(certificate.rawData);
         const keyChainService = {
-            getEntity: vi.fn().mockResolvedValue({ activeJwk }),
+            getEntity: vi.fn(async () => keyChain),
         } as unknown as KeyChainService;
         service = new MdocIssuerService(
             certService,
@@ -227,6 +237,86 @@ describe("MdocIssuerService date claims", () => {
         expect(
             issuerSigned.getPrettyClaims(NAMESPACE)?.credential_policy_oid,
         ).toBeUndefined();
+    });
+
+    describe("certificate thumbprint", () => {
+        const X5T = 34;
+        const X5U = 35;
+
+        it("adds x5t without x5u when only the thumbprint is set", async () => {
+            keyChain.credentialHeaders = { thumbprint: true };
+            try {
+                const headers = (await issue(dateFields, {})).issuerAuth
+                    .protectedHeaders.headers;
+                expect(headers?.has(X5T)).toBe(true);
+                expect(headers?.has(X5U)).toBe(false);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("adds neither x5t nor x5u for a stored x5u without thumbprint", async () => {
+            keyChain.credentialHeaders = { x5u: true };
+            try {
+                const headers = (await issue(dateFields, {})).issuerAuth
+                    .protectedHeaders.headers;
+                expect(headers?.has(X5T)).toBe(false);
+                expect(headers?.has(X5U)).toBe(false);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("adds no x5t without the key chain setting", async () => {
+            keyChain.credentialHeaders = null;
+            const issuerSigned = await issue(dateFields, {});
+            expect(
+                issuerSigned.issuerAuth.protectedHeaders.headers?.has(X5T),
+            ).toBe(false);
+        });
+
+        it("adds a SHA-256 x5t of the leaf and the x5u of the COSE chain to the protected header", async () => {
+            keyChain.credentialHeaders = { thumbprint: true, x5u: true };
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                const headers =
+                    issuerSigned.issuerAuth.protectedHeaders.headers;
+                const [hashAlg, hash] = headers?.get(X5T) as [
+                    number,
+                    Uint8Array,
+                ];
+                // -16 is SHA-256 in the COSE Algorithms registry.
+                expect(hashAlg).toBe(-16);
+                expect(Buffer.from(hash).toString("hex")).toBe(
+                    createHash("sha256").update(leafDer).digest("hex"),
+                );
+                expect(headers?.get(X5U)).toBe(COSE_CHAIN_URL);
+                // Signed again with these headers: it verifies with the leaf.
+                const auth = issuerSigned.issuerAuth;
+                expect(
+                    verify(
+                        "sha256",
+                        auth.toBeSigned(),
+                        {
+                            key: new X509Certificate(Buffer.from(leafDer))
+                                .publicKey,
+                            dsaEncoding: "ieee-p1363",
+                        },
+                        auth.signature,
+                    ),
+                ).toBe(true);
+                // The claims are those of the first signature.
+                expect(
+                    issuerSigned.getPrettyClaims(NAMESPACE)?.birth_date,
+                ).toBeDefined();
+                // The chain stays in the unprotected header.
+                expect(
+                    issuerSigned.issuerAuth.unprotectedHeaders.headers?.has(33),
+                ).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
     });
 
     it("encodes field defaults grouped by namespace", async () => {

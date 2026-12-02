@@ -4,11 +4,15 @@ import {
     CoseKey,
     DeviceKey,
     Issuer,
+    IssuerAuth,
+    IssuerSigned,
+    ProtectedHeaders,
     SignatureAlgorithm,
     StatusOptions,
 } from "@owf/mdoc";
 import { exportJWK, importX509 } from "jose";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
+import { normalizedCredentialHeaders } from "../../../../../crypto/key/domain/credential-headers.js";
 import {
     signingAlgForJwk,
     signingAlgSpec,
@@ -48,6 +52,37 @@ import {
     roundedCredentialValidity,
 } from "../credential-time.util.js";
 import { encodeMdocDateClaims } from "./mdoc-date-claims.js";
+
+/** COSE header parameter `x5u` (RFC 9360, label 35). */
+const COSE_X5U = 35;
+
+/**
+ * The IssuerSigned with `x5u` added to the protected header of its
+ * IssuerAuth, signed again over the same MSO. `@owf/mdoc` 0.11 builds the
+ * protected header itself and only offers `includeX5t`, so the IssuerAuth
+ * it signed is replaced.
+ */
+async function withProtectedX5u(
+    issuerSigned: IssuerSigned,
+    x5u: string,
+    signingKey: CoseKey,
+    algorithm: SignatureAlgorithm,
+): Promise<IssuerSigned> {
+    const signed = issuerSigned.issuerAuth;
+    const protectedHeaders = new Map<number, unknown>(
+        signed.protectedHeaders.headers as unknown as Map<number, unknown>,
+    );
+    protectedHeaders.set(COSE_X5U, x5u);
+    const issuerAuth = await IssuerAuth.create({
+        payload: signed.mobileSecurityObject,
+        protectedHeaders: ProtectedHeaders.create({ protectedHeaders }),
+        unprotectedHeaders: signed.unprotectedHeaders,
+    }).sign({ signingKey, algorithm }, { sign: mdocContext.cose.sign1.sign });
+    return IssuerSigned.create({
+        issuerNamespaces: issuerSigned.issuerNamespaces,
+        issuerAuth,
+    });
+}
 
 /** Validity of an mDOC whose configuration sets no `lifeTime`. */
 const DEFAULT_MDOC_LIFETIME_SECONDS = 365 * 24 * 60 * 60;
@@ -130,6 +165,7 @@ export class MdocIssuerService {
             certificate.keyId,
         );
         const signingAlg = signingAlgForJwk(keyChain.activeJwk);
+        const headers = normalizedCredentialHeaders(keyChain.credentialHeaders);
         const privateKey = await exportJWK(
             await crypto.subtle.importKey(
                 "jwk",
@@ -239,8 +275,9 @@ export class MdocIssuerService {
         }
 
         // Sign the mDOC
+        const signingKey = CoseKey.fromJwk(privateKey as Jwk);
         const signSpec: Parameters<typeof issuer.sign>[0] = {
-            signingKey: CoseKey.fromJwk(privateKey as Jwk),
+            signingKey,
             certificates: certificateChain,
             algorithm: SignatureAlgorithm[signingAlg],
             digestAlgorithm: "SHA-256",
@@ -249,7 +286,16 @@ export class MdocIssuerService {
             },
             validityInfo: { signed, validFrom, validUntil },
             status,
+            // SHA-256 x5t of the leaf in the protected header (RFC 9360), as
+            // the second edition of ISO/IEC 18013-5 recommends and ETSI TS
+            // 119 472-1 QEAA-6.6.2-02/-03 require.
+            includeX5t: headers?.thumbprint === true,
         };
+        // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
+        // header, pointing at the COSE_X509 chain EUDIPLO serves.
+        const x5u = headers?.x5u
+            ? this.certService.coseChainUrl(certificate, certificateChain[0])
+            : undefined;
         const encoded = await signWithEvidence(
             this.events,
             {
@@ -275,7 +321,19 @@ export class MdocIssuerService {
                 kmsProvider: keyChain.kmsProvider,
                 algorithm: signingAlg,
             },
-            async () => (await issuer.sign(signSpec)).encodedForOid4Vci,
+            async () => {
+                const issuerSigned = await issuer.sign(signSpec);
+                return (
+                    x5u
+                        ? await withProtectedX5u(
+                              issuerSigned,
+                              x5u,
+                              signingKey,
+                              signSpec.algorithm,
+                          )
+                        : issuerSigned
+                ).encodedForOid4Vci;
+            },
         );
 
         this.logger.debug(

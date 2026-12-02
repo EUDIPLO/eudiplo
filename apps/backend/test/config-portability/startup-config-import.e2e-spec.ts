@@ -1449,6 +1449,75 @@ describe("startup configuration reconciliation", () => {
         }
     });
 
+    it("applies, exports and compares the credential headers of a key chain document", async () => {
+        const service = app.get(ConfigBundleService);
+        const apply = app.get(ConfigBundleApplyService);
+        const dataSource = app.get(DataSource);
+        const keyChains = dataSource.getRepository(KeyChainEntity);
+        const spec = {
+            id: "credential-headers",
+            usageType: "attestation",
+            keySource: { type: "regenerate", keyChainType: "standalone" },
+            credentialHeaders: { x5u: true, thumbprint: true },
+        };
+        const planned = async (bundle: ConfigBundle, source?: string) =>
+            (await service.plan("demo", bundle, "upsert", source)).items.find(
+                (item) => item.kind === "KeyChain",
+            );
+
+        try {
+            await apply.apply("demo", keyChainBundle(spec), "upsert");
+            expect(
+                (
+                    await keyChains.findOneByOrFail({
+                        tenantId: "demo",
+                        id: spec.id,
+                    })
+                ).credentialHeaders,
+            ).toEqual({ x5u: true, thumbprint: true });
+            const exported = (
+                await service.exportBundle("demo")
+            ).documents.find(
+                (document) =>
+                    normalizeDocument(document).kind === "KeyChain" &&
+                    resourceId(document) === spec.id,
+            );
+            expect(exported?.spec.credentialHeaders).toEqual({
+                x5u: true,
+                thumbprint: true,
+            });
+            // Another source compares the stored values, not the source hash.
+            expect(
+                (await planned(keyChainBundle(spec), "bundle:other"))?.changes,
+            ).not.toContainEqual(
+                expect.objectContaining({
+                    path: expect.stringContaining("credentialHeaders"),
+                }),
+            );
+            const changed = await planned(
+                keyChainBundle({
+                    ...spec,
+                    credentialHeaders: { thumbprint: true },
+                }),
+                "bundle:other",
+            );
+            expect(changed?.changes).toContainEqual(
+                expect.objectContaining({
+                    path: expect.stringContaining("credentialHeaders"),
+                }),
+            );
+        } finally {
+            await keyChains.delete({ tenantId: "demo", id: spec.id });
+            await dataSource
+                .getRepository(ConfigResourceMetadataEntity)
+                .delete({
+                    tenantId: "demo",
+                    kind: "KeyChain",
+                    resourceId: spec.id,
+                });
+        }
+    });
+
     it("keeps the secret of a !generate client whose document did not change since it was applied", async () => {
         const service = app.get(ConfigBundleService);
         const apply = app.get(ConfigBundleApplyService);

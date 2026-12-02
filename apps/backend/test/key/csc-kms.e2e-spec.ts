@@ -1,4 +1,9 @@
-import { createPrivateKey, type KeyObject } from "node:crypto";
+import {
+    createHash,
+    createPrivateKey,
+    type KeyObject,
+    randomUUID,
+} from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import {
     createServer,
@@ -12,12 +17,19 @@ import { join } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
+import { getRepositoryToken } from "@nestjs/typeorm";
 import { p256, p384, p521 } from "@noble/curves/nist.js";
+import { compactVerify, decodeProtectedHeader, importX509 } from "jose";
 import request from "supertest";
+import type { Repository } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { SIGNING_ALG_SPECS } from "../../src/crypto/key/domain/signing-algs.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
+import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.js";
+import type { CredentialConfiguration } from "../../src/issuer/configuration/credentials/domain/credential-configuration.js";
+import { SdjwtvcIssuerService } from "../../src/issuer/configuration/credentials/issuer/sdjwtvc-issuer/sdjwtvc-issuer.service.js";
+import type { SessionData } from "../../src/session/domain/session-data.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { getToken } from "../utils.js";
 import { createSelfSignedCa, expectCertificateSignedBy } from "../utils-ec.js";
@@ -435,6 +447,50 @@ describe("Key Chain - CSC KMS adapter (e2e)", () => {
         expect(keyRes.body.activeCertificate).toBeDefined();
         // The self-signed certificate was signed through signHash.
         expectCertificateSignedBy(keyRes.body.activeCertificate.pem, "ES256");
+    });
+
+    test("credentials signed through CSC carry x5u and x5t#S256 of the served chain", async () => {
+        const createRes = await request(app.getHttpServer())
+            .post("/key-chain")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                type: KeyChainType.Standalone,
+                usageType: "attestation",
+                kmsProvider: PROVIDER_ID,
+                credentialHeaders: { x5u: true, thumbprint: true },
+            })
+            .expect(201);
+        const keyChainId: string = createRes.body.id;
+        const { tenantId } = await app
+            .get<Repository<KeyChainEntity>>(getRepositoryToken(KeyChainEntity))
+            .findOneByOrFail({ id: keyChainId });
+
+        const credential = await app.get(SdjwtvcIssuerService).issue({
+            credentialConfiguration: {
+                id: "csc-pid",
+                config: { format: "dc+sd-jwt" },
+                vct: "urn:example:csc",
+                keyChainId,
+                fields: [],
+            } as unknown as CredentialConfiguration,
+            session: { id: randomUUID(), tenantId } as SessionData,
+            claims: { given_name: "Erika" },
+        });
+        const jwt = credential.split("~")[0];
+        const header = decodeProtectedHeader(jwt);
+        const leafDer = Buffer.from(header.x5c![0], "base64");
+        expect(header["x5t#S256"]).toBe(
+            createHash("sha256").update(leafDer).digest("base64url"),
+        );
+        const served = await request(app.getHttpServer())
+            .get(new URL(header.x5u!).pathname)
+            .expect(200);
+        expect(served.text).toContain(leafDer.toString("base64").slice(0, 40));
+        const leafPem = served.text.match(
+            /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/,
+        )![0];
+        // Signed by the CSC service with the key of the served certificate.
+        await compactVerify(jwt, await importX509(leafPem, header.alg!));
     });
 
     test("creates an ES384 key chain from a P-384 credential with SHA-384 OIDs", async () => {

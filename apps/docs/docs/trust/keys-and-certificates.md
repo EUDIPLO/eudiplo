@@ -127,6 +127,10 @@ Key chains without rotation are never rotated automatically: once their certific
 Rotating a standalone or imported key chain replaces its certificate with a self-signed one. Do not rotate key chains whose certificate comes from a registrar or an external PKI; import the renewed key and certificate, [request a renewed certificate with a CSR](#request-a-certificate-with-a-csr), or use an external CA chain.
 :::
 
+## Certificate headers in credentials
+
+Credentials always carry the signing certificate chain (`x5c`, `x5chain`). An attestation key chain can add `x5u` and the certificate thumbprint as well, as ETSI TS 119 472-1 requires for QEAA and PuB-EAA: see [Certificate headers in credentials](credential-certificate-headers.md).
+
 ## Authorization server key chain
 
 The hosted [authorization servers](../issuance/authorization-servers.md) (built-in, chained and OID4VP) sign their access tokens only with a key chain of usage type `authorizationServer`, never with the access certificate or a credential signing key. Only EUDIPLO verifies these tokens, with the keys in the authorization server's JWKS (`/.well-known/jwks.json/issuers/{tenant}` for the built-in server), so the key chain needs no certificate from a CA. The tenant's [OpenID Provider](../presentation/openid-connect.md) signs its ID tokens with the tenant's authorization server key chain too; relying parties verify them with `/verifiers/{tenant}/oidc/jwks`, so a rotation reaches them through that JWKS.
