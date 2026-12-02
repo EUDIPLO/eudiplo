@@ -1963,26 +1963,36 @@ export class ConfigBundleService {
             where: { tenantId },
             select: { tenantId: true, signedMetadata: true },
         });
-        const issues: ConfigMigrationIssue[] = [];
-        for (const { document, keyChainId } of named) {
-            const refusal = await this.signedMetadataKeyChainRefusal(
-                tenantId,
-                documents,
-                keyChainId,
-            );
-            if (!refusal) continue;
-            issues.push({
-                severity:
-                    signedMetadataKeyChainId(stored) === keyChainId
-                        ? "warning"
-                        : "error",
-                code: refusal.code,
-                path: "/spec/signedMetadata/keyChainId",
-                message: refusal.message,
-                resource: { kind: document.kind, id: resourceId(document) },
-            });
-        }
-        return issues;
+        const refusals = await Promise.all(
+            named.map(({ keyChainId }) =>
+                this.signedMetadataKeyChainRefusal(
+                    tenantId,
+                    documents,
+                    keyChainId,
+                ),
+            ),
+        );
+        return named.flatMap(
+            ({ document, keyChainId }, index): ConfigMigrationIssue[] => {
+                const refusal = refusals[index];
+                if (!refusal) return [];
+                return [
+                    {
+                        severity:
+                            signedMetadataKeyChainId(stored) === keyChainId
+                                ? "warning"
+                                : "error",
+                        code: refusal.code,
+                        path: "/spec/signedMetadata/keyChainId",
+                        message: refusal.message,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    },
+                ];
+            },
+        );
     }
 
     /**
