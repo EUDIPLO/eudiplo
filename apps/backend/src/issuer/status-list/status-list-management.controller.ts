@@ -9,7 +9,6 @@ import {
     Patch,
     Post,
 } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
 import {
     ApiConflictResponse,
     ApiCreatedResponse,
@@ -38,16 +37,12 @@ import { StatusListService } from "./status-list.service.js";
 @Controller("status-lists")
 @Secured([Role.Issuances])
 export class StatusListManagementController {
-    constructor(
-        private readonly statusListService: StatusListService,
-        private readonly configService: ConfigService,
-    ) {}
+    constructor(private readonly statusListService: StatusListService) {}
 
     /**
      * Convert a StatusListEntity to a response DTO.
      */
     private toResponseDto(entity: StatusListEntity): StatusListResponseDto {
-        const baseUrl = this.configService.getOrThrow<string>("PUBLIC_URL");
         return {
             id: entity.id,
             tenantId: entity.tenantId,
@@ -57,7 +52,15 @@ export class StatusListManagementController {
             capacity: entity.elements.length,
             usedEntries: entity.elements.length - entity.stack.length,
             availableEntries: entity.stack.length,
-            uri: `${baseUrl}/issuers/${entity.tenantId}/status-management/status-list/${entity.id}`,
+            uri: this.statusListService.listUri(entity, "jwt"),
+            cwtUri: this.statusListService.listUri(entity, "cwt"),
+            publication: {
+                pending: entity.publicationPending,
+                publishedAt: entity.publishedAt ?? null,
+                attempts: entity.publicationAttempts,
+                retryAt: entity.publicationRetryAt ?? null,
+                error: entity.publicationError ?? null,
+            },
             createdAt: entity.createdAt,
             expiresAt: entity.expiresAt,
         };

@@ -53,19 +53,41 @@
               </mat-form-field>
 
               <mat-form-field appearance="outline" subscriptSizing="dynamic">
-                <mat-label>URI</mat-label>
+                <mat-label>{{ hasCwtUri() ? 'JWT URI (SD-JWT VC)' : 'URI' }}</mat-label>
                 <input matInput [value]="statusList.uri" readonly title="Status List URI" />
                 <button
                   type="button"
                   matSuffix
                   matIconButton
                   (click)="copyUri()"
-                  matTooltip="Copy URI"
-                  aria-label="Copy URI"
+                  [matTooltip]="hasCwtUri() ? 'Copy JWT URI' : 'Copy URI'"
+                  [attr.aria-label]="hasCwtUri() ? 'Copy JWT URI' : 'Copy URI'"
                 >
                   <mat-icon>content_copy</mat-icon>
                 </button>
               </mat-form-field>
+
+              @if (hasCwtUri()) {
+                <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                  <mat-label>CWT URI (mDOC)</mat-label>
+                  <input
+                    matInput
+                    [value]="statusList.cwtUri"
+                    readonly
+                    title="Status List CWT URI"
+                  />
+                  <button
+                    type="button"
+                    matSuffix
+                    matIconButton
+                    (click)="copyCwtUri()"
+                    matTooltip="Copy CWT URI"
+                    aria-label="Copy CWT URI"
+                  >
+                    <mat-icon>content_copy</mat-icon>
+                  </button>
+                </mat-form-field>
+              }
 
               <dl class="stats">
                 <div>
@@ -117,7 +139,11 @@
                       }
                       @case ('expired') {
                         <span class="badge status-danger">{{ getExpirationLabel() }}</span>
-                        <span class="muted">Will regenerate on next request</span>
+                        <span class="muted">{{
+                          hasCwtUri()
+                            ? 'Renewal did not run, so verifiers get an expired token from the publication target. Check the key chain of this list and the publication target.'
+                            : 'Will regenerate on next request'
+                        }}</span>
                       }
                       @default {
                         <span class="muted">JWT not generated yet</span>
@@ -125,6 +151,36 @@
                     }
                   </dd>
                 </div>
+                @if (publicationState(); as state) {
+                  <div>
+                    <dt>Publication</dt>
+                    <dd>
+                      @switch (state) {
+                        @case ('failed') {
+                          <span class="badge status-danger">Push failing</span>
+                          <span class="muted"
+                            >{{ statusList.publication.error }} ({{ attemptsLabel()
+                            }}{{
+                              statusList.publication.retryAt
+                                ? ', next try ' + (statusList.publication.retryAt | date: 'medium')
+                                : ''
+                            }}). Check the endpoint, bucket and credentials of the publication
+                            target.</span
+                          >
+                        }
+                        @case ('published') {
+                          <span class="badge status-active">Published</span>
+                          <span class="muted"
+                            >Pushed {{ statusList.publication.publishedAt | date: 'medium'
+                            }}{{
+                              statusList.publication.pending ? ', newer tokens waiting' : ''
+                            }}</span
+                          >
+                        }
+                      }
+                    </dd>
+                  </div>
+                }
                 <div>
                   <dt>Created</dt>
                   <dd>{{ statusList.createdAt | date: 'medium' }}</dd>

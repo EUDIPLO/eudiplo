@@ -40,6 +40,7 @@ import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/data
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
 import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
+import { AddStatusListPublication1788100000000 } from "../src/database/migrations/1788100000000-AddStatusListPublication.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
@@ -1530,6 +1531,60 @@ describe("Migration tests", () => {
         "AddDeferredApproval1788000000000 (session.createdBy)",
         new AddDeferredApproval1788000000000(),
         "createdBy",
+    );
+
+    const statusListPublicationEntities = async () => {
+        const [{ StatusListEntity }, { TenantEntity }, { ClientEntity }] =
+            await Promise.all([
+                import(
+                    "../src/issuer/status-list/entities/status-list.entity.js"
+                ),
+                import("../src/auth/tenant/entities/tenant.entity.js"),
+                import("../src/auth/client/entities/client.entity.js"),
+            ]);
+        return [StatusListEntity, TenantEntity, ClientEntity];
+    };
+
+    describeNullableColumn(
+        "AddStatusListPublication1788100000000 (status_list_entity)",
+        new AddStatusListPublication1788100000000(),
+        {
+            table: "status_list_entity",
+            column: "publicationAttempts",
+            entities: statusListPublicationEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "status_list_entity" ("id", "tenantId", "elements", "stack", "bits", "version") VALUES ('list-1', 't', '[0]', '[]', 1, 1)`,
+            ],
+            row: `"id" = 'list-1'`,
+            defaultValue: { sqlite: 0, postgres: 0 },
+            // An existing list keeps EUDIPLO's URI and has nothing pushed yet.
+            afterUp: async (dataSource) => {
+                const [row] = await dataSource.query(
+                    `SELECT "uri", "cwtUri", "publishedTarget", "publicationRetryAt" FROM "status_list_entity"`,
+                );
+                expect(row).toEqual({
+                    uri: null,
+                    cwtUri: null,
+                    publishedTarget: null,
+                    publicationRetryAt: null,
+                });
+            },
+        },
+    );
+
+    describeNullableColumn(
+        "AddStatusListPublication1788100000000 (tenant_entity)",
+        new AddStatusListPublication1788100000000(),
+        {
+            table: "tenant_entity",
+            column: "statusListPublication",
+            entities: statusListPublicationEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+            ],
+            row: `"id" = 't'`,
+        },
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

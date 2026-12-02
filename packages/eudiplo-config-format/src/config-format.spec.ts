@@ -67,7 +67,7 @@ describe("portable schema identity and migrations", () => {
         },
         { ...file, $schema: `${schemaUrl("Tenant")}?version=1` },
         { ...file, $schema: schemaUrl("Tenant", 99) },
-        { ...file, $schema: schemaUrl("Tenant", 6) },
+        { ...file, $schema: schemaUrl("Tenant", 7) },
         { ...file, metadata: { generation: 0 } },
         { ...file, metadata: { id: "tenant" } },
         { ...file, spec: [] },
@@ -1397,7 +1397,7 @@ describe("portable schema identity and migrations", () => {
         ).toEqual([]);
     });
 
-    it("upgrades a v1 tenant to v5 unchanged", () => {
+    it("upgrades a v1 tenant to v6 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("Tenant", 1),
             metadata: { generation: 4 },
@@ -1410,8 +1410,9 @@ describe("portable schema identity and migrations", () => {
             "tenant-v3-default-key-chains",
             "tenant-v4-key-chain-defaults",
             "tenant-v5-retention",
+            "tenant-v6-status-list-publication",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 4 });
         expect(
@@ -1430,8 +1431,11 @@ describe("portable schema identity and migrations", () => {
         };
         const result = migrateDocument(v4, validateConfigDocument);
         expect(result.issues).toEqual([]);
-        expect(result.migrations).toEqual(["tenant-v5-retention"]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
+        expect(result.migrations).toEqual([
+            "tenant-v5-retention",
+            "tenant-v6-status-list-publication",
+        ]);
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
         expect(result.document.spec).toEqual(v4.spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -1449,6 +1453,48 @@ describe("portable schema identity and migrations", () => {
             },
         };
         expect(migrateDocument(v5, validateConfigDocument).issues).toEqual([]);
+    });
+
+    it("upgrades a v5 tenant to v6 unchanged, and v6 accepts a status list publication target", () => {
+        const v5 = {
+            $schema: schemaUrl("Tenant", 5),
+            metadata: { generation: 1 },
+            spec: { name: "Demo Tenant", statusListConfig: { ttl: 3600 } },
+        };
+        const result = migrateDocument(v5, validateConfigDocument);
+        expect(result.issues).toEqual([]);
+        expect(result.migrations).toEqual([
+            "tenant-v6-status-list-publication",
+        ]);
+        expect(result.document.spec).toEqual(v5.spec);
+        expect(
+            migrateDocument(result.document, validateConfigDocument).migrations,
+        ).toEqual([]);
+        const v6 = {
+            ...result.document,
+            spec: {
+                name: "Demo Tenant",
+                statusListPublication: {
+                    type: "s3",
+                    endpoint: "https://s3.eu-central-1.amazonaws.com",
+                    region: "eu-central-1",
+                    bucket: "status",
+                    accessKeyId: "AKIAEXAMPLE",
+                    secretAccessKey: "${env:DEMO__STATUS_SECRET}",
+                    publicBaseUrl: "https://status.example.com",
+                },
+            },
+        };
+        expect(migrateDocument(v6, validateConfigDocument).issues).toEqual([]);
+    });
+
+    it("reads a bare tenant file with a publication target as v6", () => {
+        expect(
+            bareFileVersion("Tenant", {
+                name: "Demo",
+                statusListPublication: { type: "s3" },
+            }),
+        ).toBe(6);
     });
 
     it("moves the v2 default access key chain into defaultKeyChains", () => {
@@ -1481,7 +1527,7 @@ describe("portable schema identity and migrations", () => {
                 },
                 validateConfigDocument,
             );
-            expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
+            expect(result.document.$schema).toBe(schemaUrl("Tenant", 6));
             expect(result.document.spec).toEqual({ name: "Demo Tenant" });
             expect(result.document.metadata).toEqual({ generation: 2 });
             expect(result.issues).toEqual([

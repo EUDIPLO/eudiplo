@@ -22,6 +22,7 @@ import { isRole } from "../../auth/roles/role.enum.js";
 import { assertMayGrantRoles } from "../../auth/roles/role-grants.js";
 import { defaultKeyChainsOrNull } from "../../auth/tenant/domain/tenant-data.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
+import type { StatusListPublication } from "../../auth/tenant/schemas/status-list-publication.schema.js";
 import { KeyChainType } from "../../crypto/key/dto/key-chain-create.dto.js";
 import { KeyUsage } from "../../crypto/key/entities/key-chain.entity.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
@@ -33,6 +34,7 @@ import { CredentialConfigService } from "../../issuer/configuration/credentials/
 import { IssuanceService } from "../../issuer/configuration/issuance/issuance.service.js";
 import { IssuancePolicyService } from "../../issuer/configuration/issuance-policy/issuance-policy.service.js";
 import { WebhookEndpointService } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.service.js";
+import { StatusListPublicationService } from "../../issuer/status-list/status-list-publication.service.js";
 import { StatusListService } from "../../issuer/status-list/status-list.service.js";
 import { TrustListService } from "../../issuer/trust-list/trustlist.service.js";
 import { FilesService } from "../../storage/files.service.js";
@@ -117,6 +119,7 @@ export class ConfigBundleApplyService {
         private readonly trustListService: TrustListService,
         private readonly federationTrustAnchorService: FederationTrustAnchorService,
         private readonly statusListService: StatusListService,
+        private readonly statusListPublicationService: StatusListPublicationService,
         private readonly issuancePolicyService: IssuancePolicyService,
         @Inject(CLIENTS_PROVIDER)
         private readonly clientsProvider: ClientsProvider,
@@ -367,6 +370,7 @@ export class ConfigBundleApplyService {
                 sourceHash: documentSourceHash(document),
             };
             if (write && document.kind === "Tenant") {
+                await this.assertTenantDocument(tenantId, document);
                 // These writes share a database, so commit the config and ownership together.
                 add(
                     {
@@ -622,6 +626,7 @@ export class ConfigBundleApplyService {
         const spec = structuredClone(document.spec) as Record<string, any>;
         switch (document.kind) {
             case "Tenant":
+                await this.assertTenantDocument(tenantId, document);
                 await this.tenants.update({ id: tenantId }, spec);
                 return;
             case "KeyChainDefaults":
@@ -977,6 +982,29 @@ export class ConfigBundleApplyService {
             });
         };
         await this.kmsKeyOwnershipService.exclusive(tenantId, attach);
+    }
+
+    /**
+     * Checks the status list publication target of a Tenant document: the
+     * endpoint against the outbound URL policy and a secret reference
+     * against the secret policy.
+     *
+     * @throws BadRequestException naming the field
+     * @throws ConflictException when a list served from the target would
+     * lose its URI
+     */
+    private async assertTenantDocument(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<void> {
+        const target = (document.spec as { statusListPublication?: unknown })
+            .statusListPublication;
+        if (target)
+            await this.statusListPublicationService.assertImportedTarget(
+                tenantId,
+                target as StatusListPublication,
+                "spec.statusListPublication",
+            );
     }
 
     /**

@@ -29,6 +29,7 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Webhook endpoint   | `auth.config.value` | Each time a webhook is sent            |
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
+| Tenant (`info.json`, `PUT /api/status-list-config/publication`) | `statusListPublication.secretAccessKey` ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | Each time status list tokens are pushed; the destination is the target's `endpoint` |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
 | Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach. Without a policy, a client secret that is a reference is refused |
 
@@ -140,13 +141,15 @@ instead of the namespace.
   `WebhookEndpoint:auth.config.value`,
   `AttributeProvider:auth.config.value`,
   `IssuanceConfig:authorizationServers.*.upstream.clientSecret`,
+  `Tenant:statusListPublication.secretAccessKey`,
   `KmsConfig:providers.*.vaultToken`. `*` stands for any key or position, and
   a position in a list is always `*`; a field with a number in its place is
   refused. A field names the kind of
   credential, never one provider or server: positions change when a list is
   reordered, and a tenant chooses the positions and IDs of what it writes.
   What ties a bound secret down is the tenant, the field and the address. The URL of an
-  API key is the endpoint's or provider's `url`. An upstream client secret is
+  API key is the endpoint's or provider's `url`, and that of the secret
+  access key of a status list publication target its `endpoint`. An upstream client secret is
   checked for `upstream.issuer` when it is stored and, when it is sent, also
   for the token endpoint that the issuer's discovery document names: list the
   origins of both when they differ.

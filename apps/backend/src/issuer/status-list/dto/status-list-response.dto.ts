@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { BitsPerStatus } from "@owf/token-status-list";
+import { StatusListPublicationStateDto } from "./status-list-publication.dto.js";
 
 /**
  * DTO representing a status list entity for API responses.
@@ -86,11 +87,34 @@ export class StatusListResponseDto {
      * The URI where this status list can be accessed.
      */
     @ApiProperty({
-        description: "The public URI for this status list",
+        description:
+            "The URI credentials reference for this status list: EUDIPLO's endpoint, or the JWT at the publication target for a list created while the target had a publicBaseUrl.",
         example:
-            "https://example.com/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000",
+            "https://example.com/issuers/demo/status-management/status-list/550e8400-e29b-41d4-a716-446655440000",
     })
     uri!: string;
+
+    /**
+     * The URI mDOC credentials reference; differs from {@link uri} for a
+     * list served from the publication target.
+     */
+    @ApiProperty({
+        description:
+            "The URI mDOC credentials reference for the CWT. The same as uri unless the list is served from the publication target.",
+        example:
+            "https://status.example.com/status-lists/550e8400-e29b-41d4-a716-446655440000.cwt",
+    })
+    cwtUri!: string;
+
+    /**
+     * The push of the list's tokens to the tenant's publication target.
+     */
+    @ApiProperty({
+        description:
+            "State of the push of the list's tokens to the tenant's publication target. Without a target, pending stays true and nothing is pushed.",
+        type: () => StatusListPublicationStateDto,
+    })
+    publication!: StatusListPublicationStateDto;
 
     /**
      * Timestamp when this status list was created.
