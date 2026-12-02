@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 6));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 7));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,7 +706,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 6));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 7));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
     });
 
@@ -847,7 +847,7 @@ describe("config upgrade", () => {
         expect(sessions.$schema).toBe(v2Url);
         expect(sessions.spec).toEqual(bare);
     });
-    it("wraps a bare credential configuration with subjectBinding as v6", async () => {
+    it("wraps a bare credential configuration with subjectBinding as v7", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "subject-binding-folder");
         await mkdir(join(source, "issuance", "credentials"), {
@@ -886,7 +886,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 6));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 7));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
