@@ -13617,6 +13617,31 @@ export const IssuerRegistrationCertificateConfigSchema = {
     additionalProperties: false
 } as const;
 
+export const SignedMetadataConfigSchema = {
+    type: 'object',
+    properties: {
+        enabled: {
+            type: 'boolean',
+            description: 'Whether a request with Accept: application/jwt gets the metadata as a signed JWT. false serves unsigned JSON only.',
+            default: true
+        },
+        keyChainId: {
+            type: 'string',
+            minLength: 1,
+            description: 'ID of a key chain with usage type "access" and a certificate issued by a CA (not self-signed) that signs the Credential Issuer metadata, instead of the tenant\'s default access key chain. Its certificate chain goes into the x5c header.',
+            example: 'issuer-access'
+        },
+        lifetimeSeconds: {
+            type: 'number',
+            minimum: 60,
+            maximum: 31536000,
+            description: 'Lifetime (exp - iat) of the signed metadata in seconds. Defaults to 86400.',
+            default: 86400
+        }
+    },
+    additionalProperties: false
+} as const;
+
 export const DisplayLogoSchema = {
     type: 'object',
     properties: {
@@ -13764,6 +13789,17 @@ export const IssuanceConfigSchema = {
             ],
             description: 'Default lifetime of credential offers in seconds. Can be overridden per offer request. Unset: offers do not expire.',
             minimum: 1
+        },
+        signedMetadata: {
+            description: 'Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant\'s default access key chain.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SignedMetadataConfig'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         },
         tenant: {
             description: 'The tenant that owns this object.',
@@ -13915,6 +13951,17 @@ export const UpdateIssuanceDtoSchema = {
             ],
             description: 'Default lifetime of credential offers in seconds. Can be overridden per offer request. Unset: offers do not expire.',
             minimum: 1
+        },
+        signedMetadata: {
+            description: 'Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant\'s default access key chain.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SignedMetadataConfig'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         },
         batchSize: {
             type: 'number',

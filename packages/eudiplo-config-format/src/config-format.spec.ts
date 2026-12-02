@@ -104,7 +104,7 @@ describe("portable schema identity and migrations", () => {
         expect(result.migrations).toEqual(["rename-name"]);
     });
 
-    it("upgrades a v1 issuance configuration to v7 unchanged", () => {
+    it("upgrades a v1 issuance configuration to v8 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("IssuanceConfig", 1),
             metadata: { generation: 2 },
@@ -122,8 +122,9 @@ describe("portable schema identity and migrations", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-signed-metadata",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -1782,6 +1783,7 @@ describe("IssuanceConfig v4 to v5", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-signed-metadata",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v4(entityId).spec);
@@ -1829,6 +1831,7 @@ describe("IssuanceConfig v5 to v6", () => {
         expect(result.migrations).toEqual([
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-signed-metadata",
         ]);
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -1837,7 +1840,7 @@ describe("IssuanceConfig v5 to v6", () => {
                 path: "/spec/signingKeyId",
             }),
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.document.spec).toEqual(v5().spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -2616,6 +2619,7 @@ describe("IssuanceConfig v6 to v7", () => {
 
         expect(result.migrations).toEqual([
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-signed-metadata",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registrationCertificate).toEqual({
@@ -2699,6 +2703,71 @@ describe("IssuanceConfig v6 to v7", () => {
                 message: "Unknown property: mode",
             }),
         );
+    });
+});
+
+describe("IssuanceConfig v7 to v8", () => {
+    const authorizationServers = [{ id: "issuer", type: "built-in" }];
+
+    it("accepts signedMetadata only from v8 on", () => {
+        const spec = {
+            authorizationServers,
+            signedMetadata: { keyChainId: "issuer-access", lifetimeSeconds: 600 },
+        };
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("IssuanceConfig", 8), spec }),
+            ),
+        ).toEqual([]);
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("IssuanceConfig", 7), spec }),
+            ).map((issue) => issue.message),
+        ).toContain("Unknown property: signedMetadata");
+    });
+
+    it("accepts turning signing off or a lifetime alone, and refuses a lifetime under a minute", () => {
+        const validate = (signedMetadata: unknown) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuanceConfig", 8),
+                    spec: { authorizationServers, signedMetadata },
+                }),
+            );
+        for (const signedMetadata of [
+            {},
+            { enabled: false },
+            { lifetimeSeconds: 600 },
+            { lifetimeSeconds: 31536000 },
+            null,
+        ]) {
+            expect(validate(signedMetadata)).toEqual([]);
+        }
+        for (const signedMetadata of [
+            { keyChainId: "k", lifetimeSeconds: 59 },
+            { lifetimeSeconds: 31536001 },
+            { keyChainId: "" },
+            { signed: true },
+        ]) {
+            expect(validate(signedMetadata)).not.toEqual([]);
+        }
+    });
+
+    it("upgrades a v7 file unchanged, once", () => {
+        const v7 = {
+            $schema: schemaUrl("IssuanceConfig", 7),
+            metadata: { generation: 3 },
+            spec: { authorizationServers, offerLifetimeSeconds: 600 },
+        };
+        const result = migrateDocument(v7, validateConfigDocument);
+
+        expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata"]);
+        expect(result.issues).toEqual([]);
+        expect(result.document.spec).toEqual(v7.spec);
+        expect(result.document.metadata).toEqual(v7.metadata);
+        expect(
+            migrateDocument(result.document, validateConfigDocument).migrations,
+        ).toEqual([]);
     });
 });
 

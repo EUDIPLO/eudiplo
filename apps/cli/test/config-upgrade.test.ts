@@ -542,7 +542,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.spec).toEqual(valid);
     });
 
@@ -1256,7 +1256,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(join(cwd, "issuance.json.upgraded.json"), "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.spec.registrationCertificate).toEqual({ enabled: true });
         expect(output.stderr).toContain(
             "warning ISSUER_REGISTRATION_CERTIFICATE_NOT_GENERATED",
@@ -1562,7 +1562,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.spec).toEqual({ authorizationServers });
     });
     it("reads a bare authorization server key chain export as KeyChain v4", async () => {

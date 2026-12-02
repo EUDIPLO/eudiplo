@@ -31,6 +31,7 @@ import {
 import { DisplayInfo } from "../dto/display.dto.js";
 import { FederationConfig } from "../dto/federation-config.dto.js";
 import { IssuerRegistrationCertificateConfig } from "../dto/issuer-registration-certificate.dto.js";
+import { SignedMetadataConfig } from "../dto/signed-metadata-config.dto.js";
 
 class WalletProviderTrustListRefDto {
     @ApiPropertyOptional({
@@ -264,6 +265,21 @@ export class IssuanceConfig {
     })
     @Column("int", { nullable: true })
     offerLifetimeSeconds?: number | null;
+
+    /**
+     * Signed Credential Issuer metadata (OpenID4VCI 1.0 Section 12.2.3). A
+     * metadata request with `Accept: application/jwt` gets the metadata as a
+     * JWT, signed with the tenant's default access key chain unless
+     * `keyChainId` names another; `enabled: false` turns signing off.
+     */
+    @ApiPropertyOptional({
+        type: () => SignedMetadataConfig,
+        nullable: true,
+        description:
+            "Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.",
+    })
+    @Column({ type: "json", nullable: true })
+    signedMetadata?: SignedMetadataConfig | null;
 
     /**
      * The timestamp when the VP request was created.

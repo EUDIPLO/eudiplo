@@ -803,6 +803,22 @@
                       >
                     </div>
                   </mat-slide-toggle>
+
+                  <p class="section-hint" data-testid="signed-metadata-hint">
+                    <mat-icon>info</mat-icon>
+                    @if (signedMetadata?.enabled === false) {
+                      Signed issuer metadata is off: wallets that ask for a JWT get unsigned JSON.
+                      Use JSON View to change it (<code>signedMetadata</code>).
+                    } @else if (signedMetadata?.keyChainId) {
+                      Wallets that ask for a JWT get the metadata signed with key chain
+                      {{ signedMetadata.keyChainId }}. Use JSON View to change it
+                      (<code>signedMetadata</code>).
+                    } @else {
+                      Wallets that ask for a JWT get the metadata signed with the default access key
+                      chain. To sign with another access key chain, or to turn signing off, set
+                      <code>signedMetadata</code> in JSON View.
+                    }
+                  </p>
                 </mat-card-content>
               </mat-card>
             </mat-expansion-panel>

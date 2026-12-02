@@ -50,7 +50,7 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 7,
+        version: 8,
     },
     CredentialConfig: {
         slug: "credential-config",
@@ -1045,6 +1045,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     issuanceConfigV4ToV5,
     issuanceConfigV5ToV6,
     issuanceConfigV6ToV7,
+    {
+        id: "issuance-config-v8-signed-metadata",
+        kind: "IssuanceConfig",
+        from: 7,
+        to: 8,
+        // v8 only adds the optional signedMetadata (signing on or off, the
+        // signing access key chain and the lifetime): a v7 spec is a valid v8
+        // spec whose metadata is signed as before.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "client-v2-read-and-status-roles",
         kind: "Client",

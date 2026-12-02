@@ -6366,6 +6366,21 @@ export type IssuerRegistrationCertificateConfig = {
     supportUri?: string;
 };
 
+export type SignedMetadataConfig = {
+    /**
+     * Whether a request with Accept: application/jwt gets the metadata as a signed JWT. false serves unsigned JSON only.
+     */
+    enabled?: boolean;
+    /**
+     * ID of a key chain with usage type "access" and a certificate issued by a CA (not self-signed) that signs the Credential Issuer metadata, instead of the tenant's default access key chain. Its certificate chain goes into the x5c header.
+     */
+    keyChainId?: string;
+    /**
+     * Lifetime (exp - iat) of the signed metadata in seconds. Defaults to 86400.
+     */
+    lifetimeSeconds?: number;
+};
+
 export type DisplayLogo = {
     uri: string;
     alt_text?: string;
@@ -6426,6 +6441,10 @@ export type IssuanceConfig = {
      * Default lifetime of credential offers in seconds. Can be overridden per offer request. Unset: offers do not expire.
      */
     offerLifetimeSeconds?: number | null;
+    /**
+     * Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.
+     */
+    signedMetadata?: SignedMetadataConfig | null;
     /**
      * The tenant that owns this object.
      */
@@ -6501,6 +6520,10 @@ export type UpdateIssuanceDto = {
      * Default lifetime of credential offers in seconds. Can be overridden per offer request. Unset: offers do not expire.
      */
     offerLifetimeSeconds?: number | null;
+    /**
+     * Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.
+     */
+    signedMetadata?: SignedMetadataConfig | null;
     /**
      * Value to determine the amount of credentials that are issued in a batch.
      * Default is 1.

@@ -1,5 +1,7 @@
+import { webcrypto } from "node:crypto";
 import { HttpStatus, NotFoundException } from "@nestjs/common";
-import { describe, expect, it, vi } from "vitest";
+import * as x509 from "@peculiar/x509";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MediaType } from "../../../../shared/utils/media-type/media-type.enum.js";
 import { IssuanceConfigurationNotFound } from "../../../configuration/issuance/domain/issuance-configuration.js";
 import { WellKnownException } from "../exceptions/index.js";
@@ -73,10 +75,7 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
     }
 
     const handlers: [string, (s: WellKnownService) => Promise<unknown>][] = [
-        [
-            "issuer metadata",
-            (s) => s.getIssuerMetadata("verifier", MediaType.APPLICATION_JSON),
-        ],
+        ["issuer metadata", (s) => s.getIssuerMetadata("verifier", false)],
         [
             "authorization server metadata",
             (s) => s.getAuthzMetadata("verifier"),
@@ -121,7 +120,7 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
         const error = await failing(
             new IssuanceConfigurationNotFound("verifier"),
         )
-            .getIssuerMetadata("verifier", MediaType.APPLICATION_JSON)
+            .getIssuerMetadata("verifier", false)
             .catch((e: unknown) => e);
 
         expect((error as WellKnownException).getResponse()).toEqual({
@@ -143,6 +142,12 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
                     }),
                 },
                 sdk: { issuer: vi.fn() },
+                issuanceService: {
+                    getIssuanceConfiguration: vi.fn().mockResolvedValue({
+                        signedMetadata: { keyChainId: "gone" },
+                    }),
+                },
+                logger: { warn: vi.fn() },
                 certService: {
                     find: vi
                         .fn()
@@ -156,10 +161,21 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
         ) as WellKnownService;
 
         const error = await service
-            .getIssuerMetadata("issuer", MediaType.APPLICATION_JWT)
+            .getIssuerMetadata("issuer", true)
             .catch((e: unknown) => e);
 
         expect((error as WellKnownException).getStatus()).toBe(500);
+        // The reason goes to the log, not to the wallet.
+        expect(
+            JSON.stringify((error as WellKnownException).getResponse()),
+        ).not.toContain("usage type");
+        expect(
+            (
+                service as unknown as {
+                    logger: { warn: ReturnType<typeof vi.fn> };
+                }
+            ).logger.warn,
+        ).toHaveBeenCalledWith(expect.stringContaining('"gone"'));
     });
 
     it("passes a WellKnownException through unchanged", async () => {
@@ -170,5 +186,198 @@ describe("WellKnownService for a tenant without Issuer Settings", () => {
             .catch((e: unknown) => e);
 
         expect(error).toBe(original);
+    });
+});
+
+describe("WellKnownService signed issuer metadata", () => {
+    const metadata = { credential_issuer: "https://issuer/issuers/t" };
+    let caIssuedPem: string;
+
+    beforeAll(async () => {
+        const algorithm = {
+            name: "ECDSA",
+            namedCurve: "P-256",
+            hash: "SHA-256",
+        };
+        const crypto = webcrypto as Crypto;
+        const keys = () =>
+            crypto.subtle.generateKey(algorithm, true, [
+                "sign",
+                "verify",
+            ]) as Promise<CryptoKeyPair>;
+        const caKeys = await keys();
+        const leaf = await x509.X509CertificateGenerator.create(
+            {
+                serialNumber: "02",
+                subject: "CN=Issuer",
+                issuer: "CN=Access CA",
+                notBefore: new Date(Date.now() - 60_000),
+                notAfter: new Date(Date.now() + 3_600_000),
+                signingAlgorithm: algorithm,
+                publicKey: (await keys()).publicKey,
+                signingKey: caKeys.privateKey,
+            },
+            crypto,
+        );
+        caIssuedPem = leaf.toString("pem");
+    });
+
+    function issuer(signedMetadata: object | null | undefined) {
+        const keyChain = { id: "access", usageType: "access" };
+        const deps = {
+            buildIssuerMetadata: {
+                execute: vi
+                    .fn()
+                    .mockResolvedValue({ credentialIssuer: metadata }),
+            },
+            sdk: { issuer: vi.fn() },
+            issuanceService: {
+                getIssuanceConfiguration: vi
+                    .fn()
+                    .mockResolvedValue({ signedMetadata }),
+            },
+            certService: {
+                find: vi.fn().mockResolvedValue({
+                    keyId: "access",
+                    keyChain,
+                    crt: [],
+                }),
+                getCertChain: vi.fn().mockReturnValue(["leaf", "intermediate"]),
+            },
+            keyChainService: {
+                signJWT: vi.fn().mockResolvedValue("header.payload.signature"),
+            },
+            logger: { warn: vi.fn() },
+        };
+        const service = Object.assign(
+            Object.create(WellKnownService.prototype),
+            deps,
+        ) as WellKnownService;
+        return { service, deps, keyChain };
+    }
+
+    it("serves JSON to a request that does not ask for a JWT", async () => {
+        const { service, deps } = issuer({ keyChainId: "access" });
+
+        await expect(service.getIssuerMetadata("t", false)).resolves.toEqual({
+            mediaType: MediaType.APPLICATION_JSON,
+            body: metadata,
+        });
+        expect(deps.keyChainService.signJWT).not.toHaveBeenCalled();
+    });
+
+    it.each([null, undefined, {}, { enabled: true }])(
+        "signs with the default access key chain while signedMetadata is %j",
+        async (signedMetadata) => {
+            const { service, deps } = issuer(signedMetadata);
+
+            await expect(service.getIssuerMetadata("t", true)).resolves.toEqual(
+                {
+                    mediaType: MediaType.APPLICATION_JWT,
+                    body: "header.payload.signature",
+                },
+            );
+            // No keyId: the tenant's default access key chain.
+            expect(deps.certService.find).toHaveBeenCalledWith({
+                tenantId: "t",
+                type: "access",
+            });
+            const [payload] = deps.keyChainService.signJWT.mock.calls[0];
+            expect(payload.exp - payload.iat).toBe(86400);
+        },
+    );
+
+    it("serves JSON instead of failing when the request also accepts JSON", async () => {
+        const { service, deps } = issuer({ keyChainId: "gone" });
+        deps.certService.find.mockRejectedValue(new Error("not found"));
+
+        await expect(
+            service.getIssuerMetadata("t", true, true),
+        ).resolves.toEqual({
+            mediaType: MediaType.APPLICATION_JSON,
+            body: metadata,
+        });
+        expect(deps.logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining("Serving unsigned issuer metadata"),
+        );
+        // A request for JWT only still fails.
+        const error = await service
+            .getIssuerMetadata("t", true, false)
+            .catch((e: unknown) => e);
+        expect((error as WellKnownException).getStatus()).toBe(500);
+    });
+
+    it("serves JSON to a JWT request when signing is turned off", async () => {
+        const { service, deps } = issuer({
+            enabled: false,
+            keyChainId: "access",
+        });
+
+        await expect(service.getIssuerMetadata("t", true)).resolves.toEqual({
+            mediaType: MediaType.APPLICATION_JSON,
+            body: metadata,
+        });
+        expect(deps.certService.find).not.toHaveBeenCalled();
+    });
+
+    it("signs with the configured key chain, its chain in x5c", async () => {
+        const { service, deps } = issuer({
+            keyChainId: "access",
+            lifetimeSeconds: 600,
+        });
+        deps.certService.find.mockResolvedValue({
+            keyId: "access",
+            crt: [],
+            keyChain: {
+                id: "access",
+                usageType: "access",
+                activeCertificate: caIssuedPem,
+            },
+        });
+
+        await expect(service.getIssuerMetadata("t", true)).resolves.toEqual({
+            mediaType: MediaType.APPLICATION_JWT,
+            body: "header.payload.signature",
+        });
+        expect(deps.certService.find).toHaveBeenCalledWith({
+            tenantId: "t",
+            type: "access",
+            keyId: "access",
+        });
+        const [payload, header, tenant, keyId] =
+            deps.keyChainService.signJWT.mock.calls[0];
+        expect(header).toEqual({
+            typ: "openidvci-issuer-metadata+jwt",
+            x5c: ["leaf", "intermediate"],
+        });
+        expect(payload).toMatchObject({
+            ...metadata,
+            iss: metadata.credential_issuer,
+            sub: metadata.credential_issuer,
+        });
+        expect(payload.exp - payload.iat).toBe(600);
+        expect([tenant, keyId]).toEqual(["t", "access"]);
+    });
+
+    it("answers 500 without naming the key chain when it stopped qualifying", async () => {
+        const { service, deps } = issuer({ keyChainId: "secret-name" });
+        deps.certService.find.mockResolvedValue({
+            keyId: "secret-name",
+            crt: [],
+            keyChain: { id: "secret-name", usageType: "access" },
+        });
+
+        const error = await service
+            .getIssuerMetadata("t", true)
+            .catch((e: unknown) => e);
+
+        expect((error as WellKnownException).getStatus()).toBe(500);
+        expect(
+            JSON.stringify((error as WellKnownException).getResponse()),
+        ).not.toContain("secret-name");
+        expect(deps.logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining("secret-name"),
+        );
+        expect(deps.keyChainService.signJWT).not.toHaveBeenCalled();
     });
 });
