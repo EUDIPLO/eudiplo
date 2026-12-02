@@ -665,3 +665,281 @@ describe("InteractiveAuthorizationService completeWebAuthorization", () => {
         ).resolves.toBe(false);
     });
 });
+
+describe("InteractiveAuthorizationService steps of several configurations", () => {
+    const presentationAction = {
+        type: "openid4vp_presentation",
+        presentationConfigId: "kyc",
+        label: "KYC",
+    };
+    /** Offer with A (no actions) and B (a presentation action). */
+    const configs: Record<string, { iaeActions?: unknown[] }> = {
+        A: {},
+        B: { iaeActions: [presentationAction] },
+        Z: {},
+    };
+
+    function withOffer(offerIds = ["A", "B"]) {
+        const createRequest = vi.fn().mockResolvedValue({ uri: "request" });
+        const getPresentationConfigs = vi
+            .fn()
+            .mockResolvedValue([{ id: "default-presentation" }]);
+        const context = interactiveAuthorization(undefined, {
+            sessionStore: {
+                getIssuanceForWalletReference: vi.fn().mockResolvedValue({
+                    id: "offer-1",
+                    status: "active",
+                    expiresAt: new Date(Date.now() + 60_000),
+                    credentialPayload: {
+                        flow: "authorization_code",
+                        credentialConfigurationIds: offerIds,
+                    },
+                }),
+            },
+            credentialsService: {
+                getCredentialConfig: vi.fn((id: string) =>
+                    Promise.resolve(configs[id] ?? null),
+                ),
+            },
+            createSession: { execute: vi.fn().mockResolvedValue(undefined) },
+            oid4vpService: { createRequest },
+            presentationConfigService: { getPresentationConfigs },
+        });
+        return { ...context, createRequest, getPresentationConfigs };
+    }
+
+    const start = (
+        handle: ReturnType<typeof withOffer>["handle"],
+        authorizationDetails: string[] | undefined,
+        interactionTypes = "redirect_to_web",
+    ) =>
+        handle({
+            ...initialRequest,
+            interaction_types_supported: interactionTypes,
+            issuer_state: "wallet-reference",
+            code_challenge: CODE_CHALLENGE,
+            code_challenge_method: "S256",
+            ...(authorizationDetails && {
+                authorization_details: JSON.stringify(
+                    authorizationDetails.map((id) => ({
+                        type: "openid_credential",
+                        credential_configuration_id: id,
+                    })),
+                ),
+            }),
+        } as InteractiveAuthorizationRequestDto);
+
+    it.each([[["A", "B"]], [["B", "A"]], [undefined]])(
+        "requires the steps of B for authorization_details %j",
+        async (authorizationDetails) => {
+            const { handle, authSessionRepository, createRequest } =
+                withOffer();
+
+            // The generic web step of A does not count for B.
+            await expect(
+                start(handle, authorizationDetails),
+            ).resolves.toMatchObject({
+                error: "invalid_request",
+                error_description:
+                    "Wallet does not support openid4vp_presentation interaction type",
+            });
+
+            await expect(
+                start(
+                    handle,
+                    authorizationDetails,
+                    "openid4vp_presentation,redirect_to_web",
+                ),
+            ).resolves.toMatchObject({
+                status: "require_interaction",
+                type: "openid4vp_presentation",
+            });
+            expect(createRequest).toHaveBeenCalledWith(
+                "kyc",
+                expect.anything(),
+                "tenant-1",
+                false,
+                "https://issuer.example",
+            );
+            expect(authSessionRepository.create).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    iaeActions: JSON.stringify([presentationAction]),
+                }),
+            );
+        },
+    );
+
+    it.each([[["Z"]], [["A", "Z"]]])(
+        "refuses authorization_details %j naming a configuration outside the offer",
+        async (authorizationDetails) => {
+            const { handle, authSessionRepository } = withOffer();
+
+            await expect(start(handle, authorizationDetails)).resolves.toEqual({
+                error: "invalid_authorization_details",
+                error_description:
+                    "authorization_details names a credential configuration that is not in the credential offer: Z",
+            });
+            expect(authSessionRepository.create).not.toHaveBeenCalled();
+        },
+    );
+
+    it("lets a request for A alone take the generic step and binds only A", async () => {
+        const { handle, authSessionRepository } = withOffer();
+
+        await expect(start(handle, ["A"])).resolves.toMatchObject({
+            status: "require_interaction",
+            type: "redirect_to_web",
+        });
+        expect(authSessionRepository.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                iaeActions: undefined,
+                authorizationDetails: JSON.stringify([
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "A",
+                    },
+                ]),
+            }),
+        );
+    });
+
+    it("refuses an unknown credential configuration the wallet names", async () => {
+        const { handle, authSessionRepository } = withOffer(["A", "gone"]);
+
+        await expect(start(handle, ["gone"])).resolves.toEqual({
+            error: "invalid_authorization_details",
+            error_description: "Unknown credential configuration: gone",
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it("gives a deleted configuration of the offer no steps", async () => {
+        const { handle } = withOffer(["A", "gone"]);
+
+        await expect(start(handle, undefined)).resolves.toMatchObject({
+            status: "require_interaction",
+            type: "redirect_to_web",
+        });
+    });
+
+    it("refuses authorization_details entries of another type", async () => {
+        const { handle, authSessionRepository } = withOffer();
+
+        await expect(
+            handle({
+                ...initialRequest,
+                issuer_state: "wallet-reference",
+                code_challenge: CODE_CHALLENGE,
+                code_challenge_method: "S256",
+                authorization_details: JSON.stringify([{ type: "other" }]),
+            } as InteractiveAuthorizationRequestDto),
+        ).resolves.toMatchObject({ error: "invalid_authorization_details" });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it("combines the steps of the requested configurations without an offer", async () => {
+        const { handle, authSessionRepository } = withOffer();
+
+        await expect(
+            handle({
+                ...initialRequest,
+                interaction_types_supported: "openid4vp_presentation",
+                code_challenge: CODE_CHALLENGE,
+                code_challenge_method: "S256",
+                authorization_details: JSON.stringify([
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "A",
+                    },
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "B",
+                    },
+                ]),
+            } as InteractiveAuthorizationRequestDto),
+        ).resolves.toMatchObject({ type: "openid4vp_presentation" });
+        expect(authSessionRepository.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                iaeActions: JSON.stringify([presentationAction]),
+            }),
+        );
+    });
+
+    it("hands the bound authorization_details to the token endpoint", async () => {
+        const bound = JSON.stringify([
+            { type: "openid_credential", credential_configuration_id: "A" },
+        ]);
+        const { handle, sessionStore } = interactiveAuthorization({
+            codeChallenge: CODE_CHALLENGE,
+            codeChallengeMethod: "S256",
+            issuerState: "offer-1",
+            authorizationDetails: bound,
+        });
+
+        await handle({
+            auth_session: "auth-session",
+            code_verifier: CODE_VERIFIER,
+        } as InteractiveAuthorizationRequestDto);
+
+        expect(sessionStore.updateForTenant).toHaveBeenCalledWith(
+            "tenant-1",
+            "offer-1",
+            expect.objectContaining({
+                auth_queries: {
+                    code_challenge: CODE_CHALLENGE,
+                    code_challenge_method: "S256",
+                    authorization_details: bound,
+                },
+            }),
+        );
+    });
+});
+
+describe("InteractiveAuthorizationService combined steps", () => {
+    const presentationAction = {
+        type: "openid4vp_presentation",
+        presentationConfigId: "kyc",
+    };
+    const webAction = {
+        type: "redirect_to_web",
+        url: "https://issuer.example/register",
+    };
+
+    it("runs the step of the next configuration before issuing a code", async () => {
+        const { handle, authSessionRepository, service } =
+            interactiveAuthorization({
+                interactionTypesSupported:
+                    "openid4vp_presentation,redirect_to_web",
+                status: "pending",
+                codeChallenge: CODE_CHALLENGE,
+                codeChallengeMethod: "S256",
+                issuerState: "offer-1",
+                presentationSessionId: "presentation-1",
+                iaeActions: JSON.stringify([presentationAction, webAction]),
+            });
+        // The presentation itself is verified elsewhere; this test is about
+        // what comes after it.
+        const internals = service as unknown as Record<string, unknown>;
+        internals.handleOpenid4vpResponse = vi
+            .fn()
+            .mockResolvedValue({ success: true });
+        internals.recordCompletedPresentation = vi
+            .fn()
+            .mockResolvedValue(undefined);
+
+        const response = await handle({
+            auth_session: "auth-session",
+            openid4vp_response: JSON.stringify({ response: "jwe" }),
+        } as InteractiveAuthorizationRequestDto);
+
+        expect(response).toMatchObject({
+            status: "require_interaction",
+            type: "redirect_to_web",
+        });
+        expect(response).not.toHaveProperty("code");
+        expect(authSessionRepository.update).toHaveBeenCalledWith(
+            "id-1",
+            expect.objectContaining({ currentStepIndex: 1 }),
+        );
+    });
+});
