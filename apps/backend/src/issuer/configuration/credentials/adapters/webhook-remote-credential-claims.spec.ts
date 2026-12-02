@@ -25,6 +25,7 @@ describe("WebhookRemoteCredentialClaims", () => {
         });
         await expect(adapter.fetchClaims(request)).resolves.toEqual({
             deferred: false,
+            remote: true,
             claims: { name: "Alice" },
         });
         expect(sendClaimsWebhook).toHaveBeenCalledWith(request);
@@ -41,6 +42,7 @@ describe("WebhookRemoteCredentialClaims", () => {
             await expect(adapter.fetchClaims(request)).resolves.toEqual({
                 deferred: true,
                 interval: interval ?? 5,
+                remote: true,
             });
         },
     );
@@ -52,10 +54,44 @@ describe("WebhookRemoteCredentialClaims", () => {
         });
         await expect(adapter.fetchClaims(request)).resolves.toEqual({
             deferred: false,
+            remote: true,
             claims: undefined,
         });
         const error = new Error("delivery failed");
         sendClaimsWebhook.mockRejectedValue(error);
         await expect(adapter.fetchClaims(request)).rejects.toBe(error);
+    });
+
+    it("passes on the session ID the answer names", async () => {
+        const adapter = new WebhookRemoteCredentialClaims({
+            sendClaimsWebhook: vi.fn().mockResolvedValue({
+                session: "session-1",
+                pid: { name: "Alice" },
+            }),
+        });
+        await expect(adapter.fetchClaims(request)).resolves.toEqual({
+            deferred: false,
+            remote: true,
+            session: "session-1",
+            claims: { name: "Alice" },
+        });
+    });
+
+    it("reads a configuration named session as claims, not as the session ID", async () => {
+        const adapter = new WebhookRemoteCredentialClaims({
+            sendClaimsWebhook: vi
+                .fn()
+                .mockResolvedValue({ session: { name: "Alice" } }),
+        });
+        await expect(
+            adapter.fetchClaims({
+                ...request,
+                credentialConfigurationId: "session",
+            }),
+        ).resolves.toEqual({
+            deferred: false,
+            remote: true,
+            claims: { name: "Alice" },
+        });
     });
 });

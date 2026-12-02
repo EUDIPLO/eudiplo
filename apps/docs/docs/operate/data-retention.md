@@ -19,8 +19,8 @@ from the time of each entry):
 
 | Category | What it covers | Global default | Tenant setting (`/api/session-config`) |
 | --- | --- | --- | --- |
-| Claims | `credentialPayload`, `auth_queries`, `offer`, `requestObject`, `responseEncryptionPrivateJwk`, `externalSubject` (the subject at an external authorization server) and `refresh_token` | `SESSION_TTL` (`86400`) | `ttlSeconds` |
-| Evidence | `credentials`: the presented credentials and their verification results | `SESSION_EVIDENCE_RETENTION`, unset = the TTL | `evidenceRetentionSeconds` |
+| Claims | `credentialPayload`, `auth_queries`, `offer`, `requestObject`, `responseEncryptionPrivateJwk`, `externalSubject` (the subject at an external authorization server), `refresh_token` and `subjectBindings` (the digests of a [subject-binding check](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person)) | `SESSION_TTL` (`86400`) | `ttlSeconds` |
+| Evidence | `credentials`: the presented credentials and their verification results; a [subject-binding](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) check of a deferred completion after this period finds no presented credential | `SESSION_EVIDENCE_RETENTION`, unset = the TTL | `evidenceRetentionSeconds` |
 | Session logs | [Stored session log entries](logging.md#session-logs) | `SESSION_LOG_RETENTION` (counted from each entry), unset = until the session is deleted | `logRetentionSeconds` |
 | Issuance records | Issuance sessions whose credentials carry a status | `SESSION_KEEP_ISSUANCE_RECORDS` (`true`) | `keepIssuanceRecords` |
 | Audit log | The tenant [audit log](logging.md#audit-log) | `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_MAX_ENTRIES_PER_TENANT` | none: only the operator sets it |

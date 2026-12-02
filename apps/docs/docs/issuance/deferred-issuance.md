@@ -2,7 +2,7 @@
 title: Deferred issuance
 ---
 
-Issue a credential later, for example after a manual review or a background check. Your attribute provider tells EUDIPLO to defer, the wallet polls with a transaction ID, and your backend completes or fails the transaction through the management API.
+Issue a credential later, for example after a manual review or a background check. Your attribute provider tells EUDIPLO to defer, the wallet polls with a transaction ID, and your backend completes or fails the transaction through the management API. A [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds a request for review the same way, also without an attribute provider.
 
 **Prerequisites:** an [attribute provider](attribute-provider.md) (or offer `webhook` source) for the credential configuration, and a client with the `issuance:offer` role.
 
@@ -33,7 +33,7 @@ Answer the attribute provider request with:
 
 EUDIPLO stores the wallet's holder key (for a configuration that needs key proofs, see below) and answers the wallet with HTTP `202` and `{ "transaction_id": "…", "interval": 5 }`. `interval` (seconds, default 5) is the polling interval suggested to the wallet.
 
-Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; batch requests (several proofs) are rejected with `invalid_proof`. A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
+Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; batch requests (several proofs) are rejected with `invalid_proof`, or with `credential_request_denied` when a `subjectBinding` action `defer` holds them. A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
 
 ## 2. Let the wallet poll
 
@@ -55,6 +55,8 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/complete" \
 ```
 
 EUDIPLO signs the credential immediately and answers `200` with `{ "transactionId", "status": "ready", "message" }`. The claims are validated against the configuration's `fields` like every other [claim source](claims.md#validation); `claims` holds the claim values directly, not keyed by configuration ID.
+
+Optionally send `session`, the session ID your attribute provider received: a completion that names another session, or none while the credential configuration has a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule, answers `400` and leaves the transaction pending. With such a rule, the completed claims are compared with the presented credential before signing. With the action `issue` the credential is issued; with `reject` the transaction is marked failed and returned with status `failed` and the `message` `subject_binding_<outcome>: Subject binding <outcome>`, for example `subject_binding_mismatch: Subject binding mismatch`, which the wallet also receives (the differing claims are on the session and in the event register); with `defer` the request answers `409` and the transaction stays pending for your review. A completion is always checked against the rule, so claims that a reviewer accepts despite a mismatch cannot be issued through this endpoint yet.
 
 If the credential must not be issued:
 

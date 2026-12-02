@@ -6,9 +6,16 @@ import {
 import {
     type EventRecorder,
     NO_EVENTS,
+    type RecordEventInput,
 } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
+import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import { CredentialLifetimeExhausted } from "../../../configuration/credentials/domain/maintenance-period.js";
+import {
+    assertSourceSession,
+    SubjectBindingRejected,
+    subjectBindingReason,
+} from "../../../configuration/credentials/domain/subject-binding.js";
 import type {
     DeferredCredentialIssuer,
     DeferredTransactionData,
@@ -20,11 +27,28 @@ export interface CompleteDeferredCredentialInput {
     transactionId: string;
     claims: Record<string, unknown>;
     /**
+     * Session ID the caller names for the claims. Refused when it is not the
+     * transaction's session; required when the credential configuration has
+     * a subject-binding rule.
+     */
+    session?: string;
+    /**
      * The credential configurations the caller is limited to
      * (`allowedIssuanceConfigs`): a transaction of another one is treated as
      * missing. Null or absent is no limit; an empty list allows none.
      */
     allowedCredentialConfigurationIds?: ConfigAllowList;
+}
+
+/**
+ * The subject-binding check of the completed claims ended in `defer`: the
+ * transaction stays pending for a review.
+ */
+export class DeferredCompletionHeldForReview extends Error {
+    constructor(reason: string) {
+        super(`${reason}. The transaction stays pending for review.`);
+        this.name = "DeferredCompletionHeldForReview";
+    }
 }
 
 export class CompleteDeferredCredential {
@@ -35,6 +59,7 @@ export class CompleteDeferredCredential {
         >,
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly issuer: DeferredCredentialIssuer,
+        private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
@@ -68,6 +93,33 @@ export class CompleteDeferredCredential {
                     transaction.credentialConfigurationId,
             },
         };
+        // Claims for another session are refused before they are compared;
+        // the transaction stays pending.
+        assertSourceSession(session.id, input.session, false);
+        let record: Awaited<ReturnType<CheckSubjectBinding["execute"]>>;
+        try {
+            record = await this.subjectBinding.execute({
+                session,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+                claims: input.claims,
+                stage: "deferred_completion",
+                sourceAnswer: { session: input.session },
+            });
+        } catch (error) {
+            // The wallet learns that the credential will not be issued.
+            if (error instanceof SubjectBindingRejected)
+                return this.fail(
+                    input,
+                    event,
+                    `${error.code}: ${error.message}`,
+                );
+            throw error;
+        }
+        if (record?.action === "defer")
+            throw new DeferredCompletionHeldForReview(
+                subjectBindingReason(record),
+            );
         let credential: string;
         try {
             credential = await this.issuer.issue(
@@ -82,21 +134,8 @@ export class CompleteDeferredCredential {
             // The status maintenance period of the attestations ended while
             // the transaction was pending: the credential can no longer be
             // issued, so the wallet is told (OID4VCI 1.0 Section 9.3).
-            if (error instanceof CredentialLifetimeExhausted) {
-                const failed = await this.transactions.markFailed(
-                    input.tenantId,
-                    input.transactionId,
-                    error.message,
-                );
-                if (failed)
-                    await this.events.recordQuietly({
-                        ...event,
-                        type: "deferred.failed",
-                        outcome: "failure",
-                        reason: error.message,
-                    });
-                return failed;
-            }
+            if (error instanceof CredentialLifetimeExhausted)
+                return this.fail(input, event, error.message);
             throw error;
         }
 
@@ -111,5 +150,29 @@ export class CompleteDeferredCredential {
                 type: "deferred.completed",
             });
         return ready;
+    }
+
+    /**
+     * Marks the transaction failed and records that, unless it was no longer
+     * pending. The wallet receives `reason` (OID4VCI 1.0 Section 9.3).
+     */
+    private async fail(
+        input: CompleteDeferredCredentialInput,
+        event: Omit<RecordEventInput, "type">,
+        reason: string,
+    ): Promise<DeferredTransactionData | null> {
+        const failed = await this.transactions.markFailed(
+            input.tenantId,
+            input.transactionId,
+            reason,
+        );
+        if (failed)
+            await this.events.recordQuietly({
+                ...event,
+                type: "deferred.failed",
+                outcome: "failure",
+                reason,
+            });
+        return failed;
     }
 }

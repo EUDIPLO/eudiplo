@@ -81,6 +81,8 @@ const CLAIM_COLUMNS = [
     "offer",
     "requestObject",
     "responseEncryptionPrivateJwk",
+    // Digests of personal claims, guessable for short values.
+    "subjectBindings",
 ] as const satisfies readonly (keyof Session)[];
 
 /** Presented credentials and their verification results. */

@@ -1671,6 +1671,16 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 offer,
                 requestObject: "signed-request",
                 responseEncryptionPrivateJwk: { kty: "oct", k: "private-key" },
+                subjectBindings: {
+                    pid: {
+                        credentialConfigurationId: "pid",
+                        stage: "credential_request",
+                        outcome: "match",
+                        action: "issue",
+                        checkedAt: "2025-01-01T12:00:00.000Z",
+                        fields: [],
+                    },
+                },
                 externalSubject: "subject-at-external-as",
                 refresh_token: "refresh-token-hash",
                 status: SessionStatus.Completed,
@@ -1711,6 +1721,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 "offer",
                 "requestObject",
                 "responseEncryptionPrivateJwk",
+                "subjectBindings",
             ] as const;
             const query = repository
                 .createQueryBuilder("s")

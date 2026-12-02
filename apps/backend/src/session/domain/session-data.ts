@@ -8,6 +8,7 @@ import type { WebhookConfiguration } from "../../webhook/domain/webhook-configur
 import type { SessionOutcome } from "./session-outcome.js";
 import type { SessionCleanupMode } from "./session-retention.js";
 import type { SessionStatus } from "./session-state.js";
+import type { SubjectBindingRecord } from "./subject-binding-record.js";
 
 export interface SessionAuthorization {
     issuer_state?: string;
@@ -164,6 +165,8 @@ export interface SessionData {
     errorReason?: string | null;
     failureCode?: string | null;
     outcome?: SessionOutcome | null;
+    /** Latest subject-binding check per credential configuration ID. */
+    subjectBindings?: Record<string, SubjectBindingRecord> | null;
     cancelReason?: string | null;
     txCodeFailedAttempts: number;
     consumed: boolean;

@@ -18,6 +18,12 @@ export interface WebhookResponse {
      */
     interval?: number;
     /**
+     * Session ID the answer is for. An answer naming another session than
+     * the request is refused; required when the credential configuration has
+     * a subject-binding rule.
+     */
+    session?: string;
+    /**
      * Claims data keyed by credential configuration ID.
      * Allows dynamic keys for credential configuration IDs.
      */

@@ -42,6 +42,7 @@ import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrati
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
+import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1381,39 +1382,41 @@ describe("Migration tests", () => {
         );
     }
 
+    const credentialConfigEntities = async () =>
+        Promise.all([
+            import("../src/auth/tenant/entities/tenant.entity.js").then(
+                (m) => m.TenantEntity,
+            ),
+            import("../src/auth/client/entities/client.entity.js").then(
+                (m) => m.ClientEntity,
+            ),
+            import("../src/crypto/key/entities/key-chain.entity.js").then(
+                (m) => m.KeyChainEntity,
+            ),
+            import(
+                "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
+            ).then((m) => m.AttributeProviderEntity),
+            import(
+                "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+            ).then((m) => m.WebhookEndpointEntity),
+            import(
+                "../src/issuer/configuration/credentials/entities/credential.entity.js"
+            ).then((m) => m.CredentialConfig),
+            import(
+                "../src/issuer/configuration/issuance-policy/entities/issuance-policy.entity.js"
+            ).then((m) => m.IssuancePolicyEntity),
+            import(
+                "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
+            ).then((m) => m.IssuancePolicyVersionEntity),
+        ]);
+
     describeNullableColumn(
         "AddIssuancePolicy1787800000000 (credential_config.policyId)",
         new AddIssuancePolicy1787800000000(),
         {
             table: "credential_config",
             column: "policyId",
-            entities: async () =>
-                Promise.all([
-                    import("../src/auth/tenant/entities/tenant.entity.js").then(
-                        (m) => m.TenantEntity,
-                    ),
-                    import("../src/auth/client/entities/client.entity.js").then(
-                        (m) => m.ClientEntity,
-                    ),
-                    import(
-                        "../src/crypto/key/entities/key-chain.entity.js"
-                    ).then((m) => m.KeyChainEntity),
-                    import(
-                        "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
-                    ).then((m) => m.AttributeProviderEntity),
-                    import(
-                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
-                    ).then((m) => m.WebhookEndpointEntity),
-                    import(
-                        "../src/issuer/configuration/credentials/entities/credential.entity.js"
-                    ).then((m) => m.CredentialConfig),
-                    import(
-                        "../src/issuer/configuration/issuance-policy/entities/issuance-policy.entity.js"
-                    ).then((m) => m.IssuancePolicyEntity),
-                    import(
-                        "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
-                    ).then((m) => m.IssuancePolicyVersionEntity),
-                ]),
+            entities: credentialConfigEntities,
             seed: [
                 `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
                 `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
@@ -1440,6 +1443,27 @@ describe("Migration tests", () => {
                 expect(version.createdAt).toBeTruthy();
             },
         },
+    );
+
+    describeNullableColumn(
+        "AddSubjectBinding1787900000000 (credential_config)",
+        new AddSubjectBinding1787900000000(),
+        {
+            table: "credential_config",
+            column: "subjectBinding",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableSessionColumn(
+        "AddSubjectBinding1787900000000 (session)",
+        new AddSubjectBinding1787900000000(),
+        "subjectBindings",
     );
 
     describe("NormalizeTrustListEntityInfo1786200000000", () => {

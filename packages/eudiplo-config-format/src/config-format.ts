@@ -185,7 +185,8 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
- * added, and a trust list with an entity whose `info` has `website` or
+ * added, or with `subjectBinding`, which CredentialConfig v6 added, and a
+ * trust list with an entity whose `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
  * v2 always stops on the missing web site), or with `scheme` or `profile`,
@@ -209,7 +210,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
-        if ("policyId" in spec) return 6;
+        if ("policyId" in spec || "subjectBinding" in spec) return 6;
         return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     }
     if (kind === "PresentationConfig") {
@@ -1230,8 +1231,9 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 5,
         to: 6,
         // v6 only adds the optional `policyId`, a reference to an
-        // IssuancePolicy: a v5 spec is a valid v6 spec, and a configuration
-        // without it is issued as before.
+        // IssuancePolicy, and the optional `subjectBinding` rule: a v5 spec
+        // is a valid v6 spec, and a configuration without them is issued as
+        // before.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

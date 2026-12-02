@@ -53,7 +53,7 @@ Every rule is optional; a rule that is not set restricts nothing.
 | `acceptedKeyStorageLevels` | require key attestations whose `config.keyAttestationsRequired.key_storage` names one or more of these levels and no other |
 | `maxCredentialLifetimeSeconds` | set `lifeTime` to at most this many seconds |
 | `statusManagementRequired` | set `statusManagement: true`, so that its credentials can be revoked |
-| `issuanceMode` | `deferred`: have an `attributeProviderId`, since only an attribute provider defers issuance ([Deferred issuance](deferred-issuance.md)). `immediate`: nothing on save; a credential request whose attribute provider defers is refused with `credential_request_denied`. `deferred-with-approval` is reserved for an approval step that EUDIPLO does not have yet; no credential configuration can reference a policy with it |
+| `issuanceMode` | `deferred`: have an `attributeProviderId`, whose answer defers issuance ([Deferred issuance](deferred-issuance.md)). `immediate`: nothing on save; a credential request that would be deferred is refused with `credential_request_denied`, whether the attribute provider defers or a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds it for review. `deferred-with-approval` is reserved for an approval step that EUDIPLO does not have yet; no credential configuration can reference a policy with it |
 
 Two rules check the [issuance configuration](issuance-configuration.md) of the tenant instead, as soon as a credential configuration references the policy. A tenant without a stored issuance configuration is checked with the defaults, which require no wallet attestation:
 

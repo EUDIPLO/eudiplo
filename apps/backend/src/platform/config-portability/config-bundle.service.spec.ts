@@ -292,6 +292,39 @@ describe("ConfigBundleService issuance export", () => {
             }).walletAttestationStatusCheckMode,
         ).toBe("strict");
     });
+
+    it("exports the subject-binding rule of a credential configuration only when set", () => {
+        const canonicalEntitySpec = Reflect.get(
+            service,
+            "canonicalEntitySpec",
+        ) as (
+            kind: ConfigResourceKind,
+            entity: Record<string, unknown>,
+        ) => Record<string, unknown>;
+        const credentialConfig = {
+            id: "membership",
+            config: { format: "dc+sd-jwt", display: [] },
+            fields: [],
+        };
+        const subjectBinding = {
+            credentialQueryId: "pid",
+            fields: [{ presented: ["family_name"], source: ["surname"] }],
+            onMismatch: "defer",
+        };
+
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                subjectBinding,
+            }).subjectBinding,
+        ).toEqual(subjectBinding);
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                subjectBinding: null,
+            }),
+        ).not.toHaveProperty("subjectBinding", null);
+    });
 });
 
 describe("ConfigBundleService status list export", () => {

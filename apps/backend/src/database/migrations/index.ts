@@ -92,3 +92,4 @@ export { AddCredentialStatusChanges1787560000000 } from "./1787560000000-AddCred
 export { AddWebhookOutbox1787600000000 } from "./1787600000000-AddWebhookOutbox.js";
 export { AddLegalHold1787700000000 } from "./1787700000000-AddLegalHold.js";
 export { AddIssuancePolicy1787800000000 } from "./1787800000000-AddIssuancePolicy.js";
+export { AddSubjectBinding1787900000000 } from "./1787900000000-AddSubjectBinding.js";

@@ -242,8 +242,10 @@ ones included, as v5 (as 10.x read it). 10.0 cannot read v5 files.
 
 **CredentialConfig v6** comes with EUDIPLO 11.0. It adds the optional `policyId`,
 the [issuance policy](../issuance/issuance-policies.md) the configuration must
-meet. The v5 to v6 step changes nothing, and `eudiplo config upgrade` wraps a
-bare credential configuration file with `policyId` as v6. 10.x cannot read v6
+meet, and the optional `subjectBinding`, a
+[check that the claims belong to the presented person](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person).
+The v5 to v6 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `policyId` or `subjectBinding` as v6. 10.x cannot read v6
 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0.
 

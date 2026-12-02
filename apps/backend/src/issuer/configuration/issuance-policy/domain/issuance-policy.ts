@@ -196,7 +196,7 @@ function issuanceModeViolation(
         return {
             rule: "issuanceMode",
             message:
-                "issuanceMode deferred needs an attributeProviderId: only an attribute provider defers issuance",
+                "issuanceMode deferred needs an attributeProviderId: the attribute provider's answer defers issuance",
         };
     }
     if (rules.issuanceMode === "deferred-with-approval") {

@@ -30,6 +30,8 @@ const EVENT_TYPES = {
         "The signing call returned. Details: `credentialConfigurationId`, `format`, `keyChainId`, `kmsProvider`, `algorithm`, `credentialDigest` (of the signed credential) on success.",
     "credential.delivered":
         "Credentials were returned to the wallet. Details: `credentialConfigurationId`, `notificationId`, `credentialDigests` (one per credential, as in `credential.signed`).",
+    "subject_binding.checked":
+        "The subject-binding rule of the credential configuration compared the source claims with the presented credential. Outcome `success` for a match, `failure` otherwise, with the differing claim paths as `reason`. Details: `credentialConfigurationId`, `stage` (`credential_request`, `deferred_completion`), `outcome` (`match`, `mismatch`, `incomplete`), `action` (`issue`, `defer`, `reject`), `credentialQueryId`, `fields` (`presented`, `source`, `result`, and `presentedDigest`, `sourceDigest`: keyed digests, the same as on the session).",
     "deferred.pending":
         "Issuance was deferred; the wallet received a transaction ID. Details: `transactionId`, `credentialConfigurationId`.",
     "deferred.completed":

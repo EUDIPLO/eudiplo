@@ -26,7 +26,7 @@ Each event names its tenant, its session, its type and outcome, the reason of a 
 - **The signing call** is `credential.signed`: the key chain, its KMS provider, the algorithm and, when it succeeded, the digest of the signed credential. A failed signature is recorded with `outcome: "failure"`.
 - **Delivery** in `credential.delivered` lists the digests of the credentials the wallet received, so each can be matched to its signature and status entry.
 
-Claim values never enter the register; where content matters, only its digest does (`sha-256:` or, for the payload, `hmac-sha-256:`, followed by the hex digest of the RFC 8785 JSON). Tokens, codes, nonces, keys and attestations are left out; a wallet attestation is named by its issuer only.
+Claim values never enter the register; where content matters, only its digest does (`sha-256:` or, for the payload and the subject-binding digests, `hmac-sha-256:`, followed by the hex digest of the RFC 8785 JSON). Tokens, codes, nonces, keys and attestations are left out; a wallet attestation is named by its issuer only.
 
 ## How it is protected
 
