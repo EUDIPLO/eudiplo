@@ -21,6 +21,9 @@ export class ConfigResourceRouteService {
         body?: Record<string, unknown>,
     ): ConfigResourceRouteMatch | undefined {
         if (path.includes("/config-bundles")) return undefined;
+        // Changes status values, not a status list's configuration.
+        if (method === "POST" && /\/status-lists\/reconcile\/?$/.test(path))
+            return undefined;
 
         const tenantItem = /\/tenant\/([^/]+)\/?$/.exec(path);
         if (tenantItem) {

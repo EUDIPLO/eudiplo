@@ -187,6 +187,18 @@ export class EventRegisterService implements EventRecorder {
         return last ?? undefined;
     }
 
+    /** The hash of the tenant's event at `sequence`, if it is stored. */
+    async hashAt(
+        tenantId: string,
+        sequence: number,
+    ): Promise<string | undefined> {
+        const event = await this.repository.findOne({
+            select: { hash: true },
+            where: { tenantId, sequence },
+        });
+        return event?.hash;
+    }
+
     /** Events of the tenant in sequence order, at most `limit`. */
     async list(
         tenantId: string,

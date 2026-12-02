@@ -140,7 +140,7 @@ again after major upgrades. Each item links to the guide that explains it.
 
 ## Backups
 
-Back up all of these together; a restore needs every part:
+Back up all of these together; a restore needs every part. The event register is the exception: export it separately and put the current one back after a restore ([Database](database.md#back-up-and-restore)).
 
 | What                         | How                                                                                     |
 | ---------------------------- | --------------------------------------------------------------------------------------- |
@@ -155,6 +155,13 @@ Back up all of these together; a restore needs every part:
       instance.
 - [ ] A backup is taken before every upgrade; migrations cannot be undone
       ([Database](database.md#migrations)).
+- [ ] The event register is exported regularly (`eudiplo events export`) and
+      kept apart from the database backups, and the restore procedure puts the
+      current register back, so a restore does not undo revocations
+      ([Database](database.md#back-up-and-restore)).
+- [ ] `STATUS_LIST_RECONCILE_ON_STARTUP` is not `false`, so the status lists
+      are reconciled with the event register after a restore
+      ([Database](database.md#reconcile-status-lists-after-a-restore)).
 
 ## Operations
 

@@ -65,6 +65,15 @@ describe("ConfigResourceRouteService", () => {
         ).toEqual({ kind: "KeyChain", id: "issuer", create: true });
     });
 
+    it("does not take reconciling for a write to a status list named reconcile", () => {
+        expect(
+            service.match("POST", "/api/status-lists/reconcile", {}),
+        ).toBeUndefined();
+        expect(
+            service.match("PATCH", "/api/status-lists/reconcile", {}),
+        ).toEqual({ kind: "StatusList", id: "reconcile", create: false });
+    });
+
     it("ignores bundle operations and unrelated operational endpoints", () => {
         expect(
             service.match("POST", "/api/config-bundles/import", {}),

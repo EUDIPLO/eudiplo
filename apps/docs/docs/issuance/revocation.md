@@ -86,6 +86,7 @@ Every status change records, with each credential it changes, its reason code, t
 | `active_credentials` | `other` | [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject) revoked a previous credential |
 | `wallet_unit_revoked` | `wallet_revoked` | [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit) revoked it |
 | `disclosure_policy_changed` | `policy_non_compliance` | a [change of the embedded disclosure policy](credential-configuration.md#revoke-credentials-when-the-policy-changes) revoked it |
+| `reconcile` | the reason of the re-applied change (dropped when `STATUS_CHANGE_REASONS` no longer lists it) | [reconciling the status lists](../operate/database.md#reconcile-status-lists-after-a-restore) re-applied a change that a database restore had undone; recorded as `system` at startup and as the caller for `POST /api/status-lists/reconcile` |
 
 Every change of a credential's status, requested or automatic, writes one `credential_status_changed` entry per session and credential type (per session, credential type and status list for bulk revocations and disclosure-policy changes, which work one list at a time) to the [audit log](../operate/logging.md#audit-log), with the old and new status, cause, reason, comment, the status list entries, and when the status list was published again. It is also sent as the [`credentials.status_changed` webhook event](../reference/webhook-events.md#credential-status-webhook) to webhooks that list it, which lets your backend inform the holder. A change that sets the value a credential already has is not recorded.
 
@@ -188,7 +189,7 @@ The JWT has `typ: statuslist+jwt` and the signing certificate in `x5c`; its payl
 
 ## Manage status lists
 
-EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. All endpoints require `issuance:manage`.
+EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. All endpoints require `issuance:manage`, except reconciling, which `credentials:status` is enough for.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -196,6 +197,7 @@ EUDIPLO allocates entries automatically: first from lists bound to the credentia
 | `POST /api/status-lists` | Create a list: `credentialConfigurationId` (bind it to one type; omit for a shared list), `keyChainId` (signing key: a `statusList` or `attestation` key chain; default: the tenant's status list key, else its attestation key), `bits` (1, 2, 4 or 8), `capacity` (1000 to 1,000,000). |
 | `PATCH /api/status-lists/{listId}` | Change `credentialConfigurationId` or `keyChainId` (`null` resets to shared or default). `bits` and `capacity` are fixed. |
 | `DELETE /api/status-lists/{listId}` | Delete an unused list. Lists with entries answer `409`. |
+| `POST /api/status-lists/reconcile` | Re-apply revocations and suspensions from the event register, for example after a database restore; see [Reconcile status lists after a restore](../operate/database.md#reconcile-status-lists-after-a-restore). |
 | `GET`, `PUT`, `DELETE /api/status-list-config` | Tenant defaults: `capacity` (100 to 1,000,000), `bits`, `ttl` (minimum 60 seconds), `immediateUpdate`, `enableAggregation`. `PUT` replaces the whole object; omitted fields fall back to the environment defaults. `DELETE` resets to them. |
 
 The environment defaults are `STATUS_CAPACITY` (10000), `STATUS_BITS` (1), `STATUS_TTL` (3600), `STATUS_IMMEDIATE_UPDATE` (`false`) and `STATUS_ENABLE_AGGREGATION` (`true`); see [Environment variables](../reference/environment-variables.md#status). `capacity` and `bits` apply to lists created afterwards. Status lists can also be managed as files; see [Configuration as code](../operate/configuration-as-code.md). In the web client, open **Status Lists**.

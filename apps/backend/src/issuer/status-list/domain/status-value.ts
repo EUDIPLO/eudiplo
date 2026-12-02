@@ -4,6 +4,12 @@
  */
 export const STATUS_REVOKED = 1;
 
+/** Status value meaning "valid" (Token Status List `0x00`). */
+export const STATUS_VALID = 0;
+
+/** Status value meaning "suspended" (Token Status List `0x02`). */
+export const STATUS_SUSPENDED = 2;
+
 const STATUS_NAMES: Readonly<Record<number, string>> = {
     0: "valid",
     [STATUS_REVOKED]: "revoked",

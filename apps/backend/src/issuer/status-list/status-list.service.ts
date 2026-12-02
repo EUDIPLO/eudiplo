@@ -27,6 +27,7 @@ import {
     type FindOptionsWhere,
     In,
     IsNull,
+    Not,
     type QueryRunner,
     Repository,
 } from "typeorm";
@@ -62,6 +63,10 @@ import {
     statusChangedEvents,
 } from "./domain/status-change.js";
 import {
+    type ReapplyEntry,
+    reconcileTransitionAllowed,
+} from "./domain/status-reconcile.js";
+import {
     StatusListSigningCertificateExpired,
     statusListTokenExpiry,
 } from "./domain/status-list-token-expiry.js";
@@ -73,6 +78,7 @@ import {
     STATUS_REVOKED,
     StatusListValuesOutOfRange,
     StatusValueOutOfRange,
+    statusValueFits,
 } from "./domain/status-value.js";
 import type { WalletUnitReference } from "./domain/wallet-unit-reference.js";
 import { CredentialStatusDto } from "./dto/credential-status.dto.js";
@@ -118,6 +124,16 @@ interface AppliedChange {
     statusListId: string;
     index: number;
     previousStatus: number;
+}
+
+/** What reconciling one list with the event register changed. */
+export interface ReconciledList {
+    /** Entries set to the status of their latest register event. */
+    applied: (ReapplyEntry & { reason?: string })[];
+    /** Free indexes taken off the list's free stack. */
+    reserved: number[];
+    /** Whether the list's tokens were signed again. */
+    published: boolean;
 }
 
 /** What a status change did, for its caller. */
@@ -2118,6 +2134,219 @@ export class StatusListService implements OnApplicationBootstrap {
     }
 
     /**
+     * Re-apply statuses from the event register to one list and take indexes
+     * the register names off its free stack, in one versioned write. Each
+     * change is checked again against the stored value, so a change that is
+     * no longer toward a final state, or that another instance applied
+     * meanwhile, is skipped. The list is published again when an entry
+     * changed, whatever `immediateUpdate` says: the restored token is the
+     * one that is wrong.
+     */
+    async reconcileListEntries(
+        tenantId: string,
+        listId: string,
+        plan: {
+            reapply: readonly (ReapplyEntry & { reason?: string })[];
+            reserve: readonly number[];
+        },
+        actor: StatusChangeContext["actor"],
+    ): Promise<ReconciledList> {
+        const changedAt = new Date();
+        const result = await this.retryOnConcurrency(
+            () =>
+                this.runSerialized(() =>
+                    this.reconcileListTransaction(
+                        tenantId,
+                        listId,
+                        plan,
+                        actor,
+                        changedAt,
+                    ),
+                ),
+            "Could not reconcile the status list after maximum retries",
+        );
+        const published =
+            result.applied.length > 0 &&
+            (await this.regenerateListTokensAfterUpdate(tenantId, listId));
+        // One report per status and reason, as one change request makes.
+        const groups = new Map<string, ReapplyEntry[]>();
+        for (const entry of result.applied) {
+            const key = `${entry.status}|${entry.reason ?? ""}`;
+            const group = groups.get(key);
+            if (group) group.push(entry);
+            else groups.set(key, [entry]);
+        }
+        for (const entries of groups.values()) {
+            const { status, reason } = entries[0] as ReapplyEntry & {
+                reason?: string;
+            };
+            await this.reportChanges(
+                tenantId,
+                entries.map((entry) => ({
+                    statusListId: listId,
+                    index: entry.index,
+                    previousStatus: entry.listStatus,
+                })),
+                status,
+                reconcileContext(actor, reason),
+                changedAt,
+                new Map([[listId, published ? new Date() : undefined]]),
+            );
+        }
+        return { ...result, published: published === true };
+    }
+
+    /** The transactional part of {@link reconcileListEntries}. */
+    private async reconcileListTransaction(
+        tenantId: string,
+        listId: string,
+        plan: {
+            reapply: readonly (ReapplyEntry & { reason?: string })[];
+            reserve: readonly number[];
+        },
+        actor: StatusChangeContext["actor"],
+        updatedAt: Date,
+    ): Promise<Omit<ReconciledList, "published">> {
+        const evidence: {
+            context: StatusChangeContext;
+            changes: StatusChangeEvidence[];
+        }[] = [];
+        let committed: typeof evidence = [];
+        const queryRunner = this.dataSource.createQueryRunner();
+        try {
+            await queryRunner.connect();
+            await queryRunner.startTransaction();
+            const manager = queryRunner.manager;
+            // Locked like an allocation, which pops from the stack without
+            // changing the version: a stack read without the lock could put
+            // a just-allocated index back on the free stack.
+            const entry = await manager.findOne(StatusListEntity, {
+                where: { id: listId, tenantId },
+                ...(this.supportsConcurrentTransactions() && {
+                    lock: { mode: "pessimistic_write" as const },
+                }),
+            });
+            if (!entry) {
+                await queryRunner.commitTransaction();
+                return { applied: [], reserved: [] };
+            }
+            const applied = plan.reapply
+                .filter(
+                    (change) =>
+                        change.index < entry.elements.length &&
+                        statusValueFits(change.status, entry.bits) &&
+                        reconcileTransitionAllowed(
+                            entry.elements[change.index] ?? 0,
+                            change.status,
+                        ),
+                )
+                .map((change) => ({
+                    ...change,
+                    listStatus: entry.elements[change.index] ?? 0,
+                }));
+            const taken = new Set([
+                ...plan.reserve,
+                ...applied.map((change) => change.index),
+            ]);
+            const reserved = entry.stack.filter((index) => taken.has(index));
+            if (applied.length === 0 && reserved.length === 0) {
+                await queryRunner.commitTransaction();
+                return { applied: [], reserved: [] };
+            }
+            const updatedElements = [...entry.elements];
+            for (const change of applied) {
+                updatedElements[change.index] = change.status;
+            }
+            const updateResult = await manager.update(
+                StatusListEntity,
+                { id: listId, tenantId, version: entry.version },
+                {
+                    elements: updatedElements,
+                    stack: entry.stack.filter((index) => !taken.has(index)),
+                    version: () => "version + 1",
+                },
+            );
+            if (updateResult.affected === 0) {
+                throw new ConflictException(
+                    "Status list version changed concurrently",
+                );
+            }
+            // One write per status and reason, in chunks, like a revocation.
+            const groups = new Map<string, typeof applied>();
+            for (const change of applied) {
+                const key = `${change.status}|${change.reason ?? ""}`;
+                const group = groups.get(key);
+                if (group) group.push(change);
+                else groups.set(key, [change]);
+            }
+            for (const group of groups.values()) {
+                const { status, reason } = group[0];
+                const context = reconcileContext(actor, reason);
+                const indexes = group.map((change) => change.index);
+                for (
+                    let start = 0;
+                    start < indexes.length;
+                    start += MAPPING_LOOKUP_CHUNK_SIZE
+                ) {
+                    await manager.update(
+                        StatusMapping,
+                        {
+                            tenantId,
+                            statusListId: listId,
+                            index: In(
+                                indexes.slice(
+                                    start,
+                                    start + MAPPING_LOOKUP_CHUNK_SIZE,
+                                ),
+                            ),
+                        },
+                        statusChangeColumns(context, updatedAt),
+                    );
+                }
+                const previous = new Map(
+                    group.map((change) => [change.index, change.listStatus]),
+                );
+                evidence.push({
+                    context,
+                    changes: await this.statusChangeEvidence(
+                        manager,
+                        tenantId,
+                        listId,
+                        indexes,
+                        (index) => previous.get(index) ?? 0,
+                        status,
+                    ),
+                });
+            }
+            await queryRunner.commitTransaction();
+            committed = evidence;
+            return { applied, reserved: reserved.sort((a, b) => a - b) };
+        } catch (error) {
+            await this.safeRollback(queryRunner);
+            throw error;
+        } finally {
+            await queryRunner.release();
+            // The register records the re-applied change like any other, so
+            // it survives a later restore of the register without the export.
+            for (const { context, changes } of committed)
+                await this.recordStatusChanges(tenantId, changes, context);
+        }
+    }
+
+    /**
+     * When a status of the tenant was last changed in the database, from the
+     * status entries; `undefined` when none has changed since issuance.
+     */
+    async latestStatusChangeAt(tenantId: string): Promise<Date | undefined> {
+        const latest = await this.statusMappingRepository.findOne({
+            select: { statusUpdatedAt: true },
+            where: { tenantId, statusUpdatedAt: Not(IsNull()) },
+            order: { statusUpdatedAt: "DESC" },
+        });
+        return latest?.statusUpdatedAt ?? undefined;
+    }
+
+    /**
      * What the event register records about changed entries, read in the
      * transaction that changes them: the session of each entry's credential.
      */
@@ -2663,6 +2892,14 @@ export class StatusListService implements OnApplicationBootstrap {
 
         await this.regenerateListTokens(tenantId, config.id);
     }
+}
+
+/** The context of a change that reconciling re-applies, with its original reason. */
+function reconcileContext(
+    actor: StatusChangeContext["actor"],
+    reason: string | undefined,
+): StatusChangeContext {
+    return { cause: "reconcile", actor, ...(reason && { reason }) };
 }
 
 /** The status mapping columns a status change writes. */

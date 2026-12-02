@@ -120,7 +120,7 @@ passwords):
 | Users | `user_created`, `user_updated`, `user_deleted` |
 | Session retention settings | `session_config_updated`, `session_config_reset` |
 | Sessions | `session_deleted` |
-| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted` |
+| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
 | KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |

@@ -49,7 +49,9 @@ const EVENT_TYPES = {
     "issuance.rejected":
         "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint; `reason` is the error description the wallet received.",
     "credential.status_changed":
-        "The status of an issued credential changed in its status list. Details: `statusListId`, `uri`, `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended, others as the list defines).",
+        "The status of an issued credential changed in its status list. Details: `statusListId`, `uri`, `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended, others as the list defines), `cause`, `reason` (when given), `bulkRevocationId` (for `bulk_revocation`).",
+    "status_list.reconciled":
+        "Reconciling the status lists with the event register changed a status list, for example after a database restore. Details: `statusListId`, `uri`, `reapplied` (`index`, `previousStatus`, `status`, `sequence` of the `credential.status_changed` event re-applied, and `source`: `register` or `export`; at most 1000 per event, more in further events), `reserved` (number of free indexes of issued credentials taken off the free entries), `published` (whether the list was signed again).",
 } as const satisfies Record<string, string>;
 
 export type EventType = keyof typeof EVENT_TYPES;

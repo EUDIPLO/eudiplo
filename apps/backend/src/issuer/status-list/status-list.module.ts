@@ -7,6 +7,7 @@ import { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
+import { EventRegisterService } from "../../event-register/event-register.service.js";
 import { AuditLogStatusChangeSink } from "./adapters/audit-log-status-change-sink.js";
 import { BulkRevocationJob } from "./adapters/bulk-revocation.job.js";
 import { TypeOrmStatusListKeyChainReferences } from "./adapters/typeorm-status-list-key-chain-references.js";
@@ -18,9 +19,11 @@ import { CredentialWalletUnit } from "./entities/credential-wallet-unit.entity.j
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusMapping } from "./entities/status-mapping.entity.js";
 import { CREDENTIAL_STATUS_CHANGE_SINK } from "./ports/credential-status-change-sink.js";
+import { EVENT_REGISTER_READER } from "./ports/event-register-reader.js";
 import { StatusChangeReasonsController } from "./status-change-reasons.controller.js";
 import { StatusListController } from "./status-list.controller.js";
 import { StatusListService } from "./status-list.service.js";
+import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 import { StatusListConfigController } from "./status-list-config.controller.js";
 import { StatusListConfigService } from "./status-list-config.service.js";
 import { StatusListManagementController } from "./status-list-management.controller.js";
@@ -49,6 +52,8 @@ import { SubjectKeyService } from "./subject-key.service.js";
     ],
     providers: [
         StatusListService,
+        StatusListReconcileService,
+        { provide: EVENT_REGISTER_READER, useExisting: EventRegisterService },
         BulkRevocationService,
         BulkRevocationJob,
         {
@@ -73,6 +78,9 @@ import { SubjectKeyService } from "./subject-key.service.js";
                 statusChangeReasons: config
                     .getOrThrow<string>("STATUS_CHANGE_REASONS")
                     .split(","),
+                reconcileOnStartup: config.getOrThrow<boolean>(
+                    "STATUS_LIST_RECONCILE_ON_STARTUP",
+                ),
             }),
         },
     ],
