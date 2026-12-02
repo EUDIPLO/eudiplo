@@ -96,6 +96,58 @@ describe('IssuanceOfferComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  describe('disabled credential configs', () => {
+    const config = (id: string, disabled = false) =>
+      ({ id, config: { format: 'dc+sd-jwt', display: [] }, fields: [], disabled }) as any;
+
+    async function render(configs: any[]): Promise<HTMLElement> {
+      vi.mocked(TestBed.inject(CredentialConfigService).loadConfigurations).mockResolvedValue(
+        configs
+      );
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    it('leaves disabled configs out of the form', async () => {
+      await render([config('pid'), config('mdl', true)]);
+      expect(component.credentialConfigs.map((c) => c.id)).toEqual(['pid']);
+      expect(component.disabledCredentialConfigIds).toEqual(['mdl']);
+    });
+
+    it('says that every config is disabled instead of offering to create one', async () => {
+      const page = await render([config('pid', true)]);
+      expect(page.textContent).toContain('All credential configs are disabled');
+      expect(page.textContent).not.toContain('No credential configs available');
+    });
+
+    it('leaves disabled or deleted configs out of a recreated offer and names them', async () => {
+      history.replaceState(
+        {
+          offerRequest: {
+            flow: 'pre_authorized_code',
+            credentialConfigurationIds: ['pid', 'mdl', 'gone'],
+          },
+        },
+        ''
+      );
+      try {
+        const page = await render([config('pid'), config('mdl', true)]);
+        await vi.waitFor(() =>
+          expect(component.unavailableOfferConfigIds).toEqual(['mdl', 'gone'])
+        );
+        expect(component.credentialStepForm.value.credentialConfigurationIds).toEqual(['pid']);
+        fixture.detectChanges();
+        expect(page.querySelector('[role="note"]')?.textContent).toContain(
+          'Not offered again: mdl, gone'
+        );
+      } finally {
+        history.replaceState(null, '');
+      }
+    });
+  });
+
   describe('load failure', () => {
     async function render(): Promise<HTMLElement> {
       fixture.detectChanges();

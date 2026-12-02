@@ -12,8 +12,10 @@ import { RecordFailedTxCodeAttempt } from "../../../../session/application/recor
 import { SessionStore } from "../../../../session/application/session-store.js";
 import { SessionConfigService } from "../../../../session/session-config.service.js";
 import { WalletAttestationService } from "../../../../trust/wallet-attestation.service.js";
+import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
+import { RepositoryDisabledCredentialConfigurations } from "../adapters/repository-disabled-credential-configurations.js";
 import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
 import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
@@ -71,6 +73,10 @@ describe("AuthorizationModule wiring", () => {
                 { provide: CreateSession, useValue: {} },
                 { provide: DPOP_PROOF_REPLAY_REGISTRY, useValue: dpopProofs },
                 { provide: EVENT_RECORDER, useValue: events },
+                {
+                    provide: CREDENTIAL_CONFIGURATION_REPOSITORY,
+                    useValue: { listForTenant: vi.fn() },
+                },
             ],
         }).compile();
 
@@ -80,6 +86,11 @@ describe("AuthorizationModule wiring", () => {
         });
         expect(moduleRef.get(ExchangeAccessToken)).toBeInstanceOf(
             ExchangeAccessToken,
+        );
+        // A refresh checks for disabled credential configurations.
+        expect(moduleRef.get(ExchangeAccessToken)).toHaveProperty(
+            "disabledConfigurations",
+            expect.any(RepositoryDisabledCredentialConfigurations),
         );
         expect(moduleRef.get(PushAuthorizationRequest)).toBeInstanceOf(
             PushAuthorizationRequest,

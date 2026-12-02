@@ -215,3 +215,35 @@ A `POST` with the `id` of an existing configuration answers `409 Conflict` and l
 Update a configuration with `PATCH /api/issuer/credentials/{id}`, list them with `GET /api/issuer/credentials`, and remove one with `DELETE /api/issuer/credentials/{id}`. To manage configurations as files, see [Configuration as code](../operate/configuration-as-code.md).
 
 **Check:** the credential appears in `credential_configurations_supported` of `GET /.well-known/openid-credential-issuer/issuers/{tenant}`. Next, [create an offer](credential-offers.md).
+
+## Versions
+
+Every credential configuration has a `version`: `1` when it is created, increased by every change of a field that affects issued credentials, whether through `PATCH`, a configuration import or the Web Client. Every field counts except these:
+
+| Field | Why it is not versioned |
+| --- | --- |
+| `description` | For operators only. |
+| `disabled` | Stops new offers; what is issued does not change. |
+| `schemaMeta` | TS11 catalogue metadata, published to a registrar, not issued. The registrar link also updates it. |
+| `webhookEndpointId` | Where the wallet unit revocation webhook goes. |
+
+A field that a later release adds is versioned. Setting a field to the value it has, clearing a field that is not set, and setting a default (`keyBinding: false`, `statusManagement: false`, `revokeWithWalletUnit: false`, `sdJwtTrustFormat: "x5c"`) are no change.
+
+`GET /api/issuer/credentials/{id}/versions` lists every version with its content (the versioned fields) and the time it was stored, oldest first, and `GET /api/issuer/credentials/{id}/versions/{version}` returns one; both need `issuance:read`. The versions stay readable after the configuration is deleted, and a configuration created again under the same ID continues the numbering, so that a version a session recorded keeps naming the same content. In the Web Client, the **Versions** tab of a configuration lists them with the fields each changed; a session's page links the version it recorded, and the page of a deleted configuration still lists its versions.
+
+The version is instance state like the [version of an issuance policy](issuance-policies.md#versions): it is not part of the configuration file, exports leave it out, and a `version` in a request body is ignored. A configuration stored before 11.0 gets version `1` with its content at the time of its first change or the first read of its versions.
+
+The [session](../concepts/sessions.md) records `credentialConfigVersions`, one entry per configuration: the version when the offer is created, replaced by the version the credential was issued under. A [deferred](deferred-issuance.md) credential is issued with the configuration as it is when the transaction is completed, so the entry can name a later version than the offer did. In the [event register](../reference/event-register.md), `offer.created` names the version of each offered configuration, and `credential.prepared` the version a credential was signed under (`configurationVersion`).
+
+## Disable a configuration
+
+Set `disabled: true` (`PATCH /api/issuer/credentials/{id}`, or **Disable** on the configuration's page in the Web Client, which asks for confirmation and needs `issuance:manage`) to stop issuing a configuration without deleting it:
+
+- It is left out of `credential_configurations_supported` of the published issuer metadata (`/.well-known/openid-credential-issuer`, signed or not) and, within a minute, of the [federation entity configuration](../trust/federation.md).
+- A new offer that names it is refused with `400` naming the configuration, also when it names enabled ones too. The Web Client's offer form no longer lists it.
+- An offer may only name configurations that the metadata lists (OID4VCI 1.0 Section 4.1.1), so an open offer that names it is no longer redeemed: fetching it by reference answers `404`, and its code is refused with `invalid_grant` at the token endpoint of the built-in and the [chained authorization server](authorization-servers.md). A refresh token of a session that includes it is refused with `invalid_grant` as well, also when the session includes other, enabled configurations: a refresh would issue new credentials of the disabled one.
+- A token request whose `authorization_details` name it is refused with `invalid_grant` too, and a credential request for it is refused with `unknown_credential_configuration` unless the offer of the session named it, so a wallet cannot get it in a wallet-initiated authorization or by naming it in its own `authorization_details`.
+
+What keeps working: a wallet that got its access token before the configuration was disabled still gets the credentials of its offer, [deferred transactions](deferred-issuance.md) can be completed, approved and fetched, [notifications](notifications.md) are accepted, and the credentials already issued can be [revoked, suspended or reinstated](revocation.md).
+
+`disabled` does not change the version. Set `disabled: false` (or `null`), or **Enable** in the Web Client, to offer and publish the configuration again; offers that were refused while it was disabled can be redeemed again until they expire. In a configuration file, `disabled` is part of the document (CredentialConfig v10) and exports write it only when it is `true`; as for the other optional fields, importing a file without it keeps the stored state, so set `disabled: false` in the file to enable a configuration that way.

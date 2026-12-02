@@ -13,8 +13,13 @@ export type CredentialRequestEncryptionKey = {
 
 /** Tenant data advertised in the credential issuer metadata. */
 export interface IssuerMetadataSources {
+    /**
+     * @param options.includeDisabled - Also disabled configurations: for
+     * parsing requests of sessions that include one, never for publishing.
+     */
     credentialConfigurationsSupported(
         tenantId: string,
+        options?: { includeDisabled?: boolean },
     ): Promise<Record<string, CredentialConfigurationSupported>>;
     /** Public JWK wallets use to encrypt credential requests. */
     credentialRequestEncryptionKey(

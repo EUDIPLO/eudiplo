@@ -97,3 +97,4 @@ export { AddDeferredApproval1788000000000 } from "./1788000000000-AddDeferredApp
 export { AddCredentialHeadersToKeyChain1788100000000 } from "./1788100000000-AddCredentialHeadersToKeyChain.js";
 export { AddSessionCredentialLifetimes1788200000000 } from "./1788200000000-AddSessionCredentialLifetimes.js";
 export { MdocImageFieldsByteFormat1788210000000 } from "./1788210000000-MdocImageFieldsByteFormat.js";
+export { AddCredentialConfigVersions1788300000000 } from "./1788300000000-AddCredentialConfigVersions.js";

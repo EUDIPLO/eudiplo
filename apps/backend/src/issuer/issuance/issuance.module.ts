@@ -99,6 +99,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialConfigVersions } from "./oid4vci/application/resolve-session-credential-config-versions.js";
 import { ResolveSessionCredentialLifetimes } from "./oid4vci/application/resolve-session-credential-lifetimes.js";
 import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
@@ -159,6 +160,10 @@ import {
     type DeferredTransactionEvents,
 } from "./oid4vci/ports/deferred-transaction-events.js";
 import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+} from "./oid4vci/ports/disabled-credential-configurations.js";
+import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
 } from "./oid4vci/ports/issuer-metadata-sources.js";
@@ -183,6 +188,7 @@ const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
 interface OfferSessionResolvers {
     issuancePolicies: ResolveSessionIssuancePolicies;
     credentialLifetimes: ResolveSessionCredentialLifetimes;
+    credentialConfigVersions: ResolveSessionCredentialConfigVersions;
 }
 
 @Module({
@@ -215,13 +221,25 @@ interface OfferSessionResolvers {
     providers: [
         {
             provide: RetrieveCredentialOffer,
-            inject: [SessionStore, ConfigService],
-            useFactory: (sessions: SessionStore, config: ConfigService) =>
-                new RetrieveCredentialOffer(sessions, {
-                    allowMultipleConsumption: config.getOrThrow<boolean>(
-                        "ISSUER_MULTI_CONSUMPTION",
-                    ),
-                }),
+            inject: [
+                SessionStore,
+                ConfigService,
+                DISABLED_CREDENTIAL_CONFIGURATIONS,
+            ],
+            useFactory: (
+                sessions: SessionStore,
+                config: ConfigService,
+                disabled: DisabledCredentialConfigurations,
+            ) =>
+                new RetrieveCredentialOffer(
+                    sessions,
+                    {
+                        allowMultipleConsumption: config.getOrThrow<boolean>(
+                            "ISSUER_MULTI_CONSUMPTION",
+                        ),
+                    },
+                    disabled,
+                ),
         },
         {
             provide: RecordCredentialNotification,
@@ -412,13 +430,18 @@ interface OfferSessionResolvers {
             inject: [
                 ResolveSessionIssuancePolicies,
                 ResolveSessionCredentialLifetimes,
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
             ],
             useFactory: (
                 issuancePolicies: ResolveSessionIssuancePolicies,
                 credentialLifetimes: ResolveSessionCredentialLifetimes,
+                configurations: CredentialConfigurationRepository,
             ): OfferSessionResolvers => ({
                 issuancePolicies,
                 credentialLifetimes,
+                // Refuses offers of disabled configurations.
+                credentialConfigVersions:
+                    new ResolveSessionCredentialConfigVersions(configurations),
             }),
         },
         {
@@ -441,6 +464,7 @@ interface OfferSessionResolvers {
                 {
                     issuancePolicies,
                     credentialLifetimes,
+                    credentialConfigVersions,
                 }: OfferSessionResolvers,
                 events: EventRecorder,
             ) =>
@@ -456,6 +480,7 @@ interface OfferSessionResolvers {
                     },
                     issuancePolicies,
                     credentialLifetimes,
+                    credentialConfigVersions,
                     events,
                 ),
         },

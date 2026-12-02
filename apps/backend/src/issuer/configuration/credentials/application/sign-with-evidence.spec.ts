@@ -62,6 +62,21 @@ describe("signWithEvidence", () => {
         expect(JSON.stringify(events.record.mock.calls)).not.toContain("Ada");
     });
 
+    it("records the version of the credential configuration as applied", async () => {
+        const events = recorder();
+        await signWithEvidence(
+            events,
+            { ...evidence, configurationVersion: 3 },
+            async () => "signed",
+        );
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.prepared",
+                details: expect.objectContaining({ configurationVersion: 3 }),
+            }),
+        );
+    });
+
     it("records the issuance policy the credential is signed under", async () => {
         const events = recorder();
         await signWithEvidence(

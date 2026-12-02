@@ -2527,6 +2527,14 @@ export type ActiveCredentialPolicy = {
 };
 
 export type CredentialConfig = {
+    /**
+     * Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.
+     */
+    version: number;
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2631,7 +2639,36 @@ export type CredentialConfig = {
     lifeTime?: number;
 };
 
+export type CredentialConfigVersionResponseDto = {
+    /**
+     * ID of the credential configuration
+     */
+    credentialConfigId: string;
+    /**
+     * Tenant identifier
+     */
+    tenantId: string;
+    /**
+     * Version number
+     */
+    version: number;
+    /**
+     * The versioned fields of the configuration in this version: every field of the configuration except id, description, disabled, schemaMeta and webhookEndpointId; unset fields are left out.
+     */
+    content: {
+        [key: string]: unknown;
+    };
+    /**
+     * When this version was stored
+     */
+    createdAt: string;
+};
+
 export type CredentialConfigCreate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2730,6 +2767,10 @@ export type CredentialConfigCreate = {
 };
 
 export type CredentialConfigUpdate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config?: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -4798,6 +4839,17 @@ export type SessionIssuancePolicyDto = {
     oid: string;
 };
 
+export type SessionCredentialConfigVersionDto = {
+    /**
+     * ID of the credential configuration.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Version of the credential configuration when the offer was created or, once a credential of it was issued, the version it was issued under. Each version is readable under /issuer/credentials/{id}/versions/{version}.
+     */
+    version: number;
+};
+
 export type VerificationProvenanceDto = {
     /**
      * Name of the matched trust list entry, else the issuance certificate subject; under OpenID Federation the issuer's entity ID.
@@ -5049,6 +5101,12 @@ export type Session = {
      * and updated with the version that applied when a credential is issued.
      */
     issuancePolicies?: Array<SessionIssuancePolicyDto> | null;
+    /**
+     * Version of each credential configuration of the session. Recorded when
+     * the offer is created and updated with the version a credential was
+     * issued under, also when it is issued later (deferred).
+     */
+    credentialConfigVersions?: Array<SessionCredentialConfigVersionDto> | null;
     /**
      * Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.
      */
@@ -9373,6 +9431,10 @@ export type CredentialConfigControllerUpdateCredentialConfigurationErrors = {
      * revokeOnDisclosurePolicyChange=true from a client limited to other credential configurations (allowedIssuanceConfigs)
      */
     403: unknown;
+    /**
+     * A concurrent change stored the same version first; repeat the request
+     */
+    409: unknown;
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
@@ -9380,6 +9442,51 @@ export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponse = CredentialConfigControllerUpdateCredentialConfigurationResponses[keyof CredentialConfigControllerUpdateCredentialConfigurationResponses];
+
+export type CredentialConfigControllerGetVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions';
+};
+
+export type CredentialConfigControllerGetVersionsErrors = {
+    /**
+     * No version of this credential configuration ID
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionsResponses = {
+    200: Array<CredentialConfigVersionResponseDto>;
+};
+
+export type CredentialConfigControllerGetVersionsResponse = CredentialConfigControllerGetVersionsResponses[keyof CredentialConfigControllerGetVersionsResponses];
+
+export type CredentialConfigControllerGetVersionData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions/{version}';
+};
+
+export type CredentialConfigControllerGetVersionErrors = {
+    /**
+     * Version not found
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionResponses = {
+    200: CredentialConfigVersionResponseDto;
+};
+
+export type CredentialConfigControllerGetVersionResponse = CredentialConfigControllerGetVersionResponses[keyof CredentialConfigControllerGetVersionResponses];
 
 export type IssuancePolicyControllerGetAllData = {
     body?: never;

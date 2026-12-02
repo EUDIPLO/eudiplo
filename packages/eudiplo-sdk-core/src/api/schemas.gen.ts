@@ -5926,6 +5926,16 @@ export const ActiveCredentialPolicySchema = {
 export const CredentialConfigSchema = {
     type: 'object',
     properties: {
+        version: {
+            type: 'number',
+            description: 'Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.',
+            example: 1
+        },
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -6115,6 +6125,7 @@ export const CredentialConfigSchema = {
         }
     },
     required: [
+        'version',
         'config',
         'id',
         'tenant',
@@ -6122,9 +6133,50 @@ export const CredentialConfigSchema = {
     ]
 } as const;
 
+export const CredentialConfigVersionResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigId: {
+            type: 'string',
+            description: 'ID of the credential configuration'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        version: {
+            type: 'number',
+            description: 'Version number',
+            example: 1
+        },
+        content: {
+            type: 'object',
+            additionalProperties: true,
+            description: 'The versioned fields of the configuration in this version: every field of the configuration except id, description, disabled, schemaMeta and webhookEndpointId; unset fields are left out.'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When this version was stored'
+        }
+    },
+    required: [
+        'credentialConfigId',
+        'tenantId',
+        'version',
+        'content',
+        'createdAt'
+    ]
+} as const;
+
 export const CredentialConfigCreateSchema = {
     type: 'object',
     properties: {
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -6306,6 +6358,11 @@ export const CredentialConfigCreateSchema = {
 export const CredentialConfigUpdateSchema = {
     type: 'object',
     properties: {
+        disabled: {
+            type: 'boolean',
+            description: 'A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.',
+            default: false
+        },
         config: {
             $ref: '#/components/schemas/IssuerMetadataCredentialConfig'
         },
@@ -10476,6 +10533,25 @@ export const SessionIssuancePolicyDtoSchema = {
     ]
 } as const;
 
+export const SessionCredentialConfigVersionDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'ID of the credential configuration.'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the credential configuration when the offer was created or, once a credential of it was issued, the version it was issued under. Each version is readable under /issuer/credentials/{id}/versions/{version}.',
+            example: 1
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'version'
+    ]
+} as const;
+
 export const VerificationProvenanceDtoSchema = {
     type: 'object',
     properties: {
@@ -11002,6 +11078,16 @@ export const SessionSchema = {
             ],
             items: {
                 $ref: '#/components/schemas/SessionIssuancePolicyDto'
+            }
+        },
+        credentialConfigVersions: {
+            description: 'Version of each credential configuration of the session. Recorded when\nthe offer is created and updated with the version a credential was\nissued under, also when it is issued later (deferred).',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/SessionCredentialConfigVersionDto'
             }
         },
         credentialLifetimes: {

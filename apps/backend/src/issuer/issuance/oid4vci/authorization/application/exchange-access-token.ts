@@ -19,7 +19,12 @@ import {
 import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
+import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
+import {
+    type DisabledCredentialConfigurations,
+    NONE_DISABLED,
+} from "../../ports/disabled-credential-configurations.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import { clientAttestationLogDetail } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
@@ -135,6 +140,7 @@ export class ExchangeAccessToken {
         private readonly settings: Oid4vciSettings,
         private readonly dpopProofs: DpopProofReplayRegistry,
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
     ) {}
 
     /**
@@ -468,6 +474,38 @@ export class ExchangeAccessToken {
                 .catch((err) => {
                     throw oauthErrorFromLibrary(err);
                 }));
+        }
+
+        // Checked once the grant is verified, so that a code or refresh token
+        // alone does not tell which configurations are disabled. A disabled
+        // configuration is no longer in the published metadata,
+        // which an offer must match (OID4VCI 1.0 Section 4.1.1), and a refresh
+        // would issue new credentials of it: no grant of such a session gets
+        // a token. Access tokens issued before stay valid.
+        // The offer's configurations and those of the wallet's own
+        // authorization_details, which the token would carry.
+        const disabled = await this.disabledConfigurations.disabledAmong(
+            tenantId,
+            [
+                ...(session.credentialConfigurationIds ??
+                    session.credentialPayload?.credentialConfigurationIds ??
+                    []),
+                ...(authorizationDetailsForToken(session) ?? []).flatMap(
+                    (detail) =>
+                        typeof detail.credential_configuration_id === "string"
+                            ? [detail.credential_configuration_id]
+                            : [],
+                ),
+            ],
+        );
+        if (disabled.length > 0) {
+            throw new OAuthError(
+                "invalid_grant",
+                disabledGrantDescription(
+                    isRefreshGrant ? "refresh_token" : "code",
+                    disabled,
+                ),
+            );
         }
 
         // Key of the built-in entry, else the tenant's authorization server key chain.

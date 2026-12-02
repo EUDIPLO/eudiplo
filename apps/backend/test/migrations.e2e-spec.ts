@@ -46,6 +46,7 @@ import { AddSubjectBinding1787900000000 } from "../src/database/migrations/17879
 import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
 import { AddCredentialHeadersToKeyChain1788100000000 } from "../src/database/migrations/1788100000000-AddCredentialHeadersToKeyChain.js";
 import { AddSessionCredentialLifetimes1788200000000 } from "../src/database/migrations/1788200000000-AddSessionCredentialLifetimes.js";
+import { AddCredentialConfigVersions1788300000000 } from "../src/database/migrations/1788300000000-AddCredentialConfigVersions.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1446,6 +1447,9 @@ describe("Migration tests", () => {
             import(
                 "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
             ).then((m) => m.IssuancePolicyVersionEntity),
+            import(
+                "../src/issuer/configuration/credentials/entities/credential-config-version.entity.js"
+            ).then((m) => m.CredentialConfigVersionEntity),
         ]);
 
     describeNullableColumn(
@@ -1481,6 +1485,52 @@ describe("Migration tests", () => {
                 expect(version.createdAt).toBeTruthy();
             },
         },
+    );
+
+    for (const [column, defaultValue] of [
+        ["version", { sqlite: 1, postgres: 1 }],
+        ["disabled", { sqlite: 0, postgres: false }],
+    ] as const) {
+        describeNullableColumn(
+            `AddCredentialConfigVersions1788300000000 (credential_config.${column})`,
+            new AddCredentialConfigVersions1788300000000(),
+            {
+                table: "credential_config",
+                column,
+                entities: credentialConfigEntities,
+                seed: [
+                    `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                    `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+                ],
+                row: `"id" = 'pid'`,
+                defaultValue,
+                // The version table comes with the same migration: one row
+                // per configuration ID and version, kept per tenant.
+                afterUp: async (dataSource) => {
+                    await dataSource.query(
+                        `INSERT INTO "credential_config_version_entity" ("tenantId", "credentialConfigId", "version", "content") VALUES ('t', 'pid', 1, '{}')`,
+                    );
+                    await expect(
+                        dataSource.query(
+                            `INSERT INTO "credential_config_version_entity" ("tenantId", "credentialConfigId", "version", "content") VALUES ('t', 'pid', 1, '{"lifeTime":1}')`,
+                        ),
+                    ).rejects.toThrow();
+                    const [version] = await dataSource.query(
+                        `SELECT "createdAt" FROM "credential_config_version_entity"`,
+                    );
+                    expect(version.createdAt).toBeTruthy();
+                    await dataSource.query(
+                        `DELETE FROM "credential_config_version_entity"`,
+                    );
+                },
+            },
+        );
+    }
+
+    describeNullableSessionColumn(
+        "AddCredentialConfigVersions1788300000000 (session)",
+        new AddCredentialConfigVersions1788300000000(),
+        "credentialConfigVersions",
     );
 
     describeNullableColumn(

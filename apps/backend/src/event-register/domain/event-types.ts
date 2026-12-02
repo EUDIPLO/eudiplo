@@ -11,7 +11,7 @@
  */
 const EVENT_TYPES = {
     "offer.created":
-        "A credential offer was created. Details: `credentialConfigurationIds`, `flow`, `txCode` (whether a transaction code is required), `authorizationServer`, `issuancePolicies` (`credentialConfigurationId`, `policyId`, `version`) for configurations under an issuance policy, and `credentialLifetimeSeconds` (seconds per credential configuration) when the offer shortens the credential lifetime.",
+        "A credential offer was created. Details: `credentialConfigurationIds`, `flow`, `txCode` (whether a transaction code is required), `authorizationServer`, `credentialConfigVersions` (`credentialConfigurationId`, `version`), `issuancePolicies` (`credentialConfigurationId`, `policyId`, `version`) for configurations under an issuance policy, and `credentialLifetimeSeconds` (seconds per credential configuration) when the offer shortens the credential lifetime.",
     "authorization.completed":
         "The wallet's authorization finished and an authorization code was issued. Details: `method` (`built_in`, `interactive`, `chained`, `presentation`), `authorizationServerId` for `presentation`.",
     "presentation.verified":
@@ -25,7 +25,7 @@ const EVENT_TYPES = {
     "key_attestation.checked":
         "The key attestation requirements of the credential configuration were checked for one key proof. Details: `credentialConfigurationId`, `present`, `keyStorage`, `userAuthentication`, `attestedKeys` (number of keys).",
     "credential.prepared":
-        "The credential payload was assembled, right before signing. Details: `credentialConfigurationId`, `format`, `payloadDigest` (of the payload to sign), `configurationDigest` (of the credential configuration as applied), `statusList` (`uri`, `index`) when the credential has a status, `issuancePolicy` (`id`, `version`, `oid`) when the configuration is under an issuance policy, `lifetimeSeconds` and `lifetimeSource` (`offer`, `configuration` or `default`; both null for an SD-JWT VC without `lifeTime` and offer lifetime): the credential lifetime before rounding and the caps of the maintenance period and the signing certificate.",
+        "The credential payload was assembled, right before signing. Details: `credentialConfigurationId`, `format`, `payloadDigest` (of the payload to sign), `configurationDigest` (of the credential configuration as applied), `configurationVersion` (the version of the credential configuration as applied), `statusList` (`uri`, `index`) when the credential has a status, `issuancePolicy` (`id`, `version`, `oid`) when the configuration is under an issuance policy, `lifetimeSeconds` and `lifetimeSource` (`offer`, `configuration` or `default`; both null for an SD-JWT VC without `lifeTime` and offer lifetime): the credential lifetime before rounding and the caps of the maintenance period and the signing certificate.",
     "credential.signed":
         "The signing call returned. Details: `credentialConfigurationId`, `format`, `keyChainId`, `kmsProvider`, `algorithm`, `credentialDigest` (of the signed credential) on success.",
     "credential.delivered":

@@ -28,6 +28,7 @@ import { TransactionData } from "../../verifier/presentations/entities/presentat
 import { WebhookConfig } from "../../webhook/webhook.dto.js";
 import type {
     Notification,
+    SessionCredentialConfigVersion,
     SessionIssuancePolicy,
     WalletInstanceStatus,
 } from "../domain/session-data.js";
@@ -35,6 +36,7 @@ import { SessionOutcome } from "../domain/session-outcome.js";
 import { SessionDeletionProtection } from "../domain/session-retention.js";
 import { SessionStatus } from "../domain/session-state.js";
 import type { SubjectBindingRecord } from "../domain/subject-binding-record.js";
+import { SessionCredentialConfigVersionDto } from "../dto/session-credential-config-version.dto.js";
 import { SessionIssuancePolicyDto } from "../dto/session-issuance-policy.dto.js";
 import { SessionOutcomeDto } from "../dto/session-outcome.dto.js";
 import { SubjectBindingRecordDto } from "../dto/subject-binding-record.dto.js";
@@ -231,6 +233,18 @@ export class Session {
     })
     @Column("json", { nullable: true })
     issuancePolicies?: SessionIssuancePolicy[] | null;
+    /**
+     * Version of each credential configuration of the session. Recorded when
+     * the offer is created and updated with the version a credential was
+     * issued under, also when it is issued later (deferred).
+     */
+    @ApiProperty({
+        type: [SessionCredentialConfigVersionDto],
+        nullable: true,
+        required: false,
+    })
+    @Column("json", { nullable: true })
+    credentialConfigVersions?: SessionCredentialConfigVersion[] | null;
     /**
      * Credential lifetime in seconds per credential configuration ID, as the
      * offer set it (`credentialLifetimeSeconds`). Credentials of the

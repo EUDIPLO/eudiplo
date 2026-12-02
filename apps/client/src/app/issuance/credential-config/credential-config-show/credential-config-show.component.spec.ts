@@ -505,3 +505,175 @@ describe('CredentialConfigShowComponent mDOC default namespace', () => {
     ).toBeNull();
   });
 });
+
+describe('CredentialConfigShowComponent disable and enable', () => {
+  function create(setDisabled: ReturnType<typeof vi.fn>, snackBar = { open: vi.fn() }) {
+    const component = new CredentialConfigShowComponent(
+      { setDisabled } as never,
+      {} as never,
+      {} as never,
+      snackBar as never,
+      {} as never,
+      {} as never
+    );
+    component.config = { id: 'pid', version: 2, disabled: false } as unknown as CredentialConfig;
+    return component;
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('disables once after confirming, ignoring a second click, and shows the stored state', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    let finish!: (value: unknown) => void;
+    const setDisabled = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    const snackBar = { open: vi.fn() };
+    const component = create(setDisabled, snackBar);
+
+    const first = component.toggleDisabled();
+    expect(component.togglingDisabled).toBe(true);
+    await component.toggleDisabled();
+    finish({ id: 'pid', version: 2, disabled: true });
+    await first;
+
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(window.confirm).mock.lastCall?.[0]).toContain(
+      'Disable credential config "pid"? New offers of it are refused'
+    );
+    expect(setDisabled).toHaveBeenCalledExactlyOnceWith('pid', true);
+    expect(component.config?.disabled).toBe(true);
+    expect(snackBar.open.mock.lastCall?.[0]).toBe('Credential config disabled');
+    expect(component.togglingDisabled).toBe(false);
+  });
+
+  it('sends nothing when the confirmation is declined', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const setDisabled = vi.fn();
+    await create(setDisabled).toggleDisabled();
+    expect(setDisabled).not.toHaveBeenCalled();
+  });
+
+  it('enables a disabled configuration', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const setDisabled = vi.fn().mockResolvedValue({ id: 'pid', disabled: false });
+    const component = create(setDisabled);
+    component.config = { id: 'pid', disabled: true } as unknown as CredentialConfig;
+    await component.toggleDisabled();
+    expect(setDisabled).toHaveBeenCalledWith('pid', false);
+    expect(component.config?.disabled).toBe(false);
+  });
+
+  it('reports a failure with the reason and keeps the state', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const snackBar = { open: vi.fn() };
+    const component = create(
+      vi.fn().mockRejectedValue({ statusCode: 403, message: 'Forbidden' }),
+      snackBar
+    );
+    await component.toggleDisabled();
+    expect(snackBar.open.mock.lastCall?.[0]).toBe(
+      'Failed to disable the credential config: Forbidden'
+    );
+    expect(component.config?.disabled).toBe(false);
+    expect(component.togglingDisabled).toBe(false);
+  });
+});
+
+describe('CredentialConfigShowComponent disabled state and roles', () => {
+  function render(roles: string[], extra: Record<string, unknown> = {}): HTMLElement {
+    TestBed.configureTestingModule({
+      imports: [CredentialConfigShowComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: JwtService,
+          useValue: {
+            hasRole: (role: string | string[]) =>
+              [role].flat().some((r) => effectiveRoles(roles).includes(r)),
+            canUseConfigPortability: () => false,
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(CredentialConfigShowComponent);
+    fixture.componentInstance.config = {
+      id: 'pid',
+      version: 3,
+      config: { format: 'dc+sd-jwt' },
+      ...extra,
+    } as unknown as CredentialConfig;
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  const action = (page: HTMLElement) =>
+    page.querySelector<HTMLButtonElement>('button.disable-action');
+
+  it('shows the version, and a disabled configuration with its note and an Enable action', () => {
+    const page = render(['issuance:manage'], { disabled: true });
+    expect(page.textContent).toContain('Version 3');
+    expect(page.textContent).toContain('Disabled: new offers are refused');
+    expect(action(page)?.textContent).toContain('Enable');
+  });
+
+  it('locks the action for a reader without issuance:manage', () => {
+    const button = action(render(['issuance:read']));
+    expect(button?.textContent).toContain('Disable');
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
+describe('CredentialConfigShowComponent versions link and deleted configuration', () => {
+  function create(query: Record<string, string>, getConfig: ReturnType<typeof vi.fn>) {
+    TestBed.configureTestingModule({
+      imports: [CredentialConfigShowComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              paramMap: convertToParamMap({ id: 'pid' }),
+              queryParamMap: convertToParamMap(query),
+            },
+          },
+        },
+        {
+          provide: CredentialConfigService,
+          useValue: { getConfig, getVersions: vi.fn().mockResolvedValue([]) },
+        },
+        {
+          provide: JwtService,
+          useValue: { hasRole: () => true, canUseConfigPortability: () => false },
+        },
+      ],
+    });
+    return TestBed.createComponent(CredentialConfigShowComponent);
+  }
+
+  it('opens the Versions tab for ?tab=versions, at the requested version', async () => {
+    const fixture = create(
+      { tab: 'versions', version: '2' },
+      vi.fn().mockResolvedValue({ id: 'pid', version: 3, config: { format: 'dc+sd-jwt' } })
+    );
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const tabs = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatTabGroupHarness);
+    expect(await (await tabs.getSelectedTab()).getLabel()).toContain('Versions');
+    expect(fixture.componentInstance.requestedVersion).toBe(2);
+  });
+
+  it('still shows the versions of a deleted configuration', async () => {
+    const fixture = create(
+      {},
+      vi.fn().mockRejectedValue({ statusCode: 404, message: 'not found' })
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.deletedId).toBe('pid');
+    expect(fixture.nativeElement.querySelector('app-credential-config-versions')).not.toBeNull();
+  });
+});

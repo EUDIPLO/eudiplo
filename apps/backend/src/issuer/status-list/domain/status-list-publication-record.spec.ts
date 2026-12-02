@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
-    issuedAtOf,
     isIncludedChange,
+    issuedAtOf,
     MAX_LISTED_CHANGE_EVENTS,
     PublishedChangesCollector,
     type StatusChangeEventRef,
