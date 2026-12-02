@@ -127,7 +127,9 @@ export function certificateChainUrl(
     keyChainId: string,
     thumbprint: string,
 ): string {
-    return `${publicUrl.replace(/\/+$/, "")}/issuers/${encodeURIComponent(tenantId)}/key-chains/${encodeURIComponent(keyChainId)}/certificates/${thumbprint}`;
+    let base = publicUrl;
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    return `${base}/issuers/${encodeURIComponent(tenantId)}/key-chains/${encodeURIComponent(keyChainId)}/certificates/${thumbprint}`;
 }
 
 /** Path suffix of the COSE_X509 form of a chain URL, for mDOC `x5u`. */
