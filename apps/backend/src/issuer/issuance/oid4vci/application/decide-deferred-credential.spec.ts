@@ -95,6 +95,7 @@ describe("ApproveDeferredCredential", () => {
                 decision: "approved",
                 datasetDigest: "digest",
                 approvals: { given: 1, required: 2 },
+                status: DeferredTransactionStatus.Pending,
             }),
         );
     });
@@ -125,6 +126,7 @@ describe("ApproveDeferredCredential", () => {
             expect.objectContaining({
                 decision: "approved",
                 approvals: { given: 2, required: 2 },
+                status: DeferredTransactionStatus.Ready,
             }),
         );
         expect(issue.execute.mock.invocationCallOrder[0]).toBeLessThan(

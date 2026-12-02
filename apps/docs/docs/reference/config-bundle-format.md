@@ -321,6 +321,10 @@ the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
 document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
 
+**WebhookEndpoint v3** comes with EUDIPLO 11.0 as well. `events` may also list
+the [deferred transaction events](webhook-events.md#deferred-transaction-webhook)
+(`deferred.*`). A v2 document is migrated unchanged. 10.x cannot read v3 files.
+
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
 `audit:read` to a client with `clients:manage` and `keys:manage` to one with

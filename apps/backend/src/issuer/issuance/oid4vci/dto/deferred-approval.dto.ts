@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
-import { SubjectBindingRecordDto } from "../../../../session/dto/subject-binding-record.dto.js";
 import { z } from "zod";
+import { SubjectBindingRecordDto } from "../../../../session/dto/subject-binding-record.dto.js";
 import {
     DEFERRED_REJECTION_REASON_CODES,
     type DeferredRejectionReason,

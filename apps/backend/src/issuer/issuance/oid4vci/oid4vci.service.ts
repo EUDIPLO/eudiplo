@@ -96,6 +96,7 @@ import {
     InvalidCredentialRequestEncryption,
 } from "./domain/credential-request-encryption.js";
 import { approvalsRequired } from "./domain/deferred-approval.js";
+import { deferralCause } from "./domain/deferred-transaction-event.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import { OfferRequestDto, OfferResponse } from "./dto/offer-request.dto.js";
@@ -817,6 +818,7 @@ export class Oid4vciService {
                         interval: claimsResult?.deferred
                             ? claimsResult.interval
                             : undefined,
+                        cause: deferralCause(claimsResult),
                         issuanceSetId,
                         keyAttestationsRequired,
                         revokeWithWalletUnit,

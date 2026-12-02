@@ -4716,10 +4716,16 @@ export const WebhookEndpointEntitySchema = {
                     'credentials.revoked',
                     'session.fetched',
                     'session.expired',
-                    'credentials.status_changed'
+                    'credentials.status_changed',
+                    'deferred.pending',
+                    'deferred.completed',
+                    'deferred.failed',
+                    'deferred.approved',
+                    'deferred.rejected',
+                    'deferred.delivered'
                 ]
             },
-            description: 'Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.'
+            description: 'Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.'
         },
         tenant: {
             $ref: '#/components/schemas/TenantEntity'
@@ -10074,7 +10080,13 @@ export const WebhookEventDtoSchema = {
                 'credentials.revoked',
                 'session.fetched',
                 'session.expired',
-                'credentials.status_changed'
+                'credentials.status_changed',
+                'deferred.pending',
+                'deferred.completed',
+                'deferred.failed',
+                'deferred.approved',
+                'deferred.rejected',
+                'deferred.delivered'
             ],
             type: 'string'
         },
@@ -12458,7 +12470,7 @@ export const CreateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12469,10 +12481,16 @@ export const CreateWebhookEndpointDtoSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -12577,7 +12595,7 @@ export const UpdateWebhookEndpointDtoSchema = {
             anyOf: [
                 {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -12588,10 +12606,16 @@ export const UpdateWebhookEndpointDtoSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 },
                 {
                     type: 'null'
@@ -14969,7 +14993,7 @@ export const SessionWebhookConfigSchema = {
         },
         events: {
             minItems: 1,
-            maxItems: 7,
+            maxItems: 13,
             type: 'array',
             items: {
                 type: 'string',
@@ -14980,10 +15004,16 @@ export const SessionWebhookConfigSchema = {
                     'credentials.revoked',
                     'session.fetched',
                     'session.expired',
-                    'credentials.status_changed'
+                    'credentials.status_changed',
+                    'deferred.pending',
+                    'deferred.completed',
+                    'deferred.failed',
+                    'deferred.approved',
+                    'deferred.rejected',
+                    'deferred.delivered'
                 ]
             },
-            description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+            description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
         },
         url: {
             type: 'string',
@@ -15073,7 +15103,7 @@ export const PresentationRequestSchema = {
                 },
                 events: {
                     minItems: 1,
-                    maxItems: 7,
+                    maxItems: 13,
                     type: 'array',
                     items: {
                         type: 'string',
@@ -15084,10 +15114,16 @@ export const PresentationRequestSchema = {
                             'credentials.revoked',
                             'session.fetched',
                             'session.expired',
-                            'credentials.status_changed'
+                            'credentials.status_changed',
+                            'deferred.pending',
+                            'deferred.completed',
+                            'deferred.failed',
+                            'deferred.approved',
+                            'deferred.rejected',
+                            'deferred.delivered'
                         ]
                     },
-                    description: 'Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
+                    description: 'Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.'
                 }
             },
             additionalProperties: false,

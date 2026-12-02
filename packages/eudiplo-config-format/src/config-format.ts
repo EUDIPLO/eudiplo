@@ -70,7 +70,7 @@ export const CONFIG_FORMATS = {
     WebhookEndpoint: {
         slug: "webhook-endpoint",
         file: "WebhookEndpointConfigFile",
-        version: 2,
+        version: 3,
     },
     TrustList: { slug: "trust-list", file: "TrustListConfigFile", version: 3 },
     FederationTrustAnchor: {
@@ -1176,6 +1176,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 2,
         // v2 only adds the optional `events`: a v1 spec is a valid v2 spec,
         // whose endpoint keeps receiving the events it received before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "webhook-endpoint-v3-deferred-events",
+        kind: "WebhookEndpoint",
+        from: 2,
+        to: 3,
+        // v3 only adds the `deferred.*` events to the values `events` may
+        // list: a v2 spec is a valid v3 spec.
         migrate: (spec) => ({ spec }),
     },
     {

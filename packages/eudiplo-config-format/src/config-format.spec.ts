@@ -1611,13 +1611,53 @@ describe("portable schema identity and migrations", () => {
         };
         expect(issues(1, withoutEvents)).toEqual([]);
         const result = migrateDocument(v1, validateConfigDocument);
-        expect(result.migrations).toEqual(["webhook-endpoint-v2-events"]);
-        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 2));
+        expect(result.migrations).toEqual([
+            "webhook-endpoint-v2-events",
+            "webhook-endpoint-v3-deferred-events",
+        ]);
+        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
         expect(result.document.spec).toEqual(withoutEvents);
         expect(result.issues).toEqual([]);
         const again = migrateDocument(result.document, validateConfigDocument);
         expect(again.migrations).toEqual([]);
         expect(again.document).toEqual(result.document);
+    });
+
+    it("accepts the deferred events of a webhook endpoint only from WebhookEndpoint v3 on", () => {
+        const spec = {
+            id: "attribute-provider",
+            name: "Attribute provider",
+            url: "https://provider.example/hook",
+            auth: { type: "none" },
+            events: ["deferred.pending", "deferred.completed"],
+        };
+        const document = (version: number, value: Record<string, unknown> = spec) => ({
+            $schema: schemaUrl("WebhookEndpoint", version),
+            metadata: { generation: 1 },
+            spec: value,
+        });
+        const issues = (version: number, value?: Record<string, unknown>) =>
+            validateConfigDocument(normalizeDocument(document(version, value)));
+        expect(issues(2).length).toBeGreaterThan(0);
+        for (const event of [
+            "deferred.pending",
+            "deferred.completed",
+            "deferred.failed",
+            "deferred.approved",
+            "deferred.rejected",
+            "deferred.delivered",
+        ]) {
+            expect(issues(3, { ...spec, events: [event] })).toEqual([]);
+        }
+        expect(issues(3, { ...spec, events: ["deferred.expired"] }).length).toBeGreaterThan(0);
+
+        const v2 = { ...spec, events: ["presentation.result"] };
+        const result = migrateDocument(document(2, v2), validateConfigDocument);
+        expect(result.migrations).toEqual(["webhook-endpoint-v3-deferred-events"]);
+        expect(result.document.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
+        expect(result.document.spec).toEqual(v2);
+        expect(result.issues).toEqual([]);
+        expect(migrateDocument(result.document, validateConfigDocument).migrations).toEqual([]);
     });
 
     it("accepts a default access key chain only from tenant v2 on", () => {

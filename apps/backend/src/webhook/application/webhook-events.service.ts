@@ -10,6 +10,8 @@ import {
     credentialNotificationPayload,
     credentialStatusChangedPayload,
     credentialsRevokedPayload,
+    type DeferredTransactionPayload,
+    deferredTransactionPayload,
     type PresentationWebhookResult,
     presentationResultPayload,
     sessionCancelledPayload,
@@ -136,6 +138,29 @@ export class WebhookEventsService {
                 },
             },
             payload: credentialStatusChangedPayload(change),
+        });
+    }
+
+    /** Records a change of a deferred transaction (`deferred.*`). */
+    sendDeferredTransactionWebhook(
+        tenantId: string,
+        webhook: WebhookConfiguration,
+        change: DeferredTransactionPayload,
+    ): Promise<void> {
+        return this.outbox.publish({
+            tenantId,
+            webhook,
+            session: {
+                id: change.session,
+                scope: {
+                    sessionType: "issuance",
+                    requestId: null,
+                    credentialConfigurationIds: [
+                        change.credentialConfigurationId,
+                    ],
+                },
+            },
+            payload: deferredTransactionPayload(change),
         });
     }
 
