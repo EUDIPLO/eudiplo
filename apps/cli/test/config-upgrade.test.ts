@@ -792,7 +792,7 @@ describe("config upgrade", () => {
         );
         expect(result.spec).toEqual(spec);
     });
-    it("upgrades a v1 webhook endpoint file to v2 and wraps a bare one with events as v2", async () => {
+    it("upgrades a v1 webhook endpoint file to v3 and wraps a bare one with events as v2, then v3", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "webhook-folder");
         await mkdir(join(source, "webhook-endpoints"), { recursive: true });
@@ -838,13 +838,13 @@ describe("config upgrade", () => {
                     "utf8",
                 ),
             );
-        const v2Url =
-            "https://eudiplo.dev/schemas/v2/WebhookEndpointConfigFile.schema.json";
+        const v3Url =
+            "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json";
         const orders = await read("orders.json");
-        expect(orders.$schema).toBe(v2Url);
+        expect(orders.$schema).toBe(v3Url);
         expect(orders.spec).toEqual(v1);
         const sessions = await read("sessions.json");
-        expect(sessions.$schema).toBe(v2Url);
+        expect(sessions.$schema).toBe(v3Url);
         expect(sessions.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration with subjectBinding as v7", async () => {

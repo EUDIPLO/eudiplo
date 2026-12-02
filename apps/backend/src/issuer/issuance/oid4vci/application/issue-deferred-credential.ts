@@ -11,6 +11,10 @@ import type {
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import {
+    type DeferredTransactionEvents,
+    NO_DEFERRED_TRANSACTION_EVENTS,
+} from "../ports/deferred-transaction-events.js";
 
 /**
  * Issues the credential of a pending transaction with `claims` and marks it
@@ -20,7 +24,7 @@ import type {
  * is still pending at its `revision`; otherwise, for example after a
  * concurrent rejection, `DeferredTransactionChanged` is thrown. A written
  * outcome is recorded in the event register (`deferred.completed`,
- * `deferred.failed`).
+ * `deferred.failed`) and reported to the webhooks.
  */
 export class IssueDeferredCredential {
     constructor(
@@ -31,6 +35,7 @@ export class IssueDeferredCredential {
         private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly issuer: DeferredCredentialIssuer,
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
     ) {}
 
     async execute(
@@ -51,6 +56,12 @@ export class IssueDeferredCredential {
                 credentialConfigurationId:
                     transaction.credentialConfigurationId,
             },
+        };
+        const report = {
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            transactionId: transaction.transactionId,
+            credentialConfigurationId: transaction.credentialConfigurationId,
         };
         const written = (result: DeferredTransactionData | null) => {
             if (!result) throw new DeferredTransactionChanged();
@@ -82,6 +93,12 @@ export class IssueDeferredCredential {
                     outcome: "failure",
                     reason: error.message,
                 });
+                await this.transactionEvents.publish({
+                    ...report,
+                    change: "failed",
+                    changedAt: new Date(),
+                    reason: error.message,
+                });
                 return failed;
             }
             throw error;
@@ -97,6 +114,11 @@ export class IssueDeferredCredential {
         await this.events.recordQuietly({
             ...event,
             type: "deferred.completed",
+        });
+        await this.transactionEvents.publish({
+            ...report,
+            change: "completed",
+            changedAt: new Date(),
         });
         return ready;
     }
