@@ -5,8 +5,9 @@ import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
 import { buildJsonReport, formatTextReport } from "./report.js";
 import { loadTenantConfigSchemas } from "./schemas.js";
+import { type CliSecretPolicy, readSecretPolicy } from "./secret-policy.js";
 import {
-    readTenantTemplates,
+    validateInstanceKms,
     validateTenantDirectory,
     validateTenantsRoot,
 } from "./validator.js";
@@ -62,22 +63,33 @@ export async function validateTenantConfig(
     // --no-secret-policy matches a backend without secret-policy.json in its
     // CONFIG_FOLDER; no flag reads secret-policy.json of the configuration
     // folder if it exists, as the backend does.
-    const tenantTemplates =
+    const policy =
         parsed.flags["no-secret-policy"] === true
-            ? []
+            ? undefined
             : policyArg
-              ? await readPolicyTemplates(
+              ? await readPolicyFile(
                     isAbsolute(policyArg)
                         ? policyArg
                         : join(context.cwd, policyArg),
                 )
-              : await readPolicyTemplates(
+              : await readPolicyFile(
                     join(
                         scope === "tenants" ? rootPath : dirname(rootPath),
                         "secret-policy.json",
                     ),
                     context,
                 );
+    // Without a policy file the backend allows only the built-in variables
+    // (--no-secret-policy), or the CLI cannot tell (no file found).
+    const options = {
+        // As the backend loads the folder from CONFIG_FOLDER.
+        folderVariablePolicy: true,
+        tenantTemplates:
+            parsed.flags["no-secret-policy"] === true
+                ? []
+                : policy?.tenantTemplates,
+        secretPolicy: policy?.policy,
+    };
     const schemas = await loadTenantConfigSchemas();
     const results =
         scope === "tenant"
@@ -87,14 +99,20 @@ export async function validateTenantConfig(
                       basename(rootPath),
                       schemas,
                       context.env,
-                      // As the backend loads the folder from CONFIG_FOLDER.
-                      { folderVariablePolicy: true, tenantTemplates },
+                      options,
                   ),
               ]
-            : await validateTenantsRoot(rootPath, schemas, context.env, {
-                  folderVariablePolicy: true,
-                  tenantTemplates,
-              });
+            : await validateTenantsRoot(
+                  rootPath,
+                  schemas,
+                  context.env,
+                  options,
+              );
+    const instance =
+        scope === "tenants" && policy
+            ? await validateInstanceKms(rootPath, context.env, policy.policy)
+            : undefined;
+    if (instance) results.push(instance);
 
     context.stdout.write(
         format === "json"
@@ -105,20 +123,20 @@ export async function validateTenantConfig(
 }
 
 /**
- * `templates.tenant` of the secret policy file at `path`. With `context`,
- * the file is the default one: a missing file gives undefined, and the
- * command says which file it used, because the check then depends on a
- * file in the checked tree.
+ * The secret policy file at `path`, read as the backend reads it. With
+ * `context`, the file is the default one: a missing file gives undefined,
+ * and the command says which file it used, because the check then depends
+ * on a file in the checked tree.
  */
-async function readPolicyTemplates(path: string): Promise<string[]>;
-async function readPolicyTemplates(
+async function readPolicyFile(path: string): Promise<CliSecretPolicy>;
+async function readPolicyFile(
     path: string,
     defaultFor: CommandContext,
-): Promise<string[] | undefined>;
-async function readPolicyTemplates(
+): Promise<CliSecretPolicy | undefined>;
+async function readPolicyFile(
     path: string,
     defaultFor?: CommandContext,
-): Promise<string[] | undefined> {
+): Promise<CliSecretPolicy | undefined> {
     const label = defaultFor ? "Secret policy file" : "--secret-policy";
     let text: string;
     try {
@@ -131,10 +149,10 @@ async function readPolicyTemplates(
         );
     }
     defaultFor?.stderr.write(
-        `Checking placeholders against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
+        `Checking placeholders and secret references against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
     );
     try {
-        return readTenantTemplates(text);
+        return readSecretPolicy(text);
     } catch (error) {
         throw new Error(`${label} ${path}: ${(error as Error).message}`);
     }

@@ -205,7 +205,28 @@ without `--no-secret-policy` and without a `secret-policy.json` in the configura
 the backend resolves one the policy lists by its exact name) and warns for
 every other variable but `PUBLIC_URL`, because the backend resolves it only
 if the policy lists it. It does not know the variables that configure
-EUDIPLO itself; the backend refuses those on import, listed or not. A file the backend skips does not
+EUDIPLO itself; the backend refuses those on import, listed or not.
+
+With a policy, the validator also checks every
+[secret reference](secret-references.md) (`${env:…}`, `${vault:…}`) in a
+secret field against the policy's [grants](secret-references.md#grants) for
+its tenant, with the rules of the backend, and reports each reference the
+backend would refuse with its reason, such as
+`auth.config.value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it`.
+For a tenant or global `kms.json`, the backend refuses such a reference when
+a key operation uses it rather than at startup; the validator reports it
+all the same. `validate tenants` checks the references of the global
+`kms.json` in the configuration folder against the `instance` grants and
+reports them as `instance (global kms.json)`; it does not validate that
+file further. The JSON report holds the result in `instance` (`valid`,
+`errors[]`), and `valid` and `summary.errors` count it. The CLI
+checks the policy file's structure, sources and grants with the backend's
+rules and stops on a file the backend would refuse. It cannot see two
+things the backend checks at startup: a grant or reference that names a
+setting of EUDIPLO itself, and whether the Vault credentials
+(`SECRET_VAULT_TOKEN`, or `SECRET_VAULT_ROLE_ID` and `SECRET_VAULT_SECRET_ID`)
+are set. To write the grants and `templates.tenant` entries a folder needs,
+see [suggest a policy from the folder](secret-references.md#suggest-a-policy-from-the-folder). A file the backend skips does not
 fail validation: a `registrar.json` left from the removed sandbox registrar
 integration prints `warning registrar.json: …` under its tenant, and the JSON
 report lists it in the tenant's `warnings[]` (`file`, `message`).

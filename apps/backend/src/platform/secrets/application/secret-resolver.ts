@@ -104,7 +104,7 @@ export class SecretResolver {
     };
 
     constructor(
-        private readonly policy: SecretPolicy,
+        private readonly policy: SecretPolicy<SecretSource>,
         private readonly options: SecretResolverOptions,
     ) {
         this.now = options.now ?? Date.now;
@@ -151,7 +151,7 @@ export class SecretResolver {
     async resolve(text: string, use: SecretUse): Promise<SecretValue> {
         const reference = this.check(text, use);
         // The policy refuses a reference without a source.
-        const source = this.policy.source(reference.source) as SecretSource;
+        const source = this.policy.source(reference.source)!;
         const key = reference.reference;
         const cached = this.cache.get(key);
         const now = this.now();

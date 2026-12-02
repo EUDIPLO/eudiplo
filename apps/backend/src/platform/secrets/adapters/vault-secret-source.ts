@@ -1,5 +1,8 @@
 import type { SecretReference } from "@eudiplo/config-format/config-values.js";
-import type { SecretScope } from "../domain/secret-use.js";
+import {
+    VaultSecretRules,
+    vaultAddressProblem,
+} from "@eudiplo/config-format/secret-sources.js";
 import { SecretValue } from "../domain/secret-value.js";
 import type { SecretSource } from "../ports/secret-source.js";
 
@@ -40,10 +43,6 @@ interface VaultBody {
     auth?: { client_token?: unknown; lease_duration?: unknown };
 }
 
-const SEGMENT = /^[A-Za-z0-9._~+=,:-]+$/;
-const TENANT_SEGMENT = "{tenant}";
-const FIELD = /^[A-Za-z0-9._-]+$/;
-
 /** Renew an AppRole token this long before it expires. */
 const RENEW_BEFORE_MS = 30_000;
 /**
@@ -54,8 +53,6 @@ const RENEW_BEFORE_MS = 30_000;
 const MIN_RELOGIN_INTERVAL_MS = 30_000;
 /** A login is not bound to the read that needs it, which may give up. */
 const LOGIN_TIMEOUT_MS = 5_000;
-
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** More than a KV secret or a login answer ever needs. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -94,19 +91,6 @@ export class VaultUnavailableError extends Error {
     }
 }
 
-/** Why one segment of a grant path is none, or undefined. */
-function segmentProblem(segment: string): string | undefined {
-    if (segment === TENANT_SEGMENT) return undefined;
-    if (segment.includes(TENANT_SEGMENT))
-        return "{tenant} must be a whole path segment, such as kv/tenants/{tenant}/";
-    if (segment === "." || segment === ".." || !SEGMENT.test(segment))
-        return "a vault grant is a path of segments of A-Z, a-z, 0-9 and ._~+=,:- with no empty, . or .. segment";
-    return undefined;
-}
-
-const keyOf = (reference: SecretReference) =>
-    reference.source === "vault" ? `${reference.mount}/${reference.path}` : "";
-
 /**
  * `${vault:<mount>/<path>#<key>[@<version>]}`: a key of a secret in a KV
  * secrets engine of HashiCorp Vault (v1 or v2).
@@ -114,7 +98,8 @@ const keyOf = (reference: SecretReference) =>
  * EUDIPLO logs in with its own token or AppRole, configured for the
  * instance: a reference names a path, never a server, so a tenant cannot
  * point EUDIPLO's credentials at a server of its own. Only the KV mounts
- * listed in the settings can be named.
+ * listed in the settings can be named ({@link VaultSecretRules}, shared
+ * with the CLI).
  *
  * A read that Vault answers with 404 (no such secret, version or key) or
  * 403 for the path is a missing value. When Vault refuses EUDIPLO's own
@@ -122,10 +107,10 @@ const keyOf = (reference: SecretReference) =>
  * (token), so the resolver serves cached values instead of treating every
  * secret as deleted.
  */
-export class VaultSecretSource implements SecretSource {
-    readonly type = "vault";
-    readonly tenantTemplates = true;
-
+export class VaultSecretSource
+    extends VaultSecretRules
+    implements SecretSource
+{
     private readonly address: string;
     private token?: { value: string; expiresAt: number; issuedAt: number };
     private login?: Promise<string>;
@@ -139,17 +124,12 @@ export class VaultSecretSource implements SecretSource {
         private readonly fetchFn: Fetch = (url, init) => fetch(url, init),
         private readonly now: () => number = Date.now,
     ) {
-        const url = new URL(settings.address);
-        if (url.protocol !== "https:" && url.protocol !== "http:")
-            throw new Error("The Vault address is no http(s) URL");
-        if (
-            url.protocol === "http:" &&
-            !LOOPBACK.has(url.hostname) &&
-            !settings.allowHttp
-        )
-            throw new Error(
-                "The Vault address uses http:, which would send the token unencrypted; use https: or allow http explicitly",
-            );
+        super(settings.mounts);
+        const problem = vaultAddressProblem(
+            settings.address,
+            settings.allowHttp,
+        );
+        if (problem) throw new Error(problem);
         let end = settings.address.length;
         while (end > 0 && settings.address[end - 1] === "/") end--;
         this.address = settings.address.slice(0, end);
@@ -159,64 +139,6 @@ export class VaultSecretSource implements SecretSource {
                 expiresAt: Number.POSITIVE_INFINITY,
                 issuedAt: Number.NEGATIVE_INFINITY,
             };
-    }
-
-    validatePattern(pattern: string): string | undefined {
-        const hash = pattern.indexOf("#");
-        const path = hash === -1 ? pattern : pattern.slice(0, hash);
-        const field = hash === -1 ? undefined : pattern.slice(hash + 1);
-        const prefix = path.endsWith("/");
-        const segments = (prefix ? path.slice(0, -1) : path).split("/");
-        if (prefix && field !== undefined)
-            return "a vault grant is a path ending in /, a secret, or a secret#key";
-        if (field !== undefined && !FIELD.test(field))
-            return "the key after # is made of A-Z, a-z, 0-9, ., _ and -";
-        if (!prefix && segments.length < 2)
-            return "a vault grant names a mount and a path, such as kv/eudiplo/";
-        const problem = segments.map(segmentProblem).find(Boolean);
-        if (problem) return problem;
-        if (segments[0] === TENANT_SEGMENT)
-            return "{tenant} cannot be the mount";
-        const mount = segments[0];
-        if (!Object.hasOwn(this.settings.mounts, mount))
-            return `'${mount}' is no KV mount this instance lists for references`;
-        return undefined;
-    }
-
-    within(reference: SecretReference, pattern: string): boolean {
-        if (reference.source !== "vault") return false;
-        return this.contains(pattern, `${keyOf(reference)}#${reference.field}`);
-    }
-
-    /**
-     * A pattern is a set of references: `kv/eudiplo/tenants/` (ending in
-     * `/`) every secret below the path, `kv/operator/csc` every key of one
-     * secret, `kv/operator/csc#clientSecret` one key of one secret.
-     */
-    contains(outer: string, inner: string): boolean {
-        if (outer.endsWith("/")) return inner.startsWith(outer);
-        if (!outer.includes("#"))
-            return inner === outer || inner.startsWith(`${outer}#`);
-        return inner === outer;
-    }
-
-    overlaps(pattern: string, other: string): boolean {
-        return this.contains(pattern, other) || this.contains(other, pattern);
-    }
-
-    refusal(
-        reference: SecretReference,
-        _scopeType: SecretScope["type"],
-    ): string | undefined {
-        if (reference.source !== "vault") return undefined;
-        if (!Object.hasOwn(this.settings.mounts, reference.mount))
-            return `'${reference.mount}' is no KV mount this instance lists for references`;
-        if (
-            reference.version !== undefined &&
-            this.settings.mounts[reference.mount].version === 1
-        )
-            return `'${reference.mount}' is a KV version 1 mount, which keeps no versions`;
-        return undefined;
     }
 
     async read(
