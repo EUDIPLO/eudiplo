@@ -158,10 +158,14 @@ describe("InteractiveAuthorizationService PKCE", () => {
     });
 
     it("binds the issued code to the PKCE challenge and expires it like PAR codes", async () => {
+        const authorizationDetails = JSON.stringify([
+            { type: "openid_credential", credential_configuration_id: "pid" },
+        ]);
         const { handle, sessionStore } = interactiveAuthorization({
             codeChallenge: CODE_CHALLENGE,
             codeChallengeMethod: "S256",
             issuerState: "offer-1",
+            authorizationDetails,
         });
 
         await handle({
@@ -178,6 +182,7 @@ describe("InteractiveAuthorizationService PKCE", () => {
                 auth_queries: {
                     code_challenge: CODE_CHALLENGE,
                     code_challenge_method: "S256",
+                    authorization_details: authorizationDetails,
                 },
             },
         );

@@ -58,6 +58,8 @@ How the wallet obtains its access token depends on the authorization server the 
 | `chained`  | An upstream OpenID Connect provider, through EUDIPLO      | EUDIPLO         | Session ID in claim `issuer_state`    | ✅                 |
 | `oid4vp`   | Presentation of another credential                        | EUDIPLO         | Session ID in claim `issuer_state`    | ✅                 |
 
+With the built-in server, the token response carries `authorization_details` with `credential_identifiers` when the authorization request carried `authorization_details`, and for a pre-authorized code. An authorization request by `scope` alone gets none, so the wallet requests the credential by `credential_configuration_id` (OpenID4VCI 1.0, Sections 6.2 and 8.2). The access token carries the configurations either way, and the credential endpoint accepts either parameter. They are the offer's configurations, narrowed to those the request names in `authorization_details`; a configuration outside the offer is never added, and a request that names none of the offered configurations gets all of them. A wallet-initiated request without an offer is limited only by its own `authorization_details`.
+
 Codes work once. With the built-in server, the first successful token request marks the session consumed, so neither its authorization code nor the pre-authorized code can be redeemed again (`invalid_grant`); the chained and OID4VP-based servers track their codes in their own authorization sessions. Refresh tokens stay usable afterwards.
 
 ### Interactive authorization

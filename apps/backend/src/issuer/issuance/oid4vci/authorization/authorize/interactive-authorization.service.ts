@@ -1180,10 +1180,14 @@ export class InteractiveAuthorizationService {
                         ),
                         // The token endpoint verifies the code_verifier
                         // against this challenge (RFC 7636 Section 4.6).
+                        // The token endpoint also derives the token's
+                        // authorization_details from the request's.
                         auth_queries: {
                             code_challenge: authSession.codeChallenge,
                             code_challenge_method:
                                 authSession.codeChallengeMethod,
+                            authorization_details:
+                                authSession.authorizationDetails,
                         },
                     },
                 );
