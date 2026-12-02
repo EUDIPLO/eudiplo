@@ -689,7 +689,7 @@ describe("eudiplo config validate tenant(s)", () => {
         }
 
         expect(output.stderr).toContain(
-            `Checking placeholders against the secret policy ${policy}`,
+            `Checking placeholders and secret references against the secret policy ${policy}`,
         );
 
         await writeFile(policy, "[]");
@@ -735,7 +735,7 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(0);
         expect(output.stderr).not.toContain(
-            "Checking placeholders against the secret policy",
+            "Checking placeholders and secret references against the secret policy",
         );
     });
 
@@ -1034,26 +1034,30 @@ describe("eudiplo config validate tenant(s)", () => {
 
     it.each([
         ["no JSON", "{", "is no valid JSON"],
-        ["a list instead of an object", "[]", "is no JSON object"],
+        [
+            "a list instead of an object",
+            "[]",
+            "(root): Invalid input: expected object",
+        ],
         [
             "templates as a list",
             JSON.stringify({ templates: [] }),
-            "templates of the secret policy file is no object",
+            "templates: Invalid input: expected object",
         ],
         [
             "templates without tenant",
             JSON.stringify({ templates: {} }),
-            "templates of the secret policy file needs tenant",
+            "templates.tenant: Invalid input: expected array",
         ],
         [
             "an unknown key under templates",
             JSON.stringify({ templates: { tenant: [], global: [] } }),
-            "templates of the secret policy file has unknown keys: global",
+            'templates: Unrecognized key: "global"',
         ],
         [
             "an entry that is no variable name",
             JSON.stringify({ templates: { tenant: ["shop-url"] } }),
-            "templates.tenant of the secret policy file is no list",
+            "templates.tenant.0: a template grant is a variable name",
         ],
     ])("stops on a secret policy file with %s", async (_case, text, reason) => {
         const { context, output, cwd } = await createContext();

@@ -88,6 +88,61 @@ export class StatusListEntity {
     expiresAt?: Date;
 
     /**
+     * The URI of the list's JWT token when the list is served from the
+     * tenant's publication target (`publicBaseUrl`), fixed when the list is
+     * created: it is part of every credential the list was used for. Null:
+     * EUDIPLO's own status list endpoint.
+     */
+    @Column("varchar", { nullable: true })
+    uri?: string | null;
+
+    /**
+     * The URI of the list's CWT token when the list is served from the
+     * publication target; null like {@link uri}. Object storage serves one
+     * object per URL, so the two tokens have two URIs there.
+     */
+    @Column("varchar", { nullable: true })
+    cwtUri?: string | null;
+
+    /**
+     * Whether the cached tokens were signed after the last push to the
+     * tenant's publication target. Set whenever tokens are cached.
+     */
+    @Column("boolean", { default: true })
+    publicationPending!: boolean;
+
+    /**
+     * Fingerprint of the target the current tokens were pushed to, so a
+     * changed target pushes every list again.
+     */
+    @Column("varchar", { nullable: true })
+    publishedTarget?: string | null;
+
+    /** When the tokens were last pushed. */
+    @Column({ type: Date, nullable: true })
+    publishedAt?: Date | null;
+
+    /** Failed pushes since the last successful one. */
+    @Column("int", { default: 0 })
+    publicationAttempts!: number;
+
+    /** Not before this time is a failed push retried. */
+    @Column({ type: Date, nullable: true })
+    publicationRetryAt?: Date | null;
+
+    /** Why the last push failed; null after a successful one. */
+    @Column("varchar", { nullable: true })
+    publicationError?: string | null;
+
+    /**
+     * `<expiry in ms>:<random>` while one worker pushes this list, so two
+     * instances never write an older token over a newer one. Taken and
+     * released with a compare-and-set on the whole value.
+     */
+    @Column("varchar", { nullable: true })
+    publicationLease?: string | null;
+
+    /**
      * Optimistic locking version for concurrency control.
      * Incremented on every modification to elements, cached tokens or
      * bindings, so tokens are never cached for values that changed while they

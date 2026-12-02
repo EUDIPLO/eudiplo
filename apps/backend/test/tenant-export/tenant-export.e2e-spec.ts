@@ -262,6 +262,7 @@ describe("Tenant export", () => {
             "bulk-revocations",
             "wallet-units",
             "certificates",
+            "credential-config-versions",
             "trust-list-versions",
             "events",
             "audit-log",

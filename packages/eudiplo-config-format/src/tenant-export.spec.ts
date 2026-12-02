@@ -186,7 +186,7 @@ describe("tenant export", () => {
         const manifest = result.manifest as TenantExportManifest;
         expect(manifest.format).toBe(TENANT_EXPORT_FORMAT);
         expect(manifest.instanceVersion).toBe("11.0.0");
-        expect(manifest.parts).toHaveLength(15);
+        expect(manifest.parts).toHaveLength(16);
         expect(
             manifest.parts.slice(0, 4).map(({ name, count }) => [name, count]),
         ).toEqual([
@@ -385,7 +385,7 @@ describe("tenant export", () => {
             "events",
             "audit-log",
         ]);
-        expect(tenantExportPartsOf("full")).toHaveLength(15);
+        expect(tenantExportPartsOf("full")).toHaveLength(16);
     });
 
     test("verifies an export with an empty event register", async () => {

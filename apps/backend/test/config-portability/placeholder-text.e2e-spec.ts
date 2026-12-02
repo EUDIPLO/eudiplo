@@ -39,7 +39,6 @@ describe("placeholder text in configuration stored through the API", () => {
         [UNSET]: process.env[UNSET],
         FOLDER: process.env.FOLDER,
         OTHER_TENANT_API_KEY: process.env.OTHER_TENANT_API_KEY,
-        SECRET_POLICY_FILE: process.env.SECRET_POLICY_FILE,
     };
     const http = () => app.getHttpServer();
     const webhook = (overrides: Record<string, unknown> = {}) => ({
@@ -93,14 +92,12 @@ describe("placeholder text in configuration stored through the API", () => {
         process.env.OTHER_TENANT_API_KEY = SECRET;
         // Folder files may name it, and the unset variable, only because the
         // secret policy lists them.
-        const policyFile = join(runtimeFolder, "secret-policy.json");
         writeFileSync(
-            policyFile,
+            join(runtimeFolder, "config", "secret-policy.json"),
             JSON.stringify({
                 templates: { tenant: ["OTHER_TENANT_API_KEY", UNSET] },
             }),
         );
-        process.env.SECRET_POLICY_FILE = policyFile;
         // A folder file may leave a placeholder unresolved, which the plan
         // then reports. The mode is read when the module is compiled.
         process.env.CONFIG_VARIABLE_STRICT = "ignore";

@@ -585,6 +585,23 @@ describe('SessionManagementShowComponent', () => {
     );
   });
 
+  it('shows the credential config version each config was issued under, linking its history', () => {
+    roles = ['issuance:read'];
+    component.session = {
+      ...sessionWithPolicy(),
+      credentialConfigVersions: [{ credentialConfigurationId: 'pid', version: 3 }],
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const item = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.info-item')).find(
+      (entry) => entry.textContent?.includes('Version of pid')
+    );
+    expect(item?.querySelector('dd')?.textContent?.trim()).toBe('Version 3');
+    expect(item?.querySelector('a')?.getAttribute('href')).toBe(
+      '/credential-config/pid?tab=versions&version=3'
+    );
+  });
+
   it('shows the policy ID as text to callers that cannot read issuance policies', () => {
     roles = ['sessions:read'];
     component.session = sessionWithPolicy();

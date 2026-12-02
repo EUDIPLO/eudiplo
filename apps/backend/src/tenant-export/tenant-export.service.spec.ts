@@ -13,9 +13,16 @@ function service(record: AuditLogService["record"]) {
         TenantExportService as unknown as new (
             ...args: unknown[]
         ) => TenantExportService
-    )(...Array.from({ length: 12 }, () => ({})), {}, {}, auditLog, {
-        get: () => "11.0.0",
-    });
+    )(
+        // One repository per exported table, then the four services.
+        ...Array.from({ length: TenantExportService.length - 4 }, () => ({})),
+        {},
+        {},
+        auditLog,
+        {
+            get: () => "11.0.0",
+        },
+    );
     const archive = vi
         .spyOn(exports, "archive")
         .mockReturnValue((async function* () {})());

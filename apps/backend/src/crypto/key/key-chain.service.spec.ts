@@ -139,6 +139,24 @@ describe("KeyChainService.export", () => {
         expect(KeyChainImportSchema.safeParse(exported).success).toBe(true);
     });
 
+    it("exports the credential headers that are set, and nothing without them", async () => {
+        const withHeaders = await serviceFor(
+            keyChain({ credentialHeaders: { x5u: true, thumbprint: true } }),
+            "db",
+        ).export("tenant", "key");
+        expect(withHeaders.credentialHeaders).toEqual({
+            x5u: true,
+            thumbprint: true,
+        });
+        expect(KeyChainImportSchema.safeParse(withHeaders).success).toBe(true);
+
+        const without = await serviceFor(
+            keyChain({ credentialHeaders: null }),
+            "db",
+        ).export("tenant", "key");
+        expect(without).not.toHaveProperty("credentialHeaders");
+    });
+
     it("exports the description and rotation intervals that are set", async () => {
         const service = serviceFor(
             keyChain({

@@ -25,6 +25,7 @@ export {
   CLAIM_FIELD_FORMATS,
   CLAIM_FIELD_FORMAT_VALIDATORS,
   type ClaimFieldFormat,
+  isBase64Bytes,
   isDateTime,
   isFullDate,
 } from "./formats";

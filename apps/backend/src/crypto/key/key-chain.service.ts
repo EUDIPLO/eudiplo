@@ -31,6 +31,7 @@ import {
     certificateChainValidityEnd,
     signingCertificateNotAfter,
 } from "./domain/certificate-validity.js";
+import { normalizedCredentialHeaders } from "./domain/credential-headers.js";
 import {
     defaultKeyChainUsageRefusal,
     pickDefaultAccessKeyChain,
@@ -248,6 +249,8 @@ export class KeyChainService {
             rotationEnabled: dto.rotationPolicy?.enabled ?? false,
             rotationIntervalDays: dto.rotationPolicy?.intervalDays,
             certValidityDays: dto.rotationPolicy?.certValidityDays,
+            credentialHeaders:
+                normalizedCredentialHeaders(dto.credentialHeaders) ?? null,
         } as KeyChainEntity;
         if (options.insertOnly) {
             try {
@@ -471,6 +474,11 @@ export class KeyChainService {
                 certValidityDays: keyChain.certValidityDays ?? undefined,
             };
         }
+
+        const credentialHeaders = normalizedCredentialHeaders(
+            keyChain.credentialHeaders,
+        );
+        if (credentialHeaders) exportDto.credentialHeaders = credentialHeaders;
 
         // The export is a configuration file, and a tenant folder resolves
         // `${VAR}` in it: stored text, the ID included, keeps its `${` only
@@ -932,6 +940,21 @@ export class KeyChainService {
             if (dto.rotationPolicy.certValidityDays !== undefined) {
                 updates.certValidityDays = dto.rotationPolicy.certValidityDays;
             }
+        }
+
+        if (dto.credentialHeaders !== undefined) {
+            const credentialHeaders = normalizedCredentialHeaders(
+                dto.credentialHeaders,
+            );
+            if (
+                credentialHeaders &&
+                keyChain.usageType !== KeyUsageType.Attestation
+            ) {
+                throw new BadRequestException(
+                    "credentialHeaders is only allowed for usage type attestation.",
+                );
+            }
+            updates.credentialHeaders = credentialHeaders ?? null;
         }
 
         if (dto.activeCertificate !== undefined) {
@@ -1485,6 +1508,9 @@ export class KeyChainService {
                 certValidityDays: keyChain.certValidityDays,
                 nextRotationAt: this.calculateNextRotation(keyChain),
             },
+            credentialHeaders: normalizedCredentialHeaders(
+                keyChain.credentialHeaders,
+            ),
             createdAt: keyChain.createdAt,
             updatedAt: keyChain.updatedAt,
         };

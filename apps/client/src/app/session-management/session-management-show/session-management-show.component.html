@@ -430,6 +430,26 @@
             </div>
           }
 
+          @for (entry of credentialConfigVersions(); track entry.credentialConfigurationId) {
+            <div class="info-item">
+              <dt>Version of {{ entry.credentialConfigurationId }}</dt>
+              <dd>
+                @if (canReadIssuancePolicies()) {
+                  <a
+                    [routerLink]="['/credential-config', entry.credentialConfigurationId]"
+                    [queryParams]="{ tab: 'versions', version: entry.version }"
+                    [attr.aria-label]="
+                      'Version ' + entry.version + ' of ' + entry.credentialConfigurationId
+                    "
+                    >Version {{ entry.version }}</a
+                  >
+                } @else {
+                  <span>Version {{ entry.version }}</span>
+                }
+              </dd>
+            </div>
+          }
+
           @if (session.reference) {
             <div class="info-item">
               <dt>Reference</dt>

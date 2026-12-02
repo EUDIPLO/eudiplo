@@ -14,10 +14,16 @@ const base = {
 function recorder() {
     const auditLog = { record: vi.fn(async () => undefined) };
     const events = { recordQuietly: vi.fn(async () => undefined) };
+    const transactionEvents = { publish: vi.fn(async () => undefined) };
     return {
         auditLog,
         events,
-        log: new DeferredDecisionRecorder(auditLog as never, events),
+        transactionEvents,
+        log: new DeferredDecisionRecorder(
+            auditLog as never,
+            events,
+            transactionEvents,
+        ),
     };
 }
 
@@ -80,5 +86,39 @@ describe("DeferredDecisionRecorder", () => {
                 reason: "subject_mismatch",
             },
         });
+    });
+
+    it("reports each decision to the webhooks, without the actor or the free text", async () => {
+        const { transactionEvents, log } = recorder();
+        await log.record({
+            ...base,
+            decision: "approved",
+            approvals: { given: 1, required: 2 },
+            status: "pending",
+        });
+        await log.record({
+            ...base,
+            decision: "rejected",
+            reason: "subject_mismatch",
+            text: "Name differs from the PID",
+        });
+        const reported = {
+            tenantId: "tenant-1",
+            sessionId: "s-1",
+            transactionId: "t-1",
+            credentialConfigurationId: "pid",
+            changedAt: expect.any(Date),
+        };
+        expect(transactionEvents.publish.mock.calls).toEqual([
+            [
+                {
+                    ...reported,
+                    change: "approved",
+                    approvals: { given: 1, required: 2 },
+                    status: "pending",
+                },
+            ],
+            [{ ...reported, change: "rejected", reason: "subject_mismatch" }],
+        ]);
     });
 });

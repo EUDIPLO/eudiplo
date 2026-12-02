@@ -29,7 +29,6 @@ describe("Secret references written by exports", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
-        "SECRET_POLICY_FILE",
         "E2E_EXPORTS_HOOK",
     ];
     const before = Object.fromEntries(
@@ -60,8 +59,7 @@ describe("Secret references written by exports", () => {
                 roles: ["tenant:admin"],
             },
         });
-        const policyFile = join(runtimeFolder, "secret-policy.json");
-        write(policyFile, {
+        write(join(runtimeFolder, "config", "secret-policy.json"), {
             tenants: { [tenant]: { env: [`${prefix}*`, "E2E_EXPORTS_*"] } },
         });
         process.env.E2E_EXPORTS_HOOK = "value-of-the-stored-reference";
@@ -69,7 +67,6 @@ describe("Secret references written by exports", () => {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
             FOLDER: runtimeFolder,
-            SECRET_POLICY_FILE: policyFile,
         });
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({

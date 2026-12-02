@@ -5,7 +5,7 @@ description: The export of a tenant's data (configuration, sessions, evidence, s
 
 # Tenant Export Format
 
-One archive with a tenant's data, for an exit, a hand-over to another provider or an audit: the configuration, the sessions with their logs and evidence, deferred transactions, webhook events, legal holds, status lists with their entries, bulk revocations and wallet unit links, certificates, published trust lists, the [event register](event-register.md) and the audit log. A manifest lists each part with its record count, size and SHA-256 digest, so the archive can be checked without EUDIPLO.
+One archive with a tenant's data, for an exit, a hand-over to another provider or an audit: the configuration, the sessions with their logs and evidence, deferred transactions, webhook events, legal holds, status lists with their entries, bulk revocations and wallet unit links, certificates, credential configuration versions, published trust lists, the [event register](event-register.md) and the audit log. A manifest lists each part with its record count, size and SHA-256 digest, so the archive can be checked without EUDIPLO.
 
 ## Export
 
@@ -48,6 +48,7 @@ A ZIP archive. Every file is deflated and written in ZIP64 form, which `unzip`, 
 | `bulk-revocations.jsonl` | `bulk-revocations` | A bulk revocation request and its progress |
 | `wallet-units.jsonl` | `wallet-units` | The wallet unit a credential is revoked with |
 | `certificates.jsonl` | `certificates` | A key chain's certificates and public keys |
+| `credential-config-versions.jsonl` | `credential-config-versions` | A version of a credential configuration, as sessions were issued under it |
 | `trust-list-versions.jsonl` | `trust-list-versions` | A published version of a trust list |
 | `events.jsonl` | `events` | An [event register export](event-register.md#export-format) of the whole register, manifest line first |
 | `audit-log.jsonl` | `audit-log` | An audit log entry |
@@ -57,14 +58,15 @@ A `.jsonl` file holds one JSON object per line, UTF-8, each line ending in `\n`;
 
 ### Contents
 
-- **Configuration**: the same bundle as the configuration export, so secrets are `${PLACEHOLDER}` references and key chains held in the database come without their private keys, with a `PRIVATE_KEY_REQUIRED` requirement instead. It can be imported into another instance as a bundle.
+- **Configuration**: the same bundle as the configuration export, so secrets, such as the access key of the status list publication target, are `${PLACEHOLDER}` references and key chains held in the database come without their private keys, with a `PRIVATE_KEY_REQUIRED` requirement instead. It can be imported into another instance as a bundle.
 - **Sessions**: every stored column except the ones that would let someone act on the session or decrypt its response, the same ones `GET /api/session/{id}` hides from a reader with `sessions:read`: the hashes of the authorization code and refresh token, the PAR `request_uri`, the authorization request (`auth_queries`), the credential offer and its URL (they carry the pre-authorized code), the request URL, request object, response URI and `vp_nonce` (they carry the `walletNonce` handle and the nonce a wallet answers with), the `walletNonce`, the `responseCode` and the response encryption key. The transaction code (`credentialPayload.tx_code`) is left out too. Claims (`credentialPayload`), the external subject and subject-binding digests are exported as stored: a session whose claims were removed after its [retention](../operate/data-retention.md) has them as `null`, and a deleted session is not exported. API keys of webhooks are `<redacted>`, as in `GET /api/session/{id}`. The presented credentials are in `evidence.jsonl` instead.
 - **Evidence**: `sessionId` and `credentials` of each session that still holds them.
 - **Deferred transactions**: every column, the claims waiting for issuance and the approvals included, except the credential waiting for the wallet to fetch it; its digest is in the event register.
 - **Webhook events**: every column, the payload included, except the inline webhook configuration, which carries its API key.
-- **Status lists**: ID, description, credential configuration, key chain, `bits`, `elements` (the status value of each index), the published JWT and CWT, `expiresAt`, `version` and `createdAt`. The history of status changes, with reason and requester, is in the event register (`credential.status_changed`) and the audit log (`credential_status_changed`).
+- **Status lists**: ID, description, credential configuration, key chain, `bits`, `elements` (the status value of each index), the published JWT and CWT, `expiresAt`, `version` and `createdAt`, plus the publication state: the `uri` and `cwtUri` at the tenant's publication target, whether the tokens wait to be pushed, the target fingerprint, the last push time, failed attempts, the next retry and the last error. The lease a worker holds while it pushes is left out. The history of status changes, with reason and requester, is in the event register (`credential.status_changed`) and the audit log (`credential_status_changed`).
 - **Status entries**, **bulk revocations**, **wallet units**: every column. A status entry holds its list and index, session, credential configuration, issuance set, reference, key chain, issue time and the last status change with its time, reason, comment, cause, requester and bulk revocation.
-- **Certificates**: for each key chain its ID, description, usage, KMS provider and external key IDs, the active, previous and root certificate chains (PEM), the retired keys with their certificates, rotation settings and times, and `activePublicKey`, `previousPublicKey` and `rootPublicKey`: only the public members (`kty`, `alg`, `kid`, `use`, `crv`, `x`, `y`, `n`, `e`) of the stored keys, also for the retired keys.
+- **Certificates**: for each key chain its ID, description, usage, KMS provider and external key IDs, the active, previous and root certificate chains (PEM), the retired keys with their certificates, the credential headers (`x5u` and certificate thumbprint), rotation settings and times, and `activePublicKey`, `previousPublicKey` and `rootPublicKey`: only the public members (`kty`, `alg`, `kid`, `use`, `crv`, `x`, `y`, `n`, `e`) of the stored keys, also for the retired keys.
+- **Credential configuration versions**: every stored version of each credential configuration with its content; credential configurations hold no secrets. Sessions name the versions they were issued under (`credentialConfigVersions`).
 - **Trust list versions**: every published version with its data, entity configuration and signed JWT.
 - **Legal holds**, **session logs**, **audit log**: every stored column, the fields the API returns.
 

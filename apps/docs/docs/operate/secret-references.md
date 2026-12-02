@@ -11,10 +11,8 @@ instead of in EUDIPLO's database. The value is then a reference such as
 `${vault:kv/eudiplo/acme/shop#token}`, which EUDIPLO reads when it sends a
 request and keeps only in memory.
 
-Secret references are off until EUDIPLO loads a secret policy: the file
-[`SECRET_POLICY_FILE`](../reference/environment-variables.md#secret-references)
-names or, while that is unset, `secret-policy.json` in `CONFIG_FOLDER`
-([the policy file](#the-policy-file)). Without one, no reference is read. A configuration file or bundle that holds
+Secret references are off until EUDIPLO loads a secret policy:
+`secret-policy.json` in `CONFIG_FOLDER` ([the policy file](#the-policy-file)). Without one, no reference is read. A configuration file or bundle that holds
 one in a secret field is refused (plan issue `SECRET_REFERENCE_WITHOUT_POLICY`),
 so that its text never becomes the secret; only a value written directly
 through the API, such as `${vault:…}` as a webhook API key, is stored and sent
@@ -29,6 +27,7 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Webhook endpoint   | `auth.config.value` | Each time a webhook is sent            |
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
+| Tenant (`info.json`, `PUT /api/status-list-config/publication`) | `statusListPublication.secretAccessKey` ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | Each time status list tokens are pushed; the destination is the target's `endpoint` |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
 | Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach. Without a policy, a client secret that is a reference is refused |
 
@@ -61,14 +60,14 @@ The policy file says which sources exist, what each tenant may name and, optiona
 invalid. It is not part of any tenant configuration and cannot be changed
 through the API.
 
-EUDIPLO reads the file `SECRET_POLICY_FILE` names (absolute, or relative to
-the backend's working directory, `/app` in the image), which must exist.
-While the variable is unset, it reads `secret-policy.json` in `CONFIG_FOLDER`
-if that file exists, next to the global `kms.json`; `SECRET_POLICY_FILE=`
-(empty) turns this off. Whoever can write the policy can grant secrets, so
-when others can change `CONFIG_FOLDER`, for example through a
-[Git repository](tenant-folders-in-git.md), set `SECRET_POLICY_FILE` to a
-file outside it, or to an empty value.
+EUDIPLO reads `secret-policy.json` in `CONFIG_FOLDER`, next to the global
+`kms.json`, if that file exists; there is no other location. Without the file,
+EUDIPLO runs without a policy. Whoever can write the policy can grant secrets,
+so the root of `CONFIG_FOLDER` belongs to the operator, as the global
+`kms.json` does: when others can change the tenant folders, for example
+through a [Git repository](tenant-folders-in-git.md), keep them from writing
+`secret-policy.json`, for example by mounting the file read-only into the
+folder.
 
 ```json
 {
@@ -140,13 +139,15 @@ instead of the namespace.
   `WebhookEndpoint:auth.config.value`,
   `AttributeProvider:auth.config.value`,
   `IssuanceConfig:authorizationServers.*.upstream.clientSecret`,
+  `Tenant:statusListPublication.secretAccessKey`,
   `KmsConfig:providers.*.vaultToken`. `*` stands for any key or position, and
   a position in a list is always `*`; a field with a number in its place is
   refused. A field names the kind of
   credential, never one provider or server: positions change when a list is
   reordered, and a tenant chooses the positions and IDs of what it writes.
   What ties a bound secret down is the tenant, the field and the address. The URL of an
-  API key is the endpoint's or provider's `url`. An upstream client secret is
+  API key is the endpoint's or provider's `url`, and that of the secret
+  access key of a status list publication target its `endpoint`. An upstream client secret is
   checked for `upstream.issuer` when it is stored and, when it is sent, also
   for the token endpoint that the issuer's discovery document names: list the
   origins of both when they differ.
@@ -208,8 +209,71 @@ tenant:
   with no grants, every [reference](#reference-syntax) is then refused.
 
 `eudiplo config validate tenants ./config --secret-policy <file>` checks the
-folders against the list
+folders against the list and every secret reference against the grants of
+its tenant, and the global `kms.json` against the `instance` grants
 ([validate in CI](configuration-as-code.md#validate-in-ci)).
+`eudiplo config secret-policy suggest ./config` prints the grants and
+`templates.tenant` entries the folder needs, and `--write` merges them into
+its `secret-policy.json`
+([suggest a policy from the folder](#suggest-a-policy-from-the-folder)).
+
+### Suggest a policy from the folder
+
+`eudiplo config secret-policy suggest` lists what the files of a
+configuration folder need in its `secret-policy.json`, as a diff against the
+file:
+
+```bash
+eudiplo config secret-policy suggest ./config           # print the additions
+eudiplo config secret-policy suggest ./config --write   # merge them into ./config/secret-policy.json
+```
+
+With a policy that sets `sources.vault`, the output looks like this:
+
+```text
+Secret policy: /srv/repo/config/secret-policy.json
+
+Grants and templates the folder needs:
++ tenants.acme.env: "ACME_SHOP_KEY"  (acme/webhook-endpoints/shop.json)
++ tenants.beta.vault: "kv/tenants/beta/shop#key"  (beta/webhook-endpoints/shop.json)
++ templates.tenant: "SHOP_NAME"  (acme/info.json)
+
+Write these placeholders in secret fields as secret references (the grants above assume it):
+  acme/clients/shop.json secret: ${ACME_CLIENT_SECRET} -> ${env:ACME_CLIENT_SECRET}
+
+Run with --write to add them to /srv/repo/config/secret-policy.json; existing entries are kept.
+```
+
+- It suggests the narrowest grants: the exact `env` variable or `vault` key of
+  each reference no grant covers yet, under `tenants.<id>`, and under
+  `instance` for the global `kms.json`. Replace them with a namespace, such
+  as a prefix `ACME_*` or `kv/tenants/{tenant}/`, when you prefer one.
+  Folders whose names are no tenant IDs are skipped.
+- A `${VAR}` placeholder that makes up a secret field is suggested as the
+  reference `${env:VAR}` with its grant, not as a `templates.tenant` entry,
+  which would give the variable to every tenant. Rewrite the field yourself;
+  the command changes no tenant file. Other placeholders become
+  `templates.tenant` entries.
+- It never suggests giving a tenant a secret of the instance: a cloud
+  credential of the instance, a secret the `instance` grants cover, or one
+  the global `kms.json` names. A tenant grant would let the tenant send the
+  value to any address, so it lists these as problems; grant one yourself,
+  by name or as a [bound grant](#grants), only if the tenant may use it.
+- `--write` adds the entries to the file, or creates it, and never removes or
+  reorders an existing entry. It writes nothing when there is nothing to add,
+  or when the backend would refuse the policy with the additions, such as
+  when two tenants name the same secret and their grants would overlap.
+- It then checks the secret references of the folder against the policy with
+  the additions. What a grant cannot fix is listed under
+  `Still refused with these grants`, and the command exits `1`: a vault
+  reference without a `sources.vault`, a secret of the instance, a reference
+  that a `bound` grant or the tenant's `kms.json` keeps to other fields, or a
+  placeholder in an identifier of a tenant `kms.json`.
+- Like `config validate`, it does not know the settings of EUDIPLO itself: it
+  can suggest a grant or `templates.tenant` entry for one, which the backend
+  refuses. Run `eudiplo config validate tenants` after adding the entries.
+- `--format json` prints the additions (`add.grants`, `add.templates`),
+  `rewrites`, `problems` and whether the file was `written`.
 
 ## When a value is read
 

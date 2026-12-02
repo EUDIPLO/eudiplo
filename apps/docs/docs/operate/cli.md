@@ -287,6 +287,22 @@ is skipped; a
 `issuance:read`, `presentation:read` or `keys:manage`, or a role that includes
 one of them, covers it too.
 
+## Reconcile status lists after a restore
+
+```bash
+eudiplo status-lists reconcile --dry-run --register-export before-restore.jsonl
+```
+
+Re-applies revocations and suspensions from the event register that a database
+restore undid, and signs the changed lists again (role `credentials:status`,
+token via `--token` or `EUDIPLO_TOKEN`). `--dry-run` only reports.
+`--register-export` checks an export taken before the restore offline and
+reports when the register no longer holds its head; `--apply-export` then also
+re-applies the export's status changes and reserves the indexes of the
+credentials it records as issued. Both need `tenant:admin`. The exit code is 1 when the register is
+behind and `--apply-export` was not given. See
+[Database](database.md#back-up-and-restore).
+
 ## Environment variables
 
 | Variable                                     | Effect                                                                        |
@@ -294,7 +310,7 @@ one of them, covers it too.
 | `EUDIPLO_CLI_HOME`                           | Directory of `config.json` (default `~/.eudiplo`)                              |
 | `EUDIPLO_CLI_CONFIG`                         | Path of the CLI config file; overrides `EUDIPLO_CLI_HOME`                     |
 | `EUDIPLO_CLIENT_ID`, `EUDIPLO_CLIENT_SECRET` | Client credentials for the authenticated `doctor` checks                      |
-| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export` and `export --all` (or `--token`) |
+| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export`, `export --all` and `status-lists reconcile` (or `--token`) |
 | `EUDIPLO_IMAGE_TAG`                          | Image tag for `demo` and `init` (default `latest`)                            |
 | `EUDIPLO_CONTAINER_RUNTIME`                  | `docker` or `podman` for Compose instances                                    |
 | `EUDIPLO_KUBECTL`                            | Path of the `kubectl` binary for Kubernetes instances                         |

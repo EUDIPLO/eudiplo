@@ -61,6 +61,11 @@ export const TENANT_EXPORT_PARTS = [
     { name: "wallet-units", file: "wallet-units.jsonl", variants: ["full"] },
     { name: "certificates", file: "certificates.jsonl", variants: ["full"] },
     {
+        name: "credential-config-versions",
+        file: "credential-config-versions.jsonl",
+        variants: ["full"],
+    },
+    {
         name: "trust-list-versions",
         file: "trust-list-versions.jsonl",
         variants: ["full"],

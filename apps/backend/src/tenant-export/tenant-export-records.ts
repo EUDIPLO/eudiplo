@@ -3,6 +3,7 @@ import type { AuditLogEntity } from "../audit-log/entities/audit-log.entity.js";
 import { toPublicJwk } from "../crypto/key/domain/public-jwk.js";
 import type { RetiredSigningKey } from "../crypto/key/domain/retired-keys.js";
 import type { KeyChainEntity } from "../crypto/key/entities/key-chain.entity.js";
+import type { CredentialConfigVersionEntity } from "../issuer/configuration/credentials/entities/credential-config-version.entity.js";
 import type { DeferredTransactionEntity } from "../issuer/issuance/oid4vci/entities/deferred-transaction.entity.js";
 import type { BulkRevocationEntity } from "../issuer/status-list/entities/bulk-revocation.entity.js";
 import type { CredentialWalletUnit } from "../issuer/status-list/entities/credential-wallet-unit.entity.js";
@@ -141,6 +142,8 @@ export const SESSION_COLUMNS = {
     txCodeFailedAttempts: "export",
     consumed: "export",
     consumedAt: "export",
+    credentialConfigVersions: "export",
+    credentialLifetimes: "export",
 } as const satisfies Record<
     Columns<Session, "tenant" | "deletionProtection">,
     Disposition
@@ -273,6 +276,16 @@ export const STATUS_LIST_COLUMNS = {
     expiresAt: "export",
     version: "export",
     createdAt: "export",
+    uri: "export",
+    cwtUri: "export",
+    publicationPending: "export",
+    publishedTarget: "export",
+    publishedAt: "export",
+    publicationAttempts: "export",
+    publicationRetryAt: "export",
+    publicationError: "export",
+    // A worker's lock while it pushes the list, held for seconds.
+    publicationLease: "omit",
 } as const satisfies Record<Columns<StatusListEntity, "tenant">, Disposition>;
 
 export const STATUS_ENTRY_COLUMNS = {
@@ -365,9 +378,26 @@ const KEY_CHAIN_COLUMNS = {
     previousKeyExpiry: "export",
     // Reduced to public members below, whatever is stored.
     retiredKeys: "omit",
+    // `x5u` and the certificate thumbprint credentials carry.
+    credentialHeaders: "export",
     createdAt: "export",
     updatedAt: "export",
 } as const satisfies Record<Columns<KeyChainEntity, "tenant">, Disposition>;
+
+/**
+ * Versions of credential configurations, so the content a session was issued
+ * under stays readable. Credential configurations hold no secrets.
+ */
+export const CREDENTIAL_CONFIG_VERSION_COLUMNS = {
+    tenantId: "export",
+    credentialConfigId: "export",
+    version: "export",
+    content: "export",
+    createdAt: "export",
+} as const satisfies Record<
+    Columns<CredentialConfigVersionEntity, "tenant">,
+    Disposition
+>;
 
 /** Published trust lists, one record per version. */
 export const TRUST_LIST_VERSION_COLUMNS = {

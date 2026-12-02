@@ -20,6 +20,7 @@ import { AuditLogEntity } from "../audit-log/entities/audit-log.entity.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { KeyChainEntity } from "../crypto/key/entities/key-chain.entity.js";
 import { EventRegisterService } from "../event-register/event-register.service.js";
+import { CredentialConfigVersionEntity } from "../issuer/configuration/credentials/entities/credential-config-version.entity.js";
 import { DeferredTransactionEntity } from "../issuer/issuance/oid4vci/entities/deferred-transaction.entity.js";
 import { BulkRevocationEntity } from "../issuer/status-list/entities/bulk-revocation.entity.js";
 import { CredentialWalletUnit } from "../issuer/status-list/entities/credential-wallet-unit.entity.js";
@@ -35,6 +36,7 @@ import { keysetRows, type TableSource } from "./keyset-rows.js";
 import {
     AUDIT_LOG_COLUMNS,
     BULK_REVOCATION_COLUMNS,
+    CREDENTIAL_CONFIG_VERSION_COLUMNS,
     certificateRecord,
     columnsWith,
     DEFERRED_TRANSACTION_COLUMNS,
@@ -100,6 +102,8 @@ export class TenantExportService {
         private readonly walletUnits: Repository<CredentialWalletUnit>,
         @InjectRepository(KeyChainEntity)
         private readonly keyChains: Repository<KeyChainEntity>,
+        @InjectRepository(CredentialConfigVersionEntity)
+        private readonly credentialConfigVersions: Repository<CredentialConfigVersionEntity>,
         @InjectRepository(TrustListVersion)
         private readonly trustListVersions: Repository<TrustListVersion>,
         @InjectRepository(AuditLogEntity)
@@ -252,6 +256,14 @@ export class TenantExportService {
                 table(
                     { repository: this.keyChains, keys: ["id"] },
                     certificateRecord,
+                ),
+            "credential-config-versions": () =>
+                table(
+                    {
+                        repository: this.credentialConfigVersions,
+                        keys: ["credentialConfigId", "version"],
+                    },
+                    recordWith(CREDENTIAL_CONFIG_VERSION_COLUMNS),
                 ),
             "trust-list-versions": () =>
                 table(

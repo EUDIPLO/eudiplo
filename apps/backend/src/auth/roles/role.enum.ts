@@ -36,7 +36,7 @@ export enum Role {
     AuditRead = "audit:read",
     // to read the tenant's issuance and presentation sessions, their logs, events, webhook events and statistics and the status of issued credentials, without creating, cancelling or deleting them
     SessionsRead = "sessions:read",
-    // to revoke, suspend or reinstate issued credentials by session, by reference or in bulk, read their status with the comment and requester of the last change, and list the reason codes
+    // to revoke, suspend or reinstate issued credentials by session, by reference or in bulk, read their status with the comment and requester of the last change, list the reason codes, and reconcile the status lists with the event register
     CredentialStatus = "credentials:status",
     // to create, import, rotate, change and delete key chains, request certificate signing requests, set the default access key chain and read key chains and the KMS providers
     Keys = "keys:manage",
