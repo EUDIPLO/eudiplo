@@ -14,7 +14,7 @@ const UNIQUE_VIOLATION_CODES = new Set([
     "SQLITE_CONSTRAINT",
 ]);
 
-function isUniqueViolation(error: unknown): boolean {
+export function isUniqueViolation(error: unknown): boolean {
     const candidate = error as {
         code?: unknown;
         driverError?: { code?: unknown };

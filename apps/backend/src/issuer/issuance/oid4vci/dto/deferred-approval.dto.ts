@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
+import { SubjectBindingRecordDto } from "../../../../session/dto/subject-binding-record.dto.js";
 import { z } from "zod";
 import {
     DEFERRED_REJECTION_REASON_CODES,
@@ -268,6 +269,14 @@ export class DeferredTransactionDetailDto extends DeferredTransactionDto {
             "The claims to be issued once approved; null while the transaction waits for claims or after it was decided",
     })
     claims?: Record<string, unknown> | null;
+
+    @ApiPropertyOptional({
+        type: () => SubjectBindingRecordDto,
+        nullable: true,
+        description:
+            "The latest subject-binding check of this credential configuration on the session, without claim values. With the action `defer`, the claims wait for approval because of it.",
+    })
+    subjectBinding?: SubjectBindingRecordDto | null;
 }
 
 /** One page of deferred transactions. */

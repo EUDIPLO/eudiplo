@@ -2,7 +2,7 @@
 title: Deferred issuance
 ---
 
-Issue a credential later, for example after a manual review or a background check. Your attribute provider tells EUDIPLO to defer, the wallet polls with a transaction ID, and your backend completes or fails the transaction through the management API. A credential configuration can also hold every credential until a person approves it ([Approve before issuance](#approve-before-issuance)).
+Issue a credential later, for example after a manual review or a background check. Your attribute provider tells EUDIPLO to defer, the wallet polls with a transaction ID, and your backend completes or fails the transaction through the management API. A [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds a request for review the same way, also without an attribute provider. A credential configuration can also hold every credential until a person approves it ([Approve before issuance](#approve-before-issuance)).
 
 **Prerequisites:** an [attribute provider](attribute-provider.md) (or offer `webhook` source) for the credential configuration, and a client with the `issuance:offer` role. Deferring for approval needs neither: set `approval` on the configuration, and give the people who decide the `issuance:approve` role ([Approve before issuance](#approve-before-issuance)).
 
@@ -17,7 +17,7 @@ sequenceDiagram
     B-->>E: {"deferred": true, "interval": 5}
     E-->>W: 202 {"transaction_id", "interval"}
     W->>E: Deferred credential request
-    E-->>W: 400 issuance_pending
+    E-->>W: 202 {"transaction_id", "interval"}
     B->>E: POST /api/issuer/deferred/{transactionId}/complete
     W->>E: Deferred credential request
     E-->>W: 200 {"credentials": [{"credential"}]}
@@ -33,14 +33,14 @@ Answer the attribute provider request with:
 
 EUDIPLO stores the wallet's holder key (for a configuration that needs key proofs, see below) and answers the wallet with HTTP `202` and `{ "transaction_id": "…", "interval": 5 }`. `interval` (seconds, default 5) is the polling interval suggested to the wallet.
 
-Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; batch requests (several proofs) are rejected with `invalid_proof`. A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
+Deferred requests for a configuration that needs key proofs must carry exactly one key proof with a `nonce`; batch requests (several proofs) are rejected with `invalid_proof`, or with `credential_request_denied` when a `subjectBinding` action `defer` holds them or the configuration requires [approval](#approve-before-issuance). A credential configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `config.keyAttestationsRequired`, see [Credential configuration](credential-configuration.md#4-choose-key-binding-and-proofs)) is deferred without proofs, and its credential is bound to no key.
 
 ## 2. Let the wallet poll
 
-The wallet polls `POST /issuers/{tenant}/vci/deferred_credential` with `{"transaction_id": "…"}` and the access token of the issuance (with DPoP when `dPopRequired` is set). Like the credential request, the poll can be encrypted and can ask for an encrypted response; see [Encryption flags](issuance-configuration.md#encryption-flags). While the transaction is pending, it receives HTTP `400`:
+The wallet polls `POST /issuers/{tenant}/vci/deferred_credential` with `{"transaction_id": "…"}` and the access token of the issuance (with DPoP when `dPopRequired` is set). Like the credential request, the poll can be encrypted and can ask for an encrypted response; see [Encryption flags](issuance-configuration.md#encryption-flags). While the transaction is pending, it receives HTTP `202` with the same `transaction_id` and the polling interval ([OID4VCI 1.0, Section 9.2](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-respons)), encrypted when the poll asks for an encrypted response:
 
 ```json
-{ "error": "issuance_pending", "error_description": "The credential issuance is still pending", "interval": 5 }
+{ "transaction_id": "…", "interval": 5 }
 ```
 
 ## 3. Complete or fail the transaction
@@ -56,6 +56,8 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/complete" \
 
 Unless the configuration has `approval` ([below](#approve-before-issuance)), EUDIPLO signs the credential immediately and answers `200` with `{ "transactionId", "status": "ready", "message" }`. The claims are validated against the configuration's `fields` like every other [claim source](claims.md#validation); `claims` holds the claim values directly, not keyed by configuration ID.
 
+Optionally send `session`, the session ID your attribute provider received: a completion that names another session, or none while the credential configuration has a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule, answers `400` and leaves the transaction pending. With such a rule, the completed claims are compared with the presented credential before signing. With the action `issue` the credential is issued; with `reject` the transaction is marked failed and returned with status `failed` and the `message` `subject_binding_<outcome>: Subject binding <outcome>`, for example `subject_binding_mismatch: Subject binding mismatch`, which the wallet also receives (the differing claims are on the session and in the event register); with `defer` the claims are stored as the dataset of the transaction, which stays `pending` until a person with `issuance:approve` approves or rejects it ([Approve before issuance](#approve-before-issuance)); the transaction then needs at least one approval, also without `approval` on the configuration and also for claims of a later completion that match. A completion is always checked against the rule, so claims that a reviewer accepts despite a mismatch are issued by approving them, not by completing again.
+
 If the credential must not be issued:
 
 ```bash
@@ -65,7 +67,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/fail" \
   -d '{ "error": "Identity verification failed" }'
 ```
 
-`error` is optional; the wallet's next poll receives `invalid_transaction_id` with it as description. `complete` answers `404` for an unknown transaction, one that is no longer pending, or one of a credential configuration outside the client's `allowedIssuanceConfigs`; `fail` for an unknown transaction or one of a credential configuration outside the client's `allowedIssuanceConfigs` ([API clients with least privilege](../operate/tenants-and-access.md#api-clients-with-least-privilege)). `complete` answers `409` and leaves the transaction pending when another call changed the transaction at the same time (retry), or when the credential would be valid longer than its signing certificate chain; the `message` names the key chain and both dates. Rotate the key chain or shorten `lifeTime`, then complete the transaction again ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). With `revokeWithWalletUnit`, `complete` marks the transaction failed instead of issuing when the status maintenance period of its wallet or key attestation has ended in the meantime, and returns it with status `failed` ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
+`error` is optional; the wallet's next poll receives HTTP `400` with `credential_request_denied` and `error` as `error_description` (or `The credential issuance has failed`), and should stop polling ([OID4VCI 1.0, Section 9.3](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-error-r)). The wallet receives `error` as it is, so do not put internal details in it. `complete` answers `404` for an unknown transaction, one that is no longer pending, or one of a credential configuration outside the client's `allowedIssuanceConfigs`; `fail` for an unknown transaction or one of a credential configuration outside the client's `allowedIssuanceConfigs` ([API clients with least privilege](../operate/tenants-and-access.md#api-clients-with-least-privilege)). `complete` answers `409` and leaves the transaction pending when another call changed the transaction at the same time (retry), or when the credential would be valid longer than its signing certificate chain; the `message` names the key chain and both dates. Rotate the key chain or shorten `lifeTime`, then complete the transaction again ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). With `revokeWithWalletUnit`, `complete` marks the transaction failed instead of issuing when the status maintenance period of its wallet or key attestation has ended in the meantime, and returns it with status `failed` ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
 
 The attribute provider request carries only the session ID, not the `transaction_id`. To find the transaction of a session, list the pending transactions (`GET /api/issuer/deferred?status=pending`, see [List transactions](#list-transactions)); each names its `sessionId`.
 
@@ -85,6 +87,8 @@ Set `approval` on a credential configuration to hold every credential of it unti
 | `approval` | Present (also `{}`): every credential is deferred and waits for one approval. Absent or `null`: credentials are issued without approval. |
 | `approval.fourEyes` | Two different people approve. The person (user or API client) who created the offer cannot give the second approval. |
 
+Under an [issuance policy](issuance-policies.md) with `issuanceMode: deferred-with-approval`, a credential configuration must have `approval`; under `immediate` it must not. The policy does not require `fourEyes`.
+
 The four-eyes rule tells people apart by their user or API client. Someone who may create API clients or users (`clients:manage`, `users:manage`, `tenant:admin`) and also holds `issuance:approve` can create a second identity and approve twice; keep those roles apart from the approvers.
 
 The wallet's credential request is then answered with a `transaction_id` as in step 1, without asking your attribute provider to defer. The claims EUDIPLO resolved for the credential (from the offer, the attribute provider or the configuration's defaults) wait with the transaction as its dataset. A configuration whose attribute provider defers (`"deferred": true`) waits for `complete` first; with `approval`, `complete` checks the claims against the configuration's `fields`, stores them as the dataset and leaves the transaction `pending` instead of issuing (`"message": "Claims stored; …"`); claims that do not match answer `409` and nothing is stored. Claims resolved at the credential request are checked the same way before they wait; for claims that do not match, the wallet receives `credential_request_denied`. Calling `complete` again replaces the dataset and drops the approvals given so far. As for every deferred request, the wallet sends exactly one key proof.
@@ -102,6 +106,8 @@ Approving and rejecting needs the `issuance:approve` role, which `issuance:offer
 | `walletAttestation` | `verified` when the token request carried an accepted wallet attestation, otherwise `none` |
 | `presentation` | `verified` when a presentation, for example of a PID, was verified during issuance, otherwise `none` |
 
+`subjectBinding` holds the latest [subject-binding check](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) of the credential configuration on the session, as on the session itself: the outcome, the action, the compared claim paths with their result and keyed digests, but no claim values. With the action `defer`, the claims wait for approval because of it.
+
 ### Approve
 
 ```bash
@@ -115,6 +121,7 @@ The approval names the digest the approver reviewed. The approval that completes
 
 | Status | When |
 | --- | --- |
+| `400` | The transaction ID is not a UUID, or the body is not `{ "datasetDigest": "…" }` |
 | `403` | The caller lacks `issuance:approve` |
 | `404` | No pending transaction with this ID, or one of a credential configuration outside the client's `allowedIssuanceConfigs` |
 | `409` | The caller approved this transaction already, created the offer and would give the second approval, or has a token that names neither a user nor a client. The digest is not the one of the current dataset (the claims changed since the review), the transaction holds no dataset yet, another decision came first, or the credential would outlive its signing certificate. In the last case the approval is withdrawn, so the transaction can be approved again once the key chain is rotated or `lifeTime` shortened. |
@@ -128,7 +135,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/reject" \
   -d '{ "reason": "subject_mismatch", "text": "Surname differs from the PID" }'
 ```
 
-It answers `403` without `issuance:approve`, `404` for no pending transaction with this ID or one outside the client's `allowedIssuanceConfigs`, and `409` when another decision came first or the token names neither a user nor a client. `reason` is one of the coded reasons below; `text` (optional, at most 2,000 characters) is recorded but not sent to the wallet. The wallet's next poll receives `credential_request_denied` with the reason's description, and the transaction is `rejected`. Any pending transaction can be rejected, also one that waits for claims.
+It answers `400` for a transaction ID that is not a UUID or an invalid body, `403` without `issuance:approve`, `404` for no pending transaction with this ID or one outside the client's `allowedIssuanceConfigs`, and `409` when another decision came first or the token names neither a user nor a client. `reason` is one of the coded reasons below; `text` (optional, at most 2,000 characters) is recorded but not sent to the wallet. The wallet's next poll receives `credential_request_denied` with the reason's description, and the transaction is `rejected`. Any pending transaction can be rejected, also one that waits for claims.
 
 | `reason` | `error_description` the wallet receives |
 | --- | --- |
@@ -141,7 +148,7 @@ It answers `403` without `issuance:approve`, `404` for no pending transaction wi
 
 ### Recorded decisions
 
-Every approval and rejection is recorded in the tenant's [activity log](../operate/logging.md#audit-log) as `deferred_transaction_approved` or `deferred_transaction_rejected`: who decided, when, the transaction, session and credential configuration, the dataset digest, the approvals given and required, and for a rejection the reason and text. Claim values are not recorded. The transaction itself keeps its approvals (approver, time, digest) and the rejection until it is deleted 24 hours after it was created; the claims are removed once the transaction is decided.
+Every approval and rejection is recorded in the tenant's [activity log](../operate/logging.md#audit-log) as `deferred_transaction_approved` or `deferred_transaction_rejected`: who decided, when, the transaction, session and credential configuration, the dataset digest, the approvals given and required, and for a rejection the reason and text. The [event register](../reference/event-register.md) records `deferred.approved` and `deferred.rejected` with the transaction, credential configuration, dataset digest, approvals and the reason code, but not who decided or the text; the approval that issues comes with `deferred.completed` (or `deferred.failed`), which the register records first. Claim values are not recorded. The transaction itself keeps its approvals (approver, time, digest) and the rejection until it is deleted 24 hours after it was created; the claims are removed once the transaction is decided.
 
 ## List transactions
 
@@ -150,19 +157,19 @@ Every approval and rejection is recorded in the tenant's [activity log](../opera
 | Query parameter | Meaning |
 | --- | --- |
 | `status` | Only transactions in this status (see below) |
-| `awaitingApproval` | `true`: only pending transactions whose dataset still needs approvals |
+| `awaitingApproval` | `true`: only pending transactions whose dataset still needs approvals; not combined with `status` (`false` is refused) |
 | `credentialConfigurationId` | Only transactions of this configuration |
-| `minAgeSeconds`, `maxAgeSeconds` | Only transactions created at least or at most this many seconds ago |
+| `minAgeSeconds`, `maxAgeSeconds` | Only transactions created at least or at most this many seconds ago (up to 366 days; `minAgeSeconds` must not exceed `maxAgeSeconds`) |
 | `page`, `pageSize` | Page (from 1) and page size (1 to 100, default 25); `total` counts all matches |
 
 ## Transaction states
 
 | Status | Meaning | Wallet's next poll |
 | --- | --- | --- |
-| `pending` | Waiting for complete or fail, or for approval | `issuance_pending` |
+| `pending` | Waiting for complete or fail, or for approval | `202` with `{"transaction_id": "…", "interval": 5}` |
 | `ready` | Credential signed | `{"credentials": [{"credential": "…"}]}` (once) |
 | `retrieved` | The wallet fetched the credential | `invalid_transaction_id` |
-| `failed` | Marked as failed | `invalid_transaction_id` |
+| `failed` | Marked as failed | `credential_request_denied` |
 | `rejected` | Rejected by an approver | `credential_request_denied` |
 | `expired` | 24 hours passed since the transaction was created | `invalid_transaction_id` |
 

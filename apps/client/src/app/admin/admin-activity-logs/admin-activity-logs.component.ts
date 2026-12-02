@@ -79,6 +79,17 @@ const actorIcons: Record<AuditLogResponseDto['actorType'], string> = {
   system: 'settings',
 };
 
+/** The caches a `cache_cleared` entry names, as the row shows them. */
+const CACHE_NAMES: Record<string, string> = {
+  all: 'All caches',
+  trust_list: 'Trust lists and OpenID Federation trust results',
+  trust_list_sequence_numbers: 'Trust list sequence numbers (replay protection reset)',
+  status_list: 'Status lists',
+};
+
+/** The value of a field whose new value the entry does not record. */
+const NOT_RECORDED = 'set (value not recorded)';
+
 /** A logged value for display: strings as they are, anything else as compact JSON. */
 function display(value: unknown): string | undefined {
   if (value === undefined) return undefined;
@@ -421,11 +432,57 @@ export class AdminActivityLogsComponent implements OnInit {
     return actorIcons[log.actorType] ?? 'help';
   }
 
+  /**
+   * What a read, a refused request or a failed authentication was about, for the row:
+   * "403 GET /api/session/:id", with the identical attempts left out.
+   */
+  rowSummary(log: AuditLogResponseDto): string | undefined {
+    const after = log.after ?? {};
+    const suppressed = after['suppressed'];
+    const similar =
+      typeof suppressed === 'number' && suppressed > 0 ? ` (+${suppressed} similar)` : '';
+    if (log.actionType === 'cache_cleared') {
+      return CACHE_NAMES[String(after['cache'])] ?? String(after['cache']);
+    }
+    // Reads of sessions: which session, and whether the read succeeded.
+    if (typeof after['outcome'] === 'string') {
+      const outcome =
+        after['outcome'] === 'allowed' ? '' : ` ${after['outcome']} (${after['status']})`;
+      const session =
+        typeof after['sessionId'] === 'string' ? `Session ${after['sessionId']}` : 'All sessions';
+      return `${session}${outcome}${similar}`;
+    }
+    if (log.actionType === 'access_denied') {
+      return `${after['status']} ${after['method']} ${after['route']}${similar}`;
+    }
+    if (log.actionType === 'client_authentication_failed') {
+      return `${after['reason']}${similar}`;
+    }
+    return undefined;
+  }
+
   /** The changed fields with their values; for a new object, its fields after the change. */
   fieldChanges(log: AuditLogResponseDto): FieldChange[] {
-    const fields = log.changedFields?.length
-      ? log.changedFields
-      : Object.keys(log.after ?? log.before ?? {});
+    const changed = log.changedFields ?? [];
+    // Changes through the API record only the names of the fields they set,
+    // and the object's ID in `after`.
+    const namesOnly =
+      changed.length > 0 &&
+      !log.before &&
+      changed.some((field) => log.after?.[field] === undefined);
+    if (namesOnly) {
+      const identity = Object.entries(log.after ?? {}).filter(
+        ([field]) => !changed.includes(field)
+      );
+      return [
+        ...identity.map(([field, value]) => ({ field, after: display(value) })),
+        ...changed.map((field) => ({
+          field,
+          after: log.after?.[field] === undefined ? NOT_RECORDED : display(log.after[field]),
+        })),
+      ];
+    }
+    const fields = changed.length ? changed : Object.keys(log.after ?? log.before ?? {});
     return fields.map((field) => ({
       field,
       before: display(log.before?.[field]),

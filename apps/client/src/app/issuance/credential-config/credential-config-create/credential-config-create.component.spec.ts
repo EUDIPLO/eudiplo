@@ -32,7 +32,8 @@ describe('CredentialConfigCreateComponent', () => {
       {} as any,
       {} as any,
       {} as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
   });
 
@@ -162,7 +163,8 @@ describe('CredentialConfigCreateComponent', () => {
       {} as any,
       {} as any,
       {} as any,
-      { get: () => ({ destroyed }) } as any
+      { get: () => ({ destroyed }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
     page.form.patchValue({ id: 'member', description: 'Membership', vctString: 'urn:member' });
     page.displayConfigs.at(0).patchValue({ name: 'Membership', description: 'Member card' });
@@ -611,6 +613,43 @@ describe('CredentialConfigCreateComponent', () => {
     expect((component as any).buildConfigurationPayload().description).toBeNull();
   });
 
+  it('saves the chosen issuance policy, and null to clear it', () => {
+    basics();
+    component.displayConfigs.at(0).patchValue({ name: 'Membership' });
+    component.form.patchValue({ policyId: 'qeaa' });
+    expect((component as any).buildConfigurationPayload().policyId).toBe('qeaa');
+
+    component.form.patchValue({ policyId: '' });
+    expect((component as any).buildConfigurationPayload().policyId).toBeNull();
+  });
+
+  it('names each issuance policy with its OID and marks those in approval mode', () => {
+    component.issuancePolicies = [
+      { id: 'qeaa', tenantId: 't', oid: '1.3.6.1.4.1.99999.1', rules: {}, version: 2 },
+      {
+        id: 'approved',
+        tenantId: 't',
+        oid: '1.3.6.1.4.1.99999.2',
+        description: 'Approved issuance',
+        rules: { issuanceMode: 'deferred-with-approval' },
+        version: 1,
+      },
+    ];
+    component.form.patchValue({ policyId: 'gone' });
+
+    expect(component.issuancePolicyOptions).toEqual([
+      { id: 'qeaa', label: 'qeaa · OID 1.3.6.1.4.1.99999.1', disabled: false },
+      {
+        id: 'approved',
+        label:
+          'Approved issuance (approved) · OID 1.3.6.1.4.1.99999.2 (requires approval)',
+        disabled: false,
+      },
+      // The stored policy stays an option while the list misses it.
+      { id: 'gone', label: 'gone', disabled: false },
+    ]);
+  });
+
   it('returns to an invalid earlier step before review or save', () => {
     basics();
     component.displayConfigs.at(0).patchValue({ name: 'Membership', description: 'Member card' });
@@ -659,7 +698,8 @@ describe('CredentialConfigCreateComponent', () => {
       {} as any,
       {} as any,
       {} as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
     expect(edit.create).toBe(false);
     expect(edit.guidedMode).toBe(false);
@@ -680,7 +720,8 @@ describe('CredentialConfigCreateComponent', () => {
         }),
       } as any,
       { getTenantId: () => 'membership-demo' } as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
     hosted.form.patchValue({ id: 'membership' });
     expect(hosted.getVctUri()).toBe(
@@ -1094,7 +1135,8 @@ describe('CredentialConfigCreateComponent editing', () => {
       { loadConfigurations: vi.fn().mockResolvedValue([]) } as any,
       { getConfig: vi.fn().mockResolvedValue(null) } as any,
       { getTenantId: () => 'tenant' } as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
 
     component.ngOnInit();
@@ -1145,7 +1187,8 @@ describe('CredentialConfigCreateComponent copying', () => {
       { loadConfigurations: vi.fn().mockResolvedValue([]) } as any,
       { getConfig: vi.fn().mockResolvedValue(null) } as any,
       { getTenantId: () => 'tenant' } as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
     return { component, router, saveConfiguration, updateConfiguration };
   }
@@ -1362,7 +1405,8 @@ describe('CredentialConfigCreateComponent JSON View', () => {
       { loadConfigurations: vi.fn().mockResolvedValue([]) } as any,
       { getConfig: vi.fn().mockResolvedValue(null) } as any,
       { getTenantId: () => 'tenant' } as any,
-      { get: () => ({ destroyed: true }) } as any
+      { get: () => ({ destroyed: true }) } as any,
+      { getAll: vi.fn().mockResolvedValue([]) } as any
     );
     return { component, open };
   }

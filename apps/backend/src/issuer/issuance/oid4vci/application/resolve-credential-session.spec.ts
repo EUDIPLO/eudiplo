@@ -28,6 +28,7 @@ function fixture() {
             .fn()
             .mockResolvedValue({ deferred: false, claims: {} }),
     };
+    const subjectBinding = { execute: vi.fn().mockResolvedValue(undefined) };
     return {
         session,
         sources,
@@ -40,7 +41,9 @@ function fixture() {
             sessions,
             external,
             claims,
+            subjectBinding,
         ),
+        subjectBinding,
     };
 }
 
@@ -185,5 +188,89 @@ describe("ResolveCredentialSession", () => {
         });
         expect(f.external.execute).not.toHaveBeenCalled();
         expect(f.claims.resolveClaims).not.toHaveBeenCalled();
+    });
+
+    describe("subject binding", () => {
+        const local = { iss: "local", sub: "session" };
+
+        it("checks remote claims with the session the answer named", async () => {
+            const f = fixture();
+            f.claims.resolveClaims.mockResolvedValue({
+                deferred: false,
+                claims: { surname: "Doe" },
+                remote: true,
+                session: "session",
+            });
+            const result = await f.useCase.execute("tenant", "pid", local);
+            expect(f.subjectBinding.execute).toHaveBeenCalledWith({
+                session: f.session,
+                credentialConfigurationId: "pid",
+                claims: { surname: "Doe" },
+                stage: "credential_request",
+                sourceAnswer: { session: "session" },
+            });
+            expect(result.claimsResult?.claims).toEqual({ surname: "Doe" });
+        });
+
+        it("checks offer claims without a source answer", async () => {
+            const f = fixture();
+            f.claims.resolveClaims.mockResolvedValue({
+                deferred: false,
+                claims: { surname: "Doe" },
+            });
+            await f.useCase.execute("tenant", "pid", local);
+            expect(f.subjectBinding.execute).toHaveBeenCalledWith({
+                session: f.session,
+                credentialConfigurationId: "pid",
+                claims: { surname: "Doe" },
+                stage: "credential_request",
+            });
+        });
+
+        it("checks without claims when no source applies", async () => {
+            const f = fixture();
+            f.claims.resolveClaims.mockResolvedValue(undefined);
+            await f.useCase.execute("tenant", "pid", local);
+            expect(f.subjectBinding.execute).toHaveBeenCalledWith({
+                session: f.session,
+                credentialConfigurationId: "pid",
+                claims: undefined,
+                stage: "credential_request",
+            });
+        });
+
+        it("defers the credential when the check says defer", async () => {
+            const f = fixture();
+            f.subjectBinding.execute.mockResolvedValue({ action: "defer" });
+            const result = await f.useCase.execute("tenant", "pid", local);
+            expect(result.claimsResult).toEqual({
+                deferred: true,
+                interval: 5,
+                heldForReview: true,
+            });
+        });
+
+        it("leaves a deferred answer to the deferred completion", async () => {
+            const f = fixture();
+            f.claims.resolveClaims.mockResolvedValue({
+                deferred: true,
+                interval: 7,
+            });
+            const result = await f.useCase.execute("tenant", "pid", local);
+            expect(f.subjectBinding.execute).not.toHaveBeenCalled();
+            expect(result.claimsResult).toEqual({
+                deferred: true,
+                interval: 7,
+            });
+        });
+
+        it("propagates a rejection", async () => {
+            const f = fixture();
+            const error = new Error("rejected");
+            f.subjectBinding.execute.mockRejectedValue(error);
+            await expect(
+                f.useCase.execute("tenant", "pid", local),
+            ).rejects.toBe(error);
+        });
     });
 });

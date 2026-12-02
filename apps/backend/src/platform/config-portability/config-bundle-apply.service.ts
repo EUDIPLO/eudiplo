@@ -31,6 +31,7 @@ import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { AttributeProviderService } from "../../issuer/configuration/attribute-provider/attribute-provider.service.js";
 import { CredentialConfigService } from "../../issuer/configuration/credentials/credential-config/credential-config.service.js";
 import { IssuanceService } from "../../issuer/configuration/issuance/issuance.service.js";
+import { IssuancePolicyService } from "../../issuer/configuration/issuance-policy/issuance-policy.service.js";
 import { WebhookEndpointService } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.service.js";
 import { StatusListService } from "../../issuer/status-list/status-list.service.js";
 import { TrustListService } from "../../issuer/trust-list/trustlist.service.js";
@@ -116,6 +117,7 @@ export class ConfigBundleApplyService {
         private readonly trustListService: TrustListService,
         private readonly federationTrustAnchorService: FederationTrustAnchorService,
         private readonly statusListService: StatusListService,
+        private readonly issuancePolicyService: IssuancePolicyService,
         @Inject(CLIENTS_PROVIDER)
         private readonly clientsProvider: ClientsProvider,
         private readonly repos: ConfigBundleRepositories,
@@ -587,6 +589,17 @@ export class ConfigBundleApplyService {
                     { checkReferences: false },
                 );
                 return;
+            case "IssuancePolicy":
+                // Without the reference check, as for trust lists: the plan
+                // blocks deleting a policy a surviving configuration names.
+                await this.issuancePolicyService.delete(
+                    tenantId,
+                    id,
+                    undefined,
+                    undefined,
+                    { checkReferences: false },
+                );
+                return;
             case "StatusList":
                 await this.statusListService.deleteList(tenantId, id);
         }
@@ -701,9 +714,16 @@ export class ConfigBundleApplyService {
                 await this.applyKeyChain(tenantId, document, fromRequest);
                 return;
             case "IssuanceConfig":
+                // The plan checked the issuance policies against the
+                // configurations as the import leaves them; checking here
+                // would refuse a change whose credential configurations a
+                // later step (higher import phase) rewrites.
                 await this.issuanceService.storeIssuanceConfiguration(
                     tenantId,
                     spec as any,
+                    undefined,
+                    undefined,
+                    { checkIssuancePolicies: false },
                 );
                 return;
             case "CredentialConfig":
@@ -807,6 +827,37 @@ export class ConfigBundleApplyService {
                     await this.federationTrustAnchorService.create(
                         tenantId,
                         anchor,
+                    );
+                }
+                return;
+            }
+            case "IssuancePolicy": {
+                const policy = { ...spec, id: resourceId(document) } as any;
+                // As for trust anchors, the plan checks the policy against
+                // the configurations the import leaves.
+                if (
+                    await this.repos.issuancePolicies.countBy({
+                        tenantId,
+                        id: policy.id,
+                    })
+                ) {
+                    const { id, ...update } = policy;
+                    await this.issuancePolicyService.update(
+                        tenantId,
+                        id,
+                        // An absent description clears it, as the document says.
+                        { description: null, ...update },
+                        undefined,
+                        undefined,
+                        { checkReferences: false },
+                    );
+                } else {
+                    await this.issuancePolicyService.create(
+                        tenantId,
+                        policy,
+                        undefined,
+                        undefined,
+                        { checkReferences: false },
                     );
                 }
                 return;

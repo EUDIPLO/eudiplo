@@ -15,6 +15,9 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
         unregistered,
         issuance: Object.assign(Object.create(IssuanceService.prototype), {
             federationTrustAnchors: { unregistered },
+            issuancePolicies: {
+                assertIssuanceConfigMeetsPolicies: vi.fn(),
+            },
             outboundUrlPolicy: { allowHttp: () => allowHttp },
             keyChainService: {
                 authorizationServerKeyChainRefusal: vi.fn(
@@ -65,6 +68,46 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                 },
             ] as any,
         });
+        expect(save).toHaveBeenCalled();
+    });
+
+    it("checks the configuration as stored after the change against the issuance policies in use, except for an import", async () => {
+        const { issuance, save } = service();
+        const assert = (
+            issuance as unknown as {
+                issuancePolicies: {
+                    assertIssuanceConfigMeetsPolicies: ReturnType<typeof vi.fn>;
+                };
+            }
+        ).issuancePolicies.assertIssuanceConfigMeetsPolicies;
+        assert.mockRejectedValueOnce(new Error("contradicts"));
+
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                walletAttestationRequired: false,
+            }),
+        ).rejects.toThrow("contradicts");
+        expect(save).not.toHaveBeenCalled();
+        expect(assert).toHaveBeenCalledWith(
+            "tenant-1",
+            expect.objectContaining({
+                walletAttestationRequired: false,
+                // Fields the change leaves are checked as stored.
+                authorizationServers: [
+                    expect.objectContaining({ id: "issuer-built-in" }),
+                ],
+            }),
+        );
+
+        assert.mockClear();
+        await issuance.storeIssuanceConfiguration(
+            "tenant-1",
+            { walletAttestationRequired: false },
+            undefined,
+            undefined,
+            { checkIssuancePolicies: false },
+        );
+        expect(assert).not.toHaveBeenCalled();
         expect(save).toHaveBeenCalled();
     });
 
@@ -331,6 +374,9 @@ describe("IssuanceService audit log", () => {
                     save,
                 },
                 tenantActionLogService: { record },
+                issuancePolicies: {
+                    assertIssuanceConfigMeetsPolicies: vi.fn(),
+                },
                 federationTrustAnchors: {
                     unregistered: vi.fn().mockResolvedValue([]),
                 },

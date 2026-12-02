@@ -83,27 +83,14 @@ Developers who create migrations find the commands in the
 ## Session retention
 
 The backend checks sessions every `SESSION_TIDY_UP_INTERVAL` seconds (default
-`3600`). It marks open sessions whose lifetime has passed as `expired`, and
-handles sessions older than the retention period:
+`3600`): it marks open sessions whose lifetime has passed as `expired`, and
+clears or deletes session data by category: claims after `SESSION_TTL`,
+evidence after `SESSION_EVIDENCE_RETENTION`, session logs after
+`SESSION_LOG_RETENTION`. Issuance sessions whose credentials carry a status are
+kept (`SESSION_KEEP_ISSUANCE_RECORDS`), and sessions under legal hold are left
+untouched. Tenants override the periods through `/api/session-config`. See
+[Data Retention](data-retention.md).
 
-| Variable               | Default | Meaning                                                                                                        |
-| ---------------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
-| `SESSION_TTL`          | `86400` | Retention period in seconds                                                                                    |
-| `SESSION_CLEANUP_MODE` | `full`  | `full` deletes old sessions; `anonymize` keeps status and timestamps but removes credentials, claims, offers, requests and keys |
-
-A tenant can override both with `PUT /api/session-config` (roles
-`issuance:manage` or `presentation:manage`), or under
-**Sessions → Session Settings** in the web client:
-
-```json
-{ "ttlSeconds": 3600, "cleanupMode": "anonymize" }
-```
-
-`ttlSeconds` must be a whole number of at least 60. Fields left out of the
-request keep their stored value, and `"ttlSeconds": null` removes only the TTL
-override. A stored `cleanupMode` cannot be removed on its own:
-`DELETE /api/session-config` restores the global defaults for both fields.
-The settings belong to the tenant, so for a file-managed tenant both requests
-return `409 Conflict` ([Configuration as Code](configuration-as-code.md#configuration-model)).
-[Session logs](logging.md#session-logs) are deleted together with their
-session; `anonymize` keeps them.
+Session retention does not apply to the
+[event register](../concepts/event-register.md#retention): its events are kept
+without limit, so plan database capacity for them.

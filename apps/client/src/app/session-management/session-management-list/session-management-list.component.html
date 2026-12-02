@@ -216,9 +216,9 @@
           class="danger-filled"
           type="button"
           (click)="deleteSelectedSessions()"
-          [disabled]="!!runningBulkAction"
+          [disabled]="!!runningBulkAction || deletableSelected.length === 0"
           disabledInteractive
-          [matTooltip]="runningBulkAction || 'Delete selected sessions'"
+          [matTooltip]="deleteSelectedTooltip"
         >
           <mat-icon>delete</mat-icon>
           @if (deletingSelected) {
@@ -296,6 +296,12 @@
                 >
                 @if (session.reference) {
                   <small class="reference-text">{{ session.reference }}</small>
+                }
+                @if (protectionLabel(session); as protection) {
+                  <small class="reference-text protection-text">
+                    <mat-icon aria-hidden="true" inline>lock</mat-icon>
+                    {{ protection }}: cannot be deleted
+                  </small>
                 }
               </span>
             </td>

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionData } from "../domain/session-data.js";
 import { SessionStatus } from "../domain/session-state.js";
 import type { SessionRepository } from "../ports/session.repository.js";
-import { SessionNotFound } from "./session-errors.js";
+import { SessionDeletionRefused, SessionNotFound } from "./session-errors.js";
 import { SessionStore } from "./session-store.js";
 
 const session = { id: "session-1", tenantId: "tenant-1" } as SessionData;
+const KEEP = { keepIssuanceRecords: true };
 
 function createStore(
     overrides: Partial<SessionRepository> = {},
@@ -27,7 +28,8 @@ function createStore(
         countForTenant: vi.fn().mockResolvedValue([]),
         topFailureCodesForTenant: vi.fn().mockResolvedValue([]),
         lastUpdatedForTenant: vi.fn().mockResolvedValue(null),
-        deleteForTenant: vi.fn().mockResolvedValue(undefined),
+        deleteForTenant: vi.fn().mockResolvedValue(true),
+        deletionProtectionFor: vi.fn().mockResolvedValue(new Map()),
         findCredentialOffer: vi.fn(),
         consumeCredentialOffer: vi.fn(),
         ...overrides,
@@ -214,18 +216,35 @@ describe("SessionStore", () => {
                 .mockResolvedValue({ ...session, requestId: "mdl" }),
         });
 
-        await store.deleteForTenant("tenant-1", "session-1", "presentation", {
-            presentation: ["pid"],
-        });
+        await expect(
+            store.deleteForTenant(
+                "tenant-1",
+                "session-1",
+                KEEP,
+                "presentation",
+                {
+                    presentation: ["pid"],
+                },
+            ),
+        ).resolves.toBe(false);
         expect(repository.deleteForTenant).not.toHaveBeenCalled();
 
-        await store.deleteForTenant("tenant-1", "session-1", "presentation", {
-            presentation: ["mdl"],
-        });
+        await expect(
+            store.deleteForTenant(
+                "tenant-1",
+                "session-1",
+                KEEP,
+                "presentation",
+                {
+                    presentation: ["mdl"],
+                },
+            ),
+        ).resolves.toBe(true);
         expect(repository.deleteForTenant).toHaveBeenCalledExactlyOnceWith(
             "tenant-1",
             "session-1",
             "presentation",
+            KEEP,
         );
     });
 
@@ -241,7 +260,7 @@ describe("SessionStore", () => {
             findForTenant: vi.fn().mockResolvedValue(found),
         });
 
-        await store.deleteForTenant("tenant-1", "session-1", "issuance", {
+        await store.deleteForTenant("tenant-1", "session-1", KEEP, "issuance", {
             issuance: ["pid"],
         });
 
@@ -255,7 +274,7 @@ describe("SessionStore", () => {
                 .mockResolvedValue({ ...session, requestId: "pid" }),
         });
 
-        await store.deleteForTenant("tenant-1", "session-1", undefined, {
+        await store.deleteForTenant("tenant-1", "session-1", KEEP, undefined, {
             presentation: [],
         });
 
@@ -266,12 +285,89 @@ describe("SessionStore", () => {
     it("deletes without reading first for a caller without limits", async () => {
         const { store, repository } = createStore();
 
-        await store.deleteForTenant("tenant-1", "session-1", undefined, {
+        await store.deleteForTenant("tenant-1", "session-1", KEEP, undefined, {
             presentation: null,
         });
 
         expect(repository.findForTenant).not.toHaveBeenCalled();
         expect(repository.deleteForTenant).toHaveBeenCalledOnce();
+    });
+
+    it("refuses to delete a protected session and says why", async () => {
+        const { store, repository } = createStore({
+            deleteForTenant: vi.fn().mockResolvedValue(false),
+            deletionProtectionFor: vi
+                .fn()
+                .mockResolvedValue(
+                    new Map([[session.id, ["issuance_record"]]]),
+                ),
+        });
+
+        const refusal = store.deleteForTenant(
+            "tenant-1",
+            session.id,
+            KEEP,
+            "issuance",
+        );
+        await expect(refusal).rejects.toBeInstanceOf(SessionDeletionRefused);
+        await expect(refusal).rejects.toMatchObject({
+            reasons: ["issuance_record"],
+        });
+        expect(repository.deletionProtectionFor).toHaveBeenCalledWith(
+            "tenant-1",
+            [session],
+            KEEP,
+        );
+    });
+
+    it("answers a missing session without an error and deletes again once a hold was lifted", async () => {
+        const missing = createStore({
+            deleteForTenant: vi.fn().mockResolvedValue(false),
+            findForTenant: vi.fn().mockResolvedValue(null),
+        });
+        await expect(
+            missing.store.deleteForTenant("tenant-1", "session-1", KEEP),
+        ).resolves.toBe(false);
+        expect(missing.repository.deletionProtectionFor).not.toHaveBeenCalled();
+
+        const lifted = createStore({
+            deleteForTenant: vi
+                .fn()
+                .mockResolvedValueOnce(false)
+                .mockResolvedValueOnce(true),
+        });
+        await expect(
+            lifted.store.deleteForTenant("tenant-1", session.id, KEEP),
+        ).resolves.toBe(true);
+        expect(lifted.repository.deleteForTenant).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives up after two attempts that neither delete nor find a protection", async () => {
+        const { store, repository } = createStore({
+            deleteForTenant: vi.fn().mockResolvedValue(false),
+        });
+        await expect(
+            store.deleteForTenant("tenant-1", session.id, KEEP),
+        ).resolves.toBe(false);
+        expect(repository.deleteForTenant).toHaveBeenCalledTimes(2);
+    });
+
+    it("adds the deletion protection of each session", async () => {
+        const { store } = createStore({
+            deletionProtectionFor: vi
+                .fn()
+                .mockResolvedValue(new Map([["a", ["legal_hold"]]])),
+        });
+        await expect(
+            store.withDeletionProtection(
+                "tenant-1",
+                [{ id: "a" }, { id: "b" }],
+                KEEP,
+            ),
+        ).resolves.toEqual([
+            { id: "a", deletionProtection: ["legal_hold"] },
+            { id: "b", deletionProtection: [] },
+        ]);
     });
 
     it("rejects an absent session ID without querying", async () => {
@@ -325,11 +421,12 @@ describe("SessionStore", () => {
             expiresAt,
             now,
         );
-        await store.deleteForTenant("tenant-1", "session-1", "issuance");
+        await store.deleteForTenant("tenant-1", "session-1", KEEP, "issuance");
         expect(repository.deleteForTenant).toHaveBeenCalledWith(
             "tenant-1",
             "session-1",
             "issuance",
+            KEEP,
         );
     });
 

@@ -103,3 +103,8 @@ mat-card mat-card-content {
   --mat-button-outlined-label-text-color: var(--mat-sys-error);
   --mat-button-outlined-outline-color: color-mix(in srgb, var(--mat-sys-error) 50%, transparent);
 }
+
+.subheading {
+  margin: 16px 0 8px;
+  font: var(--mat-sys-title-small);
+}

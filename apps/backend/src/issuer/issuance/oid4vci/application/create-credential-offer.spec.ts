@@ -55,6 +55,7 @@ function fixture(offerLifetimeSeconds?: number | null) {
             protocol,
             ids,
             issuanceConfigs,
+            { execute: vi.fn().mockResolvedValue([]) },
         ),
     };
 }
@@ -183,6 +184,58 @@ describe("CreateCredentialOffer", () => {
         expect(f.execute).toHaveBeenCalledWith(
             expect.objectContaining({
                 expiresAt: new Date("2026-01-01T12:00:30Z"),
+            }),
+        );
+    });
+    it("records the issuance policies of the offered configurations on the session", async () => {
+        const f = fixture();
+        const policies = [
+            {
+                credentialConfigurationId: "pid",
+                policyId: "qeaa",
+                version: 1,
+                oid: "1.2.3",
+            },
+        ];
+        const execute = vi.fn().mockResolvedValue(policies);
+        const record = vi.fn();
+        const useCase = new CreateCredentialOffer(
+            { execute: f.execute },
+            { updateForTenant: f.update },
+            {
+                execute: vi.fn().mockResolvedValue({
+                    issuer: "https://as.example",
+                    sessionServerId: "selected",
+                }),
+            },
+            f.protocol,
+            f.ids,
+            f.issuanceConfigs,
+            { execute },
+            {
+                record,
+                recordQuietly: vi.fn(),
+                keyedDigest: vi.fn(),
+            } as never,
+        );
+        await useCase.execute("tenant", request);
+        expect(execute).toHaveBeenCalledWith("tenant", ["pid"], true);
+        expect(f.execute).toHaveBeenCalledWith(
+            expect.objectContaining({ issuancePolicies: policies }),
+        );
+        // The event register names policy and version per configuration.
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "offer.created",
+                details: expect.objectContaining({
+                    issuancePolicies: [
+                        {
+                            credentialConfigurationId: "pid",
+                            policyId: "qeaa",
+                            version: 1,
+                        },
+                    ],
+                }),
             }),
         );
     });

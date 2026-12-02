@@ -39,7 +39,11 @@ import { AddRetiredKeysToKeyChain1787100000000 } from "../src/database/migration
 import { AddAllowOveraskingToPresentationConfig1787200000000 } from "../src/database/migrations/1787200000000-AddAllowOveraskingToPresentationConfig.js";
 import { AddTrustListProfile1787250000000 } from "../src/database/migrations/1787250000000-AddTrustListProfile.js";
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
-import { AddDeferredApproval1787640000000 } from "../src/database/migrations/1787640000000-AddDeferredApproval.js";
+import { AddDeferredApproval1788000000000 } from "../src/database/migrations/1788000000000-AddDeferredApproval.js";
+import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
+import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
+import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
+import { AddSubjectBinding1787900000000 } from "../src/database/migrations/1787900000000-AddSubjectBinding.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1344,9 +1348,128 @@ describe("Migration tests", () => {
         },
     );
 
+    const sessionEntities = async () => {
+        const [
+            { Session },
+            { SessionLogEntry },
+            { TenantEntity },
+            { ClientEntity },
+        ] = await Promise.all([
+            import("../src/session/entities/session.entity.js"),
+            import("../src/session/entities/session-log-entry.entity.js"),
+            import("../src/auth/tenant/entities/tenant.entity.js"),
+            import("../src/auth/client/entities/client.entity.js"),
+        ]);
+        return [Session, SessionLogEntry, TenantEntity, ClientEntity];
+    };
+    const sessionSeed = [
+        `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+        `INSERT INTO "session" ("id", "tenantId", "notifications") VALUES ('00000000-0000-4000-8000-000000000001', 't', '[]')`,
+    ];
+    for (const column of [
+        "issuancePolicies",
+        "completedPresentationConfigIds",
+    ]) {
+        describeNullableColumn(
+            `AddIssuancePolicy1787800000000 (session.${column})`,
+            new AddIssuancePolicy1787800000000(),
+            {
+                table: "session",
+                column,
+                entities: sessionEntities,
+                seed: sessionSeed,
+                row: `"id" = '00000000-0000-4000-8000-000000000001'`,
+            },
+        );
+    }
+
+    const credentialConfigEntities = async () =>
+        Promise.all([
+            import("../src/auth/tenant/entities/tenant.entity.js").then(
+                (m) => m.TenantEntity,
+            ),
+            import("../src/auth/client/entities/client.entity.js").then(
+                (m) => m.ClientEntity,
+            ),
+            import("../src/crypto/key/entities/key-chain.entity.js").then(
+                (m) => m.KeyChainEntity,
+            ),
+            import(
+                "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
+            ).then((m) => m.AttributeProviderEntity),
+            import(
+                "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
+            ).then((m) => m.WebhookEndpointEntity),
+            import(
+                "../src/issuer/configuration/credentials/entities/credential.entity.js"
+            ).then((m) => m.CredentialConfig),
+            import(
+                "../src/issuer/configuration/issuance-policy/entities/issuance-policy.entity.js"
+            ).then((m) => m.IssuancePolicyEntity),
+            import(
+                "../src/issuer/configuration/issuance-policy/entities/issuance-policy-version.entity.js"
+            ).then((m) => m.IssuancePolicyVersionEntity),
+        ]);
+
     describeNullableColumn(
-        "AddDeferredApproval1787640000000",
-        new AddDeferredApproval1787640000000(),
+        "AddIssuancePolicy1787800000000 (credential_config.policyId)",
+        new AddIssuancePolicy1787800000000(),
+        {
+            table: "credential_config",
+            column: "policyId",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+            // The tables come with the same migration: they match the
+            // entities and are removed again.
+            afterUp: async (dataSource) => {
+                await dataSource.query(
+                    `INSERT INTO "issuance_policy_entity" ("id", "tenantId", "oid", "rules", "version") VALUES ('qeaa', 't', '1.2.3', '{}', 1)`,
+                );
+                await dataSource.query(
+                    `INSERT INTO "issuance_policy_version_entity" ("tenantId", "policyId", "version", "oid", "rules") VALUES ('t', 'qeaa', 1, '1.2.3', '{}')`,
+                );
+                // One row per policy ID and version.
+                await expect(
+                    dataSource.query(
+                        `INSERT INTO "issuance_policy_version_entity" ("tenantId", "policyId", "version", "oid", "rules") VALUES ('t', 'qeaa', 1, '1.2.4', '{}')`,
+                    ),
+                ).rejects.toThrow();
+                const [version] = await dataSource.query(
+                    `SELECT "createdAt" FROM "issuance_policy_version_entity"`,
+                );
+                expect(version.createdAt).toBeTruthy();
+            },
+        },
+    );
+
+    describeNullableColumn(
+        "AddSubjectBinding1787900000000 (credential_config)",
+        new AddSubjectBinding1787900000000(),
+        {
+            table: "credential_config",
+            column: "subjectBinding",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    describeNullableSessionColumn(
+        "AddSubjectBinding1787900000000 (session)",
+        new AddSubjectBinding1787900000000(),
+        "subjectBindings",
+    );
+
+    describeNullableColumn(
+        "AddDeferredApproval1788000000000",
+        new AddDeferredApproval1788000000000(),
         {
             table: "deferred_transaction_entity",
             column: "revision",
@@ -1388,35 +1511,15 @@ describe("Migration tests", () => {
     // The same migration also adds the approval rule of a credential
     // configuration and who created an offer.
     describeNullableColumn(
-        "AddDeferredApproval1787640000000 (credential_config.approval)",
-        new AddDeferredApproval1787640000000(),
+        "AddDeferredApproval1788000000000 (credential_config.approval)",
+        new AddDeferredApproval1788000000000(),
         {
             table: "credential_config",
             column: "approval",
-            entities: async () =>
-                Promise.all([
-                    import("../src/auth/tenant/entities/tenant.entity.js").then(
-                        (m) => m.TenantEntity,
-                    ),
-                    import("../src/auth/client/entities/client.entity.js").then(
-                        (m) => m.ClientEntity,
-                    ),
-                    import(
-                        "../src/crypto/key/entities/key-chain.entity.js"
-                    ).then((m) => m.KeyChainEntity),
-                    import(
-                        "../src/issuer/configuration/attribute-provider/entities/attribute-provider.entity.js"
-                    ).then((m) => m.AttributeProviderEntity),
-                    import(
-                        "../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js"
-                    ).then((m) => m.WebhookEndpointEntity),
-                    import(
-                        "../src/issuer/configuration/credentials/entities/credential.entity.js"
-                    ).then((m) => m.CredentialConfig),
-                ]),
+            entities: credentialConfigEntities,
             seed: [
                 `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
-                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt"}', '[]')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
             ],
             // An existing configuration issues without approval.
             row: `"id" = 'pid'`,
@@ -1424,8 +1527,8 @@ describe("Migration tests", () => {
     );
 
     describeNullableSessionColumn(
-        "AddDeferredApproval1787640000000 (session.createdBy)",
-        new AddDeferredApproval1787640000000(),
+        "AddDeferredApproval1788000000000 (session.createdBy)",
+        new AddDeferredApproval1788000000000(),
         "createdBy",
     );
 
@@ -1723,6 +1826,70 @@ describe("Migration tests", () => {
             });
         });
     });
+
+    describeNullableColumn(
+        "AddCredentialStatusChanges1787560000000",
+        new AddCredentialStatusChanges1787560000000(),
+        {
+            table: "status_mapping",
+            column: "reference",
+            entities: async () => {
+                const [
+                    { StatusMapping },
+                    { StatusListEntity },
+                    { BulkRevocationEntity },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../src/issuer/status-list/entities/status-mapping.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/status-list/entities/status-list.entity.js"
+                    ),
+                    import(
+                        "../src/issuer/status-list/entities/bulk-revocation.entity.js"
+                    ),
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    StatusMapping,
+                    StatusListEntity,
+                    BulkRevocationEntity,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "status_list_entity" ("id", "tenantId", "elements", "stack", "bits", "version") VALUES ('list-1', 't', '[1]', '[]', 1, 1)`,
+                `INSERT INTO "status_mapping" ("tenantId", "sessionId", "statusListId", "list", "index", "credentialConfigurationId") VALUES ('t', 's', 'list-1', 'https://issuer.example/list-1', 0, 'c')`,
+            ],
+            row: `"sessionId" = 's'`,
+            afterUp: async (dataSource) => {
+                const mappings = dataSource.getRepository("StatusMapping");
+                const issuedAt = new Date("2026-03-01T10:15:30.250Z");
+                await mappings.update(
+                    { sessionId: "s" },
+                    { issuedAt, statusReason: "fraud", keyChainId: "k" },
+                );
+                expect(
+                    await mappings.findOneByOrFail({ sessionId: "s" }),
+                ).toMatchObject({
+                    issuedAt,
+                    statusReason: "fraud",
+                    keyChainId: "k",
+                    statusComment: null,
+                });
+                expect(
+                    await dataSource
+                        .createQueryRunner()
+                        .hasTable("bulk_revocation"),
+                ).toBe(true);
+            },
+        },
+    );
 
     describeNullableSessionColumn(
         "AddAccessKeyChainIdToSession1784900000000",
@@ -2778,6 +2945,138 @@ describe("Migration tests", () => {
                     `SELECT "tenantId", "id", "description" FROM "${table}"`,
                 ),
             ).resolves.toEqual([{ tenantId: "t", id: "a", description: null }]);
+
+            await migration.down(queryRunner);
+            expect(await queryRunner.hasTable(table)).toBe(false);
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(join(tmpdir(), "eudiplo-migration-test-"));
+                ({ dataSource, driftAfterSynchronize } = await schemaBefore({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                }));
+                // SQLite enforces ON DELETE CASCADE only with foreign keys on.
+                await dataSource.query("PRAGMA foreign_keys = ON");
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+            });
+
+            test("creates the table idempotently and reversibly", async () => {
+                await expectCreatedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let postgresContainer: StartedPostgreSqlContainer;
+
+            beforeAll(async () => {
+                postgresContainer = await new PostgreSqlContainer(
+                    "postgres:alpine",
+                ).start();
+                ({ dataSource, driftAfterSynchronize } = await schemaBefore({
+                    type: "postgres",
+                    url: postgresContainer.getConnectionUri(),
+                }));
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("creates the table idempotently and reversibly", async () => {
+                await expectCreatedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+    });
+
+    describe("AddLegalHold1787700000000", () => {
+        const migration = new AddLegalHold1787700000000();
+        const table = "legal_hold";
+
+        /** Schema from the entities, then the new table dropped again. */
+        async function schemaBefore(
+            options:
+                | { type: "better-sqlite3"; database: string }
+                | { type: "postgres"; url: string },
+        ): Promise<{
+            dataSource: DataSource;
+            driftAfterSynchronize: string[];
+        }> {
+            const [{ TenantEntity }, { ClientEntity }, { LegalHold }] =
+                await Promise.all([
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                    import("../src/session/entities/legal-hold.entity.js"),
+                ]);
+            const dataSource = new DataSource({
+                ...options,
+                entities: [TenantEntity, ClientEntity, LegalHold],
+                synchronize: true,
+                logging: false,
+            });
+            await dataSource.initialize();
+            const driftAfterSynchronize = await drift(dataSource);
+
+            const queryRunner = dataSource.createQueryRunner();
+            await migration.down(queryRunner);
+            await queryRunner.release();
+            await dataSource.query(
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't'), ('u', 'u')`,
+            );
+            return { dataSource, driftAfterSynchronize };
+        }
+
+        const drift = async (dataSource: DataSource) =>
+            (await dataSource.driver.createSchemaBuilder().log()).upQueries
+                .map((query) => query.query)
+                .sort();
+
+        async function expectCreatedAndReversible(
+            dataSource: DataSource,
+            driftAfterSynchronize: string[],
+        ) {
+            const queryRunner = dataSource.createQueryRunner();
+            expect(await queryRunner.hasTable(table)).toBe(false);
+
+            await migration.up(queryRunner);
+            await migration.up(queryRunner);
+
+            // The table matches the entity, on PostgreSQL and SQLite.
+            expect(await drift(dataSource)).toEqual(driftAfterSynchronize);
+            const insert = (tenantId: string, id: string) =>
+                dataSource.query(
+                    `INSERT INTO "${table}" ("id", "tenantId", "reference", "reason", "createdBy") VALUES ('${id}', '${tenantId}', 'case', 'reason', '{"type":"client"}')`,
+                );
+            await insert("t", "00000000-0000-4000-8000-000000000001");
+            await insert("u", "00000000-0000-4000-8000-000000000002");
+            // Deleting a tenant deletes its holds.
+            await dataSource.query(
+                `DELETE FROM "tenant_entity" WHERE "id" = 'u'`,
+            );
+            const rows: { tenantId: string; sessionId: string | null }[] =
+                await dataSource.query(
+                    `SELECT "tenantId", "sessionId" FROM "${table}"`,
+                );
+            expect(rows).toEqual([{ tenantId: "t", sessionId: null }]);
 
             await migration.down(queryRunner);
             expect(await queryRunner.hasTable(table)).toBe(false);

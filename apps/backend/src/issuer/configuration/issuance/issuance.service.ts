@@ -35,6 +35,8 @@ import {
     type RegistrationCertificateMaterial,
 } from "../../issuance/oid4vci/domain/issuer-registration-certificate.js";
 import { CredentialConfigService } from "../credentials/credential-config/credential-config.service.js";
+import type { PolicyIssuanceSettings } from "../issuance-policy/domain/issuance-policy.js";
+import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
 import {
     type IssuanceConfiguration as IssuanceConfig,
     IssuanceConfigurationNotFound,
@@ -82,6 +84,7 @@ export class IssuanceService {
         private readonly keyChainService: KeyChainService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        private readonly issuancePolicies: IssuancePolicyService,
     ) {
         this.configImportOrchestrator.register(
             "issuance",
@@ -246,6 +249,17 @@ export class IssuanceService {
         value: Partial<IssuanceDto>,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        {
+            checkIssuancePolicies = true,
+        }: {
+            /**
+             * Refuse a configuration that contradicts an issuance policy a
+             * credential configuration references (default). A configuration
+             * import turns it off: its plan checks the configurations as the
+             * import leaves them.
+             */
+            checkIssuancePolicies?: boolean;
+        } = {},
     ) {
         if (value.display) {
             value.display = await this.replaceUrl(value.display, tenantId);
@@ -396,6 +410,16 @@ export class IssuanceService {
                       existingConfig as IssuanceConfig,
                   )
                 : undefined;
+
+        if (checkIssuancePolicies) {
+            await this.issuancePolicies.assertIssuanceConfigMeetsPolicies(
+                tenantId,
+                {
+                    ...existingConfig,
+                    ...filteredValue,
+                } as PolicyIssuanceSettings,
+            );
+        }
 
         const saved = await this.issuanceConfigRepo.save({
             ...existingConfig,

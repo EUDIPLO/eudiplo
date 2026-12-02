@@ -24,6 +24,7 @@ import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
 import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
+import { SubjectBinding } from "../dto/subject-binding.dto.js";
 import {
     IaeAction,
     IaeActionOpenid4vpPresentation,
@@ -190,6 +191,14 @@ export class CredentialConfig {
     @Column("varchar", { nullable: true })
     attributeProviderId?: string | null;
 
+    /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    @Column("varchar", { nullable: true })
+    policyId?: string | null;
+
     @ManyToOne(() => AttributeProviderEntity, {
         createForeignKeyConstraints: false,
     })
@@ -344,6 +353,17 @@ export class CredentialConfig {
     })
     @Column("json", { nullable: true })
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+
+    /**
+     * Checks that the claims from the attribute provider or a deferred
+     * completion belong to the person whose credential (usually the PID) was
+     * presented before issuance: claim pairs to compare, normalisations, and
+     * the action per outcome (`match`, `mismatch`, `incomplete`). With a rule,
+     * the attribute provider response has to carry the session ID.
+     */
+    @ApiPropertyOptional({ type: () => SubjectBinding, nullable: true })
+    @Column("json", { nullable: true })
+    subjectBinding?: SubjectBinding | null;
 
     /**
      * Approval of every credential before it is issued: issuance is deferred

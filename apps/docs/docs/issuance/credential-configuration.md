@@ -59,6 +59,8 @@ Each entry of `fields[]` describes one claim: its `path`, `type`, whether it is 
 - For mDOC, set `namespace` on each top-level field, for example `eu.europa.ec.eudi.pid.1`; `children` inherit it unless they set their own. Without it, the first segment of a nested path or the document type's namespace (`org.iso.18013.5.1` for the mDL) is used; see the [reference](../reference/credential-configuration.md).
 - `defaultValue` provides a static value. Where claim values come from and how they are validated is described in [Claims](claims.md).
 
+To compare claims from an attribute provider with a PID presented before issuance, add a `subjectBinding` rule ([Check that the claims belong to the presented person](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person)).
+
 ## 3. Set the wallet display
 
 `config.display[]` controls how wallets render the credential, one entry per locale:
@@ -93,10 +95,15 @@ Images use `uri`. To host them in EUDIPLO, see [Object storage](../operate/objec
 - `config.keyAttestationsRequired` without `keyBinding` still needs a proof with a key attestation in every request, so the wallet unit is known (for example for `revokeWithWalletUnit`). The metadata then keeps `cryptographic_binding_methods_supported` and `proof_types_supported`, and the SD-JWT VC still carries no `cnf`.
 - Wallets prove their key at the credential endpoint with a JWT proof or a key attestation. `config.proofTypesSupported` limits the accepted proof types (`jwt`, `attestation`; default both). `config.keyAttestationsRequired` requires a trusted key attestation with an accepted `key_storage` and `user_authentication` level for every proof, and publishes it as `key_attestations_required` under both `jwt` and `attestation` in `proof_types_supported`. With the `attestation` proof type, one key attestation may carry up to `batchSize` keys and yields one credential per key. How key attestations are verified and trusted is described in [Wallet and key attestation](../trust/attestation.md).
 
+### Require approval before issuance (optional)
+
+`approval: {}` defers every credential of the configuration until a person with the `issuance:approve` role approves the data to be issued; `approval: { "fourEyes": true }` needs two different people, and the creator of the offer cannot give the second approval. The wallet receives a `transaction_id` and polls the deferred credential endpoint. See [Approve before issuance](deferred-issuance.md#approve-before-issuance).
+
 ## 5. Set the lifetime and signing key
 
 - `lifeTime` (seconds) sets the expiry. A request whose credential would be valid longer than the signing certificate chain is refused; the expiry is not shortened ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). SD-JWT VCs without `lifeTime` have no `exp`, unless `revokeWithWalletUnit` bounds it. mDOCs without `lifeTime` default to one year, cut short where the signing certificate chain ends earlier. Issuance and expiry times are rounded to the hour so that credentials of one batch cannot be linked by their timestamps. With `revokeWithWalletUnit`, the expiry also ends before the status maintenance period of the wallet and key attestations ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
 - `keyChainId` selects the signing key chain. Without it, the tenant's default attestation key chain signs the credential.
+- `policyId` (optional) binds the configuration to an [issuance policy](issuance-policies.md): its rules, such as a maximum `lifeTime` or required status management, are checked when the configuration is saved, and its credentials carry the policy OID.
 
 ## 6. Enable revocation
 
@@ -124,10 +131,6 @@ How the fingerprints and the revocation sequence work is described in [Issuance 
 ### Revoke credentials with their wallet unit
 
 `revokeWithWalletUnit: true` revokes a credential when the wallet provider revokes a wallet unit attestation it was issued under: the key attestation of the proof, or the wallet attestation presented at the token endpoint of the built-in authorization server. It requires `statusManagement: true` and `config.keyAttestationsRequired`. See [Revoke credentials with their wallet unit](../trust/attestation.md#revoke-credentials-with-their-wallet-unit).
-
-### Require approval before issuance
-
-`approval: {}` defers every credential of the configuration until a person with the `issuance:approve` role approves the data to be issued; `approval: { "fourEyes": true }` needs two different people, and the creator of the offer cannot give the second approval. The wallet receives a `transaction_id` and polls the deferred credential endpoint. See [Approve before issuance](deferred-issuance.md#approve-before-issuance).
 
 ## 7. Publish EUDI policies (optional)
 

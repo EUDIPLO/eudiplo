@@ -680,4 +680,41 @@ describe('SessionManagementListComponent', () => {
 
     expect(snackBar).toHaveBeenCalledWith('Deleted 2 sessions', 'Close', expect.anything());
   });
+
+  it('deletes only the selected sessions the backend lets the caller delete', async () => {
+    await setup();
+    const confirm = vi.fn<(message?: string) => boolean>(() => true);
+    vi.stubGlobal('confirm', confirm);
+    const kept = {
+      id: 's-kept',
+      status: 'completed',
+      deletionProtection: ['issuance_record'],
+    } as Session;
+    const held = {
+      id: 's-held',
+      status: 'completed',
+      deletionProtection: ['legal_hold'],
+    } as Session;
+    const free = {
+      id: 's-free',
+      status: 'completed',
+      deletionProtection: [] as Session['deletionProtection'],
+    } as Session;
+
+    component.selection.select(kept, held);
+    expect(component.deletableSelected).toEqual([]);
+    expect(component.deleteSelectedTooltip).toContain(
+      'None of the selected sessions can be deleted'
+    );
+    await component.deleteSelectedSessions();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(deleteSession).not.toHaveBeenCalled();
+
+    component.selection.select(free);
+    expect(component.deleteSelectedTooltip).toContain('2 of them are kept');
+    await component.deleteSelectedSessions();
+    expect(confirm.mock.calls[0][0]).toContain('Delete 1 session?');
+    expect(confirm.mock.calls[0][0]).toContain('2 selected sessions are not deleted');
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith('s-free');
+  });
 });

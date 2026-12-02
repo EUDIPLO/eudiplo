@@ -59,8 +59,10 @@
           <mat-icon mat-card-avatar>data_object</mat-icon>
           <h2 mat-card-title>Data to be issued</h2>
           <mat-card-subtitle>
-            @if (transaction.datasetDigest) {
+            @if (transaction.datasetDigest && transaction.claims) {
               An approval applies to exactly this data
+            } @else if (transaction.datasetDigest) {
+              Digest of the data that was decided
             } @else {
               Not received yet
             }
@@ -116,6 +118,28 @@
           } @else {
             <p class="muted">Not recorded for this transaction.</p>
           }
+          @if (transaction.subjectBinding; as binding) {
+            <h3 class="subheading">Subject binding</h3>
+            <dl class="details">
+              <div class="detail">
+                <dt>Outcome</dt>
+                <dd>{{ subjectBindingOutcome(binding) }}</dd>
+              </div>
+              <div class="detail">
+                <dt>Checked</dt>
+                <dd>
+                  {{ binding.stage === 'deferred_completion' ? 'At completion' : 'At the request' }},
+                  {{ binding.checkedAt | date: 'medium' }}
+                </dd>
+              </div>
+              @for (field of binding.fields; track $index) {
+                <div class="detail">
+                  <dt>{{ field.presented.join('.') }} / {{ field.source.join('.') }}</dt>
+                  <dd>{{ subjectBindingFieldLabel(field.result) }}</dd>
+                </div>
+              }
+            </dl>
+          }
         </mat-card-content>
       </mat-card>
 
@@ -129,7 +153,7 @@
             } @else if (transaction.approvalsRequired === 1) {
               One person approves
             } @else {
-              No approval needed
+              No approval needed{{ pending ? '; can be rejected before it is completed' : '' }}
             }
           </mat-card-subtitle>
         </mat-card-header>
@@ -185,7 +209,13 @@
           }
 
           @if (pending && !canDecide) {
-            <p class="muted">Approving and rejecting needs the issuance:approve role.</p>
+            <p class="muted">
+              {{
+                transaction.approvalsRequired > 0
+                  ? 'Approving and rejecting needs the issuance:approve role.'
+                  : 'Rejecting needs the issuance:approve role.'
+              }}
+            </p>
           }
           @if (pending && canDecide) {
             <form class="reject-form" (ngSubmit)="reject()" aria-label="Reject the request">
@@ -238,7 +268,7 @@
     </div>
   } @else if (loadError) {
     <app-load-error [message]="loadError" (retry)="load()">
-      <a matButton routerLink="../">Back to the list</a>
+      <a matButton routerLink="../" [queryParams]="listQuery">Back to the list</a>
     </app-load-error>
   } @else {
     <div class="loading-state">

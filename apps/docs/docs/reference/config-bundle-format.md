@@ -64,18 +64,19 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 4               | yes       |
-| `Client`             | `ClientConfigFile`            | 3               |           |
+| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
+| `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 5               |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
 | `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
+| `IssuancePolicy`     | `IssuancePolicyConfigFile`    | 2               |           |
 | `StatusList`         | `StatusListConfigFile`        | 1               |           |
 
 IssuanceConfig v2 and PresentationConfig v2 and v3 were introduced with EUDIPLO
@@ -239,6 +240,26 @@ is written until you remove or change it. 9.x cannot read v4 files.
 `eudiplo config upgrade` wraps a bare credential configuration file with `format` on a field, nested
 ones included, as v5 (as 10.x read it). 10.0 cannot read v5 files.
 
+**CredentialConfig v6** comes with EUDIPLO 11.0. It adds the optional `policyId`,
+the [issuance policy](../issuance/issuance-policies.md) the configuration must
+meet. The v5 to v6 step changes nothing, and `eudiplo config upgrade` wraps a
+bare credential configuration file with `policyId` as v6. 10.x cannot read v6
+files.
+
+**CredentialConfig v7**, also with EUDIPLO 11.0, adds the optional
+`subjectBinding`, a
+[check that the claims belong to the presented person](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person).
+The v6 to v7 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 files.
+
+**CredentialConfig v8**, also with EUDIPLO 11.0, adds the optional `approval`:
+every credential waits until a person with `issuance:approve` approves it
+([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
+The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
+`approval` can name a policy with `issuanceMode: deferred-with-approval`.
+
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
 source without `activeJwk` it says whether `jwk` is the signing key or a CA key
@@ -277,6 +298,11 @@ access tokens of authorization servers without `token.signingKeyId`
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
 
+**Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
+fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
+`keepIssuanceRecords` ([Data Retention](../operate/data-retention.md)). A v4
+document is migrated unchanged; 10.x cannot read v5 files.
+
 **Tenant v4** came with EUDIPLO 10.0 as well. Tenant v2 and v3, which only
 development builds of 10.0 wrote, kept the default key chains in `info.json`
 (`defaultAccessKeyChainId`, then `defaultKeyChains`); v4 moves them to
@@ -296,7 +322,7 @@ document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
-`presentation:read`, `keys:export` and `issuance:approve`. Migrating a v2 document adds
+`presentation:read` and `keys:export`. Migrating a v2 document adds
 `audit:read` to a client with `clients:manage` and `keys:manage` to one with
 `issuance:manage` or `presentation:manage`, unless it has `tenant:admin` or
 `tenants:manage`, so it keeps the access those roles had in 10.x; the
@@ -308,6 +334,10 @@ every configuration in 10.x, with the warning
 `CLIENT_EMPTY_ALLOW_LIST_REMOVED`
 ([empty allow-lists](../upgrade/10.x-to-11.0.md#integrators-and-operators-empty-client-allow-lists-allow-no-configuration)).
 10.x cannot read v3 files.
+
+**Client v4**, also with EUDIPLO 11.0, accepts the role `issuance:approve`
+([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
+The v3 to v4 step changes nothing. 10.x cannot read v4 files.
 
 **KmsConfig v2** came with EUDIPLO 10.0 as well. It adds the optional
 `algorithms` and `defaultAlgorithm` of a provider, which limit the
@@ -352,6 +382,7 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
     ├── federation-trust-anchors/<id>.json
     ├── issuance/
     │   ├── issuance.json       IssuanceConfig
+    │   ├── policies/<id>.json  IssuancePolicy
     │   ├── credentials/<id>.json
     │   └── status-lists/<id>.json
     ├── presentation/<id>.json
@@ -573,7 +604,7 @@ it contains `${VAR}`: nothing resolves it.
 | `unchanged` | Already matches, or a key chain or `!generate` client document this source already applied (see below); only ownership metadata may be updated |
 | `skip`      | Exists and is left alone: in `create` mode (`RESOURCE_EXISTS`), in a startup import when the resource was detached from that folder (`RESOURCE_DETACHED`) or has a newer stored generation (`STALE_GENERATION`), or because it is the tenant's encryption key chain (`KEY_CHAIN_ID_RESERVED`), or a client record that `replace` keeps with `OIDC_PROVIDER=generic` (`CLIENT_MANAGED_BY_IDENTITY_PROVIDER`, [see below](#clients-with-another-identity-provider)) |
 | `delete`    | Will be removed (`replace` mode)                                                            |
-| `blocked`   | Cannot be applied, for example `STALE_GENERATION`, `MISSING_RESOURCE_REFERENCE`, `STATUS_LIST_LAYOUT_IMMUTABLE`, `REGISTRATION_CERTIFICATE_REFUSED` for an imported registration certificate that fails its checks, for example because it is expired or does not cover the DCQL query ([Validation](../trust/registration-certificates.md#validation)), a missing secret or key, `UNSUPPORTED_KEY_ALGORITHM` for a key chain whose key uses an algorithm its KMS provider does not offer ([Signing algorithms](../operate/kms.md#signing-algorithms)), `KMS_CONFIG_FOLDER_MISSING` on a `KmsConfig` document for a tenant whose ID is no folder name ([Per-tenant providers](../operate/kms.md#per-tenant-providers)), `KMS_PLACEHOLDER_REFUSED` on a `KmsConfig` document that brings in a `${VAR}` placeholder or keeps one the tenant cannot load ([Placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), `KMS_SETTING_REFUSED` on a `KmsConfig` document that brings in a PKCS#11 `library` or an mTLS file, names one that is not listed in `KMS_TENANT_FILES`, brings in an `aws-kms` provider without credentials or keeps one while `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is not set, sets a `keysPath`, `healthPath` or `apiPath` that leaves the provider's `baseUrl`, names a server the outbound URL policy refuses, or names a secret reference the secret policy does not let the tenant use for that server ([Secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)) ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson); [Files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)) (neither `KMS_PLACEHOLDER_REFUSED` nor `KMS_SETTING_REFUSED` is raised on a `KmsConfig` document the plan skips, for example in `create` mode when the tenant has a `kms.json`, or when the resource is detached from the bundle's source), `KMS_REFERENCE_REFUSED` on a `KeyChain` document that refers to a key of a shared KMS provider that no key chain of the tenant holds, `KMS_PROVIDER_IN_USE` on a `KmsConfig` document, or on the removal of the tenant's `kms.json` by `replace`, that would take a provider of the tenant's own from the key chains that use it ([Keys of a provider that tenants share](../operate/kms.md#keys-of-a-provider-that-tenants-share)), `CLIENT_MANAGED_BY_IDENTITY_PROVIDER` on a `Client` document with `OIDC_PROVIDER=generic` ([see below](#clients-with-another-identity-provider)), `TRUST_LIST_IN_USE` on a trust list that `replace` would delete while a configuration still references it ([Delete a trust list](../trust/trust-lists.md#delete-a-trust-list)), `MISSING_RESOURCE_REFERENCE` on a presentation configuration that names, or the issuance configuration that adds, an OpenID Federation trust anchor neither the tenant nor the bundle registers, `FEDERATION_TRUST_ANCHOR_IN_USE` on a trust anchor that the import would delete or give another entity ID while a configuration still names it ([Delete a trust anchor](../trust/federation.md#delete-a-trust-anchor)), `KEY_CHAIN_IN_USE` on a key chain that `replace` would delete while a configuration still names it ([Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)), or `KEY_CHAIN_USAGE_MISMATCH` on the key chain defaults (`KeyChainDefaults`) when an entry names a key chain of another usage type ([Default access key chain](../trust/keys-and-certificates.md#default-access-key-chain)), on the issuance configuration when a `token.signingKeyId` it sets names no `authorizationServer` key chain ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)), or on a trust list when an internal entity names a key chain of another usage type in `issuerKeyChainId` or `revocationKeyChainId` that the stored list does not already name there and the import does not skip the list, or when the key chain that signs a list the import writes, in `keyChainId` or kept from the stored list, has no usage type `trustList` ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). `KEY_CHAIN_USAGE_MISMATCH` takes the usage type from a `KeyChain` document of the bundle that the import writes, else from the stored key chain; a `KeyChain` document the plan skips does not count. One blocked item blocks the whole plan |
+| `blocked`   | Cannot be applied, for example `STALE_GENERATION`, `MISSING_RESOURCE_REFERENCE`, `STATUS_LIST_LAYOUT_IMMUTABLE`, `REGISTRATION_CERTIFICATE_REFUSED` for an imported registration certificate that fails its checks, for example because it is expired or does not cover the DCQL query ([Validation](../trust/registration-certificates.md#validation)), a missing secret or key, `UNSUPPORTED_KEY_ALGORITHM` for a key chain whose key uses an algorithm its KMS provider does not offer ([Signing algorithms](../operate/kms.md#signing-algorithms)), `KMS_CONFIG_FOLDER_MISSING` on a `KmsConfig` document for a tenant whose ID is no folder name ([Per-tenant providers](../operate/kms.md#per-tenant-providers)), `KMS_PLACEHOLDER_REFUSED` on a `KmsConfig` document that brings in a `${VAR}` placeholder or keeps one the tenant cannot load ([Placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), `KMS_SETTING_REFUSED` on a `KmsConfig` document that brings in a PKCS#11 `library` or an mTLS file, names one that is not listed in `KMS_TENANT_FILES`, brings in an `aws-kms` provider without credentials or keeps one while `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is not set, sets a `keysPath`, `healthPath` or `apiPath` that leaves the provider's `baseUrl`, names a server the outbound URL policy refuses, or names a secret reference the secret policy does not let the tenant use for that server ([Secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)) ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson); [Files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)) (neither `KMS_PLACEHOLDER_REFUSED` nor `KMS_SETTING_REFUSED` is raised on a `KmsConfig` document the plan skips, for example in `create` mode when the tenant has a `kms.json`, or when the resource is detached from the bundle's source), `KMS_REFERENCE_REFUSED` on a `KeyChain` document that refers to a key of a shared KMS provider that no key chain of the tenant holds, `KMS_PROVIDER_IN_USE` on a `KmsConfig` document, or on the removal of the tenant's `kms.json` by `replace`, that would take a provider of the tenant's own from the key chains that use it ([Keys of a provider that tenants share](../operate/kms.md#keys-of-a-provider-that-tenants-share)), `CLIENT_MANAGED_BY_IDENTITY_PROVIDER` on a `Client` document with `OIDC_PROVIDER=generic` ([see below](#clients-with-another-identity-provider)), `TRUST_LIST_IN_USE` on a trust list that `replace` would delete while a configuration still references it ([Delete a trust list](../trust/trust-lists.md#delete-a-trust-list)), `MISSING_RESOURCE_REFERENCE` on a presentation configuration that names, or the issuance configuration that adds, an OpenID Federation trust anchor neither the tenant nor the bundle registers, `FEDERATION_TRUST_ANCHOR_IN_USE` on a trust anchor that the import would delete or give another entity ID while a configuration still names it ([Delete a trust anchor](../trust/federation.md#delete-a-trust-anchor)), `KEY_CHAIN_IN_USE` on a key chain that `replace` would delete while a configuration still names it ([Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)), `ISSUANCE_POLICY_VIOLATION` on a credential configuration, issuance policy or issuance configuration of the bundle that would contradict an issuance policy once applied, or on a policy that `replace` would delete while a credential configuration still references it ([Issuance policies](../issuance/issuance-policies.md#manage-policies-as-files)), or `KEY_CHAIN_USAGE_MISMATCH` on the key chain defaults (`KeyChainDefaults`) when an entry names a key chain of another usage type ([Default access key chain](../trust/keys-and-certificates.md#default-access-key-chain)), on the issuance configuration when a `token.signingKeyId` it sets names no `authorizationServer` key chain ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)), or on a trust list when an internal entity names a key chain of another usage type in `issuerKeyChainId` or `revocationKeyChainId` that the stored list does not already name there and the import does not skip the list, or when the key chain that signs a list the import writes, in `keyChainId` or kept from the stored list, has no usage type `trustList` ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). `KEY_CHAIN_USAGE_MISMATCH` takes the usage type from a `KeyChain` document of the bundle that the import writes, else from the stored key chain; a `KeyChain` document the plan skips does not count. One blocked item blocks the whole plan |
 
 An `update` item lists its field changes in `changes`: the `path` in the document, the stored value as `before` and the value after the import as `after`. Without `before`, the import adds the field; without `after`, it removes the stored value. Entries with `redacted: true` hide the values: a secret reads `[redacted]`, and a value that changes between an object, a list and a plain value reads `[changed]` on both sides.
 
@@ -648,7 +679,7 @@ file-managed resources for them:
 | `Tenant` (session and status list settings)                            | `issuance:manage`, `presentation:manage`                |
 | `KeyChain`, `KeyChainDefaults` (default key chains)                     | `keys:manage`                                           |
 | `WebhookEndpoint`, `TrustList`, `FederationTrustAnchor`                 | `issuance:manage`, `presentation:manage`                |
-| `IssuanceConfig`, `CredentialConfig`, `AttributeProvider`, `StatusList` | `issuance:manage`                                       |
+| `IssuanceConfig`, `CredentialConfig`, `IssuancePolicy`, `AttributeProvider`, `StatusList` | `issuance:manage`                     |
 | `PresentationConfig`                                                    | `presentation:manage`                                   |
 | `Client`                                                                | `clients:manage`                                        |
 | `KmsConfig`                                                             | `keys:export`                                           |

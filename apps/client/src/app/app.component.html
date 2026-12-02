@@ -336,6 +336,17 @@
 
               <a
                 mat-list-item
+                [routerLink]="['/issuance-policies']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>policy</mat-icon>
+                <span matListItemTitle>Issuance Policies</span>
+              </a>
+
+              <a
+                mat-list-item
                 [routerLink]="['/status-lists']"
                 routerLinkActive="active-link"
                 ariaCurrentWhenActive="page"

@@ -1,0 +1,157 @@
+---
+title: Event Register Format
+description: Fields, event types, hash recipe and JSON Lines export of the event register, and how to verify an export without EUDIPLO.
+---
+
+# Event Register Format
+
+The exact format of the [event register](../concepts/event-register.md): the fields of an event, how its hash is computed, the event types, and the export. Everything here is enough to verify an export without EUDIPLO.
+
+## Event
+
+```json
+{
+  "eventId": "6f1c0e8a-6f0e-4a3e-9a63-8f5c1d1b2a77",
+  "tenantId": "acme",
+  "sequence": 42,
+  "timestamp": "2026-12-01T10:15:30.123Z",
+  "sessionId": "0b8f4a52-1e0c-4d7e-8d0e-3c8d6e5f9a10",
+  "reference": "case-42",
+  "type": "credential.signed",
+  "outcome": "success",
+  "reason": null,
+  "details": {
+    "credentialConfigurationId": "pid",
+    "format": "dc+sd-jwt",
+    "keyChainId": "c3f24b6e-9b71-4b62-8d37-5f1a2c9e47ad",
+    "kmsProvider": "db",
+    "algorithm": "ES256",
+    "credentialDigest": "sha-256:9f2c…"
+  },
+  "prevHash": "5d0f…",
+  "hash": "a41b…"
+}
+```
+
+| Field | Content |
+| --- | --- |
+| `eventId` | UUID of the event |
+| `tenantId` | The tenant whose register holds it |
+| `sequence` | Position in the tenant's register: 1, 2, 3 … without gaps |
+| `timestamp` | When the event was recorded, UTC, always `YYYY-MM-DDTHH:mm:ss.sssZ` |
+| `sessionId` | The session, or `null`; kept after the session is deleted |
+| `reference` | The session's `reference` from the offer request where the recording step has the session at hand, else `null` |
+| `type` | One of the [event types](#event-types) |
+| `outcome` | `success` or `failure` |
+| `reason` | Why the step failed, or `null` |
+| `details` | Object with the fields of the type, or `null`. Identifiers, outcomes and digests only |
+| `prevHash` | `hash` of the tenant's previous event; 64 zeros for sequence 1 |
+| `hash` | See [Hash](#hash) |
+
+Absent values are `null`, never left out. A **digest** in `details` is `sha-256:` followed by the lowercase hex SHA-256 of the value: of a string's UTF-8 bytes, otherwise of its RFC 8785 JSON. `payloadDigest` is keyed instead: `hmac-sha-256:` and the hex HMAC-SHA-256 of `<tenantId>|<RFC 8785 JSON of the payload>` under a 32-byte key derived with HKDF-SHA-256 (empty salt, info `eudiplo-event-register-keyed-digest`) from the instance's encryption key, so it cannot be tested against guessed claims. The `presentedDigest` and `sourceDigest` of `subject_binding.checked` are keyed the same way, over the base64url SHA-256 of the session ID, a zero byte and the normalised value; the session stores the same digests. The payload is, for an SD-JWT VC, the JWT payload before selective disclosure is applied (`iss`, `iat`, `exp`, `vct`, `cnf`, the claims and `status`); for an mdoc, `docType`, the claims by namespace, the `deviceKey`, `validityInfo` (`signed`, `validFrom`, `validUntil` as ISO strings) and `status`. `configurationDigest` covers the stored credential configuration.
+
+## Hash
+
+`hash` is the lowercase hex SHA-256 of the UTF-8 bytes of the [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) (JSON Canonicalization Scheme) serialization of the event **without** its `hash` member: the eleven other members, sorted by name, no whitespace.
+
+An event verifies when its recomputed hash equals `hash`. A chain verifies when, in addition, each event's `sequence` is the previous one's plus one and its `prevHash` equals the previous event's `hash`.
+
+## Event types
+
+New types may be added in later releases; a verifier must accept unknown types, since the hash does not depend on them.
+
+| Type | Recorded when | Details |
+| --- | --- | --- |
+| `offer.created` | A credential offer was created | `credentialConfigurationIds`, `flow`, `txCode` (transaction code required), `authorizationServer`; `issuancePolicies` (`credentialConfigurationId`, `policyId`, `version`) for configurations under an [issuance policy](../issuance/issuance-policies.md) |
+| `authorization.completed` | The authorization finished and a code was issued | `method` (`built_in`, `interactive`, `chained`, `presentation`), `authorizationServerId` for `presentation` |
+| `presentation.verified` | A presentation the authorization required was checked | `step`, `presentationSessionId`; `checks` (`signature`, `trust`, `status`, `keyBinding`, `nonce`) on success. The verifier accepts a presentation only when every check passed |
+| `wallet_attestation.checked` | The client attestation at the token endpoint was checked | `endpoint`, `walletProvider` (the attestation's `iss`), `walletInstanceStatus` (carries a status reference) |
+| `token.issued` | An access token was issued | `grantType`, `dpopBound`, `refreshToken`, `authorizationServer` (`chained`, `presentation`) |
+| `credential.requested` | A credential request with a valid token arrived | `credentialConfigurationId`, `proofType`, `proofCount`, `deferred` |
+| `key_attestation.checked` | The configuration's key attestation requirements were checked for one proof | `credentialConfigurationId`, `present`, `keyStorage`, `userAuthentication`, `attestedKeys` (number) |
+| `credential.prepared` | The payload was assembled, right before signing | `credentialConfigurationId`, `format`, `payloadDigest`, `configurationDigest` (configuration as applied), `statusList` (`uri`, `index`); `issuancePolicy` (`id`, `version`, `oid`) under an [issuance policy](../issuance/issuance-policies.md) |
+| `credential.signed` | The signing call returned | `credentialConfigurationId`, `format`, `keyChainId`, `kmsProvider`, `algorithm`, `credentialDigest` on success |
+| `credential.delivered` | Credentials were returned to the wallet | `credentialConfigurationId`, `notificationId`, `credentialDigests` |
+| `subject_binding.checked` | The [subject-binding rule](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) compared the source claims with the presented credential; `failure` unless they matched, with the differing claim paths as `reason` | `credentialConfigurationId`, `stage` (`credential_request`, `deferred_completion`), `outcome` (`match`, `mismatch`, `incomplete`), `action` (`issue`, `defer`, `reject`), `credentialQueryId`, `fields` (`presented`, `source`, `result`; `presentedDigest` and `sourceDigest`, keyed digests as on the session, never the values) |
+| `deferred.pending` | Issuance was deferred | `transactionId`, `credentialConfigurationId` |
+| `deferred.completed` | The credential of a deferred transaction was issued: the operator completed it, or its last [approval](../issuance/deferred-issuance.md#approve-before-issuance) was given | `transactionId`, `credentialConfigurationId` |
+| `deferred.failed` | A deferred transaction failed | `transactionId`, `credentialConfigurationId`; `reason` |
+| `deferred.approved` | A person with `issuance:approve` approved the dataset of a deferred transaction | `transactionId`, `credentialConfigurationId`, `datasetDigest`, `approvalsGiven`, `approvalsRequired` |
+| `deferred.rejected` | A person with `issuance:approve` rejected a deferred transaction; outcome `failure` | `transactionId`, `credentialConfigurationId`, `datasetDigest` (when it held a dataset), `reason` (the rejection code) |
+| `deferred.delivered` | The wallet fetched a deferred credential | `transactionId`, `credentialConfigurationId`, `credentialDigests` |
+| `notification.received` | The wallet sent an OID4VCI notification | `notificationId`, `event` |
+| `issuance.rejected` | The built-in token endpoint refused a request for a redeemable offer (or a refresh), or the credential endpoint refused a request after `credential.requested` | `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code the wallet received, `http_<status>` for other HTTP errors), `credentialConfigurationId`; `reason` is the error description the wallet received, or `Internal error` when the cause was an unexpected error |
+| `credential.status_changed` | A credential's status changed in its status list | `statusListId`, `uri`, `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended) |
+
+`credentialDigest` in `credential.signed` and the entries of `credentialDigests` are digests of the same credential string: an SD-JWT VC as issued, an mdoc as the base64url `IssuerSigned` structure sent to the wallet.
+
+## List
+
+`GET /api/events` (role `audit:read`) returns events as a JSON array in sequence order. Query parameters: `sessionId`, `type` (repeat for several), `afterSequence` (only later events; pass the last sequence of the previous page) and `limit` (1–1000, default 100).
+
+## Export format
+
+`GET /api/events/export?from=&to=` (role `audit:read`) returns `application/jsonl`: one JSON object per line, UTF-8, each line ending in `\n`. `from` and `to` are optional ISO 8601 times with offset; the range covers the events recorded between them, at both ends inclusive. Events appended while the export runs are not included.
+
+The **first line** is the manifest:
+
+```json
+{
+  "format": "eudiplo-event-register/1",
+  "tenantId": "acme",
+  "from": "2026-11-01T00:00:00.000Z",
+  "to": null,
+  "generatedAt": "2026-12-01T10:20:00.000Z",
+  "hashAlgorithm": "sha-256",
+  "canonicalization": "RFC8785",
+  "count": 1204,
+  "firstSequence": 9811,
+  "lastSequence": 11014,
+  "firstPrevHash": "5d0f…",
+  "headHash": "a41b…"
+}
+```
+
+| Field | Content |
+| --- | --- |
+| `count` | Number of event lines that follow |
+| `firstSequence`, `lastSequence` | Sequence of the first and last event; `null` when empty |
+| `firstPrevHash` | `prevHash` of the first event: the hash of the event before the range |
+| `headHash` | `hash` of the last event: the chain head of the range |
+
+Every **further line** is one event, in sequence order.
+
+An export verifies when its events form a chain (see [Hash](#hash)), the first one links to `firstPrevHash` (to 64 zeros when it is sequence 1) and the manifest's `count`, sequences and hashes match the events. On its own, an export only proves that it is consistent: whoever rewrites events can also rewrite the manifest. Anchor it in something kept apart, such as the `headHash` of the previous export (`--prev-hash`). To show that two exports belong to the same register, check that the later one's `firstPrevHash` is the earlier one's `headHash` when they are consecutive.
+
+`GET /api/events/verify?from=&to=` runs the same checks on the stored register, linking the first event of the range to the stored event before it. It returns `valid`, `count`, `firstSequence`, `lastSequence`, `firstPrevHash`, `headHash` and, when invalid, `error` with the first problem found: `sequence` (of the event that failed, or the one missing), `problem` (`hash_mismatch`, `prev_hash_mismatch`, `sequence_gap`, `tenant_mismatch` or `malformed`) and `message`. A missing event before the first stored one is a `sequence_gap`.
+
+## Verify without EUDIPLO
+
+The CLI checks a file offline; `--prev-hash` names the hash the first event must link to, such as the `headHash` of the previous export:
+
+```bash
+eudiplo events verify november.jsonl --prev-hash a41b…
+```
+
+The check needs nothing but SHA-256 and RFC 8785. For example in Python, where `json.dumps` with sorted keys matches RFC 8785 for what the register contains (ASCII member names, strings, integers, booleans and `null`):
+
+```python
+import hashlib, json, sys
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+lines = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+manifest, events = lines[0], lines[1:]
+prev = manifest["firstPrevHash"]
+for i, event in enumerate(events):
+    body = {k: v for k, v in event.items() if k != "hash"}
+    assert hashlib.sha256(canonical(body).encode()).hexdigest() == event["hash"], event["sequence"]
+    assert event["prevHash"] == prev, event["sequence"]
+    if i > 0:
+        assert event["sequence"] == events[i - 1]["sequence"] + 1, event["sequence"]
+    prev = event["hash"]
+assert manifest["count"] == len(events)
+assert manifest["headHash"] == (events[-1]["hash"] if events else None)
+print("valid", len(events))
+```

@@ -90,6 +90,19 @@ describe('DeferredListComponent', () => {
     expect(list).toHaveBeenCalledWith('rejected', 2, 25);
   });
 
+  it('shows the last page when the page in the URL no longer exists', async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [], total: 3 })
+      .mockResolvedValueOnce({ items: [transaction], total: 3 });
+    const { fixture, element } = render(list, { page: '2' });
+    await settled(fixture);
+    expect(list).toHaveBeenNthCalledWith(1, 'awaiting', 2, 25);
+    expect(list).toHaveBeenNthCalledWith(2, 'awaiting', 1, 25);
+    expect(element.textContent).toContain('t-1');
+    expect(element.textContent).not.toContain('Nothing waits for approval');
+  });
+
   it('keeps the items of the latest filter when an earlier load answers last', async () => {
     let answerFirst!: (value: unknown) => void;
     const list = vi

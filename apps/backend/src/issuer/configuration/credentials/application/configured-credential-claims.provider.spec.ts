@@ -299,6 +299,38 @@ describe("ConfiguredCredentialClaimsProvider", () => {
             ).rejects.toMatchObject({ code: "claims_missing" });
         });
 
+        it.each([
+            { deferred: false, claims: { name: "Max" } },
+            { deferred: true, interval: 5 },
+        ])("refuses an answer for another session (%j)", async (answer) => {
+            const test = setup({ ...answer, remote: true, session: "other" });
+            await expect(
+                test.provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                }),
+            ).rejects.toMatchObject({
+                name: "SubjectBindingSessionMismatch",
+                message: "The claim source answer is for another session",
+            });
+        });
+
+        it("accepts an answer that names the session", async () => {
+            const answer = {
+                deferred: false,
+                claims: { name: "Max" },
+                remote: true,
+                session: session().id,
+            };
+            const test = setup(answer);
+            await expect(
+                test.provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                }),
+            ).resolves.toEqual(answer);
+        });
+
         it("keeps a deferred answer deferred", async () => {
             const test = setup({ deferred: true, interval: 5 });
             await expect(

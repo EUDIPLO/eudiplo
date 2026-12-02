@@ -87,4 +87,10 @@ export { AddAllowOveraskingToPresentationConfig1787200000000 } from "./178720000
 export { AddTrustListProfile1787250000000 } from "./1787250000000-AddTrustListProfile.js";
 export { NullEmptyClientAllowLists1787300000000 } from "./1787300000000-NullEmptyClientAllowLists.js";
 export { AddEventsToWebhookEndpoint1787400000000 } from "./1787400000000-AddEventsToWebhookEndpoint.js";
-export { AddDeferredApproval1787640000000 } from "./1787640000000-AddDeferredApproval.js";
+export { AddEventRegister1787500000000 } from "./1787500000000-AddEventRegister.js";
+export { AddCredentialStatusChanges1787560000000 } from "./1787560000000-AddCredentialStatusChanges.js";
+export { AddWebhookOutbox1787600000000 } from "./1787600000000-AddWebhookOutbox.js";
+export { AddLegalHold1787700000000 } from "./1787700000000-AddLegalHold.js";
+export { AddIssuancePolicy1787800000000 } from "./1787800000000-AddIssuancePolicy.js";
+export { AddSubjectBinding1787900000000 } from "./1787900000000-AddSubjectBinding.js";
+export { AddDeferredApproval1788000000000 } from "./1788000000000-AddDeferredApproval.js";

@@ -38,6 +38,8 @@ export interface DeferredDecision {
     tenantId: string;
     transactionId: string;
     sessionId: string;
+    /** The session's caller reference (`Session.reference`). */
+    reference?: string | null;
     credentialConfigurationId: string;
     decision: "approved" | "rejected";
     actor: DecisionActor;

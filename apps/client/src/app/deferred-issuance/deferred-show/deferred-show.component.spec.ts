@@ -102,6 +102,37 @@ describe('DeferredShowComponent', () => {
     expect(service.approve).not.toHaveBeenCalled();
   });
 
+  it('shows the subject-binding check that held the claims, without values', async () => {
+    const { element } = await render(
+      {
+        ...pending,
+        subjectBinding: {
+          credentialConfigurationId: 'membership',
+          stage: 'deferred_completion',
+          outcome: 'mismatch',
+          action: 'defer',
+          checkedAt: '2026-12-01T11:00:00Z',
+          fields: [
+            {
+              presented: ['family_name'],
+              source: ['surname'],
+              result: 'mismatch',
+              presentedDigest: 'hmac-sha-256:aa',
+              sourceDigest: 'hmac-sha-256:bb',
+            },
+          ],
+        },
+      },
+      ['issuance:approve']
+    );
+    expect(element.textContent).toContain(
+      'The claims differ from the presented credential; held for review'
+    );
+    expect(element.textContent).toContain('family_name / surname');
+    expect(element.textContent).toContain('Differs');
+    expect(element.textContent).not.toContain('hmac-sha-256');
+  });
+
   it('shows why a transaction failed', async () => {
     const { element } = await render(
       {

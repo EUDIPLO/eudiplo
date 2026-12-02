@@ -10,6 +10,7 @@ import {
   sessionControllerGetCredentialStatus,
   sessionControllerGetSession,
   sessionControllerRevokeAll,
+  statusChangeReasonsControllerList,
   PaginatedSessionResponseDto,
   Session,
   SessionControllerGetAllSessionsData,
@@ -130,15 +131,24 @@ export class SessionManagementService {
   async updateCredentialStatus(
     sessionId: string,
     status: CredentialStatusValue,
-    credentialConfigurationId?: string
+    credentialConfigurationId?: string,
+    why: { reason?: string; comment?: string } = {}
   ): Promise<void> {
     await sessionControllerRevokeAll({
       body: {
         sessionId,
         status,
         ...(credentialConfigurationId !== undefined && { credentialConfigurationId }),
+        ...(why.reason && { reason: why.reason }),
+        ...(why.comment && { comment: why.comment }),
       },
     });
+  }
+
+  /** The reason codes a status change may carry, as the backend is configured. */
+  async getStatusChangeReasons(): Promise<string[]> {
+    const response = await statusChangeReasonsControllerList();
+    return response.data ?? [];
   }
 
   /**

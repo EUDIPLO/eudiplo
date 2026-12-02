@@ -3,6 +3,16 @@ import {
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
 import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
+import type { SessionStore } from "../../../../session/application/session-store.js";
+import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
+import {
+    assertSourceSession,
+    SubjectBindingRejected,
+} from "../../../configuration/credentials/domain/subject-binding.js";
+import {
     approvalsRequired,
     DeferredTransactionChanged,
     datasetDigest,
@@ -19,6 +29,12 @@ export interface CompleteDeferredCredentialInput {
     transactionId: string;
     claims: Record<string, unknown>;
     /**
+     * Session ID the caller names for the claims. Refused when it is not the
+     * transaction's session; required when the credential configuration has
+     * a subject-binding rule.
+     */
+    session?: string;
+    /**
      * The credential configurations the caller is limited to
      * (`allowedIssuanceConfigs`): a transaction of another one is treated as
      * missing. Null or absent is no limit; an empty list allows none.
@@ -27,19 +43,25 @@ export interface CompleteDeferredCredentialInput {
 }
 
 /**
- * Completes a pending transaction with its claims. When the credential
- * configuration requires approval, the claims are stored as the dataset to
- * approve and the transaction stays pending; any approvals given for an
- * earlier dataset are dropped. Otherwise the credential is issued.
+ * Completes a pending transaction with its claims. The claims are checked
+ * against the subject-binding rule first: `reject` fails the transaction,
+ * `defer` holds the claims for review. When the credential configuration
+ * requires approval, or the claims are held for review, they are stored as
+ * the dataset to approve and the transaction stays pending; any approvals
+ * given for an earlier dataset are dropped. Otherwise the credential is
+ * issued.
  */
 export class CompleteDeferredCredential {
     constructor(
         private readonly transactions: Pick<
             DeferredTransactionRepository,
-            "findPending" | "storeDataset"
+            "findPending" | "storeDataset" | "markFailed"
         >,
+        private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly approvalSettings: DeferredApprovalSettings,
         private readonly issue: Pick<IssueDeferredCredential, "execute">,
+        private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
 
     async execute(
@@ -58,15 +80,46 @@ export class CompleteDeferredCredential {
         )
             return null;
 
+        const session = await this.sessions.getForTenant(
+            transaction.tenantId,
+            transaction.sessionId,
+        );
+        // Claims for another session are refused before they are compared;
+        // the transaction stays pending.
+        assertSourceSession(session.id, input.session, false);
+        let record: Awaited<ReturnType<CheckSubjectBinding["execute"]>>;
+        try {
+            record = await this.subjectBinding.execute({
+                session,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+                claims: input.claims,
+                stage: "deferred_completion",
+                sourceAnswer: { session: input.session },
+            });
+        } catch (error) {
+            // The wallet learns that the credential will not be issued.
+            if (error instanceof SubjectBindingRejected)
+                return this.fail(
+                    transaction,
+                    session.reference ?? null,
+                    `${error.code}: ${error.message}`,
+                );
+            throw error;
+        }
+
         const rule = await this.approvalSettings.approvalFor(
             transaction.tenantId,
             transaction.credentialConfigurationId,
         );
         // A transaction deferred for approval keeps needing it, even if the
-        // configuration dropped the rule in between.
+        // configuration dropped the rule in between; claims the
+        // subject-binding check held for review need at least one approval.
+        // Once claims were held, later claims need approval too.
         const required = Math.max(
             rule ? approvalsRequired(rule) : 0,
             transaction.approvalsRequired ?? 0,
+            record?.action === "defer" ? 1 : 0,
         );
         if (required === 0)
             return this.issue.execute(transaction, input.claims);
@@ -101,5 +154,37 @@ export class CompleteDeferredCredential {
         // Decided or expired right after the dataset was stored.
         if (!updated) throw new DeferredTransactionChanged();
         return updated;
+    }
+
+    /**
+     * Marks the transaction failed and records that, unless it changed in
+     * the meantime. The wallet receives `reason` (OID4VCI 1.0 Section 9.3).
+     */
+    private async fail(
+        transaction: DeferredTransactionData,
+        reference: string | null,
+        reason: string,
+    ): Promise<DeferredTransactionData> {
+        const failed = await this.transactions.markFailed(
+            transaction.tenantId,
+            transaction.transactionId,
+            reason,
+            transaction.revision ?? 0,
+        );
+        if (!failed) throw new DeferredTransactionChanged();
+        await this.events.recordQuietly({
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            reference,
+            type: "deferred.failed",
+            outcome: "failure",
+            reason,
+            details: {
+                transactionId: transaction.transactionId,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+            },
+        });
+        return failed;
     }
 }

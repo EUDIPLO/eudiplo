@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionNotFound } from "../../../../session/application/session-errors.js";
 import { CredentialOutlivesSigningCertificate } from "../../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
     DeferredApprovalRefused,
@@ -54,6 +55,7 @@ function setup(transaction = pending) {
     const decisions = { record: vi.fn(async () => undefined) };
     return {
         transactions,
+        sessions,
         issue,
         decisions,
         approve: new ApproveDeferredCredential(
@@ -63,7 +65,11 @@ function setup(transaction = pending) {
             decisions,
             () => new Date("2026-12-01T00:00:00Z"),
         ),
-        reject: new RejectDeferredCredential(transactions, decisions),
+        reject: new RejectDeferredCredential(
+            transactions,
+            sessions as never,
+            decisions,
+        ),
     };
 }
 
@@ -94,7 +100,7 @@ describe("ApproveDeferredCredential", () => {
     });
 
     it("issues with the stored claims on the last approval", async () => {
-        const { approve, issue } = setup({
+        const { approve, issue, decisions } = setup({
             ...pending,
             approvals: [
                 {
@@ -114,6 +120,16 @@ describe("ApproveDeferredCredential", () => {
         expect(issue.execute).toHaveBeenCalledWith(expect.anything(), {
             given_name: "Ada",
         });
+        // The completing approval is recorded, after the credential was issued.
+        expect(decisions.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                decision: "approved",
+                approvals: { given: 2, required: 2 },
+            }),
+        );
+        expect(issue.execute.mock.invocationCallOrder[0]).toBeLessThan(
+            decisions.record.mock.invocationCallOrder[0],
+        );
     });
 
     it("refuses when another approval came first", async () => {
@@ -231,7 +247,7 @@ describe("RejectDeferredCredential concurrency", () => {
 
 describe("CompleteDeferredCredential with approval", () => {
     it("stores the claims as dataset and does not issue", async () => {
-        const { transactions, issue } = setup({
+        const { transactions, issue, sessions } = setup({
             ...pending,
             approvalsRequired: 0,
             datasetDigest: null,
@@ -239,11 +255,13 @@ describe("CompleteDeferredCredential with approval", () => {
         });
         await new CompleteDeferredCredential(
             transactions,
+            sessions as never,
             {
                 approvalFor: async () => ({ fourEyes: true }),
                 assertClaimsValid: async () => undefined,
             },
             issue,
+            { execute: vi.fn(async () => undefined) },
         ).execute({
             tenantId: "tenant-1",
             transactionId: "t-1",
@@ -263,18 +281,58 @@ describe("CompleteDeferredCredential with approval", () => {
     });
 
     it("keeps requiring approval when the configuration dropped the rule", async () => {
-        const { transactions, issue } = setup();
+        const { transactions, issue, sessions } = setup();
         await new CompleteDeferredCredential(
             transactions,
+            sessions as never,
             {
                 approvalFor: async () => null,
                 assertClaimsValid: async () => undefined,
             },
             issue,
+            { execute: vi.fn(async () => undefined) },
         ).execute({
             tenantId: "tenant-1",
             transactionId: "t-1",
             claims: {},
+        });
+        expect(issue.execute).not.toHaveBeenCalled();
+        expect(transactions.storeDataset).toHaveBeenCalled();
+    });
+});
+
+describe("deferred decisions without the session", () => {
+    it("records a rejection when retention removed the session", async () => {
+        const { reject, sessions, decisions } = setup();
+        sessions.getForTenant.mockRejectedValueOnce(new SessionNotFound());
+        await reject.execute({
+            tenantId: "tenant-1",
+            transactionId: "t-1",
+            actor: actor("alice"),
+            reason: "other",
+        });
+        expect(decisions.record).toHaveBeenCalledWith(
+            expect.objectContaining({ decision: "rejected", reference: null }),
+        );
+    });
+});
+
+describe("CompleteDeferredCredential after a hold", () => {
+    it("keeps requiring approval when the subject-binding check now lets the claims issue", async () => {
+        const { transactions, issue, sessions } = setup();
+        await new CompleteDeferredCredential(
+            transactions,
+            sessions as never,
+            {
+                approvalFor: async () => null,
+                assertClaimsValid: async () => undefined,
+            },
+            issue,
+            { execute: vi.fn(async () => ({ action: "issue" }) as never) },
+        ).execute({
+            tenantId: "tenant-1",
+            transactionId: "t-1",
+            claims: { given_name: "Bob" },
         });
         expect(issue.execute).not.toHaveBeenCalled();
         expect(transactions.storeDataset).toHaveBeenCalled();

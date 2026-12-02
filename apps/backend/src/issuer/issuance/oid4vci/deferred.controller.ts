@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     ConflictException,
     Controller,
@@ -21,6 +22,7 @@ import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
+import { SubjectBindingSessionMismatch } from "../../configuration/credentials/domain/subject-binding.js";
 import { CompleteDeferredCredential } from "./application/complete-deferred-credential.js";
 import {
     ApproveDeferredCredential,
@@ -51,8 +53,9 @@ import {
 } from "./dto/deferred-approval.dto.js";
 
 /** A transaction as the use cases return it. */
-type DeferredTransactionData = NonNullable<
-    Awaited<ReturnType<GetDeferredTransaction["execute"]>>
+type DeferredTransactionData = Omit<
+    NonNullable<Awaited<ReturnType<GetDeferredTransaction["execute"]>>>,
+    "subjectBinding"
 >;
 
 @ApiTags("Issuer")
@@ -98,7 +101,7 @@ export class DeferredController {
     @ApiOperation({
         summary: "Get a deferred credential transaction",
         description:
-            "Returns one transaction with the claims of the dataset that waits for approval, so the approver can review them.",
+            "Returns one transaction with the claims of the dataset that waits for approval, so the approver can review them, and the latest subject-binding check of its credential configuration on the session (digests only).",
     })
     @ApiResponse({ status: 200, type: DeferredTransactionDetailDto })
     @ApiResponse({
@@ -119,7 +122,11 @@ export class DeferredController {
                 user.client?.allowedIssuanceConfigs,
         });
         if (!transaction) throw notFound(transactionId);
-        return { ...toDto(transaction), claims: transaction.claims ?? null };
+        return {
+            ...toDto(transaction),
+            claims: transaction.claims ?? null,
+            subjectBinding: transaction.subjectBinding,
+        };
     }
 
     @ApiOperation({
@@ -238,13 +245,19 @@ export class DeferredController {
     })
     @ApiResponse({
         status: 200,
-        description: "Transaction completed successfully",
+        description:
+            "Transaction completed; marked as failed when the attestations' status maintenance period ended or the subjectBinding check rejected the claims; or still pending with the claims waiting for approval, when the credential configuration requires approval or the subjectBinding check deferred them",
         type: DeferredOperationResponse,
     })
     @ApiResponse({
         status: 404,
         description:
             "No transaction with this ID in the tenant, or one of a credential configuration outside the client's allowedIssuanceConfigs",
+    })
+    @ApiResponse({
+        status: 400,
+        description:
+            "`session` is not the transaction's session, or is missing although the credential configuration has a subjectBinding rule. The transaction stays pending.",
     })
     @ApiResponse({
         status: 409,
@@ -263,6 +276,7 @@ export class DeferredController {
                 tenantId: user.entity!.id,
                 transactionId,
                 claims: body.claims,
+                session: body.session,
                 allowedCredentialConfigurationIds:
                     user.client?.allowedIssuanceConfigs,
             })
@@ -276,6 +290,11 @@ export class DeferredController {
                     error instanceof DeferredTransactionChanged
                 ) {
                     throw new ConflictException(error.message);
+                }
+                // The claims name another session, or none although the
+                // configuration checks the subject binding.
+                if (error instanceof SubjectBindingSessionMismatch) {
+                    throw new BadRequestException(error.message);
                 }
                 throw error;
             });
@@ -308,7 +327,7 @@ export class DeferredController {
         summary: "Fail a deferred credential transaction",
         description:
             "Marks a deferred credential transaction as failed. " +
-            "The wallet will receive an invalid_transaction_id error when attempting retrieval.",
+            "The wallet will receive a credential_request_denied error, with this message as error_description, when attempting retrieval.",
     })
     @ApiBody({
         type: FailDeferredDto,

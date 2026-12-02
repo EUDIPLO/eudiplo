@@ -67,7 +67,7 @@ describe("portable schema identity and migrations", () => {
         },
         { ...file, $schema: `${schemaUrl("Tenant")}?version=1` },
         { ...file, $schema: schemaUrl("Tenant", 99) },
-        { ...file, $schema: schemaUrl("Tenant", 5) },
+        { ...file, $schema: schemaUrl("Tenant", 6) },
         { ...file, metadata: { generation: 0 } },
         { ...file, metadata: { id: "tenant" } },
         { ...file, spec: [] },
@@ -517,26 +517,26 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("accepts approval only from CredentialConfig v6 on", () => {
+    it("accepts approval only from CredentialConfig v8 on", () => {
         const spec = {
             id: "pid",
             config: { format: "dc+sd-jwt", display: [] },
             fields: [],
             approval: { fourEyes: true },
         };
-        const v6 = { $schema: schemaUrl("CredentialConfig", 6), spec };
+        const v8 = { $schema: schemaUrl("CredentialConfig", 8), spec };
         expect(
-            validateConfigDocument({ ...v6, metadata: { generation: 1 } }),
+            validateConfigDocument({ ...v8, metadata: { generation: 1 } }),
         ).toEqual([]);
-        const v5 = { $schema: schemaUrl("CredentialConfig", 5), spec };
+        const v7 = { $schema: schemaUrl("CredentialConfig", 7), spec };
         expect(
-            validateConfigDocument({ ...v5, metadata: { generation: 1 } }).length,
+            validateConfigDocument({ ...v7, metadata: { generation: 1 } }).length,
         ).toBeGreaterThan(0);
-        // A bare file with approval reads as v6.
-        expect(bareFileVersion("CredentialConfig", spec)).toBe(6);
+        // A bare file with approval reads as v8.
+        expect(bareFileVersion("CredentialConfig", spec)).toBe(8);
     });
 
-    it("upgrades a v1 credential configuration to v6 unchanged", () => {
+    it("upgrades a v1 credential configuration to v8 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("CredentialConfig", 1),
             metadata: { generation: 2 },
@@ -553,15 +553,110 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v3-claim-constraint-keywords",
             "credential-config-v4-display-colors-locales",
             "credential-config-v5-claim-date-format",
-            "credential-config-v6-approval",
+            "credential-config-v6-issuance-policy",
+            "credential-config-v7-subject-binding",
+            "credential-config-v8-approval",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 6));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 8));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    describe("CredentialConfig v6 issuance policy", () => {
+        const v5 = {
+            $schema: schemaUrl("CredentialConfig", 5),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+            },
+        };
+
+        it("upgrades a v5 file unchanged, and again as a no-op", () => {
+            const result = migrateDocument(v5, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v6-issuance-policy",
+                "credential-config-v7-subject-binding",
+                "credential-config-v8-approval",
+            ]);
+            expect(result.document.spec).toEqual(v5.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("reads a bare file with policyId as v6", () => {
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v5.spec,
+                    policyId: "qeaa",
+                }),
+            ).toBe(6);
+            expect(bareFileVersion("CredentialConfig", v5.spec)).toBe(1);
+        });
+
+        it("accepts policyId only from v6 on", () => {
+            const spec = { ...v5.spec, policyId: "qeaa" };
+            const issues = (version: number) =>
+                validateConfigDocument(
+                    normalizeDocument({
+                        $schema: schemaUrl("CredentialConfig", version),
+                        spec,
+                    }),
+                ).map(({ code }) => code);
+            expect(issues(5)).toEqual(["CONFIG_SCHEMA_VALIDATION_FAILED"]);
+            expect(issues(6)).toEqual([]);
+        });
+    });
+
+    it("upgrades an IssuancePolicy v1 document to v2 unchanged", () => {
+        const v1 = {
+            $schema: schemaUrl("IssuancePolicy", 1),
+            metadata: { generation: 1 },
+            spec: {
+                id: "approved",
+                oid: "1.3.6.1.4.1.99999.2",
+                rules: { issuanceMode: "deferred-with-approval" },
+            },
+        };
+        const result = migrateDocument(v1, validateConfigDocument);
+        expect(result.issues).toEqual([]);
+        expect(result.migrations).toEqual(["issuance-policy-v2-approval-mode"]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuancePolicy", 2));
+        expect(result.document.spec).toEqual(v1.spec);
+    });
+
+    it("validates an IssuancePolicy v1 document", () => {
+        const issues = (spec: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuancePolicy", 1),
+                    spec,
+                }),
+            ).map(({ path }) => path);
+        expect(
+            issues({
+                id: "qeaa",
+                oid: "1.3.6.1.4.1.99999.1",
+                rules: {
+                    maxCredentialLifetimeSeconds: 31536000,
+                    statusManagementRequired: true,
+                    issuanceMode: "immediate",
+                },
+            }),
+        ).toEqual([]);
+        expect(issues({ id: "qeaa", oid: "not-an-oid", rules: {} })).toEqual([
+            "/spec/oid",
+        ]);
+        expect(
+            issues({ id: "qeaa", oid: "1.2", rules: { unknown: true } }),
+        ).toHaveLength(1);
     });
 
     describe("CredentialConfig v3 claim constraints", () => {
@@ -610,10 +705,12 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v3-claim-constraint-keywords",
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
-            "credential-config-v6-approval",
+                "credential-config-v6-issuance-policy",
+                "credential-config-v7-subject-binding",
+                "credential-config-v8-approval",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 6),
+                schemaUrl("CredentialConfig", 8),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -774,10 +871,12 @@ describe("portable schema identity and migrations", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v5-claim-date-format",
-            "credential-config-v6-approval",
+                "credential-config-v6-issuance-policy",
+                "credential-config-v7-subject-binding",
+                "credential-config-v8-approval",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 6),
+                schemaUrl("CredentialConfig", 8),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -818,6 +917,71 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
+    describe("CredentialConfig v7 subject binding", () => {
+        const subjectBinding = {
+            credentialQueryId: "pid",
+            fields: [
+                {
+                    presented: ["family_name"],
+                    source: ["surname"],
+                    normalize: ["case", "diacritics"],
+                },
+            ],
+            onMismatch: "defer",
+        };
+        const document = (version: number, spec: Record<string, unknown>) => ({
+            $schema: schemaUrl("CredentialConfig", version),
+            spec: {
+                id: "pid",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+                ...spec,
+            },
+        });
+
+        it("accepts subjectBinding on v7 files only", () => {
+            expect(
+                validateConfigDocument(document(7, { subjectBinding })),
+            ).toEqual([]);
+            expect(
+                JSON.stringify(
+                    validateConfigDocument(document(6, { subjectBinding })),
+                ),
+            ).toContain("subjectBinding");
+        });
+
+        it("upgrades a v6 file unchanged, and again as a no-op", () => {
+            const v6 = document(6, {});
+            const result = migrateDocument(v6, validateConfigDocument);
+
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v7-subject-binding",
+                "credential-config-v8-approval",
+            ]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig", 8),
+            );
+            expect(result.document.spec).toEqual(v6.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("reads a bare file with subjectBinding as v7", () => {
+            expect(
+                bareFileVersion("CredentialConfig", { subjectBinding }),
+            ).toBe(7);
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    policyId: "qeaa",
+                    subjectBinding,
+                }),
+            ).toBe(7);
+        });
+    });
+
     describe("CredentialConfig v4 display entries", () => {
         const v3 = (display: unknown[]) => ({
             $schema: schemaUrl("CredentialConfig", 3),
@@ -844,7 +1008,9 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v4-display-colors-locales",
                 "credential-config-v5-claim-date-format",
-            "credential-config-v6-approval",
+                "credential-config-v6-issuance-policy",
+                "credential-config-v7-subject-binding",
+                "credential-config-v8-approval",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -866,7 +1032,7 @@ describe("portable schema identity and migrations", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 6),
+                schemaUrl("CredentialConfig", 8),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -918,7 +1084,7 @@ describe("portable schema identity and migrations", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 6),
+                schemaUrl("CredentialConfig", 8),
             );
         });
 
@@ -997,6 +1163,18 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
+    it("accepts issuance:approve only from Client v4 on", () => {
+        const spec = { clientId: "approver", roles: ["issuance:approve"] };
+        const at = (version: number) =>
+            validateConfigDocument({
+                $schema: schemaUrl("Client", version),
+                metadata: { generation: 1 },
+                spec,
+            });
+        expect(at(4)).toEqual([]);
+        expect(at(3).length).toBeGreaterThan(0);
+    });
+
     it("upgrades a v1 client to v2 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("Client", 1),
@@ -1008,8 +1186,9 @@ describe("portable schema identity and migrations", () => {
         expect(result.migrations).toEqual([
             "client-v2-read-and-status-roles",
             "client-v3-role-model",
+            "client-v4-issuance-approve",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Client", 3));
+        expect(result.document.$schema).toBe(schemaUrl("Client", 4));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 3 });
         expect(
@@ -1029,7 +1208,10 @@ describe("portable schema identity and migrations", () => {
                 v2(["clients:manage", "issuance:manage"]),
                 validateConfigDocument,
             );
-            expect(result.migrations).toEqual(["client-v3-role-model"]);
+            expect(result.migrations).toEqual([
+                "client-v3-role-model",
+                "client-v4-issuance-approve",
+            ]);
             expect(result.document.spec.roles).toEqual([
                 "clients:manage",
                 "issuance:manage",
@@ -1063,10 +1245,11 @@ describe("portable schema identity and migrations", () => {
         });
 
         it("names the v2 specs it turns into a v3 spec", () => {
-            const [v3, v2Step] = earlierSpecs("Client", {
+            const [v4, v3, v2Step] = earlierSpecs("Client", {
                 clientId: "admin",
                 roles: ["clients:manage", "presentation:manage", "audit:read", "keys:manage"],
             });
+            expect(v4.version).toBe(4);
             expect(v3.version).toBe(3);
             expect(v2Step.version).toBe(2);
             const withoutAllowLists = v2Step.specs.filter(
@@ -1101,7 +1284,10 @@ describe("portable schema identity and migrations", () => {
                 withAllowLists([], []),
                 validateConfigDocument,
             );
-            expect(result.migrations).toEqual(["client-v3-role-model"]);
+            expect(result.migrations).toEqual([
+                "client-v3-role-model",
+                "client-v4-issuance-approve",
+            ]);
             expect(result.document.spec).toEqual({
                 clientId: "shop",
                 secret: "!generate",
@@ -1166,7 +1352,7 @@ describe("portable schema identity and migrations", () => {
                 $schema: schemaUrl("Client", 3),
             };
             const result = migrateDocument(v3, validateConfigDocument);
-            expect(result.migrations).toEqual([]);
+            expect(result.migrations).toEqual(["client-v4-issuance-approve"]);
             expect(result.document.spec.allowedIssuanceConfigs).toEqual([]);
         });
 
@@ -1187,7 +1373,7 @@ describe("portable schema identity and migrations", () => {
                     v2,
                     validateConfigDocument,
                 );
-                const [, v2Step] = earlierSpecs("Client", document.spec);
+                const [, , v2Step] = earlierSpecs("Client", document.spec);
                 expect(v2Step.specs.map((spec) => JSON.stringify(spec))).toContain(
                     JSON.stringify(v2.spec),
                 );
@@ -1211,7 +1397,7 @@ describe("portable schema identity and migrations", () => {
         ).toEqual([]);
     });
 
-    it("upgrades a v1 tenant to v4 unchanged", () => {
+    it("upgrades a v1 tenant to v5 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("Tenant", 1),
             metadata: { generation: 4 },
@@ -1223,13 +1409,46 @@ describe("portable schema identity and migrations", () => {
             "tenant-v2-default-access-key-chain",
             "tenant-v3-default-key-chains",
             "tenant-v4-key-chain-defaults",
+            "tenant-v5-retention",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("Tenant", 4));
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 4 });
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
+    });
+
+    it("upgrades a v4 tenant with session settings to v5 unchanged, and v5 accepts the retention fields", () => {
+        const v4 = {
+            $schema: schemaUrl("Tenant", 4),
+            metadata: { generation: 1 },
+            spec: {
+                name: "Demo Tenant",
+                sessionConfig: { ttlSeconds: 3600, cleanupMode: "anonymize" },
+            },
+        };
+        const result = migrateDocument(v4, validateConfigDocument);
+        expect(result.issues).toEqual([]);
+        expect(result.migrations).toEqual(["tenant-v5-retention"]);
+        expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
+        expect(result.document.spec).toEqual(v4.spec);
+        expect(
+            migrateDocument(result.document, validateConfigDocument).migrations,
+        ).toEqual([]);
+        const v5 = {
+            ...result.document,
+            spec: {
+                name: "Demo Tenant",
+                sessionConfig: {
+                    ttlSeconds: 3600,
+                    evidenceRetentionSeconds: 31536000,
+                    logRetentionSeconds: 2592000,
+                    keepIssuanceRecords: true,
+                },
+            },
+        };
+        expect(migrateDocument(v5, validateConfigDocument).issues).toEqual([]);
     });
 
     it("moves the v2 default access key chain into defaultKeyChains", () => {
@@ -1262,7 +1481,7 @@ describe("portable schema identity and migrations", () => {
                 },
                 validateConfigDocument,
             );
-            expect(result.document.$schema).toBe(schemaUrl("Tenant", 4));
+            expect(result.document.$schema).toBe(schemaUrl("Tenant", 5));
             expect(result.document.spec).toEqual({ name: "Demo Tenant" });
             expect(result.document.metadata).toEqual({ generation: 2 });
             expect(result.issues).toEqual([

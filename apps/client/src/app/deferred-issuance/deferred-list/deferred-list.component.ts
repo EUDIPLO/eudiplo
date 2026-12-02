@@ -103,6 +103,19 @@ export class DeferredListComponent extends BaseAsyncListComponent<DeferredTransa
       throw error;
     }
     if (sequence !== this.loadSequence) return superseded();
+    // The page no longer exists, for example after decisions or from an old link: show the last
+    // page that does instead of an empty state.
+    if (page.items.length === 0 && page.total > 0 && this.pageIndex > 0) {
+      this.pageIndex = Math.max(0, Math.ceil(page.total / this.pageSize) - 1);
+      this.rememberQuery();
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { page: this.pageIndex > 0 ? this.pageIndex + 1 : null },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+      return this.fetchItems();
+    }
     this.total = page.total;
     return page.items;
   }

@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { CreateAttributeProviderSchema } from "../../../backend/src/issuer/configuration/attribute-provider/schemas/attribute-provider.schema.js";
+import { CreateIssuancePolicySchema } from "../../../backend/src/issuer/configuration/issuance-policy/schemas/issuance-policy.schema.js";
 import { CredentialConfigCreateSchema } from "../../../backend/src/issuer/configuration/credentials/schemas/credential-config.schema.js";
 import { OfferRequestSchema } from "../../../backend/src/issuer/issuance/oid4vci/dto/offer-request.schema.js";
 import {
@@ -98,6 +99,14 @@ export const schemaDocs: SchemaDoc[] = [
     // One entry of `fields[]`; recursive (`children`), so it gets its own table.
     { name: "credential-field", schema: CredentialConfigCreateSchema.shape.fields.element },
     { name: "offer-request", schema: OfferRequestSchema },
+    {
+        name: "issuance-policy",
+        schema: CreateIssuancePolicySchema,
+        descriptions: {
+            "rules.issuanceMode":
+                "How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`, and a credential configuration with `approval`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` requires `approval` on the credential configuration, so every credential waits for a person with issuance:approve.",
+        },
+    },
     {
         name: "attribute-provider",
         schema: CreateAttributeProviderSchema,

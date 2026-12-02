@@ -1,0 +1,321 @@
+<ng-template #ruleList let-rules>
+  @if (rules.length) {
+    <dl class="rule-list">
+      @for (rule of rules; track rule.label) {
+        <div class="rule">
+          <dt>{{ rule.label }}</dt>
+          <dd>{{ rule.value }}</dd>
+        </div>
+      }
+    </dl>
+  } @else {
+    <p class="hint">No rules: the policy restricts nothing and only adds its OID.</p>
+  }
+</ng-template>
+
+<ng-template #history>
+  <mat-card appearance="outlined">
+    <mat-card-header>
+      <mat-icon mat-card-avatar>history</mat-icon>
+      <h3 mat-card-title>Version History</h3>
+      <mat-card-subtitle
+        >Sessions record the version that applied, so earlier versions stay
+        readable</mat-card-subtitle
+      >
+    </mat-card-header>
+    <mat-card-content>
+      @if (versionsLoading) {
+        <p class="hint"><output>Loading the version history…</output></p>
+      } @else if (versionsError) {
+        <p class="hint" role="alert">{{ versionsError }}</p>
+        <button matButton type="button" (click)="loadVersions()">
+          <mat-icon>refresh</mat-icon>
+          Retry loading the version history
+        </button>
+      } @else {
+        <div class="table-scroll">
+          <table mat-table [dataSource]="versions" aria-label="Versions of the issuance policy">
+            <ng-container matColumnDef="version">
+              <th mat-header-cell *matHeaderCellDef>Version</th>
+              <td mat-cell *matCellDef="let version">
+                {{ version.version }}
+                @if (version.version === policy?.version) {
+                  <span class="badge">Current</span>
+                }
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="oid">
+              <th mat-header-cell *matHeaderCellDef>OID</th>
+              <td mat-cell *matCellDef="let version" class="mono">{{ version.oid }}</td>
+            </ng-container>
+            <ng-container matColumnDef="createdAt">
+              <th mat-header-cell *matHeaderCellDef>Stored</th>
+              <td mat-cell *matCellDef="let version">
+                {{ version.createdAt | date: 'medium' }}
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="rules">
+              <th mat-header-cell *matHeaderCellDef>Rules</th>
+              <td mat-cell *matCellDef="let version">{{ versionRules(version).length }}</td>
+            </ng-container>
+            <ng-container matColumnDef="actions">
+              <th mat-header-cell *matHeaderCellDef>
+                <span class="visually-hidden">Actions</span>
+              </th>
+              <td mat-cell *matCellDef="let version">
+                <button
+                  matButton
+                  type="button"
+                  (click)="toggleVersion(version)"
+                  [attr.aria-expanded]="openVersion?.version === version.version"
+                  aria-controls="version-rules"
+                >
+                  <mat-icon>{{
+                    openVersion?.version === version.version ? 'expand_less' : 'expand_more'
+                  }}</mat-icon>
+                  {{
+                    openVersion?.version === version.version
+                      ? 'Hide rules of version ' + version.version
+                      : 'Show rules of version ' + version.version
+                  }}
+                </button>
+              </td>
+            </ng-container>
+            <tr mat-header-row *matHeaderRowDef="versionColumns"></tr>
+            <tr mat-row *matRowDef="let row; columns: versionColumns"></tr>
+          </table>
+        </div>
+        <section id="version-rules" class="version-rules" aria-live="polite">
+          @if (openVersion) {
+            <h4>Version {{ openVersion.version }}</h4>
+            <p class="hint">
+              OID <code>{{ openVersion.oid }}</code>
+              @if (openVersion.description) {
+                · {{ openVersion.description }}
+              }
+            </p>
+            <ng-container
+              *ngTemplateOutlet="ruleList; context: { $implicit: versionRules(openVersion) }"
+            />
+          }
+        </section>
+      }
+    </mat-card-content>
+  </mat-card>
+</ng-template>
+
+<div class="page">
+  <a class="back-link" matButton [routerLink]="['../']">
+    <mat-icon>arrow_back</mat-icon>
+    Issuance Policies
+  </a>
+
+  @if (policy) {
+    <app-config-ownership-notice kind="IssuancePolicy" [resourceId]="policy.id" />
+    <header class="page-header">
+      <h2 #pageHeading tabindex="-1" class="page-title">Issuance Policy</h2>
+      <div class="header-actions">
+        <a
+          matButton="tonal"
+          [routerLink]="['edit']"
+          matTooltip="Edit issuance policy"
+          aria-label="Edit issuance policy"
+          [appRequiresRole]="writeRoles"
+          appConfigManaged
+          managedKind="IssuancePolicy"
+          [managedResourceId]="policy.id"
+        >
+          <mat-icon>edit</mat-icon>
+          Edit
+        </a>
+        <button
+          matIconButton
+          matTooltip="Download configuration"
+          aria-label="Download configuration"
+          [disabled]="downloadingConfig"
+          [attr.aria-busy]="downloadingConfig"
+          disabledInteractive
+          (click)="download()"
+        >
+          <mat-icon>download</mat-icon>
+        </button>
+        <button
+          matIconButton
+          class="delete-action"
+          (click)="delete()"
+          [matTooltip]="
+            referencesLoading
+              ? 'Checking which credential configs name this policy'
+              : 'Delete issuance policy'
+          "
+          aria-label="Delete issuance policy"
+          [disabled]="deleting || referencesLoading"
+          disabledInteractive
+          [appRequiresRole]="writeRoles"
+          appConfigManaged
+          managedKind="IssuancePolicy"
+          [managedResourceId]="policy.id"
+        >
+          <mat-icon>delete_outline</mat-icon>
+        </button>
+      </div>
+    </header>
+
+    @if (showsRecordedVersion) {
+      <output class="recorded-note">
+        <mat-icon aria-hidden="true">history</mat-icon>
+        <span
+          >Showing version {{ requestedVersion }}, which a session recorded; the current version is
+          {{ policy.version }}.</span
+        >
+        <button matButton type="button" (click)="showCurrentVersion()">
+          Show the current version
+        </button>
+      </output>
+    } @else if (requestedVersionMissing) {
+      <output class="recorded-note">
+        <mat-icon aria-hidden="true">info</mat-icon>
+        <span
+          >Version {{ requestedVersion }} is not stored; showing the current version
+          {{ policy.version }}.</span
+        >
+      </output>
+    }
+
+    <!-- Overview: what the policy is called, the OID credentials carry and its version -->
+    <mat-card appearance="outlined" class="hero">
+      <mat-card-header>
+        <mat-icon mat-card-avatar class="hero-avatar">policy</mat-icon>
+        <mat-card-title>{{ policy.description || policy.id }}</mat-card-title>
+        <mat-card-subtitle>ID: {{ policy.id }}</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content>
+        <div class="tiles">
+          <div class="tile">
+            <span class="label">OID</span>
+            <span class="tile-value">
+              <code>{{ policy.oid }}</code>
+              <button
+                matIconButton
+                matTooltip="Copy OID"
+                aria-label="Copy OID"
+                (click)="copyOid(policy.oid)"
+              >
+                <mat-icon>content_copy</mat-icon>
+              </button>
+            </span>
+          </div>
+          <div class="tile">
+            <span class="label">Current version</span>
+            <span class="tile-value"
+              ><code>{{ policy.version }}</code></span
+            >
+          </div>
+        </div>
+        <p class="hint with-icon">
+          <mat-icon class="hint-icon" aria-hidden="true">lightbulb</mat-icon>
+          <span>
+            Credentials issued under this policy carry the OID as
+            <code>credential_policy_oid</code>. A change of the OID or the rules starts a new
+            version; a change of the description alone does not.
+          </span>
+        </p>
+      </mat-card-content>
+    </mat-card>
+
+    <div class="content-grid">
+      <mat-card appearance="outlined" [class.recorded]="showsRecordedVersion">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>{{ showsRecordedVersion ? 'history' : 'rule' }}</mat-icon>
+          <h3 mat-card-title>
+            {{ showsRecordedVersion ? 'Rules of version ' + requestedVersion : 'Rules' }}
+          </h3>
+          <mat-card-subtitle>{{
+            showsRecordedVersion
+              ? 'The version a session recorded, not the current one'
+              : 'What credential configs and the issuer settings must meet under version ' +
+                policy.version
+          }}</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          @if (showsRecordedVersion) {
+            @if (recordedVersion; as recorded) {
+              <p class="hint">
+                OID <code>{{ recorded.oid }}</code>
+              </p>
+              <ng-container
+                *ngTemplateOutlet="ruleList; context: { $implicit: versionRules(recorded) }"
+              />
+            } @else if (versionsError) {
+              <p class="hint" role="alert">
+                Could not load version {{ requestedVersion }}. Retry in the version history below.
+              </p>
+            } @else {
+              <p class="hint">
+                <output>Loading version {{ requestedVersion }}…</output>
+              </p>
+            }
+          } @else {
+            <ng-container *ngTemplateOutlet="ruleList; context: { $implicit: rules }" />
+          }
+        </mat-card-content>
+      </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>link</mat-icon>
+          <h3 mat-card-title>Named by Credential Configs</h3>
+          <mat-card-subtitle>Credential configs issued under this policy</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content class="reference-list">
+          @if (referencesLoading) {
+            <p class="hint"><output>Loading credential configs…</output></p>
+          } @else if (referencesFailed) {
+            <p class="hint" role="alert">Could not load the credential configs.</p>
+            <button matButton type="button" (click)="loadReferences()">
+              <mat-icon>refresh</mat-icon>
+              Retry loading credential configs
+            </button>
+          } @else if (usedBy.length) {
+            @for (config of usedBy; track config.id) {
+              <div class="reference">
+                <mat-icon class="label-icon" aria-hidden="true">badge</mat-icon>
+                <span class="value">{{ config.description || config.id }}</span>
+                <a
+                  matIconButton
+                  [routerLink]="['/credential-config', config.id]"
+                  matTooltip="Open credential config"
+                  [attr.aria-label]="'Open credential config ' + config.id"
+                >
+                  <mat-icon>open_in_new</mat-icon>
+                </a>
+              </div>
+            }
+          } @else {
+            <p class="hint">No credential config names this policy.</p>
+          }
+        </mat-card-content>
+      </mat-card>
+    </div>
+
+    <ng-container *ngTemplateOutlet="history" />
+  } @else if (deleted) {
+    <header class="page-header">
+      <h2 #pageHeading tabindex="-1" class="page-title">Issuance Policy {{ id }}</h2>
+    </header>
+    <output class="deleted-note">
+      <mat-icon aria-hidden="true">info</mat-icon>
+      <span
+        >This issuance policy was deleted. Its stored versions remain, so sessions that recorded one
+        still show which rules applied.</span
+      >
+    </output>
+    <ng-container *ngTemplateOutlet="history" />
+  } @else if (loadError) {
+    <app-load-error [message]="loadError" (retry)="load()">
+      <a matButton [routerLink]="['../']">Back to the list</a>
+    </app-load-error>
+  } @else {
+    <p class="loading-state"><output>Loading issuance policy…</output></p>
+  }
+</div>

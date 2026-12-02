@@ -2,6 +2,9 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import { SessionNotFound } from "../../../../session/application/session-errors.js";
+import type { SessionStore } from "../../../../session/application/session-store.js";
+import type { SubjectBindingRecord } from "../../../../session/domain/subject-binding-record.js";
 import type { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 import type {
     DeferredTransactionData,
@@ -70,20 +73,30 @@ export class ListDeferredTransactions {
     }
 }
 
-/** One transaction, if the caller may see its configuration. */
+/**
+ * One transaction, if the caller may see its configuration, with the latest
+ * subject-binding check of its configuration on the session (digests only),
+ * so an approver sees why claims were held for review.
+ */
 export class GetDeferredTransaction {
     constructor(
         private readonly transactions: Pick<
             DeferredTransactionRepository,
             "find"
         >,
+        private readonly sessions: Pick<SessionStore, "getForTenant">,
     ) {}
 
     async execute(input: {
         tenantId: string;
         transactionId: string;
         allowedCredentialConfigurationIds?: ConfigAllowList;
-    }): Promise<DeferredTransactionData | null> {
+    }): Promise<
+        | (DeferredTransactionData & {
+              subjectBinding: SubjectBindingRecord | null;
+          })
+        | null
+    > {
         const transaction = await this.transactions.find(
             input.tenantId,
             input.transactionId,
@@ -96,6 +109,20 @@ export class GetDeferredTransaction {
             )
         )
             return null;
-        return transaction;
+        // The session may be gone already (data retention); the
+        // transaction is shown without the check then.
+        const session = await this.sessions
+            .getForTenant(transaction.tenantId, transaction.sessionId)
+            .catch((error: unknown) => {
+                if (error instanceof SessionNotFound) return null;
+                throw error;
+            });
+        return {
+            ...transaction,
+            subjectBinding:
+                session?.subjectBindings?.[
+                    transaction.credentialConfigurationId
+                ] ?? null,
+        };
     }
 }

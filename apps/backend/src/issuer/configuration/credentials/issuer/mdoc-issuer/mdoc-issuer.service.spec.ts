@@ -206,6 +206,29 @@ describe("MdocIssuerService date claims", () => {
         });
     });
 
+    it("adds the issuance policy OID in EUDIPLO's own namespace, not the document type's", async () => {
+        const encoded = await service.issue({
+            credentialConfiguration: {
+                id: "pid-mdoc",
+                config: { format: "mso_mdoc", docType: NAMESPACE },
+                keyChainId: "attestation",
+                lifeTime: 3600,
+                fields: dateFields,
+            } as unknown as CredentialConfiguration,
+            deviceKey: deviceKey as never,
+            session: { tenantId: "tenant" } as SessionData,
+            claims: { birth_date: "1964-08-12" },
+            issuancePolicy: { id: "qeaa", version: 1, oid: "1.2.3.4" },
+        });
+        const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded);
+        expect(issuerSigned.getPrettyClaims("dev.eudiplo.policy.1")).toEqual({
+            credential_policy_oid: "1.2.3.4",
+        });
+        expect(
+            issuerSigned.getPrettyClaims(NAMESPACE)?.credential_policy_oid,
+        ).toBeUndefined();
+    });
+
     it("encodes field defaults grouped by namespace", async () => {
         const issuerSigned = await issue(dateFields, {});
 

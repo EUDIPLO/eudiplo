@@ -38,8 +38,8 @@ import {
 } from "./client-roles.js";
 
 export const CONFIG_FORMATS = {
-    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 4 },
-    Client: { slug: "client", file: "ClientConfigFile", version: 3 },
+    Tenant: { slug: "tenant", file: "TenantConfigFile", version: 5 },
+    Client: { slug: "client", file: "ClientConfigFile", version: 4 },
     KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 4 },
     KeyChainDefaults: {
@@ -55,7 +55,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 6,
+        version: 8,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -77,6 +77,11 @@ export const CONFIG_FORMATS = {
         slug: "federation-trust-anchor",
         file: "FederationTrustAnchorConfigFile",
         version: 1,
+    },
+    IssuancePolicy: {
+        slug: "issuance-policy",
+        file: "IssuancePolicyConfigFile",
+        version: 2,
     },
     StatusList: {
         slug: "status-list",
@@ -180,7 +185,9 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * with `allowUntrustedIssuers` or `allowOverasking`, which PresentationConfig
  * v6 added (10.x read such a file as v5 and refused it), a credential
  * configuration with `format` on a claim field, which CredentialConfig v5
- * added, and a trust list with an entity whose `info` has `website` or
+ * added, `policyId`, which CredentialConfig v6 added, or `subjectBinding`,
+ * which CredentialConfig v7 added, and a trust list with an entity whose
+ * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
  * v2 always stops on the missing web site), or with `scheme` or `profile`,
@@ -204,7 +211,9 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
-        if ("approval" in spec) return 6;
+        if ("approval" in spec) return 8;
+        if ("subjectBinding" in spec) return 7;
+        if ("policyId" in spec) return 6;
         return hasClaimFieldFormat(spec.fields) ? 5 : 1;
     }
     if (kind === "PresentationConfig") {
@@ -1042,8 +1051,7 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 1,
         to: 2,
         // v2 only adds the roles audit:read, sessions:read, credentials:status
-        // and keys:manage: a v1 spec is a valid v2 spec. (v3 also accepts
-        // issuance:approve, which no earlier file can name.)
+        // and keys:manage: a v1 spec is a valid v2 spec.
         migrate: (spec) => ({ spec }),
     },
     {
@@ -1099,6 +1107,15 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         },
     },
     {
+        id: "client-v4-issuance-approve",
+        kind: "Client",
+        from: 3,
+        to: 4,
+        // v4 only accepts the role issuance:approve (approval of deferred
+        // issuance): a v3 spec is a valid v4 spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "kms-config-v2-algorithms",
         kind: "KmsConfig",
         from: 1,
@@ -1141,6 +1158,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         },
     },
     tenantConfigV3ToV4,
+    {
+        id: "tenant-v5-retention",
+        kind: "Tenant",
+        from: 4,
+        to: 5,
+        // v5 only adds the optional sessionConfig fields
+        // evidenceRetentionSeconds, logRetentionSeconds and
+        // keepIssuanceRecords: a v4 spec is a valid v5 spec, whose tenant
+        // keeps the deployment defaults for them.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "webhook-endpoint-v2-events",
         kind: "WebhookEndpoint",
@@ -1210,13 +1238,42 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
-        id: "credential-config-v6-approval",
+        id: "credential-config-v6-issuance-policy",
         kind: "CredentialConfig",
         from: 5,
         to: 6,
-        // v6 only adds the optional `approval` (deferred issuance with
-        // approval): a v5 spec is a valid v6 spec whose credentials are
+        // v6 only adds the optional `policyId`, a reference to an
+        // IssuancePolicy: a v5 spec is a valid v6 spec, and a configuration
+        // without it is issued as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v7-subject-binding",
+        kind: "CredentialConfig",
+        from: 6,
+        to: 7,
+        // v7 only adds the optional `subjectBinding` rule: a v6 spec is a
+        // valid v7 spec, and configurations without it issue as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v8-approval",
+        kind: "CredentialConfig",
+        from: 7,
+        to: 8,
+        // v8 only adds the optional `approval` (deferred issuance with
+        // approval): a v7 spec is a valid v8 spec whose credentials are
         // issued without approval, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "issuance-policy-v2-approval-mode",
+        kind: "IssuancePolicy",
+        from: 1,
+        to: 2,
+        // v2 lets a credential configuration name a policy with
+        // `issuanceMode: deferred-with-approval`, which then needs
+        // `approval`. A v1 spec is a valid v2 spec with the same meaning.
         migrate: (spec) => ({ spec }),
     },
     presentationConfigV1ToV2,

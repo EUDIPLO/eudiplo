@@ -19,7 +19,12 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, RouterModule } from '@angular/router';
-import type { DeferredTransactionDetailDto, DeferredTransactionDto } from '@eudiplo/sdk-core';
+import type {
+  DeferredTransactionDetailDto,
+  DeferredTransactionDto,
+  SubjectBindingFieldRecordDto,
+  SubjectBindingRecordDto,
+} from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
@@ -41,6 +46,31 @@ function approvedMessage(result: DeferredTransactionDto): string {
   if (result.status === 'ready') return 'Approved: the credential was issued';
   if (result.status === 'pending') return 'Approved: waiting for the second approval';
   return `Approved; the transaction is now ${deferredStatusLabel(result).toLowerCase()}`;
+}
+
+/** Outcome and action of a subject-binding check, in words. */
+function subjectBindingOutcome(binding: SubjectBindingRecordDto): string {
+  const outcome = {
+    match: 'The claims match the presented credential',
+    mismatch: 'The claims differ from the presented credential',
+    incomplete: 'Claims to compare are missing',
+  }[binding.outcome];
+  const action = {
+    issue: 'issued',
+    defer: 'held for review',
+    reject: 'rejected',
+  }[binding.action];
+  return `${outcome}; ${action}`;
+}
+
+/** Result of one compared claim pair, in words. */
+function subjectBindingFieldLabel(result: SubjectBindingFieldRecordDto['result']): string {
+  return {
+    match: 'Match',
+    mismatch: 'Differs',
+    missing_presented: 'Missing in the presented credential',
+    missing_source: 'Missing in the claims',
+  }[result];
 }
 
 /** Outcomes of the checks before deferral, in words. */
@@ -85,6 +115,8 @@ export class DeferredShowComponent implements OnInit {
   readonly approveRoles: Role[] = ['issuance:approve'];
   readonly reasons = REJECTION_REASONS;
   readonly checkLabels = CHECK_LABELS;
+  readonly subjectBindingOutcome = subjectBindingOutcome;
+  readonly subjectBindingFieldLabel = subjectBindingFieldLabel;
   readonly statusLabel = deferredStatusLabel;
   readonly reasonLabel = rejectionReasonLabel;
   readonly deciderLabel = deciderLabel;

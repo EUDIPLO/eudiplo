@@ -2,6 +2,7 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import { SessionNotFound } from "../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import {
     actorKey,
@@ -96,6 +97,7 @@ export class ApproveDeferredCredential {
                 tenantId: transaction.tenantId,
                 transactionId: transaction.transactionId,
                 sessionId: transaction.sessionId,
+                reference: session.reference ?? null,
                 credentialConfigurationId:
                     transaction.credentialConfigurationId,
                 decision: "approved",
@@ -151,6 +153,7 @@ export class RejectDeferredCredential {
             DeferredTransactionRepository,
             "findPending" | "markRejected" | "find"
         >,
+        private readonly sessions: Pick<SessionStore, "getForTenant">,
         private readonly decisions: DeferredDecisionLog,
     ) {}
 
@@ -173,10 +176,19 @@ export class RejectDeferredCredential {
         );
         if (!rejected) throw new DeferredTransactionChanged();
 
+        // The rejection has taken effect: a session removed by retention
+        // only leaves the record without its reference.
+        const session = await this.sessions
+            .getForTenant(transaction.tenantId, transaction.sessionId)
+            .catch((error: unknown) => {
+                if (error instanceof SessionNotFound) return null;
+                throw error;
+            });
         await this.decisions.record({
             tenantId: transaction.tenantId,
             transactionId: transaction.transactionId,
             sessionId: transaction.sessionId,
+            reference: session?.reference ?? null,
             credentialConfigurationId: transaction.credentialConfigurationId,
             decision: "rejected",
             actor: input.actor,

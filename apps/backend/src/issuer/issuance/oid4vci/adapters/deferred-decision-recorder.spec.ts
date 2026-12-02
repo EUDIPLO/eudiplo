@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from "vitest";
+import { DeferredDecisionRecorder } from "./deferred-decision-recorder.js";
+
+const base = {
+    tenantId: "tenant-1",
+    transactionId: "t-1",
+    sessionId: "s-1",
+    reference: "case-1",
+    credentialConfigurationId: "pid",
+    actor: { type: "user" as const, id: "alice", display: "Alice" },
+    datasetDigest: "digest",
+};
+
+function recorder() {
+    const auditLog = { record: vi.fn(async () => undefined) };
+    const events = { recordQuietly: vi.fn(async () => undefined) };
+    return {
+        auditLog,
+        events,
+        log: new DeferredDecisionRecorder(auditLog as never, events),
+    };
+}
+
+describe("DeferredDecisionRecorder", () => {
+    it("records an approval in the audit log and the event register", async () => {
+        const { auditLog, events, log } = recorder();
+        await log.record({
+            ...base,
+            decision: "approved",
+            approvals: { given: 1, required: 2 },
+        });
+        expect(auditLog.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                actionType: "deferred_transaction_approved",
+                actor: base.actor,
+            }),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant-1",
+            sessionId: "s-1",
+            reference: "case-1",
+            type: "deferred.approved",
+            details: {
+                transactionId: "t-1",
+                credentialConfigurationId: "pid",
+                datasetDigest: "digest",
+                approvalsGiven: 1,
+                approvalsRequired: 2,
+            },
+        });
+    });
+
+    it("records a rejection with its code, but not the actor or the free text, in the register", async () => {
+        const { auditLog, events, log } = recorder();
+        await log.record({
+            ...base,
+            decision: "rejected",
+            reason: "subject_mismatch",
+            text: "Name differs from the PID",
+        });
+        expect(auditLog.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                actionType: "deferred_transaction_rejected",
+                after: expect.objectContaining({
+                    reason: "subject_mismatch",
+                    text: "Name differs from the PID",
+                }),
+            }),
+        );
+        expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith({
+            tenantId: "tenant-1",
+            sessionId: "s-1",
+            reference: "case-1",
+            type: "deferred.rejected",
+            outcome: "failure",
+            details: {
+                transactionId: "t-1",
+                credentialConfigurationId: "pid",
+                datasetDigest: "digest",
+                reason: "subject_mismatch",
+            },
+        });
+    });
+});

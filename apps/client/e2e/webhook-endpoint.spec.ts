@@ -163,3 +163,113 @@ test('chooses the events of a webhook endpoint and shows them on its page', asyn
   const stored = await tenantRequest(tenant, 'GET', '/issuer/webhook-endpoints/session-events');
   expect((await stored.json()).events).toEqual(['session.fetched', 'session.expired']);
 });
+
+test('signs deliveries, resumes a paused endpoint and redelivers an event', async ({ page }) => {
+  const created = await tenantRequest(tenant, 'POST', '/issuer/webhook-endpoints', {
+    id: 'outbox-events',
+    name: 'Outbox events',
+    url: 'https://outbox.example.com/in',
+    auth: { type: 'none' },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+
+  // No endpoint pauses within a test run: the first delivery state the page and the list read
+  // says it is paused, the resume and everything after it come from the backend.
+  const pausedState = {
+    signed: false,
+    pausedAt: '2026-11-30T10:00:00.000Z',
+    pauseReason: 'HTTP 503 for the whole retry window',
+    events: { pending: 2, delivered: 5, failed: 1 },
+  };
+  let pausedReads = 2;
+  await page.route('**/api/issuer/webhook-endpoints/outbox-events/delivery', async (route) => {
+    if (pausedReads-- > 0) await route.fulfill({ json: pausedState });
+    else await route.fallback();
+  });
+
+  await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+  await page.goto('/webhook-endpoints');
+  await expect(
+    page.getByRole('row', { name: /Outbox events/ }).locator('.paused-chip')
+  ).toContainText('Paused');
+
+  await page.getByRole('link', { name: 'Outbox events', exact: true }).click();
+  const banner = page.locator('.paused-banner');
+  await expect(banner.getByRole('heading', { name: 'Deliveries paused' })).toBeVisible();
+  await expect(banner).toContainText('because HTTP 503 for the whole retry window');
+  await expect(banner).toContainText('2 pending · 5 delivered · 1 failed');
+  await banner.getByRole('button', { name: 'Resume deliveries' }).click();
+  // The backend's endpoint was never paused: the resume only requeues its failed events, none.
+  await expect(page.getByText('0 events are pending again.')).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Delivery', exact: true })).toBeFocused();
+
+  // Signing secret: shown once, after a confirmation.
+  await expect(page.getByText('No, deliveries carry no signature')).toBeVisible();
+  page.once('dialog', (dialog) => {
+    expect(dialog.message()).toContain('Generate a signing secret for "Outbox events"?');
+    void dialog.accept();
+  });
+  await page.getByRole('button', { name: 'Generate signing secret' }).click();
+  const secretDialog = page.getByRole('dialog', { name: 'New Signing Secret' });
+  await expect(secretDialog.locator('.value.secret')).toHaveText(/^whsec_/);
+  await expect(secretDialog.getByRole('button', { name: 'Copy signing secret' })).toBeFocused();
+  await secretDialog.getByRole('button', { name: 'I have copied the secret' }).click();
+  await expect(page.getByText('Yes, with a webhook-signature header')).toBeVisible();
+  const secretRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/signing-secret')) {
+      secretRequests.push(request.url());
+    }
+  });
+  // Dismissing the warning keeps the current secret.
+  let warning = '';
+  page.once('dialog', (dialog) => {
+    warning = dialog.message();
+    void dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Rotate signing secret' }).click();
+  await expect.poll(() => warning).toContain('The current secret stops working at once');
+  await expect(secretDialog).toHaveCount(0);
+  expect(secretRequests).toEqual([]);
+
+  // Events: the real list is empty; a stored failed event comes from a stubbed page.
+  await page.getByRole('link', { name: 'View events' }).click();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Events of Outbox events' })
+  ).toBeVisible();
+  await expect(page.getByText('No events for this endpoint.')).toBeVisible();
+
+  const failed = {
+    event_id: 'evt-7',
+    sequence: 7,
+    type: 'session.cancelled',
+    occurredAt: '2026-11-30T10:00:00.000Z',
+    session: 's1',
+    body: {},
+    delivery: {
+      status: 'failed',
+      attempts: 9,
+      nextAttemptAt: null,
+      lastAttemptAt: '2026-11-30T12:00:00.000Z',
+      lastError: 'HTTP 503 Service Unavailable',
+      deliveredAt: null,
+      webhookEndpointId: 'outbox-events',
+    },
+  };
+  await page.route('**/api/webhook-events?*', (route) =>
+    route.fulfill({ json: { events: [failed], next: 7, hasMore: false } })
+  );
+  await page.route('**/api/webhook-events/evt-7/redeliver', (route) =>
+    route.fulfill({
+      status: 202,
+      json: { ...failed, delivery: { ...failed.delivery, status: 'pending' } },
+    })
+  );
+  await page.getByRole('button', { name: 'Reload' }).click();
+  const row = page.getByRole('row', { name: /HTTP 503 Service Unavailable/ });
+  await expect(row).toContainText('Failed');
+  await row.getByRole('button', { name: 'Redeliver event 7' }).click();
+  await expect(page.getByText('Event 7 is pending again')).toBeVisible();
+  await expect(row).toContainText('Pending');
+});

@@ -210,8 +210,10 @@ describe("Issuance - deferred issuance with approval", () => {
 
         // The wallet waits while the approval is pending.
         const pending = await poll(deferred);
-        expect(pending.status).toBe(400);
-        expect(pending.body.error).toBe("issuance_pending");
+        expect(pending.status).toBe(202);
+        expect(pending.body).toMatchObject({
+            transaction_id: deferred.transactionId,
+        });
 
         const page = await as(approverA)
             .get(
@@ -310,6 +312,26 @@ describe("Issuance - deferred issuance with approval", () => {
                 }),
             ]),
         );
+
+        // The event register records the decision and the issuance, without
+        // claim values or the approver.
+        const events = await as(adminToken)
+            .get(`/events?sessionId=${listed.sessionId}`)
+            .expect(200);
+        const approvedEvent = events.body.find(
+            (event: { type: string }) => event.type === "deferred.approved",
+        );
+        expect(approvedEvent.details).toEqual({
+            transactionId: deferred.transactionId,
+            credentialConfigurationId: single,
+            datasetDigest: listed.datasetDigest,
+            approvalsGiven: 1,
+            approvalsRequired: 1,
+        });
+        expect(
+            events.body.map((event: { type: string }) => event.type),
+        ).toContain("deferred.completed");
+        expect(JSON.stringify(events.body)).not.toContain("Berlin");
     });
 
     test("with four eyes, one approval leaves the transaction pending; neither the same approver nor the offer creator gives the second", async () => {
@@ -330,7 +352,7 @@ describe("Issuance - deferred issuance with approval", () => {
             approvalsRequired: 2,
             awaitingApproval: true,
         });
-        expect((await poll(deferred)).body.error).toBe("issuance_pending");
+        expect((await poll(deferred)).status).toBe(202);
 
         await as(approverA)
             .post(`/issuer/deferred/${deferred.transactionId}/approve`, {
@@ -420,6 +442,21 @@ describe("Issuance - deferred issuance with approval", () => {
                 }),
             ]),
         );
+
+        const events = await as(adminToken)
+            .get(`/events?sessionId=${rejected.body.sessionId}`)
+            .expect(200);
+        const recorded = events.body.find(
+            (event: { type: string }) => event.type === "deferred.rejected",
+        );
+        expect(recorded).toMatchObject({
+            outcome: "failure",
+            details: {
+                transactionId: deferred.transactionId,
+                reason: "subject_mismatch",
+            },
+        });
+        expect(JSON.stringify(recorded)).not.toContain("Surname");
     });
 
     test("claims completed for a transaction deferred by the webhook wait for approval, and new claims need a new approval", async () => {

@@ -20,6 +20,7 @@ export const NAV_SECTION_ROUTES: Record<NavSection, string[]> = {
     '/deferred-issuance',
     '/credential-config',
     '/issuance-config',
+    '/issuance-policies',
     '/status-lists',
     '/status-list-config',
     '/attribute-providers',

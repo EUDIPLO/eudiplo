@@ -32,6 +32,9 @@ export interface TenantData {
     sessionConfig?: {
         ttlSeconds?: number;
         cleanupMode?: SessionCleanupMode;
+        evidenceRetentionSeconds?: number;
+        logRetentionSeconds?: number;
+        keepIssuanceRecords?: boolean;
     } | null;
     statusListConfig?: {
         capacity?: number;
