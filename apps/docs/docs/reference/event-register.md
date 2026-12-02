@@ -48,7 +48,7 @@ The exact format of the [event register](../concepts/event-register.md): the fie
 | `prevHash` | `hash` of the tenant's previous event; 64 zeros for sequence 1 |
 | `hash` | See [Hash](#hash) |
 
-Absent values are `null`, never left out. A **digest** in `details` is `sha-256:` followed by the lowercase hex SHA-256 of the value: of a string's UTF-8 bytes, otherwise of its RFC 8785 JSON. `payloadDigest` is keyed instead: `hmac-sha-256:` and the hex HMAC-SHA-256 of `<tenantId>|<RFC 8785 JSON of the payload>` under a 32-byte key derived with HKDF-SHA-256 (empty salt, info `eudiplo-event-register-keyed-digest`) from the instance's encryption key, so it cannot be tested against guessed claims. The `presentedDigest` and `sourceDigest` of `subject_binding.checked` are keyed the same way, over the base64url SHA-256 of the session ID, a zero byte and the normalised value; the session stores the same digests. The payload is, for an SD-JWT VC, the JWT payload before selective disclosure is applied (`iss`, `iat`, `exp`, `vct`, `cnf`, the claims and `status`); for an mdoc, `docType`, the claims by namespace, the `deviceKey`, `validityInfo` (`signed`, `validFrom`, `validUntil` as ISO strings) and `status`. `configurationDigest` covers the stored credential configuration.
+Absent values are `null`, never left out. A **digest** in `details` is `sha-256:` followed by the lowercase hex SHA-256 of the value: of a string's UTF-8 bytes, of a byte string (such as a CWT) as is, otherwise of its RFC 8785 JSON. `payloadDigest` is keyed instead: `hmac-sha-256:` and the hex HMAC-SHA-256 of `<tenantId>|<RFC 8785 JSON of the payload>` under a 32-byte key derived with HKDF-SHA-256 (empty salt, info `eudiplo-event-register-keyed-digest`) from the instance's encryption key, so it cannot be tested against guessed claims. The `presentedDigest` and `sourceDigest` of `subject_binding.checked` are keyed the same way, over the base64url SHA-256 of the session ID, a zero byte and the normalised value; the session stores the same digests. The payload is, for an SD-JWT VC, the JWT payload before selective disclosure is applied (`iss`, `iat`, `exp`, `vct`, `cnf`, the claims and `status`); for an mdoc, `docType`, the claims by namespace, the `deviceKey`, `validityInfo` (`signed`, `validFrom`, `validUntil` as ISO strings) and `status`. `configurationDigest` covers the stored credential configuration.
 
 ## Hash
 
@@ -81,9 +81,24 @@ New types may be added in later releases; a verifier must accept unknown types, 
 | `deferred.delivered` | The wallet fetched a deferred credential | `transactionId`, `credentialConfigurationId`, `credentialDigests` |
 | `notification.received` | The wallet sent an OID4VCI notification | `notificationId`, `event` |
 | `issuance.rejected` | The built-in token endpoint refused a request for a redeemable offer (or a refresh), or the credential endpoint refused a request after `credential.requested` | `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code the wallet received, `http_<status>` for other HTTP errors), `credentialConfigurationId`; `reason` is the error description the wallet received, or `Internal error` when the cause was an unexpected error |
-| `credential.status_changed` | A credential's status changed in its status list | `statusListId`, `uri`, `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended) |
+| `credential.status_changed` | A credential's status changed in its status list | `statusListId`, `uri`, `listVersion` (the list version the change produced), `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended), `cause`; `reason` and `bulkRevocationId` when given |
+| `status_list.published` | A status list stored a new token pair and serves it from then on (see [Publication record](#status-list-publication-record)) | `statusListId`, `uri`, `trigger`, `listVersion`, `previousListVersion`, `iat`, `exp`, `ttl`, `jwtDigest`, `cwtDigest`, `changes` (`count`, `firstSequence`, `lastSequence`; `eventIds` for at most 100) |
 
 `credentialDigest` in `credential.signed` and the entries of `credentialDigests` are digests of the same credential string: an SD-JWT VC as issued, an mdoc as the base64url `IssuerSigned` structure sent to the wallet.
+
+### Status list publication record
+
+Every time a status list stores a new token pair, the register records `status_list.published`. Both tokens are signed from the same values, so one event covers the JWT and the CWT:
+
+- `trigger` says what led to the new tokens: `created` (the list was created), `status_changed` (a status changed and the tenant publishes on every update), `refreshed` (a relying party fetched the list while its tokens were missing or expired), `key_chain_changed` (the list's signing key chain was changed) or `imported` (the list was imported from the configuration folder).
+- `iat`, `exp` and `ttl` are the values in both tokens, in seconds.
+- `jwtDigest` and `cwtDigest` are `sha-256:` and the hex SHA-256 of the tokens as the status list endpoint serves them: the compact JWT's characters (`application/statuslist+jwt`) and the CWT's bytes (`application/statuslist+cwt`). Hash a fetched token and look the digest up to find when it was published.
+- `listVersion` is the version of the list the tokens were signed from. Every change of a list's status values, tokens or bindings increments its version (allocating an entry does not), and every `credential.status_changed` event records the version its write produced. So a token includes exactly the changes of its list with a `listVersion` above the publication's `previousListVersion` and at most its `listVersion`.
+- `changes` lists those changes as they were in the register at publication time: their number, the sequence of the first and the last, and their event IDs when there are at most 100. A change whose event was recorded after the publication, which can happen when a relying party's fetch publishes the list between a change and its event, is not in `changes`; its `listVersion` still tells which publication includes it.
+
+- `previousListVersion` is null for a list's first publication. It is also null when the previous publication was not recorded (recording failed) or was recorded more than five minutes before the replaced token's `iat`; `changes` then counts every change of the list recorded since shortly before that token.
+
+A publication by a relying party's fetch (`refreshed`) is recorded right after the token is served, the others before EUDIPLO answers the request that caused them. Status changes recorded before 11.0 carry no `listVersion` and are not attributed to a publication.
 
 ## List
 

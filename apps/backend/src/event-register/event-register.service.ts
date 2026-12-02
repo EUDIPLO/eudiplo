@@ -27,6 +27,7 @@ import {
     type EncryptionKeyProvider,
 } from "../platform/data-encryption/providers/encryption-key-provider.interface.js";
 import { RegisterEventEntity } from "./entities/register-event.entity.js";
+import type { EventDetailFilter, EventReader } from "./ports/event-reader.js";
 import type {
     EventRecorder,
     RecordEventInput,
@@ -58,13 +59,16 @@ export interface EventListFilter {
     afterSequence?: number;
 }
 
+/** Detail keys go into the query text, so they are restricted to these. */
+const DETAIL_KEY = /^[A-Za-z][A-Za-z0-9]*$/;
+
 /**
  * The event register: appends hash-chained events per tenant, lists,
  * verifies and exports them. There is deliberately no method to change or
  * delete an event.
  */
 @Injectable()
-export class EventRegisterService implements EventRecorder {
+export class EventRegisterService implements EventRecorder, EventReader {
     private readonly logger = new Logger(EventRegisterService.name);
     /** Appends of this process, per tenant, run one after another. */
     private readonly tails = new Map<string, Promise<unknown>>();
@@ -209,6 +213,48 @@ export class EventRegisterService implements EventRecorder {
                 after: filter.afterSequence,
             });
         return (await query.getMany()).map(toEvent);
+    }
+
+    /**
+     * Events of one type whose `details[key]` is `value`, at most `limit`.
+     * Newest first with `order: "DESC"`, oldest first otherwise.
+     */
+    async listByDetail(
+        tenantId: string,
+        filter: EventDetailFilter,
+        limit: number,
+    ): Promise<RegisterEvent[]> {
+        if (!DETAIL_KEY.test(filter.key))
+            throw new Error(`Invalid detail key ${filter.key}`);
+        const query = this.repository
+            .createQueryBuilder("event")
+            .where("event.tenantId = :tenantId", { tenantId })
+            .andWhere("event.type = :type", { type: filter.type })
+            .andWhere(`${this.detailExpression(filter.key)} = :detailValue`, {
+                detailValue: filter.value,
+            })
+            .orderBy("event.sequence", filter.order ?? "ASC")
+            .take(limit);
+        if (filter.afterSequence !== undefined)
+            query.andWhere("event.sequence > :after", {
+                after: filter.afterSequence,
+            });
+        if (filter.beforeSequence !== undefined)
+            query.andWhere("event.sequence < :before", {
+                before: filter.beforeSequence,
+            });
+        if (filter.fromTimestamp !== undefined)
+            query.andWhere("event.timestamp >= :fromTimestamp", {
+                fromTimestamp: filter.fromTimestamp,
+            });
+        return (await query.getMany()).map(toEvent);
+    }
+
+    /** A text member of `details`, read the way the database stores JSON. */
+    private detailExpression(key: string): string {
+        return this.repository.manager.connection.options.type === "postgres"
+            ? `(event.details ->> '${key}')`
+            : `json_extract(event.details, '$.${key}')`;
     }
 
     /**

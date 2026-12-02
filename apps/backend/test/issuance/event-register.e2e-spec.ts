@@ -157,11 +157,34 @@ describe("Event register", () => {
             "credential.delivered",
             "notification.received",
         ]);
-        // Consecutive: no other session issued meanwhile.
+        // Consecutive but for events without a session: allocating the
+        // credential's status entry creates a status list here, whose first
+        // token is recorded as `status_list.published` (#1766). No other
+        // session issued meanwhile.
         const sequences = events.map((event) => event.sequence);
-        expect(sequences).toEqual(
-            sequences.map((_, index) => sequences[0] + index),
+        const between = (
+            await authed(
+                `/events?afterSequence=${sequences[0] - 1}&limit=${sequences.at(-1)! - sequences[0] + 1}`,
+            ).expect(200)
+        ).body as {
+            sequence: number;
+            sessionId: string | null;
+            type: string;
+        }[];
+        expect(between.map((event) => event.sequence)).toEqual(
+            Array.from(
+                { length: sequences.at(-1)! - sequences[0] + 1 },
+                (_, index) => sequences[0] + index,
+            ),
         );
+        for (const event of between.filter(
+            (event) => event.sessionId !== completed,
+        )) {
+            expect(event).toMatchObject({
+                sessionId: null,
+                type: "status_list.published",
+            });
+        }
         expect(events.every((event) => event.outcome === "success")).toBe(true);
         expect(events.every((event) => event.reference === "case-42")).toBe(
             true,
