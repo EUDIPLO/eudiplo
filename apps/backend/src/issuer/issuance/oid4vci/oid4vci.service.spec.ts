@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { NO_EVENTS } from "../../../event-register/ports/event-recorder.js";
 import { ExternalSessionBindingError } from "../../../session/application/resolve-external-authorization-session.js";
 import { SessionNotFound } from "../../../session/application/session-errors.js";
+import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
@@ -51,6 +52,9 @@ function service(overrides: Record<string, unknown>): Oid4vciService {
             sdk: { issuer: vi.fn() },
             buildIssuerMetadata: {
                 execute: vi.fn().mockResolvedValue(issuerMetadata),
+            },
+            issuancePolicies: {
+                forConfiguration: vi.fn().mockResolvedValue(undefined),
             },
             events: NO_EVENTS,
             ...overrides,
@@ -132,6 +136,7 @@ describe("Oid4vciService credential request error mapping", () => {
         onIssuer?: (decryptJwe: unknown) => void;
         metadata?: unknown;
         decryptJweToJson?: ReturnType<typeof vi.fn>;
+        issuancePolicy?: unknown;
         events?: unknown;
     }) {
         const session = {
@@ -225,6 +230,11 @@ describe("Oid4vciService credential request error mapping", () => {
             sessionStore: {
                 updateForTenant: overrides.updateForTenant ?? vi.fn(),
             },
+            issuancePolicies: {
+                forConfiguration: vi
+                    .fn()
+                    .mockResolvedValue(overrides.issuancePolicy),
+            },
             ...(overrides.events !== undefined && { events: overrides.events }),
         });
     }
@@ -316,6 +326,55 @@ describe("Oid4vciService credential request error mapping", () => {
         await expect(
             setup({}).getCredential(request, "tenant"),
         ).resolves.toEqual({ credentialResponse: {} });
+    });
+
+    it("records the issuance policy version that applies on the session", async () => {
+        const updateForTenant = vi.fn();
+        await setup({
+            updateForTenant,
+            issuancePolicy: { id: "qeaa", version: 2, oid: "1.2.3" },
+        }).getCredential(request, "tenant");
+        expect(updateForTenant).toHaveBeenCalledWith("tenant", "session", {
+            issuancePolicies: [
+                {
+                    credentialConfigurationId: "pid",
+                    policyId: "qeaa",
+                    version: 2,
+                    oid: "1.2.3",
+                },
+            ],
+        });
+    });
+
+    it("refuses a deferred issuance under a policy that requires immediate issuance", async () => {
+        const issue = vi.fn();
+        const error = await rejection(
+            setup({
+                issue,
+                issuancePolicy: {
+                    id: "qeaa",
+                    version: 1,
+                    oid: "1.2.3",
+                    issuanceMode: "immediate",
+                },
+                resolveSession: vi.fn().mockResolvedValue({
+                    session: {
+                        id: "session",
+                        tenantId: "tenant",
+                        notifications: [],
+                    },
+                    claimsResult: { deferred: true },
+                    isExternalAsToken: false,
+                    isChainedAsToken: false,
+                }),
+            }).getCredential(request, "tenant"),
+        );
+        expect(protocolError(error)).toEqual({
+            error: "credential_request_denied",
+            error_description:
+                "The issuance policy of this credential requires immediate issuance",
+        });
+        expect(issue).not.toHaveBeenCalled();
     });
 
     it("keeps invalid_encryption_parameters from the request parser", async () => {
@@ -823,6 +882,43 @@ describe("Oid4vciService credential request error mapping", () => {
             error_description:
                 "The issuer cannot issue this credential at the moment.",
         });
+    });
+
+    it("maps MissingIssuancePolicy to credential_request_denied without naming the policy", async () => {
+        const error = await rejection(
+            setup({
+                issue: () =>
+                    Promise.reject(
+                        new MissingIssuancePolicy("internal-policy"),
+                    ),
+            }).getCredential(request, "tenant"),
+        );
+        expect(protocolError(error)).toEqual({
+            error: "credential_request_denied",
+            error_description:
+                "The issuer cannot issue this credential at the moment.",
+        });
+    });
+
+    it("refuses a credential request whose session did not complete the presentation the policy requires", async () => {
+        const issue = vi.fn();
+        const error = await rejection(
+            setup({
+                issue,
+                issuancePolicy: {
+                    id: "qeaa",
+                    version: 1,
+                    oid: "1.2.3",
+                    requiredPresentationConfigId: "pid-presentation",
+                },
+            }).getCredential(request, "tenant"),
+        );
+        expect(protocolError(error)).toEqual({
+            error: "credential_request_denied",
+            error_description:
+                "The issuance policy of this credential requires a presentation the wallet did not complete",
+        });
+        expect(issue).not.toHaveBeenCalled();
     });
 
     it("maps CredentialAuthorizationError to its own error code", async () => {

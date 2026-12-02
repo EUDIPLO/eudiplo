@@ -22,11 +22,13 @@ import { TransactionData } from "../../verifier/presentations/entities/presentat
 import { WebhookConfig } from "../../webhook/webhook.dto.js";
 import type {
     Notification,
+    SessionIssuancePolicy,
     WalletInstanceStatus,
 } from "../domain/session-data.js";
 import { SessionOutcome } from "../domain/session-outcome.js";
 import { SessionDeletionProtection } from "../domain/session-retention.js";
 import { SessionStatus } from "../domain/session-state.js";
+import { SessionIssuancePolicyDto } from "../dto/session-issuance-policy.dto.js";
 import { SessionOutcomeDto } from "../dto/session-outcome.dto.js";
 
 /**
@@ -208,6 +210,27 @@ export class Session {
      */
     @Column("json", { nullable: true })
     credentialConfigurationIds?: string[] | null;
+    /**
+     * Issuance policy (ID, version and OID) of each credential configuration
+     * of the session that references one. Recorded when the offer is created
+     * and updated with the version that applied when a credential is issued.
+     */
+    @ApiProperty({
+        type: [SessionIssuancePolicyDto],
+        nullable: true,
+        required: false,
+    })
+    @Column("json", { nullable: true })
+    issuancePolicies?: SessionIssuancePolicy[] | null;
+    /**
+     * Presentation configurations whose interactive authorization step the
+     * wallet completed with a verified presentation in this session; an
+     * issuance policy's `requiredPresentationConfigId` is checked against
+     * them. Internal: not part of the API schema.
+     */
+    @ApiHideProperty()
+    @Column("json", { nullable: true })
+    completedPresentationConfigIds?: string[] | null;
     /**
      * ID of the webhook endpoint to notify about issuance status.
      */

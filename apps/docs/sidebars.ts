@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'issuance/credential-configuration',
         'issuance/issuance-configuration',
+        'issuance/issuance-policies',
         'issuance/claims',
         'issuance/attribute-provider',
         'issuance/deferred-issuance',

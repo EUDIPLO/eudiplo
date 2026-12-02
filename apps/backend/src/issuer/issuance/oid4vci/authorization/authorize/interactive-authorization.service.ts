@@ -641,6 +641,11 @@ export class InteractiveAuthorizationService {
             data: openid4vpResponse,
             completedAt: new Date().toISOString(),
         });
+        await this.recordCompletedPresentation(
+            authSession,
+            context.iaeActions?.[authSession.currentStepIndex],
+            tenantId,
+        );
 
         return this.advanceOrComplete(authSession, context, tenantId, origin);
     }
@@ -809,6 +814,50 @@ export class InteractiveAuthorizationService {
 
         // Return success indicator (auth code will be issued by advanceOrComplete)
         return { success: true };
+    }
+
+    /**
+     * Records on the issuance session that the wallet completed the
+     * presentation of a step with a verified presentation, so that an
+     * issuance policy that requires it can be checked at the credential
+     * request.
+     */
+    private async recordCompletedPresentation(
+        authSession: InteractiveAuthSession,
+        action: IaeAction | undefined,
+        tenantId: string,
+    ): Promise<void> {
+        const presentationConfigId = (
+            action as { presentationConfigId?: string } | undefined
+        )?.presentationConfigId;
+        // A wallet-initiated flow has no issuance session to record it on; an
+        // issuance policy that requires the presentation then refuses the
+        // credential request.
+        if (!authSession.issuerState || !presentationConfigId) return;
+        try {
+            const session = await this.sessionStore.getForTenant(
+                tenantId,
+                authSession.issuerState,
+            );
+            const completed = session.completedPresentationConfigIds ?? [];
+            if (completed.includes(presentationConfigId)) return;
+            await this.sessionStore.updateForTenant(
+                tenantId,
+                authSession.issuerState,
+                {
+                    completedPresentationConfigIds: [
+                        ...completed,
+                        presentationConfigId,
+                    ],
+                },
+            );
+        } catch (error) {
+            // Only a policy that requires the presentation needs the record,
+            // and that policy refuses the credential request without it.
+            this.logger.warn(
+                `Could not record the completed presentation ${presentationConfigId} on session ${authSession.issuerState}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
     }
 
     /** Verifier session of the current presentation request of an auth session. */

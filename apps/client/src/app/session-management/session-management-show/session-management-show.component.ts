@@ -38,6 +38,7 @@ import {
 } from '../session-management.service';
 import { sessionLogView, type SessionLogView } from './session-log-view';
 import { GrafanaLinkService } from '../../services/grafana-link.service';
+import { ISSUANCE_READ_ROLES } from '../../services/resource-roles';
 import { JwtService } from '../../services/jwt.service';
 import { CredentialStatusCardComponent } from '../credential-status/credential-status-card.component';
 import {
@@ -382,6 +383,19 @@ export class SessionManagementShowComponent implements OnInit, OnDestroy {
       this.session.credentialPayload?.credentialConfigurationIds ??
       []
     );
+  }
+
+  /**
+   * The issuance policy that applied to each credential configuration of the session, with the
+   * version and OID the session recorded.
+   */
+  issuancePolicies(): NonNullable<Session['issuancePolicies']> {
+    return this.session?.issuancePolicies ?? [];
+  }
+
+  /** Policies open with issuance:read; without it the policy ID is shown as text. */
+  canReadIssuancePolicies(): boolean {
+    return this.jwtService.hasRole(ISSUANCE_READ_ROLES);
   }
 
   async getDcApiCall() {

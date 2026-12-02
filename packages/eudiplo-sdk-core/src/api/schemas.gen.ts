@@ -1303,6 +1303,9 @@ export const AuditLogResponseDtoSchema = {
                 'federation_trust_anchor_created',
                 'federation_trust_anchor_updated',
                 'federation_trust_anchor_deleted',
+                'issuance_policy_created',
+                'issuance_policy_updated',
+                'issuance_policy_deleted',
                 'config_bundle_exported',
                 'config_bundle_imported',
                 'config_client_secret_generated',
@@ -5784,6 +5787,13 @@ export const CredentialConfigSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         attributeProvider: {
             $ref: '#/components/schemas/AttributeProviderEntity'
         },
@@ -5946,6 +5956,13 @@ export const CredentialConfigCreateSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         webhookEndpointId: {
             type: [
                 'string',
@@ -6098,6 +6115,13 @@ export const CredentialConfigUpdateSchema = {
             ],
             description: 'Reference to the attribute provider used for fetching claims.\nOptional: if set, claims will be fetched from this provider during issuance.'
         },
+        policyId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Issuance policy (ID) whose rules the configuration must meet. Every\ncredential issued under it carries the policy OID\n(`credential_policy_oid`).'
+        },
         webhookEndpointId: {
             type: [
                 'string',
@@ -6146,6 +6170,329 @@ export const CredentialConfigUpdateSchema = {
             type: 'number'
         }
     }
+} as const;
+
+export const IssuancePolicyRulesDtoSchema = {
+    type: 'object',
+    properties: {
+        requiredPresentationConfigId: {
+            type: 'string',
+            description: 'Presentation configuration the wallet must complete as an `openid4vp_presentation` step in `iaeActions`.'
+        },
+        walletAttestationRequired: {
+            type: 'boolean',
+            description: 'The issuance configuration must require a wallet attestation at the issuance level and at every enabled authorization server.'
+        },
+        acceptedWalletProviderTrustListIds: {
+            description: 'Managed trust lists (IDs) of the accepted wallet providers.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        keyAttestationRequired: {
+            type: 'boolean',
+            description: 'Credential configurations must set `config.keyAttestationsRequired`.'
+        },
+        acceptedKeyStorageLevels: {
+            description: 'Accepted `key_storage` levels of required key attestations.',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        },
+        maxCredentialLifetimeSeconds: {
+            type: 'number',
+            description: 'Longest `lifeTime` in seconds of credential configurations under the policy.'
+        },
+        statusManagementRequired: {
+            type: 'boolean',
+            description: 'Credential configurations must set `statusManagement: true`.'
+        },
+        issuanceMode: {
+            enum: [
+                'immediate',
+                'deferred',
+                'deferred-with-approval'
+            ],
+            type: 'string',
+            description: 'How credentials under the policy are issued.'
+        }
+    }
+} as const;
+
+export const IssuancePolicyResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            description: 'Identifier of the policy'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        oid: {
+            type: 'string',
+            description: 'Object identifier of the policy, carried by issued credentials as `credential_policy_oid`',
+            example: '1.3.6.1.4.1.99999.1.1'
+        },
+        description: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Description of the policy'
+        },
+        rules: {
+            $ref: '#/components/schemas/IssuancePolicyRulesDto'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the policy: 1 when created, increased by every change of the OID or the rules',
+            example: 1
+        }
+    },
+    required: [
+        'id',
+        'tenantId',
+        'oid',
+        'rules',
+        'version'
+    ]
+} as const;
+
+export const IssuancePolicyVersionResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        policyId: {
+            type: 'string',
+            description: 'Identifier of the policy'
+        },
+        tenantId: {
+            type: 'string',
+            description: 'Tenant identifier'
+        },
+        version: {
+            type: 'number',
+            description: 'Version number',
+            example: 1
+        },
+        oid: {
+            type: 'string',
+            description: 'Object identifier of this version'
+        },
+        description: {
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        rules: {
+            $ref: '#/components/schemas/IssuancePolicyRulesDto'
+        },
+        createdAt: {
+            format: 'date-time',
+            type: 'string',
+            description: 'When this version was stored'
+        }
+    },
+    required: [
+        'policyId',
+        'tenantId',
+        'version',
+        'oid',
+        'rules',
+        'createdAt'
+    ]
+} as const;
+
+export const CreateIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            pattern: '^[A-Za-z0-9._-]+$',
+            description: 'Unique identifier of the issuance policy in the tenant.'
+        },
+        oid: {
+            type: 'string',
+            maxLength: 255,
+            pattern: '^[0-2](\\.(0|[1-9]\\d*))+$',
+            description: 'Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 1000
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional description of the policy.'
+        },
+        rules: {
+            type: 'object',
+            properties: {
+                requiredPresentationConfigId: {
+                    description: 'Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.',
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 255
+                },
+                walletAttestationRequired: {
+                    description: 'Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.',
+                    type: 'boolean'
+                },
+                acceptedWalletProviderTrustListIds: {
+                    description: 'Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                keyAttestationRequired: {
+                    description: 'Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.',
+                    type: 'boolean'
+                },
+                acceptedKeyStorageLevels: {
+                    description: 'Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                maxCredentialLifetimeSeconds: {
+                    description: 'Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.',
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                statusManagementRequired: {
+                    description: 'Require status management. A credential configuration under this policy must set `statusManagement: true`.',
+                    type: 'boolean'
+                },
+                issuanceMode: {
+                    description: 'How credentials are issued: `immediate` refuses a credential request whose attribute provider defers issuance; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.',
+                    type: 'string',
+                    enum: [
+                        'immediate',
+                        'deferred',
+                        'deferred-with-approval'
+                    ]
+                }
+            },
+            additionalProperties: false,
+            description: 'Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.'
+        }
+    },
+    required: [
+        'id',
+        'oid',
+        'rules'
+    ],
+    additionalProperties: false
+} as const;
+
+export const UpdateIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        oid: {
+            type: 'string',
+            maxLength: 255,
+            pattern: '^[0-2](\\.(0|[1-9]\\d*))+$',
+            description: 'Object identifier of the published policy. Every credential issued under the policy carries it as `credential_policy_oid`.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 1000
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Optional description of the policy.'
+        },
+        rules: {
+            type: 'object',
+            properties: {
+                requiredPresentationConfigId: {
+                    description: 'Presentation configuration (and with it the DCQL query) the wallet must complete before issuance. A credential configuration under this policy must list it as an `openid4vp_presentation` step in `iaeActions`.',
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 255
+                },
+                walletAttestationRequired: {
+                    description: 'Require a wallet attestation. The issuance configuration must then require one (`walletAttestationRequired`) at the issuance level and at every enabled authorization server, and may not offer an external authorization server, where EUDIPLO cannot require it.',
+                    type: 'boolean'
+                },
+                acceptedWalletProviderTrustListIds: {
+                    description: 'Managed trust lists (by ID) of the wallet providers whose attestations are accepted. The wallet provider trust lists of the issuance configuration and of every enabled authorization server must be a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                keyAttestationRequired: {
+                    description: 'Require a key attestation for the holder key. A credential configuration under this policy must set `config.keyAttestationsRequired`.',
+                    type: 'boolean'
+                },
+                acceptedKeyStorageLevels: {
+                    description: 'Accepted key storage levels, for example `iso_18045_high`. A credential configuration under this policy must require key attestations whose `key_storage` is a non-empty subset of them.',
+                    minItems: 1,
+                    maxItems: 50,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 255
+                    }
+                },
+                maxCredentialLifetimeSeconds: {
+                    description: 'Longest credential lifetime in seconds. A credential configuration under this policy must set `lifeTime` to at most this value.',
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 9007199254740991
+                },
+                statusManagementRequired: {
+                    description: 'Require status management. A credential configuration under this policy must set `statusManagement: true`.',
+                    type: 'boolean'
+                },
+                issuanceMode: {
+                    description: 'How credentials are issued: `immediate` refuses a credential request whose attribute provider defers issuance; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` is reserved for an approval step and cannot be referenced by a credential configuration yet.',
+                    type: 'string',
+                    enum: [
+                        'immediate',
+                        'deferred',
+                        'deferred-with-approval'
+                    ]
+                }
+            },
+            additionalProperties: false,
+            description: 'Declarative rules of an issuance policy. Every rule is optional; an absent rule does not restrict anything.'
+        }
+    },
+    additionalProperties: false
 } as const;
 
 export const TrustListRefSchema = {
@@ -9673,6 +10020,34 @@ export const WebhookEndpointResumeDtoSchema = {
     ]
 } as const;
 
+export const SessionIssuancePolicyDtoSchema = {
+    type: 'object',
+    properties: {
+        credentialConfigurationId: {
+            type: 'string',
+            description: 'Credential configuration the policy applies to.'
+        },
+        policyId: {
+            type: 'string',
+            description: 'ID of the issuance policy.'
+        },
+        version: {
+            type: 'number',
+            description: 'Version of the policy that applied when the offer was created or, once a credential was requested, when it was issued.'
+        },
+        oid: {
+            type: 'string',
+            description: 'Policy OID that credentials of this configuration carry as `credential_policy_oid`.'
+        }
+    },
+    required: [
+        'credentialConfigurationId',
+        'policyId',
+        'version',
+        'oid'
+    ]
+} as const;
+
 export const VerificationProvenanceDtoSchema = {
     type: 'object',
     properties: {
@@ -10175,6 +10550,16 @@ export const SessionSchema = {
                 'cancelled'
             ],
             type: 'string'
+        },
+        issuancePolicies: {
+            description: 'Issuance policy (ID, version and OID) of each credential configuration\nof the session that references one. Recorded when the offer is created\nand updated with the version that applied when a credential is issued.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/SessionIssuancePolicyDto'
+            }
         },
         outcome: {
             description: 'Structured outcome (success or failure, who decided it, provenance and\ndiagnostics, per credential). Set when a presentation is answered or a\nwallet sends its first OID4VCI notification; verbose detail stays in\nthe session log only.',
@@ -15485,6 +15870,7 @@ export const ConfigResourceMetadataEntitySchema = {
                 'WebhookEndpoint',
                 'TrustList',
                 'FederationTrustAnchor',
+                'IssuancePolicy',
                 'StatusList'
             ],
             type: 'string'
@@ -15550,6 +15936,7 @@ export const ConfigResourceOwnershipDtoSchema = {
                 'WebhookEndpoint',
                 'TrustList',
                 'FederationTrustAnchor',
+                'IssuancePolicy',
                 'StatusList'
             ],
             type: 'string',

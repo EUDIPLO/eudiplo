@@ -27,6 +27,7 @@ import { ResourceIdTaken } from "../../../../shared/domain/conflict-error.js";
 import { loadConfigDto } from "../../../../shared/utils/config-file-loader.util.js";
 import { FilesService } from "../../../../storage/files.service.js";
 import { PresentationConfigService } from "../../../../verifier/presentations/configuration/presentation-config.service.js";
+import { IssuancePolicyService } from "../../issuance-policy/issuance-policy.service.js";
 import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     type ActiveCredentialPolicySettings,
@@ -90,6 +91,7 @@ export class CredentialConfigService {
         private readonly tenantActionLogService: AuditLogService,
         @Inject(ISSUED_CREDENTIAL_REVOCATION)
         private readonly issuedCredentials: IssuedCredentialRevocation,
+        private readonly issuancePolicies: IssuancePolicyService,
     ) {
         this.configImportOrchestrator.register(
             "credentials",
@@ -362,6 +364,11 @@ export class CredentialConfigService {
     ) {
         assertActiveCredentialsEnforceable(config);
         assertWalletUnitRevocationEnforceable(config);
+        await this.issuancePolicies.assertCredentialConfigMeetsPolicy(
+            tenantId,
+            config.id,
+            config,
+        );
         await this.replaceImageReferences(tenantId, config);
         await this.validateAttestationKeyChain(tenantId, config.keyChainId);
         if (!skipValidation) {
@@ -518,6 +525,13 @@ export class CredentialConfigService {
         await this.validateIaeActions(tenantId, config);
         const existing = await this.getById(tenantId, id);
         this.assertUpdateEnforceable(config, existing);
+        // The whole configuration as the update leaves it, so that a policy
+        // rule is checked also when the update changes another field.
+        await this.issuancePolicies.assertCredentialConfigMeetsPolicy(
+            tenantId,
+            id,
+            { ...existing, ...config },
+        );
         const keyChainId =
             config.keyChainId !== undefined
                 ? (config.keyChainId ?? undefined)

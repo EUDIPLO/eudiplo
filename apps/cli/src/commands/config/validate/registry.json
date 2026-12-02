@@ -67,6 +67,16 @@
     },
     {
         "kind": "directory",
+        "subfolder": "issuance/policies",
+        "resourceType": "issuance policy",
+        "schemaFile": "IssuancePolicyConfigFile.schema.json",
+        "fileMatch": [
+            "/assets/config/*/issuance/policies/*.json",
+            "/apps/backend/test/fixtures/*/issuance/policies/*.json"
+        ]
+    },
+    {
+        "kind": "directory",
         "subfolder": "federation-trust-anchors",
         "resourceType": "federation trust anchor",
         "schemaFile": "FederationTrustAnchorConfigFile.schema.json",

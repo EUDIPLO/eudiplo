@@ -62,6 +62,34 @@ describe("signWithEvidence", () => {
         expect(JSON.stringify(events.record.mock.calls)).not.toContain("Ada");
     });
 
+    it("records the issuance policy the credential is signed under", async () => {
+        const events = recorder();
+        await signWithEvidence(
+            events,
+            {
+                ...evidence,
+                issuancePolicy: { id: "qeaa", version: 2, oid: "1.2.3" },
+            },
+            async () => "signed-credential",
+        );
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.prepared",
+                details: expect.objectContaining({
+                    issuancePolicy: { id: "qeaa", version: 2, oid: "1.2.3" },
+                }),
+            }),
+        );
+
+        const without = recorder();
+        await signWithEvidence(without, evidence, async () => "signed");
+        expect(
+            (
+                without.record.mock.calls[0] as unknown as [{ details: object }]
+            )[0].details,
+        ).not.toHaveProperty("issuancePolicy");
+    });
+
     it("does not sign when the evidence before signing cannot be recorded", async () => {
         const events = recorder();
         events.record.mockRejectedValue(new Error("register down"));

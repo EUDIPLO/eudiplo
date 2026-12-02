@@ -20,6 +20,7 @@ import {
     type CredentialSettings,
 } from "../../credential-settings.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
 import { hostedVctUrl } from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
@@ -41,6 +42,8 @@ export interface SdJwtVcIssueOptions {
     issuanceSetId?: string;
     /** Wallet unit attestation that attested the holder key, if any. */
     walletUnit?: WalletUnitReference;
+    /** The issuance policy, recorded with the credential's evidence. */
+    issuancePolicy?: AppliedIssuancePolicy;
 }
 
 /**
@@ -219,6 +222,7 @@ export class SdjwtvcIssuerService {
                 credentialConfigurationId: credentialConfiguration.id,
                 format: "dc+sd-jwt",
                 configuration: credentialConfiguration,
+                issuancePolicy: options.issuancePolicy,
                 payload,
                 statusList: statusList
                     ? { uri: statusList.uri, index: statusList.idx }

@@ -35,6 +35,7 @@ const OWNERSHIP_READ_ROLES: Record<ConfigResourceKind, Role[]> = {
   WebhookEndpoint: ['tenant:admin', 'issuance:manage', 'presentation:manage'],
   TrustList: ['tenant:admin', 'issuance:manage', 'presentation:manage'],
   FederationTrustAnchor: ['tenant:admin', 'issuance:manage', 'presentation:manage'],
+  IssuancePolicy: ['tenant:admin', 'issuance:manage'],
   StatusList: ['tenant:admin', 'issuance:manage'],
 };
 

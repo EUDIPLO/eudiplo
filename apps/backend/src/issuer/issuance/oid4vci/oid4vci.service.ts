@@ -38,6 +38,7 @@ import type { SessionData } from "../../../session/domain/session-data.js";
 import { SessionStatus } from "../../../session/domain/session-state.js";
 import { AuditLogContext } from "../../../session/logging/session-audit.service.js";
 import { SessionLoggerService } from "../../../session/logging/session-logger.service.js";
+import { MissingIssuancePolicy } from "../../configuration/credentials/application/issue-credential.js";
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
@@ -46,6 +47,7 @@ import { CredentialOutlivesSigningCertificate } from "../../configuration/creden
 import { CredentialProofType } from "../../configuration/credentials/entities/credential.entity.js";
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
+import { issuanceRequestRefusal } from "../../configuration/issuance-policy/domain/issuance-policy.js";
 import { SubjectKeyService } from "../../status-list/subject-key.service.js";
 import { dropUnsupportedCredentialResponseCompression } from "./adapters/credential-request-compat.js";
 import { BuildIssuerMetadata } from "./application/build-issuer-metadata.js";
@@ -67,6 +69,11 @@ import {
     type ResolvedCredentialProofs,
 } from "./application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./application/resolve-credential-session.js";
+import {
+    ResolveSessionIssuancePolicies,
+    toSessionPolicy,
+    withSessionPolicy,
+} from "./application/resolve-session-issuance-policies.js";
 import { resolveWalletAttestationPolicy } from "./authorization/domain/wallet-attestation-policy.js";
 import {
     type CredentialAccessTokenPayload,
@@ -74,7 +81,10 @@ import {
 } from "./credential-access-token.verifier.js";
 import { DeferredCredentialService } from "./deferred-credential.service.js";
 import { AuthorizationServerError } from "./domain/authorization-server-errors.js";
-import { InvalidCredentialOffer } from "./domain/credential-offer-errors.js";
+import {
+    InvalidCredentialOffer,
+    PresentationRequiredByPolicy,
+} from "./domain/credential-offer-errors.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
 import { findMalformedKeyProof } from "./domain/credential-proof-format.js";
 import {
@@ -116,8 +126,49 @@ export class Oid4vciService {
         private readonly subjectKeyService: SubjectKeyService,
         private readonly changeSessionState: ChangeSessionState,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
+        private readonly issuancePolicies: ResolveSessionIssuancePolicies,
         @Inject(EVENT_RECORDER) private readonly events: EventRecorder,
     ) {}
+
+    /**
+     * Records the issuance policy of the configuration, in the version that
+     * applies now, on the session, and refuses a deferred issuance under a
+     * policy that requires immediate issuance.
+     */
+    private async applyIssuancePolicy(
+        session: SessionData,
+        credentialConfigurationId: string,
+        deferred: boolean,
+    ): Promise<void> {
+        const policy = await this.issuancePolicies.forConfiguration(
+            session.tenantId,
+            credentialConfigurationId,
+        );
+        if (!policy) return;
+        const refusal = issuanceRequestRefusal(policy, {
+            deferred,
+            completedPresentationConfigIds:
+                session.completedPresentationConfigIds,
+        });
+        if (refusal) {
+            this.logger.warn(
+                `[${session.tenantId}] Credential request of session ${session.id} for ${credentialConfigurationId} refused by issuance policy ${policy.id}: ${refusal}`,
+            );
+            throw new CredentialRequestException(
+                "credential_request_denied",
+                refusal === "immediate-issuance-required"
+                    ? "The issuance policy of this credential requires immediate issuance"
+                    : "The issuance policy of this credential requires a presentation the wallet did not complete",
+            );
+        }
+        session.issuancePolicies = withSessionPolicy(
+            session.issuancePolicies,
+            toSessionPolicy(credentialConfigurationId, policy),
+        );
+        await this.sessionStore.updateForTenant(session.tenantId, session.id, {
+            issuancePolicies: session.issuancePolicies,
+        });
+    }
 
     /**
      * Create a credential offer for a tenant.
@@ -135,6 +186,8 @@ export class Oid4vciService {
         } catch (error) {
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
+            if (error instanceof PresentationRequiredByPolicy)
+                throw new BadRequestException(error.message);
             throw toHttpError(error);
         }
     }
@@ -245,6 +298,16 @@ export class Oid4vciService {
             throw new CredentialRequestException(
                 "credential_request_denied",
                 error.message,
+            );
+        }
+
+        // A fault of the issuer's configuration: the log names the policy,
+        // the wallet does not get it.
+        if (error instanceof MissingIssuancePolicy) {
+            this.logger.error(error.message);
+            throw new CredentialRequestException(
+                "credential_request_denied",
+                "The issuer cannot issue this credential at the moment.",
             );
         }
 
@@ -630,6 +693,12 @@ export class Oid4vciService {
                 tenantId,
                 credentialConfigurationId,
             );
+
+        await this.applyIssuancePolicy(
+            session,
+            credentialConfigurationId,
+            !!claimsResult?.deferred,
+        );
 
         this.logger.debug(
             `[${tenantId}] OID4VCI credential request authorized: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, deferred=${!!claimsResult?.deferred}, externalAs=${isExternalAsToken}, chainedAs=${isChainedAsToken}`,

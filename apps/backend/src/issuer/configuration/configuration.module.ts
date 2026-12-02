@@ -4,6 +4,7 @@ import { AttributeProviderModule } from "./attribute-provider/attribute-provider
 import { CredentialConfigModule } from "./credentials/credential-config.module.js";
 import { CredentialIssuanceModule } from "./credentials/credential-issuance.module.js";
 import { IssuanceConfigModule } from "./issuance/issuance-config.module.js";
+import { IssuancePolicyModule } from "./issuance-policy/issuance-policy.module.js";
 import { WebhookEndpointModule } from "./webhook-endpoint/webhook-endpoint.module.js";
 
 /**
@@ -20,6 +21,7 @@ import { WebhookEndpointModule } from "./webhook-endpoint/webhook-endpoint.modul
         CredentialConfigModule,
         CredentialIssuanceModule,
         IssuanceConfigModule,
+        IssuancePolicyModule,
         StatusListModule,
         WebhookEndpointModule,
     ],
@@ -28,6 +30,7 @@ import { WebhookEndpointModule } from "./webhook-endpoint/webhook-endpoint.modul
         CredentialConfigModule,
         CredentialIssuanceModule,
         IssuanceConfigModule,
+        IssuancePolicyModule,
         StatusListModule,
         WebhookEndpointModule,
     ],

@@ -1,0 +1,290 @@
+@use 'page';
+
+// Page heading and outlined cards, as on the key and trust list pages
+@include page.base;
+
+.page {
+  --content-columns: minmax(0, 3fr) minmax(0, 2fr);
+
+  gap: 16px;
+}
+
+.page-header .page-title {
+  margin: 0;
+  font: var(--mat-sys-headline-medium);
+  color: var(--mat-sys-on-surface);
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+
+  .delete-action:not([disabled]) mat-icon {
+    color: var(--mat-sys-error);
+  }
+}
+
+// The ownership notice shows only when it applies; without content it takes no gap
+app-config-ownership-notice {
+  display: contents;
+}
+
+mat-card {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+mat-card-header {
+  padding: 20px 20px 12px;
+}
+
+// More specific than Material's own :last-child padding rule of the card content
+mat-card mat-card-content {
+  max-width: 100%;
+  padding: 4px 20px 20px;
+}
+
+.hint {
+  margin: 0;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+
+  &.with-icon {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .hint-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+  }
+}
+
+// Overview card with a tinted header and the OID and version as tiles
+.hero {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mat-sys-primary) 7%, var(--mat-sys-surface)) 0%,
+    var(--mat-sys-surface) 60%
+  );
+
+  .hero-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--mat-sys-corner-large);
+    background: color-mix(in srgb, var(--mat-sys-primary) 16%, var(--mat-sys-surface));
+    font-size: 26px;
+    color: var(--mat-sys-primary);
+  }
+
+  mat-card-title {
+    font: var(--mat-sys-title-large);
+    overflow-wrap: anywhere;
+  }
+
+  mat-card-subtitle {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+  }
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+// The OID and the version, each as a tile
+.tile {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 8px 8px 16px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-surface-container-low);
+
+  .label {
+    font: var(--mat-sys-label-medium);
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+.tile-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+
+  code {
+    flex: 1;
+    min-width: 0;
+    font: var(--mat-sys-title-small);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--mat-sys-on-surface);
+    overflow-wrap: anywhere;
+  }
+}
+
+// The rules and the credential configs naming the policy side by side
+.content-grid {
+  display: grid;
+  grid-template-columns: var(--content-columns);
+  gap: 16px;
+  align-items: start;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: var(--mat-sys-corner-medium);
+}
+
+table {
+  @include page.data-table;
+
+  th.mat-mdc-header-cell {
+    border-top: 0;
+  }
+
+  // Versions and OIDs stay whole; a narrow card scrolls the table instead
+  th.mat-mdc-header-cell,
+  td.mat-mdc-cell {
+    white-space: nowrap;
+  }
+
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+  }
+}
+
+.badge {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: var(--mat-sys-corner-full);
+  background: var(--mat-sys-secondary-container);
+  font: var(--mat-sys-label-small);
+  color: var(--mat-sys-on-secondary-container);
+}
+
+// Each rule as a label above its value
+.rule-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.rule {
+  padding: 8px 12px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-surface-container-low);
+
+  dt {
+    font: var(--mat-sys-label-medium);
+    color: var(--mat-sys-on-surface-variant);
+  }
+
+  dd {
+    margin: 2px 0 0;
+    font: var(--mat-sys-body-medium);
+    color: var(--mat-sys-on-surface);
+    overflow-wrap: anywhere;
+  }
+}
+
+.version-rules {
+  h4 {
+    margin: 16px 0 4px;
+    font: var(--mat-sys-title-small);
+  }
+
+  .hint {
+    margin-bottom: 8px;
+  }
+}
+
+.reference-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reference {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 4px 2px 12px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-surface-container-low);
+
+  .label-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+    color: var(--mat-sys-primary);
+  }
+
+  .value {
+    flex: 1;
+    min-width: 0;
+    font: var(--mat-sys-body-medium);
+    color: var(--mat-sys-on-surface);
+    overflow-wrap: anywhere;
+  }
+}
+
+.loading-state {
+  margin: 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+@container (max-width: 960px) {
+  .content-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+// Says that only the history of a deleted policy is left
+.deleted-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-surface-container-high);
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface);
+}
+
+// Says which version the page shows when a session asked for an earlier one
+.recorded-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-tertiary-container);
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-tertiary-container);
+
+  span {
+    flex: 1 1 240px;
+  }
+}
+
+mat-card.recorded {
+  border-color: var(--mat-sys-tertiary);
+}

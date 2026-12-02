@@ -7,6 +7,7 @@ import { KeyChainEntity } from "../../crypto/key/entities/key-chain.entity.js";
 import { AttributeProviderEntity } from "../../issuer/configuration/attribute-provider/entities/attribute-provider.entity.js";
 import { CredentialConfig } from "../../issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../../issuer/configuration/issuance/entities/issuance-config.entity.js";
+import { IssuancePolicyEntity } from "../../issuer/configuration/issuance-policy/entities/issuance-policy.entity.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { StatusListEntity } from "../../issuer/status-list/entities/status-list.entity.js";
 import { TrustList } from "../../issuer/trust-list/entities/trust-list.entity.js";
@@ -40,6 +41,8 @@ export class ConfigBundleRepositories {
         readonly trustLists: Repository<TrustList>,
         @InjectRepository(FederationTrustAnchorEntity)
         readonly federationTrustAnchors: Repository<FederationTrustAnchorEntity>,
+        @InjectRepository(IssuancePolicyEntity)
+        readonly issuancePolicies: Repository<IssuancePolicyEntity>,
         @InjectRepository(StatusListEntity)
         readonly statusLists: Repository<StatusListEntity>,
     ) {}

@@ -34,6 +34,7 @@ const CONFIG_DOCUMENT_ROLES: Record<ConfigResourceKind, Role[]> = {
   WebhookEndpoint: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
   TrustList: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
   FederationTrustAnchor: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
+  IssuancePolicy: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
   StatusList: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
 };
 

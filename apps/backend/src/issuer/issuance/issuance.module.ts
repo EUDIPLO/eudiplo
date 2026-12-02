@@ -37,6 +37,14 @@ import {
     CREDENTIAL_CLAIMS_PROVIDER,
     type CredentialClaimsProvider,
 } from "../configuration/credentials/domain/credential-claims.js";
+import {
+    CREDENTIAL_CONFIGURATION_REPOSITORY,
+    type CredentialConfigurationRepository,
+} from "../configuration/credentials/ports/credential-configuration.repository.js";
+import {
+    ISSUANCE_POLICY_LOOKUP,
+    type IssuancePolicyLookup,
+} from "../configuration/credentials/ports/issuance-policy-lookup.js";
 import { IssuanceService } from "../configuration/issuance/issuance.service.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
@@ -76,6 +84,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
 import { AuthorizationModule } from "./oid4vci/authorization/authorization.module.js";
@@ -342,6 +351,17 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 ),
         },
         {
+            provide: ResolveSessionIssuancePolicies,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) => new ResolveSessionIssuancePolicies(configurations, policies),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -349,6 +369,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
+                ResolveSessionIssuancePolicies,
                 EVENT_RECORDER,
             ],
             useFactory: (
@@ -357,6 +378,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
+                issuancePolicies: ResolveSessionIssuancePolicies,
                 events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
@@ -369,6 +391,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                         getForTenant: (tenantId) =>
                             issuance.getIssuanceConfiguration(tenantId),
                     },
+                    issuancePolicies,
                     events,
                 ),
         },

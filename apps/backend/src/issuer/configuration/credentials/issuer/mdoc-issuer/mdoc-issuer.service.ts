@@ -26,8 +26,13 @@ import { parseX509Certificate } from "../../../../../shared/utils/x509-certifica
 import { mdocContext } from "../../../../../verifier/presentations/mdoc-context.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
+import {
+    CREDENTIAL_POLICY_OID_CLAIM,
+    MDOC_POLICY_NAMESPACE,
+} from "../../../issuance-policy/domain/issuance-policy.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -55,6 +60,8 @@ export interface MdocIssueOptions {
     issuanceSetId?: string;
     /** Wallet unit attestation that attested the holder key, if any. */
     walletUnit?: WalletUnitReference;
+    /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
+    issuancePolicy?: AppliedIssuancePolicy;
 }
 
 /**
@@ -104,6 +111,11 @@ export class MdocIssuerService {
             defaultNamespace,
             claims,
         );
+        if (options.issuancePolicy) {
+            issuer.addIssuerNamespace(MDOC_POLICY_NAMESPACE, {
+                [CREDENTIAL_POLICY_OID_CLAIM]: options.issuancePolicy.oid,
+            });
+        }
 
         // Get signing certificate
         const certificate = await this.certService.find({
@@ -245,6 +257,7 @@ export class MdocIssuerService {
                 credentialConfigurationId: credentialConfiguration.id,
                 format: "mso_mdoc",
                 configuration: credentialConfiguration,
+                issuancePolicy: options.issuancePolicy,
                 payload: {
                     docType,
                     claims,

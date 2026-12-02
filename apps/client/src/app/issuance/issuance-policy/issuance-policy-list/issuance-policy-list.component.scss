@@ -1,0 +1,39 @@
+@use 'page';
+
+// Heading, table card with search and states, as on the attribute provider list
+@include page.base;
+@include page.list-page;
+@include page.linked-rows;
+
+table {
+  @include page.data-table;
+
+  .mat-column-version,
+  .mat-column-rules {
+    width: 1%;
+    white-space: nowrap;
+  }
+}
+
+.oid-cell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  color: var(--mat-sys-on-surface-variant);
+  // Wraps at the dots of the OID, not after any digit
+  overflow-wrap: break-word;
+}
+
+@container (max-width: 600px) {
+  .search-bar {
+    flex: 1 1 100%;
+  }
+}
+
+// Phones: the list leaves the OID and the counts to the policy's page
+@container (max-width: 560px) {
+  .mat-column-oid,
+  .mat-column-version,
+  .mat-column-rules {
+    display: none;
+  }
+}

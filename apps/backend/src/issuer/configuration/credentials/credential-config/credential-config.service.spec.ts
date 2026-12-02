@@ -33,6 +33,7 @@ function setup(stored: Record<string, unknown> = {}) {
         { getPresentationConfig: vi.fn() } as never,
         auditLog as never,
         issuedCredentials,
+        { assertCredentialConfigMeetsPolicy: vi.fn() } as never,
     );
     return { service, repository, issuedCredentials, auditLog };
 }

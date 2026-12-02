@@ -32,6 +32,7 @@ export const TENANT_FOLDER_RESOURCES: readonly TenantFolderResource[] = [
     },
     { kind: "AttributeProvider", directory: "attribute-providers" },
     { kind: "WebhookEndpoint", directory: "webhook-endpoints" },
+    { kind: "IssuancePolicy", directory: "issuance/policies" },
     {
         kind: "IssuanceConfig",
         file: "issuance/issuance.json",

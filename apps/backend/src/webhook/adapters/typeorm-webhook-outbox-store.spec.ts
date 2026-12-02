@@ -1,8 +1,8 @@
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-    webhookOutboxStoreEntities,
     webhookOutboxStoreContract,
+    webhookOutboxStoreEntities,
 } from "../../../test/webhook/webhook-outbox-store.contract.js";
 
 let db: DataSource;
