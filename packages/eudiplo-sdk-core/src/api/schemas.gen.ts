@@ -12114,6 +12114,119 @@ export const StatusListResponseDtoSchema = {
     ]
 } as const;
 
+export const StatusListPublishedChangesDtoSchema = {
+    type: 'object',
+    properties: {
+        count: {
+            type: 'number',
+            description: 'Number of `credential.status_changed` events whose values the tokens include and the previous tokens of the list did not'
+        },
+        firstSequence: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Sequence of the first of these events, if any'
+        },
+        lastSequence: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'Sequence of the last of these events, if any'
+        },
+        eventIds: {
+            description: 'IDs of these events, when there are at most 100',
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    },
+    required: [
+        'count',
+        'firstSequence',
+        'lastSequence'
+    ]
+} as const;
+
+export const StatusListPublicationDtoSchema = {
+    type: 'object',
+    properties: {
+        eventId: {
+            type: 'string',
+            description: 'ID of the `status_list.published` event'
+        },
+        sequence: {
+            type: 'number',
+            description: 'Sequence of the event in the register'
+        },
+        timestamp: {
+            type: 'string',
+            description: 'When the tokens were stored and served from then on, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)'
+        },
+        trigger: {
+            enum: [
+                'created',
+                'status_changed',
+                'refreshed',
+                'key_chain_changed',
+                'imported'
+            ],
+            type: 'string',
+            description: 'What led to the new tokens'
+        },
+        listVersion: {
+            type: 'number',
+            description: 'List version the tokens were signed from'
+        },
+        previousListVersion: {
+            type: [
+                'number',
+                'null'
+            ],
+            description: 'List version of the previous recorded publication; null for the first, or when the previous record was not found'
+        },
+        iat: {
+            type: 'number',
+            description: '`iat` of both tokens (seconds since epoch)'
+        },
+        exp: {
+            type: 'number',
+            description: '`exp` of both tokens (seconds since epoch)'
+        },
+        ttl: {
+            type: 'number',
+            description: '`ttl` of both tokens (seconds)'
+        },
+        jwtDigest: {
+            type: 'string',
+            description: '`sha-256:` and the hex SHA-256 of the JWT as served (`application/statuslist+jwt`)'
+        },
+        cwtDigest: {
+            type: 'string',
+            description: '`sha-256:` and the hex SHA-256 of the CWT bytes as served (`application/statuslist+cwt`)'
+        },
+        changes: {
+            $ref: '#/components/schemas/StatusListPublishedChangesDto'
+        }
+    },
+    required: [
+        'eventId',
+        'sequence',
+        'timestamp',
+        'trigger',
+        'listVersion',
+        'previousListVersion',
+        'iat',
+        'exp',
+        'ttl',
+        'jwtDigest',
+        'cwtDigest',
+        'changes'
+    ]
+} as const;
+
 export const CreateStatusListDtoSchema = {
     type: 'object',
     properties: {

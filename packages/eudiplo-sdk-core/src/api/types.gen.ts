@@ -5697,6 +5697,73 @@ export type StatusListResponseDto = {
     expiresAt?: string | null;
 };
 
+export type StatusListPublishedChangesDto = {
+    /**
+     * Number of `credential.status_changed` events whose values the tokens include and the previous tokens of the list did not
+     */
+    count: number;
+    /**
+     * Sequence of the first of these events, if any
+     */
+    firstSequence: number | null;
+    /**
+     * Sequence of the last of these events, if any
+     */
+    lastSequence: number | null;
+    /**
+     * IDs of these events, when there are at most 100
+     */
+    eventIds?: Array<string>;
+};
+
+export type StatusListPublicationDto = {
+    /**
+     * ID of the `status_list.published` event
+     */
+    eventId: string;
+    /**
+     * Sequence of the event in the register
+     */
+    sequence: number;
+    /**
+     * When the tokens were stored and served from then on, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)
+     */
+    timestamp: string;
+    /**
+     * What led to the new tokens
+     */
+    trigger: 'created' | 'status_changed' | 'refreshed' | 'key_chain_changed' | 'imported';
+    /**
+     * List version the tokens were signed from
+     */
+    listVersion: number;
+    /**
+     * List version of the previous recorded publication; null for the first, or when the previous record was not found
+     */
+    previousListVersion: number | null;
+    /**
+     * `iat` of both tokens (seconds since epoch)
+     */
+    iat: number;
+    /**
+     * `exp` of both tokens (seconds since epoch)
+     */
+    exp: number;
+    /**
+     * `ttl` of both tokens (seconds)
+     */
+    ttl: number;
+    /**
+     * `sha-256:` and the hex SHA-256 of the JWT as served (`application/statuslist+jwt`)
+     */
+    jwtDigest: string;
+    /**
+     * `sha-256:` and the hex SHA-256 of the CWT bytes as served (`application/statuslist+cwt`)
+     */
+    cwtDigest: string;
+    changes: StatusListPublishedChangesDto;
+};
+
 export type CreateStatusListDto = {
     /**
      * Credential configuration ID to bind this list exclusively to. Leave empty for a shared list.
@@ -7967,7 +8034,7 @@ export type EventRegisterControllerListData = {
         /**
          * Only events of these types. Repeat the parameter for several.
          */
-        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed'>;
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | 'status_list.published' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | 'status_list.published'>;
         /**
          * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
          */
@@ -10718,6 +10785,43 @@ export type StatusListManagementControllerUpdateListResponses = {
 };
 
 export type StatusListManagementControllerUpdateListResponse = StatusListManagementControllerUpdateListResponses[keyof StatusListManagementControllerUpdateListResponses];
+
+export type StatusListManagementControllerGetPublicationsData = {
+    body?: never;
+    path: {
+        /**
+         * The status list ID
+         */
+        listId: string;
+    };
+    query?: {
+        /**
+         * Only publications recorded before this event sequence: pass the last sequence of the previous page to read on.
+         */
+        beforeSequence?: number;
+        /**
+         * Maximum number of publications (1–100, default 20)
+         */
+        limit?: number;
+    };
+    url: '/api/status-lists/{listId}/publications';
+};
+
+export type StatusListManagementControllerGetPublicationsErrors = {
+    /**
+     * Status list not found
+     */
+    404: unknown;
+};
+
+export type StatusListManagementControllerGetPublicationsResponses = {
+    /**
+     * The publications, newest first
+     */
+    200: Array<StatusListPublicationDto>;
+};
+
+export type StatusListManagementControllerGetPublicationsResponse = StatusListManagementControllerGetPublicationsResponses[keyof StatusListManagementControllerGetPublicationsResponses];
 
 export type BulkRevocationControllerListData = {
     body?: never;

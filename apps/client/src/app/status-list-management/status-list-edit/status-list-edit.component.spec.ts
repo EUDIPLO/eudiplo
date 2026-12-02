@@ -82,7 +82,10 @@ describe('StatusListEditComponent Save', () => {
         provideRouter([]),
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => listId } } } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
-        { provide: StatusListManagementService, useValue: { createList, getList, updateList } },
+        {
+          provide: StatusListManagementService,
+          useValue: { createList, getList, updateList, getPublications: async () => [] },
+        },
         {
           provide: CredentialConfigService,
           useValue: { loadConfigurations: vi.fn().mockResolvedValue([]) },
@@ -228,6 +231,11 @@ describe('StatusListEditComponent Save', () => {
 
     expect(element.querySelector('app-read-only-notice')?.textContent).toContain(
       'Read-only: changing this status list needs the issuance:manage role.'
+    );
+    // The publication history is event register data (audit:read).
+    expect(element.querySelector('app-status-list-publications')).toBeNull();
+    expect(element.textContent).toContain(
+      'Reading the publication history needs the audit:read role.'
     );
     expect(fixture.componentInstance.form.disabled).toBe(true);
     expect(save.getAttribute('aria-disabled')).toBe('true');
