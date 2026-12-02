@@ -462,12 +462,9 @@ export class DeferredCredentialService {
                     interval: retrieval.interval,
                 });
             case "rejected":
-                throw new DeferredCredentialException(
-                    "credential_request_denied",
-                    retrieval.message,
-                );
             case "failed":
-                // Section 9.3: the issuer can no longer issue the credential.
+                // Section 9.3: the issuer can no longer issue the credential,
+                // because it failed or an approver rejected the request.
                 throw new DeferredCredentialException(
                     "credential_request_denied",
                     retrieval.message,
