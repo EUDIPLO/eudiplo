@@ -302,6 +302,47 @@ export type ImportTenantDto = {
          */
         enableAggregation?: boolean;
     };
+    /**
+     * Push status list tokens to S3-compatible object storage.
+     */
+    statusListPublication?: {
+        /**
+         * S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).
+         */
+        type: 's3';
+        /**
+         * URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.
+         */
+        endpoint: string;
+        /**
+         * Region of the bucket, for example eu-central-1.
+         */
+        region: string;
+        /**
+         * Bucket the tokens are written to.
+         */
+        bucket: string;
+        /**
+         * Key prefix of the objects, ending in `/`. Default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.
+         */
+        prefix?: string;
+        /**
+         * Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.
+         */
+        forcePathStyle?: boolean;
+        /**
+         * Access key ID of the credentials that may write the objects.
+         */
+        accessKeyId: string;
+        /**
+         * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.
+         */
+        secretAccessKey: string;
+        /**
+         * HTTPS URL under which the bucket's objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.
+         */
+        publicBaseUrl?: string;
+    };
 };
 
 export type SessionStorageConfig = {
@@ -629,7 +670,7 @@ export type UpdateDefaultAccessKeyChainDto = {
 export type AuditLogResponseDto = {
     id: string;
     tenantId: string;
-    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
+    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'status_list_publication_updated' | 'status_list_publication_removed' | 'status_list_publication_failed' | 'status_list_publication_recovered' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
     actorType: 'user' | 'client' | 'system';
     actorId?: string;
     actorDisplay?: string;
@@ -1264,6 +1305,20 @@ export type RotationPolicyResponseDto = {
     nextRotationAt?: string;
 };
 
+/**
+ * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+ */
+export type CredentialHeadersDto = {
+    /**
+     * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+     */
+    x5u?: boolean;
+    /**
+     * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+     */
+    thumbprint?: boolean;
+};
+
 export type KeyChainResponseDto = {
     /**
      * Unique identifier for the key chain.
@@ -1321,6 +1376,10 @@ export type KeyChainResponseDto = {
      * Rotation policy configuration.
      */
     rotationPolicy: RotationPolicyResponseDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither. Absent when none is set.
+     */
+    credentialHeaders?: CredentialHeadersDto;
     /**
      * Timestamp when the key chain was created.
      */
@@ -1410,6 +1469,10 @@ export type KeyChainExportDto = {
      * Rotation policy.
      */
     rotationPolicy?: ExportRotationPolicyDto;
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto;
 };
 
 export type KeyChainCsrResponseDto = {
@@ -1471,6 +1534,19 @@ export type KeyChainCreateDto = {
          * Certificate validity period in days for generated leaf certificates.
          */
         certValidityDays?: number;
+    };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
     };
 };
 
@@ -1606,6 +1682,19 @@ export type KeyChainImportDto = {
          */
         certValidityDays?: number;
     };
+    /**
+     * Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type RotationPolicyUpdateDto = {
@@ -1649,6 +1738,19 @@ export type KeyChainUpdateDto = {
      * Active certificate chain in PEM format, leaf first, for example the certificate an external CA issued for a CSR from `GET /api/key-chain/{id}/csr`. The leaf must hold the public key of the active key, and each further certificate must have issued the one before it.
      */
     activeCertificate?: string;
+    /**
+     * Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.
+     */
+    credentialHeaders?: CredentialHeadersDto & {
+        /**
+         * Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.
+         */
+        x5u?: boolean;
+        /**
+         * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
+         */
+        thumbprint?: boolean;
+    };
 };
 
 export type KeyChainReferenceDto = {
@@ -1986,9 +2088,9 @@ export type WebhookEndpointEntity = {
     url: string;
     auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
     /**
-     * Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.
+     * Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
     tenant: TenantEntity;
 };
 
@@ -2320,9 +2422,9 @@ export type ClaimFieldDefinitionDto = {
      */
     type: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array';
     /**
-     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD) and "date-time" an RFC 3339 date-time; claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds), SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string.
+     * JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD), "date-time" an RFC 3339 date-time and "byte" a base64 or base64url value (not a data URL); claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes, SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string. mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".
      */
-    format?: 'date' | 'date-time';
+    format?: 'date' | 'date-time' | 'byte';
     /**
      * Default value
      */
@@ -2441,6 +2543,9 @@ export type KeyChainEntity = {
     retiredKeys?: Array<{
         [key: string]: unknown;
     }> | null;
+    credentialHeaders?: {
+        [key: string]: unknown;
+    } | null;
     createdAt: string;
     /**
      * The timestamp when the key chain was last updated.
@@ -2463,6 +2568,14 @@ export type ActiveCredentialPolicy = {
 };
 
 export type CredentialConfig = {
+    /**
+     * Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.
+     */
+    version: number;
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2567,7 +2680,36 @@ export type CredentialConfig = {
     lifeTime?: number;
 };
 
+export type CredentialConfigVersionResponseDto = {
+    /**
+     * ID of the credential configuration
+     */
+    credentialConfigId: string;
+    /**
+     * Tenant identifier
+     */
+    tenantId: string;
+    /**
+     * Version number
+     */
+    version: number;
+    /**
+     * The versioned fields of the configuration in this version: every field of the configuration except id, description, disabled, schemaMeta and webhookEndpointId; unset fields are left out.
+     */
+    content: {
+        [key: string]: unknown;
+    };
+    /**
+     * When this version was stored
+     */
+    createdAt: string;
+};
+
 export type CredentialConfigCreate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -2666,6 +2808,10 @@ export type CredentialConfigCreate = {
 };
 
 export type CredentialConfigUpdate = {
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.
+     */
+    disabled?: boolean;
     config?: IssuerMetadataCredentialConfig;
     /**
      * VCT as a URI string (e.g., urn:eudi:pid:de:1) or as an object for EUDIPLO-hosted VCT
@@ -4596,7 +4742,7 @@ export type WebhookEventDto = {
      * Position of the event among the tenant's webhook events: increases by one per event, without gaps.
      */
     sequence: number;
-    type: 'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed';
+    type: 'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered';
     occurredAt: string;
     session?: string | null;
     /**
@@ -4732,6 +4878,17 @@ export type SessionIssuancePolicyDto = {
      * Policy OID that credentials of this configuration carry as `credential_policy_oid`.
      */
     oid: string;
+};
+
+export type SessionCredentialConfigVersionDto = {
+    /**
+     * ID of the credential configuration.
+     */
+    credentialConfigurationId: string;
+    /**
+     * Version of the credential configuration when the offer was created or, once a credential of it was issued, the version it was issued under. Each version is readable under /issuer/credentials/{id}/versions/{version}.
+     */
+    version: number;
 };
 
 export type VerificationProvenanceDto = {
@@ -4890,6 +5047,12 @@ export type OfferRequestDto = {
      */
     offerLifetimeSeconds?: number;
     /**
+     * Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration's lifeTime (one year for an mDOC without lifeTime) or its issuance policy's maxCredentialLifetimeSeconds is refused with 400. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.
+     */
+    credentialLifetimeSeconds?: {
+        [key: string]: number;
+    };
+    /**
      * Your own reference for this offer, e.g. an order or case id. Stored in plaintext, searchable in the session list, included in webhooks and kept when the session is anonymized. Must not contain personal data.
      */
     reference?: string;
@@ -4979,6 +5142,18 @@ export type Session = {
      * and updated with the version that applied when a credential is issued.
      */
     issuancePolicies?: Array<SessionIssuancePolicyDto> | null;
+    /**
+     * Version of each credential configuration of the session. Recorded when
+     * the offer is created and updated with the version a credential was
+     * issued under, also when it is issued later (deferred).
+     */
+    credentialConfigVersions?: Array<SessionCredentialConfigVersionDto> | null;
+    /**
+     * Credential lifetime in seconds per credential configuration ID, as the offer set it. Credentials of the configuration are issued with it, unless its lifeTime is shorter when they are signed.
+     */
+    credentialLifetimes?: {
+        [key: string]: number;
+    } | null;
     /**
      * Structured outcome (success or failure, who decided it, provenance and
      * diagnostics, per credential). Set when a presentation is answered or a
@@ -5650,6 +5825,71 @@ export type UpdateStatusListConfigDto = {
     enableAggregation?: boolean | null;
 };
 
+/**
+ * Push status list tokens to S3-compatible object storage.
+ */
+export type StatusListPublicationTargetDto = {
+    /**
+     * S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …).
+     */
+    type: 's3';
+    /**
+     * URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push.
+     */
+    endpoint: string;
+    /**
+     * Region of the bucket, for example eu-central-1.
+     */
+    region: string;
+    /**
+     * Bucket the tokens are written to.
+     */
+    bucket: string;
+    /**
+     * Key prefix of the objects, ending in `/`. Default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.
+     */
+    prefix?: string;
+    /**
+     * Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.
+     */
+    forcePathStyle?: boolean;
+    /**
+     * Access key ID of the credentials that may write the objects.
+     */
+    accessKeyId: string;
+    /**
+     * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.
+     */
+    secretAccessKey: string;
+    /**
+     * HTTPS URL under which the bucket's objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.
+     */
+    publicBaseUrl?: string;
+};
+
+export type StatusListPublicationStateDto = {
+    /**
+     * Whether the list's current tokens still have to be pushed to the publication target.
+     */
+    pending: boolean;
+    /**
+     * When the tokens were last pushed.
+     */
+    publishedAt?: string | null;
+    /**
+     * Failed pushes since the last successful one.
+     */
+    attempts: number;
+    /**
+     * When a failed push is tried again.
+     */
+    retryAt?: string | null;
+    /**
+     * Why the last push failed; null after a successful one.
+     */
+    error?: string | null;
+};
+
 export type StatusListResponseDto = {
     /**
      * Unique identifier for the status list
@@ -5684,9 +5924,17 @@ export type StatusListResponseDto = {
      */
     availableEntries: number;
     /**
-     * The public URI for this status list
+     * The URI credentials reference for this status list: EUDIPLO's endpoint, or the JWT at the publication target for a list created while the target had a publicBaseUrl.
      */
     uri: string;
+    /**
+     * The URI mDOC credentials reference for the CWT. The same as uri unless the list is served from the publication target.
+     */
+    cwtUri: string;
+    /**
+     * State of the push of the list's tokens to the tenant's publication target. Without a target, pending stays true and nothing is pushed.
+     */
+    publication: StatusListPublicationStateDto;
     /**
      * Creation timestamp
      */
@@ -5695,6 +5943,73 @@ export type StatusListResponseDto = {
      * JWT expiration timestamp. Null if JWT has not been generated yet.
      */
     expiresAt?: string | null;
+};
+
+export type StatusListPublishedChangesDto = {
+    /**
+     * Number of `credential.status_changed` events whose values the tokens include and the previous tokens of the list did not
+     */
+    count: number;
+    /**
+     * Sequence of the first of these events, if any
+     */
+    firstSequence: number | null;
+    /**
+     * Sequence of the last of these events, if any
+     */
+    lastSequence: number | null;
+    /**
+     * IDs of these events, when there are at most 100
+     */
+    eventIds?: Array<string>;
+};
+
+export type StatusListPublicationDto = {
+    /**
+     * ID of the `status_list.published` event
+     */
+    eventId: string;
+    /**
+     * Sequence of the event in the register
+     */
+    sequence: number;
+    /**
+     * When the tokens were stored and served from then on, UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)
+     */
+    timestamp: string;
+    /**
+     * What led to the new tokens
+     */
+    trigger: 'created' | 'status_changed' | 'refreshed' | 'key_chain_changed' | 'imported';
+    /**
+     * List version the tokens were signed from
+     */
+    listVersion: number;
+    /**
+     * List version of the previous recorded publication; null for the first, or when the previous record was not found
+     */
+    previousListVersion: number | null;
+    /**
+     * `iat` of both tokens (seconds since epoch)
+     */
+    iat: number;
+    /**
+     * `exp` of both tokens (seconds since epoch)
+     */
+    exp: number;
+    /**
+     * `ttl` of both tokens (seconds)
+     */
+    ttl: number;
+    /**
+     * `sha-256:` and the hex SHA-256 of the JWT as served (`application/statuslist+jwt`)
+     */
+    jwtDigest: string;
+    /**
+     * `sha-256:` and the hex SHA-256 of the CWT bytes as served (`application/statuslist+cwt`)
+     */
+    cwtDigest: string;
+    changes: StatusListPublishedChangesDto;
 };
 
 export type CreateStatusListDto = {
@@ -5757,7 +6072,7 @@ export type ReconcileStatusListsDto = {
 };
 
 export type RegisterBehindFindingDto = {
-    reason: 'expected_head_missing' | 'expected_head_mismatch' | 'status_changes_not_in_register';
+    reason: 'expected_head_missing' | 'expected_head_mismatch' | 'status_changes_not_in_register' | 'published_token_not_in_register';
     message: string;
 };
 
@@ -5967,7 +6282,7 @@ export type CreateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
 };
 
 export type UpdateWebhookEndpointDto = {
@@ -6014,7 +6329,7 @@ export type UpdateWebhookEndpointDto = {
             value: string;
         };
     };
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'> | null;
 };
 
 export type AuthenticationMethodNone = {
@@ -7186,9 +7501,9 @@ export type SessionWebhookConfig = {
      */
     includeRawTokensFor?: Array<string>;
     /**
-     * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+     * Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
      */
-    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
+    events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'>;
     /**
      * The URL to which the webhook will send notifications.
      */
@@ -7237,9 +7552,9 @@ export type PresentationRequest = {
          */
         includeRawTokensFor?: Array<string>;
         /**
-         * Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
+         * Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.
          */
-        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'>;
+        events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered'>;
     };
     /**
      * Optional transaction data to include in the OID4VP request.
@@ -8085,7 +8400,7 @@ export type EventRegisterControllerListData = {
         /**
          * Only events of these types. Repeat the parameter for several.
          */
-        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | 'status_list.reconciled' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'credential.status_changed' | 'status_list.reconciled'>;
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled'>;
         /**
          * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
          */
@@ -8345,11 +8660,11 @@ export type AuditLogControllerGetAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'status_list_publication_updated' | 'status_list_publication_removed' | 'status_list_publication_failed' | 'status_list_publication_recovered' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'status_list_publication_updated' | 'status_list_publication_removed' | 'status_list_publication_failed' | 'status_list_publication_recovered' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'status_list_publication' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -8399,11 +8714,11 @@ export type AuditLogControllerSearchAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'status_list_publication_updated' | 'status_list_publication_removed' | 'status_list_publication_failed' | 'status_list_publication_recovered' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'status_list_publication_updated' | 'status_list_publication_removed' | 'status_list_publication_failed' | 'status_list_publication_recovered' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'status_list_reconciled' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'status_list_publication' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -9348,6 +9663,10 @@ export type CredentialConfigControllerUpdateCredentialConfigurationErrors = {
      * revokeOnDisclosurePolicyChange=true from a client limited to other credential configurations (allowedIssuanceConfigs)
      */
     403: unknown;
+    /**
+     * A concurrent change stored the same version first; repeat the request
+     */
+    409: unknown;
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
@@ -9355,6 +9674,51 @@ export type CredentialConfigControllerUpdateCredentialConfigurationResponses = {
 };
 
 export type CredentialConfigControllerUpdateCredentialConfigurationResponse = CredentialConfigControllerUpdateCredentialConfigurationResponses[keyof CredentialConfigControllerUpdateCredentialConfigurationResponses];
+
+export type CredentialConfigControllerGetVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions';
+};
+
+export type CredentialConfigControllerGetVersionsErrors = {
+    /**
+     * No version of this credential configuration ID
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionsResponses = {
+    200: Array<CredentialConfigVersionResponseDto>;
+};
+
+export type CredentialConfigControllerGetVersionsResponse = CredentialConfigControllerGetVersionsResponses[keyof CredentialConfigControllerGetVersionsResponses];
+
+export type CredentialConfigControllerGetVersionData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/issuer/credentials/{id}/versions/{version}';
+};
+
+export type CredentialConfigControllerGetVersionErrors = {
+    /**
+     * Version not found
+     */
+    404: unknown;
+};
+
+export type CredentialConfigControllerGetVersionResponses = {
+    200: CredentialConfigVersionResponseDto;
+};
+
+export type CredentialConfigControllerGetVersionResponse = CredentialConfigControllerGetVersionResponses[keyof CredentialConfigControllerGetVersionResponses];
 
 export type IssuancePolicyControllerGetAllData = {
     body?: never;
@@ -10731,6 +11095,55 @@ export type StatusListConfigControllerUpdateConfigResponses = {
 
 export type StatusListConfigControllerUpdateConfigResponse = StatusListConfigControllerUpdateConfigResponses[keyof StatusListConfigControllerUpdateConfigResponses];
 
+export type StatusListPublicationControllerRemoveTargetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/status-list-config/publication';
+};
+
+export type StatusListPublicationControllerRemoveTargetErrors = {
+    /**
+     * Status lists are served from the target.
+     */
+    409: unknown;
+};
+
+export type StatusListPublicationControllerRemoveTargetResponses = {
+    /**
+     * Target removed
+     */
+    204: void;
+};
+
+export type StatusListPublicationControllerRemoveTargetResponse = StatusListPublicationControllerRemoveTargetResponses[keyof StatusListPublicationControllerRemoveTargetResponses];
+
+export type StatusListPublicationControllerGetTargetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/status-list-config/publication';
+};
+
+export type StatusListPublicationControllerGetTargetResponses = {
+    200: StatusListPublicationTargetDto;
+};
+
+export type StatusListPublicationControllerGetTargetResponse = StatusListPublicationControllerGetTargetResponses[keyof StatusListPublicationControllerGetTargetResponses];
+
+export type StatusListPublicationControllerSetTargetData = {
+    body: StatusListPublicationTargetDto;
+    path?: never;
+    query?: never;
+    url: '/api/status-list-config/publication';
+};
+
+export type StatusListPublicationControllerSetTargetResponses = {
+    200: StatusListPublicationTargetDto;
+};
+
+export type StatusListPublicationControllerSetTargetResponse = StatusListPublicationControllerSetTargetResponses[keyof StatusListPublicationControllerSetTargetResponses];
+
 export type StatusListManagementControllerGetListsData = {
     body?: never;
     path?: never;
@@ -10836,6 +11249,43 @@ export type StatusListManagementControllerUpdateListResponses = {
 };
 
 export type StatusListManagementControllerUpdateListResponse = StatusListManagementControllerUpdateListResponses[keyof StatusListManagementControllerUpdateListResponses];
+
+export type StatusListManagementControllerGetPublicationsData = {
+    body?: never;
+    path: {
+        /**
+         * The status list ID
+         */
+        listId: string;
+    };
+    query?: {
+        /**
+         * Only publications recorded before this event sequence: pass the last sequence of the previous page to read on.
+         */
+        beforeSequence?: number;
+        /**
+         * Maximum number of publications (1–100, default 20)
+         */
+        limit?: number;
+    };
+    url: '/api/status-lists/{listId}/publications';
+};
+
+export type StatusListManagementControllerGetPublicationsErrors = {
+    /**
+     * Status list not found
+     */
+    404: unknown;
+};
+
+export type StatusListManagementControllerGetPublicationsResponses = {
+    /**
+     * The publications, newest first
+     */
+    200: Array<StatusListPublicationDto>;
+};
+
+export type StatusListManagementControllerGetPublicationsResponse = StatusListManagementControllerGetPublicationsResponses[keyof StatusListManagementControllerGetPublicationsResponses];
 
 export type StatusListManagementControllerReconcileData = {
     body: ReconcileStatusListsDto;

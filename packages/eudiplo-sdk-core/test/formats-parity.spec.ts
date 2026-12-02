@@ -12,6 +12,12 @@ const SAMPLES = [
   "2026-11-20T10:15:30",
   "2026-12-31T23:59:60Z",
   "2026-11-20T10:15:30+24:00",
+  "/9j/4AAQSkZJRg==",
+  "_9j_4AAQSkZJRg",
+  "/9j/4AAQSkZJRg",
+  "data:image/jpeg;base64,/9j/",
+  "abc==",
+  "a",
   "",
 ];
 

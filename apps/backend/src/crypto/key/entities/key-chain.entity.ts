@@ -8,6 +8,7 @@ import {
 } from "typeorm";
 import { TenantEntity } from "../../../auth/tenant/entities/tenant.entity.js";
 import { EncryptedJsonTransformer } from "../../../platform/data-encryption/index.js";
+import type { CredentialHeaders } from "../domain/credential-headers.js";
 import {
     type RetiredSigningKey,
     retiredKeysOf,
@@ -206,6 +207,18 @@ export class KeyChainEntity {
      */
     @Column("json", { nullable: true })
     retiredKeys?: RetiredSigningKey[] | null;
+
+    // ─────────────────────────────────────────────────────────
+    // CREDENTIAL HEADERS
+    // ─────────────────────────────────────────────────────────
+
+    /**
+     * Headers that credentials signed with this attestation key chain carry
+     * besides the certificate chain: `x5u` and the certificate thumbprint.
+     * Null when none is set.
+     */
+    @Column("json", { nullable: true })
+    credentialHeaders?: CredentialHeaders | null;
 
     // ─────────────────────────────────────────────────────────
     // TIMESTAMPS

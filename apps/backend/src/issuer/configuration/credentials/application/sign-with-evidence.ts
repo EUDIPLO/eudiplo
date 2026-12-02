@@ -2,6 +2,7 @@ import { digestOf } from "../../../../event-register/domain/digest.js";
 import type { EventRecorder } from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type { AppliedIssuancePolicy } from "../domain/credential-issuer-format.js";
+import type { CredentialLifetime } from "../domain/credential-lifetime.js";
 
 export interface CredentialSigningEvidence {
     session: Pick<SessionData, "id" | "tenantId" | "reference">;
@@ -9,8 +10,15 @@ export interface CredentialSigningEvidence {
     format: string;
     /** The credential configuration as applied; only its digest is recorded. */
     configuration: unknown;
+    /** Version of the credential configuration as applied. */
+    configurationVersion?: number;
     /** The issuance policy the credential is issued under, if any. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /**
+     * The lifetime the credential is issued with, before rounding and the
+     * caps of the maintenance period and the signing certificate.
+     */
+    lifetime?: CredentialLifetime;
     /** What the issuer signs, before signing; only its digest is recorded. */
     payload: unknown;
     statusList?: { uri: string; index: number };
@@ -50,7 +58,12 @@ export async function signWithEvidence(
                 evidence.payload,
             ),
             configurationDigest: digestOf(evidence.configuration),
+            ...(evidence.configurationVersion !== undefined
+                ? { configurationVersion: evidence.configurationVersion }
+                : {}),
             statusList: evidence.statusList ?? null,
+            lifetimeSeconds: evidence.lifetime?.seconds ?? null,
+            lifetimeSource: evidence.lifetime?.source ?? null,
             ...(evidence.issuancePolicy
                 ? { issuancePolicy: evidence.issuancePolicy }
                 : {}),

@@ -18,12 +18,14 @@ import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     activeCredentialsLackStatusManagement,
 } from "../domain/active-credential-policy.js";
+import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
 import { walletUnitRevocationProblems } from "../domain/wallet-unit-revocation-policy.js";
 import {
     AttestationLoS,
     SchemaMetaBindingType,
     SchemaMetaFrameworkType,
 } from "../dto/schema-meta-config.schema.js";
+import type { ClaimFieldDefinition } from "../utils/types.js";
 import { ClaimConstraintsSchema } from "./claim-constraints.schema.js";
 import { SubjectBindingSchema } from "./subject-binding.schema.js";
 
@@ -59,7 +61,7 @@ const ClaimFieldDefinitionSchema: z.ZodTypeAny = z.lazy(() =>
                 .enum(CLAIM_FIELD_FORMATS)
                 .optional()
                 .describe(
-                    'JSON Schema format of a "string" claim: "date" for an RFC 3339 full-date (YYYY-MM-DD), "date-time" for an RFC 3339 date-time. Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds); SD-JWT VC credentials issue the string unchanged. Only allowed with type "string".',
+                    'JSON Schema format of a "string" claim: "date" for an RFC 3339 full-date (YYYY-MM-DD), "date-time" for an RFC 3339 date-time, "byte" for a base64 or base64url value (not a data URL). Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes; SD-JWT VC credentials issue the string unchanged. Only allowed with type "string". mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".',
                 ),
             defaultValue: z
                 .unknown()
@@ -608,6 +610,12 @@ export const CredentialConfigCreateSchema = z
             .describe(
                 "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
             ),
+        disabled: z
+            .boolean()
+            .optional()
+            .describe(
+                "Disable the configuration: it is left out of the issuer metadata, and new offers, the redemption of open offers and refresh tokens of sessions that include it are refused. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working. Default false.",
+            ),
         approval: DeferredApprovalRuleSchema.nullable()
             .optional()
             .describe(
@@ -625,6 +633,14 @@ export const CredentialConfigCreateSchema = z
         }
         for (const problem of walletUnitRevocationProblems(value)) {
             context.addIssue({ code: "custom", ...problem });
+        }
+        if (value.config.format === "mso_mdoc") {
+            for (const problem of mdocImageFieldProblems(
+                value.fields as ClaimFieldDefinition[] | undefined,
+                value.config.docType,
+            )) {
+                context.addIssue({ code: "custom", ...problem });
+            }
         }
     })
     .describe("Payload for creating credential issuance configuration.");

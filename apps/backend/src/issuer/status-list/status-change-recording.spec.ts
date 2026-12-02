@@ -221,7 +221,11 @@ describe("StatusListService status change recording", () => {
             API_CHANGE,
         );
 
-        expect(regenerateListTokens).toHaveBeenCalledWith("tenant-1", "list-1");
+        expect(regenerateListTokens).toHaveBeenCalledWith(
+            "tenant-1",
+            "list-1",
+            "status_changed",
+        );
         expect(events()[0]?.publishedAt).toBeInstanceOf(Date);
     });
 
@@ -248,6 +252,7 @@ describe("StatusListService status change recording", () => {
             type: "credential.status_changed",
             details: expect.objectContaining({
                 statusListId: "list-1",
+                listVersion: 2,
                 index: 0,
                 previousStatus: 0,
                 status: 1,
@@ -259,6 +264,40 @@ describe("StatusListService status change recording", () => {
         expect(JSON.stringify(register.recordQuietly.mock.calls)).not.toContain(
             "Reported by the bank",
         );
+    });
+
+    test("records the list version a bulk revocation produced on each change", async () => {
+        await dataSource
+            .getRepository(StatusMapping)
+            .insert([mapping("x", "list-1", 0), mapping("y", "list-1", 2)]);
+        const before = await dataSource
+            .getRepository(StatusListEntity)
+            .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
+
+        await service.revokeListEntries(
+            "tenant-1",
+            "list-1",
+            [0, 2],
+            API_CHANGE,
+        );
+
+        const recorded = register.recordQuietly.mock.calls.map(
+            ([event]) => event.details,
+        );
+        expect(recorded).toEqual([
+            expect.objectContaining({
+                index: 0,
+                listVersion: before.version + 1,
+            }),
+            expect.objectContaining({
+                index: 2,
+                listVersion: before.version + 1,
+            }),
+        ]);
+        const after = await dataSource
+            .getRepository(StatusListEntity)
+            .findOneByOrFail({ id: "list-1", tenantId: "tenant-1" });
+        expect(after.version).toBe(before.version + 1);
     });
 
     test("reports nothing for entries that had the requested status already", async () => {

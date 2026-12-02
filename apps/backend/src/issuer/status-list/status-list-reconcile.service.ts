@@ -46,6 +46,7 @@ const CREATED_AT_TOLERANCE_MS = 1000;
 const STATUS_CHANGED = "credential.status_changed";
 const PREPARED = "credential.prepared";
 const RECONCILED = "status_list.reconciled";
+const PUBLISHED = "status_list.published";
 /** The tenant and list ID in a status list URI. */
 const STATUS_LIST_URI =
     /\/issuers\/([^/]+)\/status-management\/status-list\/([^/?#]+)$/;
@@ -55,7 +56,8 @@ export interface RegisterBehindFinding {
     reason:
         | "expected_head_missing"
         | "expected_head_mismatch"
-        | "status_changes_not_in_register";
+        | "status_changes_not_in_register"
+        | "published_token_not_in_register";
     message: string;
 }
 
@@ -141,6 +143,8 @@ interface RegisterView {
     lastStatusChangeAt?: string;
     /** Time of the register's first event; nothing was recorded before. */
     firstEventAt?: string;
+    /** Per list, the `iat` of the newest recorded token publication. */
+    publishedIat: Map<string, number>;
 }
 
 const SYSTEM: AuditLogActor = { type: "system" };
@@ -224,6 +228,12 @@ export class StatusListReconcileService implements OnApplicationBootstrap {
                 new Date(issued.timestamp).toISOString(),
             );
         const lists = await this.statusLists.getLists(tenantId);
+        const unrecorded = tokensNotInRegister(lists, view);
+        if (unrecorded.length > 0)
+            registerBehind.push({
+                reason: "published_token_not_in_register",
+                message: `Status list ${unrecorded.join(", ")} serves a token issued after the newest publication the event register records for it. The register ends before the latest published token, for example because it was restored from an older backup.`,
+            });
         const stored = new Set(lists.map((list) => list.id));
         const missingLists = [
             ...new Set([...view.latest.keys(), ...view.issued.keys()]),
@@ -312,13 +322,14 @@ export class StatusListReconcileService implements OnApplicationBootstrap {
             latest: new Map(),
             issued: new Map(),
             firstEventAt: first?.timestamp,
+            publishedIat: new Map(),
         };
         let after: number | undefined;
         for (;;) {
             const batch = await this.register.list(
                 tenantId,
                 {
-                    type: [STATUS_CHANGED, PREPARED, RECONCILED],
+                    type: [STATUS_CHANGED, PREPARED, RECONCILED, PUBLISHED],
                     afterSequence: after,
                 },
                 BATCH_SIZE,
@@ -331,6 +342,15 @@ export class StatusListReconcileService implements OnApplicationBootstrap {
 
     private add(view: RegisterView, tenantId: string, event: RegisterEvent) {
         if (event.outcome !== "success" || !event.details) return;
+        if (event.type === PUBLISHED) {
+            const { statusListId, iat } = event.details;
+            if (typeof statusListId === "string" && typeof iat === "number")
+                view.publishedIat.set(
+                    statusListId,
+                    Math.max(view.publishedIat.get(statusListId) ?? 0, iat),
+                );
+            return;
+        }
         if (event.type === RECONCILED) {
             // Reconciling sets status entries too; their time is not a sign
             // of a register that lacks changes.
@@ -514,6 +534,39 @@ function addIssued(
     const known = indexes.get(index);
     if (known === undefined || timestamp > known) indexes.set(index, timestamp);
     view.issued.set(listId, indexes);
+}
+
+/**
+ * Lists whose stored token was issued after the newest publication the
+ * register records for them (`status_list.published`, recorded for every
+ * token pair a list stores). Lists without a recorded publication, such as
+ * those of an installation upgraded from a release without the record, are
+ * not checked.
+ */
+function tokensNotInRegister(
+    lists: readonly { id: string; jwt?: string | null }[],
+    view: RegisterView,
+): string[] {
+    return lists
+        .filter((list) => {
+            const recorded = view.publishedIat.get(list.id);
+            if (recorded === undefined || !list.jwt) return false;
+            const iat = tokenIat(list.jwt);
+            return iat !== undefined && iat > recorded;
+        })
+        .map((list) => list.id);
+}
+
+/** The `iat` of a stored status list JWT, if it can be read. */
+function tokenIat(jwt: string): number | undefined {
+    try {
+        const payload = JSON.parse(
+            Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8"),
+        ) as { iat?: unknown };
+        return typeof payload.iat === "number" ? payload.iat : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /**

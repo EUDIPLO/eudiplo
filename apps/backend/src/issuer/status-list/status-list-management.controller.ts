@@ -10,8 +10,8 @@ import {
     Param,
     Patch,
     Post,
+    Query,
 } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
 import {
     ApiBadRequestResponse,
     ApiConflictResponse,
@@ -35,6 +35,10 @@ import { Secured } from "../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../auth/token.decorator.js";
 import { CreateStatusListDto } from "./dto/create-status-list.dto.js";
 import {
+    StatusListPublicationDto,
+    StatusListPublicationQueryDto,
+} from "./dto/status-list-publication.dto.js";
+import {
     ReconcileStatusListsDto,
     ReconcileStatusListsResponseDto,
 } from "./dto/status-list-reconcile.dto.js";
@@ -42,6 +46,7 @@ import { StatusListResponseDto } from "./dto/status-list-response.dto.js";
 import { UpdateStatusListDto } from "./dto/update-status-list.dto.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import { StatusListService } from "./status-list.service.js";
+import { StatusListPublicationHistoryService } from "./status-list-publication-history.service.js";
 import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 
 /**
@@ -54,7 +59,7 @@ import { StatusListReconcileService } from "./status-list-reconcile.service.js";
 export class StatusListManagementController {
     constructor(
         private readonly statusListService: StatusListService,
-        private readonly configService: ConfigService,
+        private readonly publicationHistory: StatusListPublicationHistoryService,
         private readonly reconcileService: StatusListReconcileService,
     ) {}
 
@@ -62,7 +67,6 @@ export class StatusListManagementController {
      * Convert a StatusListEntity to a response DTO.
      */
     private toResponseDto(entity: StatusListEntity): StatusListResponseDto {
-        const baseUrl = this.configService.getOrThrow<string>("PUBLIC_URL");
         return {
             id: entity.id,
             tenantId: entity.tenantId,
@@ -72,7 +76,15 @@ export class StatusListManagementController {
             capacity: entity.elements.length,
             usedEntries: entity.elements.length - entity.stack.length,
             availableEntries: entity.stack.length,
-            uri: `${baseUrl}/issuers/${entity.tenantId}/status-management/status-list/${entity.id}`,
+            uri: this.statusListService.listUri(entity, "jwt"),
+            cwtUri: this.statusListService.listUri(entity, "cwt"),
+            publication: {
+                pending: entity.publicationPending,
+                publishedAt: entity.publishedAt ?? null,
+                attempts: entity.publicationAttempts,
+                retryAt: entity.publicationRetryAt ?? null,
+                error: entity.publicationError ?? null,
+            },
             createdAt: entity.createdAt,
             expiresAt: entity.expiresAt,
         };
@@ -125,6 +137,38 @@ export class StatusListManagementController {
             listId,
         );
         return this.toResponseDto(list);
+    }
+
+    /**
+     * The publication history of a status list.
+     */
+    // The records are events of the event register, which audit:read reads.
+    @Secured([Role.AuditRead])
+    @Get(":listId/publications")
+    @ApiOperation({
+        summary: "List the publications of a status list",
+        description:
+            "Every token pair the list published, newest first, from the `status_list.published` events of the event register: when, why, the digests of the JWT and the CWT as served, and the status change events they include. Page with `beforeSequence` set to the last sequence of the previous page.",
+    })
+    @ApiParam({
+        name: "listId",
+        description: "The status list ID",
+    })
+    @ApiOkResponse({
+        description: "The publications, newest first",
+        type: [StatusListPublicationDto],
+    })
+    @ApiNotFoundResponse({ description: "Status list not found" })
+    async getPublications(
+        @Token() token: TokenPayload,
+        @Param("listId") listId: string,
+        @Query() query: StatusListPublicationQueryDto,
+    ): Promise<StatusListPublicationDto[]> {
+        await this.statusListService.assertListExists(token.entity!.id, listId);
+        return this.publicationHistory.history(token.entity!.id, listId, {
+            limit: query.limit,
+            beforeSequence: query.beforeSequence,
+        });
     }
 
     /**

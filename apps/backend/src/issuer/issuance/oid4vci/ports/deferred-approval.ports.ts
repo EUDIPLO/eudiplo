@@ -1,4 +1,5 @@
 import type { DeferredRejectionReason } from "../domain/deferred-approval.js";
+import type { DeferredTransactionStatus } from "../domain/deferred-transaction-status.js";
 
 export const DEFERRED_APPROVAL_SETTINGS = Symbol("DEFERRED_APPROVAL_SETTINGS");
 export const DEFERRED_DECISION_LOG = Symbol("DEFERRED_DECISION_LOG");
@@ -46,6 +47,8 @@ export interface DeferredDecision {
     datasetDigest?: string | null;
     /** Approvals given, including this one, and approvals required. */
     approvals?: { given: number; required: number };
+    /** The transaction's status after an approval: `pending`, or the status the issuing approval left. */
+    status?: DeferredTransactionStatus;
     reason?: DeferredRejectionReason;
     text?: string;
     requestId?: string;

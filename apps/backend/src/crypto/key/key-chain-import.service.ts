@@ -22,6 +22,7 @@ import {
     certificateNotBefore,
 } from "./cert/certificate-builder.service.js";
 import { signingCertificateNotAfter } from "./domain/certificate-validity.js";
+import { normalizedCredentialHeaders } from "./domain/credential-headers.js";
 import { importedKeyChainType } from "./domain/key-chain-import-type.js";
 import { privateJwkProblem } from "./domain/private-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
@@ -239,6 +240,8 @@ export class KeyChainImportService {
             rotationEnabled,
             rotationIntervalDays: intervals?.intervalDays ?? (null as any),
             certValidityDays: intervals?.certValidityDays ?? (null as any),
+            credentialHeaders:
+                normalizedCredentialHeaders(dto.credentialHeaders) ?? null,
         });
 
         this.logger.log(
@@ -393,6 +396,8 @@ export class KeyChainImportService {
             certValidityDays: rotationEnabled
                 ? certValidityDays
                 : (null as any),
+            credentialHeaders:
+                normalizedCredentialHeaders(dto.credentialHeaders) ?? null,
         });
 
         this.logger.log(

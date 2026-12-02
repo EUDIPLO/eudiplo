@@ -178,6 +178,14 @@ describe("Status list reconcile after a restore", () => {
                 reapplied: [expect.objectContaining({ index, status: 1 })],
             }),
         );
+        // The republish is recorded like any other publication.
+        const published = await app
+            .get(EventRegisterService)
+            .list("root", { type: ["status_list.published"] }, 1000);
+        expect(published.at(-1)?.details).toMatchObject({
+            statusListId: listId,
+            trigger: "status_changed",
+        });
         const audited = await app
             .get(AuditLogService)
             .listByTenant(

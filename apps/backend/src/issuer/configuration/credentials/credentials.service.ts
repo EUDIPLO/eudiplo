@@ -137,16 +137,18 @@ export class CredentialsService {
      */
     async getCredentialConfigurationSupported(
         tenantId: string,
+        { includeDisabled = false }: { includeDisabled?: boolean } = {},
     ): Promise<Record<string, CredentialConfigurationSupported>> {
         const credentialConfigurationsSupported: Record<
             string,
             CredentialConfigurationSupported
         > = {};
 
-        const configs =
-            await this.credentialConfigurationRepository.listForTenant(
-                tenantId,
-            );
+        // A disabled configuration is not published; requests of sessions
+        // that include it are still parsed against it (`includeDisabled`).
+        const configs = (
+            await this.credentialConfigurationRepository.listForTenant(tenantId)
+        ).filter((config) => includeDisabled || !config.disabled);
 
         const signingAlgs = await Promise.all(
             configs.map((entity) => this.signingAlgOf(entity, tenantId)),

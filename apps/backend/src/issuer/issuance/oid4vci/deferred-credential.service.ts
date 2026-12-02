@@ -33,6 +33,7 @@ import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
 import { datasetDigest } from "./domain/deferred-approval.js";
 import { deferredChecks } from "./domain/deferred-checks.js";
 import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
+import type { DeferralCause } from "./domain/deferred-transaction-event.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
 import {
     assertKeyAttestationRequirements,
@@ -54,6 +55,10 @@ import {
     DEFERRED_TRANSACTION_REPOSITORY,
     type DeferredTransactionRepository,
 } from "./ports/deferred-transaction.repository.js";
+import {
+    DEFERRED_TRANSACTION_EVENTS,
+    type DeferredTransactionEvents,
+} from "./ports/deferred-transaction-events.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
 /** Lifetime of a deferred transaction. */
@@ -78,6 +83,8 @@ export interface CreateDeferredTransactionParams {
     tenantId: string;
     /** The interval for wallet polling (in seconds) */
     interval?: number;
+    /** Why issuance is deferred; reported with `deferred.pending`. */
+    cause: DeferralCause;
     /** Opaque access-token fingerprint for active-credential batch grouping */
     issuanceSetId?: string;
     /** Key attestation requirements of the requested credential configuration */
@@ -117,6 +124,8 @@ export class DeferredCredentialService {
         private readonly resolveAuthorizedCredentialConfiguration: ResolveAuthorizedCredentialConfiguration,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
         @Inject(EVENT_RECORDER) private readonly events: EventRecorder,
+        @Inject(DEFERRED_TRANSACTION_EVENTS)
+        private readonly transactionEvents: DeferredTransactionEvents,
     ) {}
 
     /**
@@ -141,6 +150,7 @@ export class DeferredCredentialService {
             keyAttestationsRequired,
             revokeWithWalletUnit,
             approval,
+            cause,
         } = params;
 
         this.traceService.getSpan()?.setAttributes({
@@ -215,6 +225,17 @@ export class DeferredCredentialService {
                 credentialConfigurationId:
                     parsedCredentialRequest.credentialConfigurationId,
             },
+        });
+        await this.transactionEvents.publish({
+            tenantId,
+            sessionId: session.id,
+            transactionId,
+            credentialConfigurationId,
+            change: "pending",
+            changedAt: new Date(),
+            cause,
+            interval,
+            expiresAt,
         });
 
         return {
@@ -502,6 +523,15 @@ export class DeferredCredentialService {
                             transaction.credentialConfigurationId,
                         credentialDigests: [digestOf(retrieval.credential)],
                     },
+                });
+                await this.transactionEvents.publish({
+                    tenantId,
+                    sessionId: transaction.sessionId,
+                    transactionId,
+                    credentialConfigurationId:
+                        transaction.credentialConfigurationId,
+                    change: "delivered",
+                    changedAt: new Date(),
                 });
                 return response;
             }

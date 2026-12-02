@@ -205,7 +205,28 @@ without `--no-secret-policy` and without a `secret-policy.json` in the configura
 the backend resolves one the policy lists by its exact name) and warns for
 every other variable but `PUBLIC_URL`, because the backend resolves it only
 if the policy lists it. It does not know the variables that configure
-EUDIPLO itself; the backend refuses those on import, listed or not. A file the backend skips does not
+EUDIPLO itself; the backend refuses those on import, listed or not.
+
+With a policy, the validator also checks every
+[secret reference](secret-references.md) (`${env:…}`, `${vault:…}`) in a
+secret field against the policy's [grants](secret-references.md#grants) for
+its tenant, with the rules of the backend, and reports each reference the
+backend would refuse with its reason, such as
+`auth.config.value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it`.
+For a tenant or global `kms.json`, the backend refuses such a reference when
+a key operation uses it rather than at startup; the validator reports it
+all the same. `validate tenants` checks the references of the global
+`kms.json` in the configuration folder against the `instance` grants and
+reports them as `instance (global kms.json)`; it does not validate that
+file further. The JSON report holds the result in `instance` (`valid`,
+`errors[]`), and `valid` and `summary.errors` count it. The CLI
+checks the policy file's structure, sources and grants with the backend's
+rules and stops on a file the backend would refuse. It cannot see two
+things the backend checks at startup: a grant or reference that names a
+setting of EUDIPLO itself, and whether the Vault credentials
+(`SECRET_VAULT_TOKEN`, or `SECRET_VAULT_ROLE_ID` and `SECRET_VAULT_SECRET_ID`)
+are set. To write the grants and `templates.tenant` entries a folder needs,
+see [suggest a policy from the folder](secret-references.md#suggest-a-policy-from-the-folder). A file the backend skips does not
 fail validation: a `registrar.json` left from the removed sandbox registrar
 integration prints `warning registrar.json: …` under its tenant, and the JSON
 report lists it in the tenant's `warnings[]` (`file`, `message`).
@@ -229,16 +250,15 @@ jobs:
 ```
 
 `--secret-policy` takes a copy of the instance's secret policy file
-(`SECRET_POLICY_FILE`); without it, the CLI reads `secret-policy.json` of the
-configuration folder that holds the tenant folders (the folder given to
-`validate tenants`, the parent of the one given to `validate tenant`) if it
-exists, and says so; that matches the backend only while the instance runs
-without `SECRET_POLICY_FILE`. Otherwise pass the instance's policy with
-`--secret-policy`, so that the job refuses the variables the backend refuses;
-the file holds no secret. For an instance that runs with an empty
-`SECRET_POLICY_FILE`, pass `--no-secret-policy`: the CLI then reads no policy
-file and fails on every `${VAR}` placeholder other than `PUBLIC_URL`, as that
-backend does. It does not check secret references: such a backend refuses every
+(`secret-policy.json` in its `CONFIG_FOLDER`); without it, the CLI reads
+`secret-policy.json` of the configuration folder that holds the tenant folders
+(the folder given to `validate tenants`, the parent of the one given to
+`validate tenant`) if it exists, and says so. When the repository does not
+hold the instance's policy, pass a copy with `--secret-policy`, so that the
+job refuses the variables the backend refuses; the file holds no secret. For
+an instance without a secret policy, pass `--no-secret-policy`: the CLI then
+reads no policy file and fails on every `${VAR}` placeholder other than
+`PUBLIC_URL`, as that backend does. It does not check secret references: such a backend refuses every
 `${env:…}` or `${vault:…}` reference in a secret field on import. Given both flags, the last one
 wins. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
 in `config plan` and `config import` differently

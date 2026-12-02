@@ -179,7 +179,10 @@ Reconciling compares each status list of a tenant with the latest
   backup (`credential.prepared`) are taken off the free entries, so a new
   credential never gets the index of one that is already out.
 - **Lists with re-applied entries are published.** Their tokens are signed
-  again right away, whatever `immediateUpdate` says, unless the signing
+  again right away, whatever `immediateUpdate` says, recorded as
+  `status_list.published` (trigger `status_changed`) and pushed to the
+  tenant's [publication target](../issuance/revocation.md#publish-status-lists-outside-eudiplo)
+  like any other update, unless the signing
   certificate chain has expired (`published: false`; see
   [Revocation](../issuance/revocation.md#public-endpoints)). A list that only had
   indexes reserved keeps its token.
@@ -215,6 +218,7 @@ register looks older than the status lists:
 | Finding | Meaning |
 | --- | --- |
 | `expected_head_missing`, `expected_head_mismatch` | The register no longer holds the head of the export you passed with `--register-export` (`expectedHead`): it was restored as well. |
+| `published_token_not_in_register` | A status list serves a token issued after the newest `status_list.published` the register records for that list: the register ends before the latest published token. Lists without a recorded publication are not checked. |
 | `status_changes_not_in_register` | A status entry changed after the register's last status change: the register is older than the database. Changes made before the register's first event, for example before an upgrade to the release that added it, are not counted. |
 
 Without an export to compare with, a register restored from the same backup

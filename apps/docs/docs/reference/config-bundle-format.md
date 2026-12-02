@@ -64,13 +64,13 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
+| `Tenant`             | `TenantConfigFile`            | 6               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
+| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
+| `CredentialConfig`   | `CredentialConfigFile`        | 9               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
@@ -256,9 +256,20 @@ credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 f
 every credential waits until a person with `issuance:approve` approves it
 ([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
 The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+credential configuration file with `approval` as v8. 10.x cannot read v8 files.
+
+**IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
+
+**CredentialConfig v9**, also with EUDIPLO 11.0, adds the claim field format `byte`: a base64 or base64url value that mDOC issuance encodes as a byte string. In an mDOC configuration, the image data elements (`portrait` and `signature_usual_mark` of the mDL, `portrait` of `org.iso.23220.1` and the PID) require it. The v8 to v9 step sets `format: "byte"` on such a `string` field without a format, nested fields of objects included, with the warning `MDOC_IMAGE_FORMAT_BYTE`, and stops on one typed otherwise (`MDOC_IMAGE_FORMAT_BYTE`, required input). A bare file with a `byte` field is wrapped as v9. 10.x cannot read v9 files. See [Images](../issuance/claims.md#images).
+
+**CredentialConfig v10**, also with EUDIPLO 11.0, adds the optional `disabled`:
+new offers of the configuration are refused and it is left out of the issuer
+metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
+The v9 to v10 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `disabled` as v10. 10.x cannot read v10 files.
+The configuration's version is instance state and not part of the document.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -279,6 +290,12 @@ for the key chains that sign access tokens
 A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
 type `authorizationServer` as v4 (as 10.x read it).
 
+**KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
+`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
+A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
+chain file with `credentialHeaders` as v5.
+
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key
 chain per usage type, used where no configuration names one. v1 has one entry,
@@ -297,6 +314,12 @@ access tokens of authorization servers without `token.signingKeyId`
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
+
+**Tenant v6** comes with EUDIPLO 11.0. It adds the optional
+`statusListPublication`, the target status list tokens are pushed to
+([Publish status lists outside EUDIPLO](../issuance/revocation.md#publish-status-lists-outside-eudiplo)).
+A v5 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
+`info.json` with the field as v6; 10.x cannot read v6 files.
 
 **Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
 fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
@@ -320,6 +343,10 @@ document is migrated unchanged; 9.x cannot read v2 files.
 the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
 document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
+
+**WebhookEndpoint v3** comes with EUDIPLO 11.0 as well. `events` may also list
+the [deferred transaction events](webhook-events.md#deferred-transaction-webhook)
+(`deferred.*`). A v2 document is migrated unchanged. 10.x cannot read v3 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
@@ -358,9 +385,8 @@ same message, as there is no current version to upgrade it to.
 
 Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
-name contains `\` or is `kms.json` or `secret-policy.json`, which is skipped with a warning
-(while `SECRET_POLICY_FILE` is unset, a `secret-policy.json` directory stops
-the startup instead); a tenant
+name contains `\` or is `kms.json`, which is skipped with a warning, or is
+`secret-policy.json`, which stops the startup; a tenant
 that does not exist yet is created only if its folder contains `info.json`.
 Each file is a [document](#document-envelope); only `kms.json` may hold the
 bare `spec`. `secret-policy.json` is no tenant configuration but the
@@ -369,9 +395,9 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ```text
 <CONFIG_FOLDER>/
 ├── kms.json                    global KMS providers
-├── secret-policy.json          secret policy, while SECRET_POLICY_FILE is unset
+├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
-    ├── info.json               Tenant (name, description, session and status-list defaults)
+    ├── info.json               Tenant (name, description, session and status-list defaults, status list publication target)
     ├── kms.json                tenant KMS providers, merged over the global file
     ├── key-chain-defaults.json KeyChainDefaults (default key chains: access, authorizationServer)
     ├── clients/<id>.json
@@ -426,7 +452,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |

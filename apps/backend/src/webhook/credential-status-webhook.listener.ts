@@ -14,12 +14,9 @@ import {
     type CredentialStatusChangedEvent,
 } from "../issuer/status-list/domain/status-change.js";
 import { SessionStore } from "../session/application/session-store.js";
-import { resolveSessionWebhook } from "./application/session-webhook.js";
+import { resolveIssuanceWebhook } from "./application/issuance-webhook.js";
 import { WebhookEventsService } from "./application/webhook-events.service.js";
-import {
-    storedWebhook,
-    type WebhookConfiguration,
-} from "./domain/webhook-configuration.js";
+import type { WebhookConfiguration } from "./domain/webhook-configuration.js";
 import { WebhookEvent, wantsWebhookEvent } from "./domain/webhook-events.js";
 
 /**
@@ -105,25 +102,19 @@ export class CredentialStatusWebhookListener {
         );
     }
 
-    private async resolveWebhook(
+    private resolveWebhook(
         event: CredentialStatusChangedEvent,
     ): Promise<WebhookConfiguration | undefined> {
-        const configuration = await this.credentialConfigurations.findForTenant(
-            event.tenantId,
-            event.credentialConfigurationId,
+        return resolveIssuanceWebhook(
+            event,
+            () =>
+                this.sessionStore
+                    .getForTenant(event.tenantId, event.sessionId)
+                    .catch(() => undefined),
+            {
+                endpoints: this.endpoints,
+                credentialConfigurations: this.credentialConfigurations,
+            },
         );
-        if (configuration?.webhookEndpointId) {
-            const endpoint = await this.endpoints.findForTenant(
-                event.tenantId,
-                configuration.webhookEndpointId,
-            );
-            if (endpoint) return storedWebhook("WebhookEndpoint", endpoint);
-        }
-        const session = await this.sessionStore
-            .getForTenant(event.tenantId, event.sessionId)
-            .catch(() => undefined);
-        return session
-            ? resolveSessionWebhook(session, this.endpoints)
-            : undefined;
     }
 }

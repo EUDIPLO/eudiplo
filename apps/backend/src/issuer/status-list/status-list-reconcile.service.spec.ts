@@ -152,7 +152,11 @@ describe("StatusListReconcileService", () => {
         const report = await reconcile.reconcile(TENANT, { actor: SYSTEM });
 
         expect((await list()).elements).toEqual([1, 0, 0, 0]);
-        expect(regenerateListTokens).toHaveBeenCalledWith(TENANT, "list-1");
+        expect(regenerateListTokens).toHaveBeenCalledWith(
+            TENANT,
+            "list-1",
+            "status_changed",
+        );
         expect(report.reapplied).toBe(1);
         expect(report.lists[0]).toMatchObject({
             statusListId: "list-1",
@@ -619,6 +623,42 @@ describe("StatusListReconcileService", () => {
         });
 
         expect(report.lists).toEqual([]);
+    });
+
+    test("reports a stored token newer than the register's last publication of it", async () => {
+        const jwtWithIat = (iat: number) =>
+            `e30.${Buffer.from(JSON.stringify({ iat })).toString("base64url")}.sig`;
+        await register.record({
+            tenantId: TENANT,
+            type: "status_list.published",
+            details: { statusListId: "list-1", iat: 1000 },
+        });
+        await dataSource
+            .getRepository(StatusListEntity)
+            .update(
+                { id: "list-1", tenantId: TENANT },
+                { jwt: jwtWithIat(1000) },
+            );
+
+        const recorded = await reconcile.reconcile(TENANT, {
+            actor: SYSTEM,
+            dryRun: true,
+        });
+        expect(recorded.registerBehind).toEqual([]);
+
+        await dataSource
+            .getRepository(StatusListEntity)
+            .update(
+                { id: "list-1", tenantId: TENANT },
+                { jwt: jwtWithIat(2000) },
+            );
+        const behind = await reconcile.reconcile(TENANT, {
+            actor: SYSTEM,
+            dryRun: true,
+        });
+        expect(behind.registerBehind.map((f) => f.reason)).toEqual([
+            "published_token_not_in_register",
+        ]);
     });
 
     test("reports lists the register names that are not stored", async () => {

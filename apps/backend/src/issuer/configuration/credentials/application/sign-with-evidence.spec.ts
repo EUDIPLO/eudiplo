@@ -62,6 +62,21 @@ describe("signWithEvidence", () => {
         expect(JSON.stringify(events.record.mock.calls)).not.toContain("Ada");
     });
 
+    it("records the version of the credential configuration as applied", async () => {
+        const events = recorder();
+        await signWithEvidence(
+            events,
+            { ...evidence, configurationVersion: 3 },
+            async () => "signed",
+        );
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "credential.prepared",
+                details: expect.objectContaining({ configurationVersion: 3 }),
+            }),
+        );
+    });
+
     it("records the issuance policy the credential is signed under", async () => {
         const events = recorder();
         await signWithEvidence(
@@ -88,6 +103,38 @@ describe("signWithEvidence", () => {
                 without.record.mock.calls[0] as unknown as [{ details: object }]
             )[0].details,
         ).not.toHaveProperty("issuancePolicy");
+    });
+
+    it("records the credential lifetime and where it comes from", async () => {
+        const events = recorder();
+        await signWithEvidence(
+            events,
+            { ...evidence, lifetime: { seconds: 3600, source: "offer" } },
+            async () => "signed-credential",
+        );
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                details: expect.objectContaining({
+                    lifetimeSeconds: 3600,
+                    lifetimeSource: "offer",
+                }),
+            }),
+        );
+
+        const without = recorder();
+        await signWithEvidence(
+            without,
+            { ...evidence, lifetime: {} },
+            async () => "signed",
+        );
+        expect(without.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                details: expect.objectContaining({
+                    lifetimeSeconds: null,
+                    lifetimeSource: null,
+                }),
+            }),
+        );
     });
 
     it("does not sign when the evidence before signing cannot be recorded", async () => {

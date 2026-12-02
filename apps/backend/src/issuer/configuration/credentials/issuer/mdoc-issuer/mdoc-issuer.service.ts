@@ -1,14 +1,22 @@
+import {
+    MDOC_IMAGE_ELEMENTS,
+    MDOC_IMAGE_FIELD_MESSAGE,
+} from "@eudiplo/config-format/mdoc-image-elements.js";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Jwk } from "@owf/jose";
 import {
     CoseKey,
     DeviceKey,
     Issuer,
+    IssuerAuth,
+    IssuerSigned,
+    ProtectedHeaders,
     SignatureAlgorithm,
     StatusOptions,
 } from "@owf/mdoc";
 import { exportJWK, importX509 } from "jose";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
+import { normalizedCredentialHeaders } from "../../../../../crypto/key/domain/credential-headers.js";
 import {
     signingAlgForJwk,
     signingAlgSpec,
@@ -31,8 +39,13 @@ import {
     MDOC_POLICY_NAMESPACE,
 } from "../../../issuance-policy/domain/issuance-policy.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
+import { InvalidCredentialClaims } from "../../domain/credential-claims-validation.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
+import {
+    DEFAULT_MDOC_LIFETIME_SECONDS,
+    effectiveCredentialLifetime,
+} from "../../domain/credential-lifetime.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -47,10 +60,38 @@ import {
     clampCredentialValidityToCertificate,
     roundedCredentialValidity,
 } from "../credential-time.util.js";
-import { encodeMdocDateClaims } from "./mdoc-date-claims.js";
+import { encodeMdocFormattedClaims } from "./mdoc-date-claims.js";
 
-/** Validity of an mDOC whose configuration sets no `lifeTime`. */
-const DEFAULT_MDOC_LIFETIME_SECONDS = 365 * 24 * 60 * 60;
+/** COSE header parameter `x5u` (RFC 9360, label 35). */
+const COSE_X5U = 35;
+
+/**
+ * The IssuerSigned with `x5u` added to the protected header of its
+ * IssuerAuth, signed again over the same MSO. `@owf/mdoc` 0.11 builds the
+ * protected header itself and only offers `includeX5t`, so the IssuerAuth
+ * it signed is replaced.
+ */
+async function withProtectedX5u(
+    issuerSigned: IssuerSigned,
+    x5u: string,
+    signingKey: CoseKey,
+    algorithm: SignatureAlgorithm,
+): Promise<IssuerSigned> {
+    const signed = issuerSigned.issuerAuth;
+    const protectedHeaders = new Map<number, unknown>(
+        signed.protectedHeaders.headers as unknown as Map<number, unknown>,
+    );
+    protectedHeaders.set(COSE_X5U, x5u);
+    const issuerAuth = await IssuerAuth.create({
+        payload: signed.mobileSecurityObject,
+        protectedHeaders: ProtectedHeaders.create({ protectedHeaders }),
+        unprotectedHeaders: signed.unprotectedHeaders,
+    }).sign({ signingKey, algorithm }, { sign: mdocContext.cose.sign1.sign });
+    return IssuerSigned.create({
+        issuerNamespaces: issuerSigned.issuerNamespaces,
+        issuerAuth,
+    });
+}
 
 export interface MdocIssueOptions {
     credentialConfiguration: CredentialConfiguration;
@@ -62,6 +103,8 @@ export interface MdocIssueOptions {
     walletUnit?: WalletUnitReference;
     /** The issuance policy; its OID is added in {@link MDOC_POLICY_NAMESPACE}. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /** Credential lifetime the offer set; only shortens `lifeTime`. */
+    offerLifetimeSeconds?: number;
 }
 
 /**
@@ -130,6 +173,7 @@ export class MdocIssuerService {
             certificate.keyId,
         );
         const signingAlg = signingAlgForJwk(keyChain.activeJwk);
+        const headers = normalizedCredentialHeaders(keyChain.credentialHeaders);
         const privateKey = await exportJWK(
             await crypto.subtle.importKey(
                 "jwk",
@@ -171,11 +215,15 @@ export class MdocIssuerService {
             certificate.crt[0],
         );
 
-        // Set validity dates. Use lifeTime from config or default to 1 year,
-        // ending before the status maintenance period of the attestations
-        // the credential follows.
+        // Set validity dates: the offer's lifetime, else lifeTime from the
+        // config, else one year, ending before the status maintenance period
+        // of the attestations the credential follows.
+        const lifetime = effectiveCredentialLifetime(
+            credentialConfiguration,
+            options.offerLifetimeSeconds,
+        );
         const rounded = roundedCredentialValidity(
-            credentialConfiguration.lifeTime ?? DEFAULT_MDOC_LIFETIME_SECONDS,
+            lifetime.seconds ?? DEFAULT_MDOC_LIFETIME_SECONDS,
         );
         const boundExpiry =
             boundCredentialExpiry(
@@ -192,7 +240,7 @@ export class MdocIssuerService {
             boundExpiry,
             this.certService.validityEnd(certificate),
             {
-                configured: !!credentialConfiguration.lifeTime,
+                configured: lifetime.source !== "default",
                 keyChainId: certificate.keyId,
             },
         );
@@ -226,6 +274,8 @@ export class MdocIssuerService {
                 walletUnit,
                 validUntil,
                 certificate.keyId,
+                // mDOC verifiers fetch the CWT (ISO/IEC 18013-5 status).
+                "cwt",
             );
             const statusList = statusPayload.status?.status_list;
             if (statusList) {
@@ -239,8 +289,9 @@ export class MdocIssuerService {
         }
 
         // Sign the mDOC
+        const signingKey = CoseKey.fromJwk(privateKey as Jwk);
         const signSpec: Parameters<typeof issuer.sign>[0] = {
-            signingKey: CoseKey.fromJwk(privateKey as Jwk),
+            signingKey,
             certificates: certificateChain,
             algorithm: SignatureAlgorithm[signingAlg],
             digestAlgorithm: "SHA-256",
@@ -249,7 +300,16 @@ export class MdocIssuerService {
             },
             validityInfo: { signed, validFrom, validUntil },
             status,
+            // SHA-256 x5t of the leaf in the protected header (RFC 9360), as
+            // the second edition of ISO/IEC 18013-5 recommends and ETSI TS
+            // 119 472-1 QEAA-6.6.2-02/-03 require.
+            includeX5t: headers?.thumbprint === true,
         };
+        // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
+        // header, pointing at the COSE_X509 chain EUDIPLO serves.
+        const x5u = headers?.x5u
+            ? this.certService.coseChainUrl(certificate, certificateChain[0])
+            : undefined;
         const encoded = await signWithEvidence(
             this.events,
             {
@@ -257,7 +317,9 @@ export class MdocIssuerService {
                 credentialConfigurationId: credentialConfiguration.id,
                 format: "mso_mdoc",
                 configuration: credentialConfiguration,
+                configurationVersion: credentialConfiguration.version ?? 1,
                 issuancePolicy: options.issuancePolicy,
+                lifetime,
                 payload: {
                     docType,
                     claims,
@@ -275,7 +337,19 @@ export class MdocIssuerService {
                 kmsProvider: keyChain.kmsProvider,
                 algorithm: signingAlg,
             },
-            async () => (await issuer.sign(signSpec)).encodedForOid4Vci,
+            async () => {
+                const issuerSigned = await issuer.sign(signSpec);
+                return (
+                    x5u
+                        ? await withProtectedX5u(
+                              issuerSigned,
+                              x5u,
+                              signingKey,
+                              signSpec.algorithm,
+                          )
+                        : issuerSigned
+                ).encodedForOid4Vci;
+            },
         );
 
         this.logger.debug(
@@ -343,9 +417,12 @@ export class MdocIssuerService {
 
     /**
      * Adds the claims per namespace. Claims of fields with a `format` are
-     * encoded as `full-date` (tag 1004) or `tdate` (tag 0); fields without
-     * one keep their JSON value, so a date stays a text string.
-     * @throws InvalidCredentialClaims when a date claim is not a valid date
+     * encoded as `full-date` (tag 1004), `tdate` (tag 0) or a byte string
+     * (`byte`); fields without one keep their JSON value, so a date stays a
+     * text string.
+     * @throws InvalidCredentialClaims when a date claim is not a valid date,
+     * or an image element (`portrait`, see `MDOC_IMAGE_ELEMENTS`) would be
+     * issued as anything but a byte string
      */
     private addClaimsToIssuer(
         issuer: Issuer,
@@ -357,22 +434,29 @@ export class MdocIssuerService {
             fields,
             defaultNamespace,
         );
-        const dateFields = formattedClaimFields(fields ?? [], defaultNamespace);
+        const formattedFields = formattedClaimFields(
+            fields ?? [],
+            defaultNamespace,
+        );
         let claims = inputClaims;
-        if (dateFields.length > 0) {
+        if (formattedFields.length > 0) {
             // The caller's claims stay JSON: other credentials of the same
             // request may be issued from them.
             claims = structuredClone(inputClaims);
-            encodeMdocDateClaims(claims, dateFields, (field) => field.path);
-            for (const field of dateFields) {
+            encodeMdocFormattedClaims(
+                claims,
+                formattedFields,
+                (field) => field.path,
+            );
+            for (const field of formattedFields) {
                 if (
                     field.namespace !== undefined &&
                     Object.hasOwn(claimsByNamespace, field.namespace)
                 ) {
-                    encodeMdocDateClaims(
+                    encodeMdocFormattedClaims(
                         claimsByNamespace[field.namespace],
                         [field],
-                        (dateField) => dateField.namespacePath,
+                        (field) => field.namespacePath,
                     );
                 }
             }
@@ -410,11 +494,39 @@ export class MdocIssuerService {
             };
         }
 
+        assertMdocImageClaimsAreBytes(mergedClaimsByNamespace);
+
         for (const [ns, nsClaims] of Object.entries(mergedClaimsByNamespace)) {
             if (Object.keys(nsClaims).length === 0) {
                 continue;
             }
             issuer.addIssuerNamespace(ns, nsClaims);
+        }
+    }
+}
+
+/**
+ * Refuses to issue an image element (`portrait` and the others of
+ * `MDOC_IMAGE_ELEMENTS`) as anything but a byte string: a configuration
+ * stored before the check, or a claim of an element without a field, would
+ * otherwise put it in the credential as text.
+ * @throws InvalidCredentialClaims naming the element, never the value
+ */
+function assertMdocImageClaimsAreBytes(
+    claimsByNamespace: Record<string, Record<string, unknown>>,
+): void {
+    for (const [namespace, elements] of Object.entries(MDOC_IMAGE_ELEMENTS)) {
+        const claims = claimsByNamespace[namespace];
+        if (!claims) continue;
+        for (const element of elements) {
+            if (
+                Object.hasOwn(claims, element) &&
+                !(claims[element] instanceof Uint8Array)
+            ) {
+                throw new InvalidCredentialClaims(
+                    `Claim ${namespace}/${element} ${MDOC_IMAGE_FIELD_MESSAGE}`,
+                );
+            }
         }
     }
 }

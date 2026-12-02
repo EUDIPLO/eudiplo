@@ -5,6 +5,8 @@ import {
     type KmsSigningAlg,
 } from "../domain/signing-algs.js";
 import {
+    CREDENTIAL_HEADERS_DESCRIPTIONS,
+    CredentialHeadersSchema,
     KeyChainCreateSchema,
     RotationPolicyCreateSchema,
 } from "../schemas/key-chain.schema.js";
@@ -38,6 +40,26 @@ export class RotationPolicyCreateDto extends createZodDto(
         maximum: 3650,
     })
     certValidityDays?: number;
+}
+
+/**
+ * Headers that credentials signed with an attestation key chain carry
+ * besides the certificate chain (`x5c`, `x5chain`), which they always carry.
+ */
+export class CredentialHeadersDto extends createZodDto(
+    CredentialHeadersSchema,
+) {
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.x5u,
+        default: false,
+    })
+    x5u?: boolean;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.thumbprint,
+        default: false,
+    })
+    thumbprint?: boolean;
 }
 
 /**
@@ -100,4 +122,10 @@ export class KeyChainCreateDto extends createZodDto(KeyChainCreateSchema) {
         type: RotationPolicyCreateDto,
     })
     rotationPolicy?: RotationPolicyCreateDto;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.object,
+        type: CredentialHeadersDto,
+    })
+    credentialHeaders?: CredentialHeadersDto;
 }

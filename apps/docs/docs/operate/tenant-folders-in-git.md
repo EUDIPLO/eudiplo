@@ -141,5 +141,8 @@ unchanged key chains again (a `regenerate` key source gets new keys), and a
 `replace` of one does not delete resources last written by the other. Manage a
 tenant with one of the two.
 
-When the repository is the backend's `CONFIG_FOLDER`, keep the
-[secret policy](secret-references.md#the-policy-file) out of it.
+When the repository is the backend's `CONFIG_FOLDER`, the
+[secret policy](secret-references.md#the-policy-file) is its
+`secret-policy.json`: keep that file to the operator, for example with a
+code owner who must approve each change to it, or by mounting the file
+read-only over the checkout.

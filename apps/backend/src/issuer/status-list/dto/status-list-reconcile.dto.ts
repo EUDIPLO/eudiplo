@@ -175,12 +175,14 @@ export class RegisterBehindFindingDto {
             "expected_head_missing",
             "expected_head_mismatch",
             "status_changes_not_in_register",
+            "published_token_not_in_register",
         ],
     })
     reason!:
         | "expected_head_missing"
         | "expected_head_mismatch"
-        | "status_changes_not_in_register";
+        | "status_changes_not_in_register"
+        | "published_token_not_in_register";
 
     @ApiProperty()
     message!: string;
