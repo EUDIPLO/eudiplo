@@ -14569,6 +14569,191 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+    "title": "WebhookEndpointConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CreateWebhookEndpointDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CreateWebhookEndpointDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique webhook endpoint identifier."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name of the webhook endpoint."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional webhook endpoint description."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Destination URL for webhook delivery."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "none",
+                    "description": "Disable webhook authentication."
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "No webhook authentication variant."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "apiKey",
+                    "description": "Use API key authentication for webhook requests."
+                  },
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "headerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "HTTP header name for the API key."
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "API key value sent with webhook requests."
+                      }
+                    },
+                    "required": [
+                      "headerName",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "description": "API key webhook authentication settings."
+                  }
+                },
+                "required": [
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false,
+                "description": "API key webhook authentication variant."
+              }
+            ],
+            "description": "Authentication configuration applied to outgoing webhook requests."
+          },
+          "events": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 13,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "presentation.result",
+                    "credential.notification",
+                    "session.cancelled",
+                    "credentials.revoked",
+                    "session.fetched",
+                    "session.expired",
+                    "credentials.status_changed",
+                    "deferred.pending",
+                    "deferred.completed",
+                    "deferred.failed",
+                    "deferred.approved",
+                    "deferred.rejected",
+                    "deferred.delivered"
+                  ]
+                },
+                "description": "Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "auth"
+        ],
+        "additionalProperties": false,
+        "title": "CreateWebhookEndpointDto"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
     "title": "ClientConfigFile",
     "type": "object",

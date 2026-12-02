@@ -188,7 +188,7 @@ The JWT has `typ: statuslist+jwt` and the signing certificate in `x5c`; its payl
 
 ## Manage status lists
 
-EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. All endpoints require `issuance:manage`.
+EUDIPLO allocates entries automatically: first from lists bound to the credential configuration, then from shared lists, and when all are full it creates a new shared list. Indices are assigned in random order. You only need the management API to pre-create, bind or re-key lists. Changes require `issuance:manage`, reading lists `issuance:read`, and the publication history `audit:read`.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -196,8 +196,25 @@ EUDIPLO allocates entries automatically: first from lists bound to the credentia
 | `POST /api/status-lists` | Create a list: `credentialConfigurationId` (bind it to one type; omit for a shared list), `keyChainId` (signing key: a `statusList` or `attestation` key chain; default: the tenant's status list key, else its attestation key), `bits` (1, 2, 4 or 8), `capacity` (1000 to 1,000,000). |
 | `PATCH /api/status-lists/{listId}` | Change `credentialConfigurationId` or `keyChainId` (`null` resets to shared or default). `bits` and `capacity` are fixed. |
 | `DELETE /api/status-lists/{listId}` | Delete an unused list. Lists with entries answer `409`. |
+| `GET /api/status-lists/{listId}/publications` | The list's [publication history](#publication-history), newest first. Query: `limit` (1–100, default 20), `beforeSequence` (pass the `sequence` of the last entry of the previous page). Needs `audit:read`, like the event register it reads. |
 | `GET`, `PUT`, `DELETE /api/status-list-config` | Tenant defaults: `capacity` (100 to 1,000,000), `bits`, `ttl` (minimum 60 seconds), `immediateUpdate`, `enableAggregation`. `PUT` replaces the whole object; omitted fields fall back to the environment defaults. `DELETE` resets to them. |
 
 The environment defaults are `STATUS_CAPACITY` (10000), `STATUS_BITS` (1), `STATUS_TTL` (3600), `STATUS_IMMEDIATE_UPDATE` (`false`) and `STATUS_ENABLE_AGGREGATION` (`true`); see [Environment variables](../reference/environment-variables.md#status). `capacity` and `bits` apply to lists created afterwards. Status lists can also be managed as files; see [Configuration as code](../operate/configuration-as-code.md). In the web client, open **Status Lists**.
+
+### Publication history
+
+Every time a list signs and stores a new token pair, EUDIPLO records a `status_list.published` event in the [event register](../concepts/event-register.md): when and why the tokens were published, the SHA-256 digests of the JWT and the CWT exactly as the [public endpoint](#public-endpoints) serves them, and the status changes they include for the first time. The [event register reference](../reference/event-register.md#status-list-publication-record) lists the details and how a token is matched to its status changes.
+
+To find out when a token a verifier holds was published and which revocations it contains, hash it and look the digest up:
+
+```bash
+TOKEN_DIGEST="sha-256:$(curl -s "$EUDIPLO_URL/issuers/$TENANT/status-management/status-list/$LIST_ID" | shasum -a 256 | cut -d' ' -f1)"
+curl -s "$EUDIPLO_URL/api/status-lists/$LIST_ID/publications?limit=100" -H "Authorization: Bearer $TOKEN" \
+  | jq --arg d "$TOKEN_DIGEST" '.[] | select(.jwtDigest == $d)'
+```
+
+This searches the newest 100 publications. For an older token, read on with `beforeSequence` set to the `sequence` of the last entry until a page comes back empty.
+
+`GET /api/status-lists/{listId}/publications` reads the history of a list that still exists. The events stay in the register after a list is deleted; read them with `GET /api/events?type=status_list.published` (role `audit:read`). In the web client, the status list page shows the history under **Publication History** to callers with `audit:read`, with the digests and the number of status changes of each publication. Tokens published before 11.0 have no record.
 
 To keep only one valid credential per person, combine status management with [`activeCredentials`](credential-configuration.md#keep-one-active-credential-per-subject). To revoke credentials when the wallet provider revokes the wallet unit they were issued to, set [`revokeWithWalletUnit`](../trust/attestation.md#revoke-credentials-with-their-wallet-unit).

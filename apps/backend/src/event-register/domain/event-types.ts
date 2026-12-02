@@ -49,7 +49,9 @@ const EVENT_TYPES = {
     "issuance.rejected":
         "The issuer refused a wallet request of a known session. Details: `endpoint` (`token`, `credential`), `error` (the OAuth or OID4VCI error code), `credentialConfigurationId` at the credential endpoint; `reason` is the error description the wallet received.",
     "credential.status_changed":
-        "The status of an issued credential changed in its status list. Details: `statusListId`, `uri`, `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended, others as the list defines).",
+        "The status of an issued credential changed in its status list. Details: `statusListId`, `uri`, `listVersion` (the list version the change produced), `index`, `credentialConfigurationId`, `previousStatus`, `status` (0 valid, 1 revoked, 2 suspended, others as the list defines), `cause`, `reason` and `bulkRevocationId` when given.",
+    "status_list.published":
+        "A status list stored a new token pair (JWT and CWT, signed from the same values) and serves it from then on. Details: `statusListId`, `uri`, `trigger` (`created`, `status_changed`, `refreshed`, `key_chain_changed`, `imported`), `listVersion` (the list version the tokens were signed from), `previousListVersion` (of the list's previous recorded publication, null when there is none or it was not found), `iat`, `exp`, `ttl` (as in the tokens), `jwtDigest` and `cwtDigest` (`sha-256:` of the tokens as served), `changes` (`count`, `firstSequence`, `lastSequence` of the `credential.status_changed` events of the list with a `listVersion` above `previousListVersion` and at most `listVersion`; `eventIds` when there are at most 100).",
 } as const satisfies Record<string, string>;
 
 export type EventType = keyof typeof EVENT_TYPES;

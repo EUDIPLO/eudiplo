@@ -223,6 +223,27 @@
         </mat-card>
       </section>
 
+      @if (isEditMode && statusList) {
+        <section class="form-section" aria-labelledby="status-list-publications-heading">
+          <div class="section-intro">
+            <h2 id="status-list-publications-heading">Publication History</h2>
+            <p>
+              Every token the list published, newest first, with the SHA-256 digests of the JWT and
+              the CWT as served and the number of status changes each one includes. Each entry is a
+              <code>status_list.published</code> event of the event register, which the API serves
+              at <code>/api/events</code>.
+            </p>
+          </div>
+          @if (canReadPublications) {
+            <app-status-list-publications [listId]="statusList.id" />
+          } @else {
+            <p class="muted">
+              Reading the publication history needs the <code>audit:read</code> role.
+            </p>
+          }
+        </section>
+      }
+
       @if (!isEditMode) {
         <section class="form-section" aria-labelledby="status-list-settings-heading">
           <div class="section-intro">

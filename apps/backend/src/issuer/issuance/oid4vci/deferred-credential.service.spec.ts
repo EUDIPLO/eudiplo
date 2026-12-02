@@ -72,6 +72,7 @@ function setup(
         recordQuietly: vi.fn(async () => undefined),
         keyedDigest: vi.fn(async () => ""),
     };
+    const transactionEvents = { publish: vi.fn(async () => undefined) };
     const service = new DeferredCredentialService(
         {
             getIssuanceConfiguration: vi.fn(async () => ({
@@ -88,10 +89,12 @@ function setup(
         new ResolveAuthorizedCredentialConfiguration(),
         tokenSessions as never,
         events,
+        transactionEvents,
     );
     return {
         service,
         events,
+        transactionEvents,
         transactions,
         prepare,
         verify,
@@ -126,6 +129,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
             session: { id: "session" } as SessionData,
             tenantId: "tenant",
             issuanceSetId: "set",
+            cause: "claims_source",
             keyAttestationsRequired,
         });
 
@@ -158,6 +162,37 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
         );
     });
 
+    it("reports the new transaction with its cause, interval and expiry", async () => {
+        const { service, transactionEvents } = setup();
+
+        const response = await service.createDeferredTransaction({
+            parsedCredentialRequest: { credentialConfigurationId: "pid" },
+            session: { id: "session", reference: "order-1" } as SessionData,
+            tenantId: "tenant",
+            interval: 30,
+            cause: "approval",
+        });
+
+        expect(transactionEvents.publish).toHaveBeenCalledOnce();
+        expect(transactionEvents.publish).toHaveBeenCalledWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            transactionId: response.transaction_id,
+            credentialConfigurationId: "pid",
+            change: "pending",
+            changedAt: expect.any(Date),
+            cause: "approval",
+            interval: 30,
+            expiresAt: expect.any(Date),
+        });
+    });
+
+    it("reports nothing when the transaction is refused", async () => {
+        const { service, transactionEvents } = setup({ nonceDeleted: false });
+        await protocolError(create(service, "jwt"));
+        expect(transactionEvents.publish).not.toHaveBeenCalled();
+    });
+
     it("stores no holder key and consumes no nonce without proofs", async () => {
         const { service, transactions, prepare, nonces } = setup();
 
@@ -166,6 +201,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
             session: { id: "session" } as SessionData,
             tenantId: "tenant",
             issuanceSetId: "set",
+            cause: "claims_source",
         });
 
         expect(response).toEqual({
@@ -306,6 +342,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
                 session: { id: "session" } as SessionData,
                 tenantId: "tenant",
                 issuanceSetId: "set",
+                cause: "claims_source",
                 keyAttestationsRequired: {},
                 revokeWithWalletUnit: follow,
             });
@@ -376,6 +413,23 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
             true,
         );
         expect(transactions.markRetrieved).toHaveBeenCalledWith("tenant", "tx");
+    });
+
+    it("reports the delivery once the credential is marked retrieved", async () => {
+        const { service, transactionEvents } = setup();
+        await retrieve(service);
+        expect(transactionEvents.publish).toHaveBeenCalledWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            transactionId: "tx",
+            credentialConfigurationId: "pid",
+            change: "delivered",
+            changedAt: expect.any(Date),
+        });
+
+        const second = setup({ markRetrieved: false });
+        await protocolError(retrieve(second.service));
+        expect(second.transactionEvents.publish).not.toHaveBeenCalled();
     });
 
     it("rejects a token of another session like an unknown transaction", async () => {
