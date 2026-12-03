@@ -9,6 +9,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
+import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * The `${VAR}` placeholders of tenant folder files may name only
@@ -24,6 +25,7 @@ describe("Tenant variables: placeholders of tenant folders", () => {
     const variables = {
         EUDIPLO_VARIABLES_OWN__HOOK_URL: "https://hooks.example.com/own",
         EUDIPLO_VARIABLES_OWN__HOOK_KEY: "own-hook-api-key",
+        EUDIPLO_VARIABLES_OWN__BUNDLE_CLIENT_SECRET: "bundle-client-secret",
         E2E_UNPREFIXED_URL: "https://hooks.example.com/unprefixed",
     };
     const keys = [
@@ -61,7 +63,7 @@ describe("Tenant variables: placeholders of tenant folders", () => {
                 spec: {
                     clientId: `${id}-admin`,
                     secret: "variables-admin-secret",
-                    roles: ["issuance:manage"],
+                    roles: ["issuance:manage", "tenant:admin"],
                 },
             });
             write(
@@ -165,6 +167,47 @@ describe("Tenant variables: placeholders of tenant folders", () => {
         expect(JSON.stringify(response.body)).not.toContain(
             variables.EUDIPLO_VARIABLES_OWN__HOOK_KEY,
         );
+    });
+
+    it("imports a client secret of an API bundle as a reference, not as its text", async () => {
+        const issued = await token(ownTenant).expect(201);
+        const auth = `Bearer ${issued.body.access_token}`;
+        const placeholder = "${EUDIPLO_VARIABLES_OWN__BUNDLE_CLIENT_SECRET}";
+        const bundle = documentsBundle(ownTenant, [
+            {
+                kind: "Client",
+                id: "bundle-client",
+                path: "clients/bundle-client.json",
+                spec: {
+                    clientId: "bundle-client",
+                    secret: placeholder,
+                    roles: ["issuance:offer"],
+                },
+            },
+        ]);
+        const plan = await request(app.getHttpServer())
+            .post("/config-bundles/plan?mode=upsert")
+            .set("Authorization", auth)
+            .send(bundle)
+            .expect(201);
+        expect(plan.body.applicable).toBe(true);
+        await request(app.getHttpServer())
+            .post(
+                `/config-bundles/import?mode=upsert&planFingerprint=${plan.body.planFingerprint}`,
+            )
+            .set("Authorization", auth)
+            .send(bundle)
+            .expect(201);
+        const signIn = (secret: string) =>
+            request(app.getHttpServer()).post("/api/oauth2/token").send({
+                grant_type: "client_credentials",
+                client_id: "bundle-client",
+                client_secret: secret,
+            });
+        await signIn(
+            variables.EUDIPLO_VARIABLES_OWN__BUNDLE_CLIENT_SECRET,
+        ).expect(201);
+        await signIn(placeholder).expect(401);
     });
 
     it("does not import a tenant folder with a default in a secret field", async () => {
