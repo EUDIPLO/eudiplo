@@ -29,7 +29,6 @@ import { PresentationConfigService } from "../../../../../verifier/presentations
 import { CredentialsService } from "../../../../configuration/credentials/credentials.service.js";
 import {
     type IaeAction,
-    type IaeActionOpenid4vpPresentation,
     IaeActionType,
 } from "../../../../configuration/credentials/entities/iae-action.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
@@ -38,6 +37,11 @@ import {
     type Oid4vciSettings,
 } from "../../oid4vci-settings.js";
 import type { Oid4vciRequestContext } from "../../request-context.js";
+import {
+    combineIaeSteps,
+    iaeAuthorizedConfigurations,
+    iaeBoundAuthorizationDetails,
+} from "../domain/iae-steps.js";
 import {
     type InteractiveAuthSession,
     InteractiveAuthSessionStatus,
@@ -58,6 +62,9 @@ import {
     type InteractiveAuthorizationResponse,
     type Openid4vpRequestDto,
 } from "./dto/interactive-authorization.dto.js";
+
+/** RFC 9396 Section 5 error for `authorization_details` the AS refuses. */
+const INVALID_AUTHORIZATION_DETAILS = "invalid_authorization_details";
 
 /**
  * Initial interactive authorization request from wallet.
@@ -293,8 +300,10 @@ export class InteractiveAuthorizationService {
      * Handle an initial interactive authorization request.
      * Creates an auth session and returns the appropriate interaction response.
      *
-     * If the credential config has iaeActions defined, those are used.
-     * Otherwise, falls back to the default behavior based on wallet-supported types.
+     * The steps are the `iaeActions` of every credential configuration the
+     * issued code will authorize (see {@link iaeAuthorizedConfigurations}).
+     * If none of them has actions, one step is picked from the
+     * wallet-supported interaction types.
      */
     private async handleInitialRequest(
         request: InteractiveAuthInitialRequest,
@@ -335,6 +344,7 @@ export class InteractiveAuthorizationService {
         // The issuer_state is the offer's wallet reference; the auth session
         // keeps the offer's session ID.
         let offerSessionId: string | undefined;
+        let offerConfigurationIds: string[] | undefined;
         if (request.issuer_state) {
             const redemption = await this.redeemableOffer(
                 tenantId,
@@ -344,6 +354,9 @@ export class InteractiveAuthorizationService {
                 return redemption.error;
             }
             offerSessionId = redemption.offer.id;
+            offerConfigurationIds =
+                redemption.offer.credentialPayload
+                    ?.credentialConfigurationIds ?? [];
         }
 
         // Parse supported interaction types
@@ -351,24 +364,48 @@ export class InteractiveAuthorizationService {
             .split(",")
             .map((t) => t.trim()) as InteractionType[];
 
-        // Load IAE actions from credential config if available
-        let iaeActions: IaeAction[] | undefined;
-        if (request.authorization_details?.length) {
-            const credentialConfigId =
-                request.authorization_details[0]?.credential_configuration_id;
-            if (credentialConfigId) {
-                const credentialConfig =
-                    await this.credentialsService.getCredentialConfig(
-                        credentialConfigId,
-                        tenantId,
-                    );
-                if (credentialConfig?.iaeActions?.length) {
-                    iaeActions = credentialConfig.iaeActions;
-                    this.logger.debug(
-                        `Loaded ${iaeActions.length} IAE actions for credential ${credentialConfigId}`,
-                    );
+        // The code is redeemed for a token covering every configuration
+        // computed here, so the steps of every one of them are required.
+        const authorized = iaeAuthorizedConfigurations(
+            request.authorization_details,
+            offerConfigurationIds,
+        );
+        if ("error" in authorized) {
+            return {
+                error: INVALID_AUTHORIZATION_DETAILS,
+                error_description: authorized.error,
+            };
+        }
+        const actionLists: IaeAction[][] = [];
+        for (const credentialConfigId of authorized.ids) {
+            const credentialConfig =
+                await this.credentialsService.getCredentialConfig(
+                    credentialConfigId,
+                    tenantId,
+                );
+            if (!credentialConfig) {
+                // A configuration the wallet named must exist. One that only
+                // the offer names and that was deleted since has no steps;
+                // no credential can be issued for it.
+                if (authorized.requested.includes(credentialConfigId)) {
+                    return {
+                        error: INVALID_AUTHORIZATION_DETAILS,
+                        error_description: `Unknown credential configuration: ${credentialConfigId}`,
+                    };
                 }
+                continue;
             }
+            actionLists.push(credentialConfig.iaeActions ?? []);
+        }
+        const combinedActions = combineIaeSteps(actionLists);
+        const iaeActions = combinedActions.length ? combinedActions : undefined;
+        const boundAuthorizationDetails = iaeBoundAuthorizationDetails(
+            authorized.requested,
+        );
+        if (iaeActions) {
+            this.logger.debug(
+                `Loaded ${iaeActions.length} IAE actions for credentials ${authorized.ids.join(", ")}`,
+            );
         }
 
         // Create auth session
@@ -386,8 +423,8 @@ export class InteractiveAuthorizationService {
             codeChallengeMethod: request.code_challenge_method,
             issuerState: offerSessionId,
             state: request.state,
-            authorizationDetails: request.authorization_details
-                ? JSON.stringify(request.authorization_details)
+            authorizationDetails: boundAuthorizationDetails
+                ? JSON.stringify(boundAuthorizationDetails)
                 : undefined,
             interactionTypesSupported: request.interaction_types_supported,
             dpopJwk: dpop?.jwk ? JSON.stringify(dpop.jwk) : undefined,
@@ -416,7 +453,6 @@ export class InteractiveAuthorizationService {
                 authSession,
                 tenantId,
                 origin,
-                request.authorization_details,
             );
         }
 
@@ -962,58 +998,22 @@ export class InteractiveAuthorizationService {
     }
 
     /**
-     * Create an OpenID4VP interaction response.
-     * Generates a presentation request for the wallet.
-     *
-     * The presentation configuration is determined by:
-     * 1. Looking up the credential_configuration_id from authorization_details
-     * 2. Using the first iaeAction of type openid4vp_presentation from that credential config
-     * 3. Falling back to the first available presentation configuration
+     * Create an OpenID4VP interaction response for an authorization without
+     * configured actions: a presentation request for the tenant's first
+     * presentation configuration. Configurations with `iaeActions` never get
+     * here; their actions name the presentation configuration.
      */
     private async createOpenid4vpInteractionResponse(
         authSession: string,
         tenantId: string,
         origin: string,
-        authorizationDetails?: any[],
     ): Promise<InteractiveAuthorizationResponse> {
         try {
-            // Determine which presentation configuration to use
-            let configId: string | undefined;
-
-            // Try to get required presentation from credential configuration's IAE actions
-            if (authorizationDetails?.length) {
-                const credentialConfigId =
-                    authorizationDetails[0]?.credential_configuration_id;
-                if (credentialConfigId) {
-                    const credentialConfig =
-                        await this.credentialsService.getCredentialConfig(
-                            credentialConfigId,
-                            tenantId,
-                        );
-                    // Look for first openid4vp_presentation action in iaeActions
-                    const presentationAction =
-                        credentialConfig?.iaeActions?.find(
-                            (a): a is IaeActionOpenid4vpPresentation =>
-                                a.type === IaeActionType.OPENID4VP_PRESENTATION,
-                        );
-                    if (presentationAction) {
-                        configId = presentationAction.presentationConfigId;
-                        this.logger.debug(
-                            `Using presentation config ${configId} from IAE actions for credential ${credentialConfigId}`,
-                        );
-                    }
-                }
-            }
-
-            // Fall back to first available presentation configuration
-            if (!configId) {
-                const configs =
-                    await this.presentationConfigService.getPresentationConfigs(
-                        tenantId,
-                    );
-                configId = configs[0]?.id;
-            }
-
+            const configs =
+                await this.presentationConfigService.getPresentationConfigs(
+                    tenantId,
+                );
+            const configId: string | undefined = configs[0]?.id;
             if (!configId) {
                 return {
                     error: Oauth2ErrorCodes.ServerError,
@@ -1180,8 +1180,8 @@ export class InteractiveAuthorizationService {
                         ),
                         // The token endpoint verifies the code_verifier
                         // against this challenge (RFC 7636 Section 4.6).
-                        // The token endpoint also derives the token's
-                        // authorization_details from the request's.
+                        // It also derives the token's authorization_details
+                        // from the request's; the steps covered all of them.
                         auth_queries: {
                             code_challenge: authSession.codeChallenge,
                             code_challenge_method:

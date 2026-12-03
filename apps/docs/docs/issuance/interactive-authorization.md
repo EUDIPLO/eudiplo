@@ -38,7 +38,14 @@ Add `iaeActions` to the [credential configuration](credential-configuration.md).
 | `openid4vp_presentation` | `presentationConfigId` (required), `label` | Presents credentials matching the presentation configuration. |
 | `redirect_to_web` | `url` (required), `label`, `description`, `callbackUrl` | Completes an interaction on your web page. `url`, `description` and `callbackUrl` are stored but not sent to the wallet; you send the user to the page yourself. |
 
-EUDIPLO uses the actions of the credential configuration named in the first entry of the wallet's `authorization_details`. If that configuration has no actions, EUDIPLO picks one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
+The wallet completes the actions of every credential configuration the access token will cover:
+
+- the configurations named in the wallet's `authorization_details`, or
+- every configuration of the offer, if the wallet names none (for example when it asks by `scope`).
+
+EUDIPLO runs the actions of these configurations one after another, in the order of the request or the offer. An action that asks for the same presentation configuration, or the same `url`, as an earlier one runs only once, with the first one's `label`. A configuration without actions adds no step, and neither does a configuration of the offer that was deleted since. Only if none of them has actions does EUDIPLO pick one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
+
+The access token covers the same configurations. Since 11.0, the IAE answers `invalid_authorization_details` (RFC 9396) if `authorization_details` names a configuration that is not in the offer or does not exist, or holds an entry that is not of type `openid_credential` with a `credential_configuration_id`. Before, EUDIPLO used only the actions of the first entry of `authorization_details`, while the access token covered the whole offer.
 
 ## 2. Create an authorization code offer
 
@@ -72,6 +79,7 @@ The IAE answers errors with HTTP 400 and `{ "error", "error_description" }`:
 | `error` | Typical cause |
 | --- | --- |
 | `invalid_request` | Missing `client_id`, `interaction_types_supported` or `code_challenge`; method not `S256`; invalid `issuer_state`; unknown, expired or used `auth_session`; reply that does not match the current step; malformed `openid4vp_response`. |
+| `invalid_authorization_details` | `authorization_details` names a configuration outside the offer or an unknown one, or holds an entry that is not an `openid_credential` entry with `credential_configuration_id`. |
 | `access_denied` | The presentation could not be verified, or the web step was not completed. |
 | `invalid_grant` | `code_verifier` does not match the `code_challenge`. |
 | `server_error` | No presentation configuration available, or the presentation request could not be created. |
