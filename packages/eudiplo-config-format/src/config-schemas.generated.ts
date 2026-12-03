@@ -4952,6 +4952,1206 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v10/CredentialConfigFile.schema.json",
+    "title": "CredentialConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v10/CredentialConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CredentialConfigCreate"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CredentialConfigCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Credential configuration identifier."
+          },
+          "description": {
+            "description": "Optional description for operators and tooling.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "mso_mdoc",
+                  "dc+sd-jwt"
+                ],
+                "description": "Credential format emitted by this configuration."
+              },
+              "display": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Language tag of this entry, for example en-US. Each locale may appear once."
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Credential name shown by wallets."
+                    },
+                    "description": {
+                      "description": "Optional description of the credential for this locale.",
+                      "type": "string"
+                    },
+                    "background_color": {
+                      "description": "Optional background color for card-style rendering, as a CSS Color Level 3 numerical value: #rgb, #rrggbb, transparent, or lowercase rgb(), rgba(), hsl() or hsla() with comma-separated values. Without it, wallets use their own.",
+                      "type": "string",
+                      "pattern": "^(?:#(?:[0-9a-fA-F]{3}){1,2}|rgb\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *\\)|rgb\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|rgba\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|rgba\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|hsl\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|hsla\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|transparent)$"
+                    },
+                    "text_color": {
+                      "description": "Optional text color for card-style rendering, as a CSS Color Level 3 numerical value: #rgb, #rrggbb, transparent, or lowercase rgb(), rgba(), hsl() or hsla() with comma-separated values. Without it, wallets use their own.",
+                      "type": "string",
+                      "pattern": "^(?:#(?:[0-9a-fA-F]{3}){1,2}|rgb\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *\\)|rgb\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|rgba\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|rgba\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|hsl\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|hsla\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|transparent)$"
+                    },
+                    "background_image": {
+                      "description": "Optional background image.",
+                      "type": "object",
+                      "properties": {
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Image URI."
+                        }
+                      },
+                      "required": [
+                        "uri"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "logo": {
+                      "description": "Optional logo image.",
+                      "type": "object",
+                      "properties": {
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Image URI."
+                        }
+                      },
+                      "required": [
+                        "uri"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Display metadata shown by wallets, one entry per locale."
+              },
+              "scope": {
+                "description": "Optional OAuth scope associated with this credential type.",
+                "type": "string"
+              },
+              "docType": {
+                "description": "Optional mDoc document type.",
+                "type": "string"
+              },
+              "keyAttestationsRequired": {
+                "description": "Optional key attestation requirements.",
+                "type": "object",
+                "properties": {
+                  "key_storage": {
+                    "description": "Required key storage attestations.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "user_authentication": {
+                    "description": "Required user authentication attestations.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "proofTypesSupported": {
+                "description": "Supported proof types for issuance requests.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "jwt",
+                    "attestation"
+                  ]
+                }
+              },
+              "credentialReusePolicy": {
+                "description": "Optional PID/EAA reuse policy published in credential metadata.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "details": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "once_only",
+                              "limited_time",
+                              "limited-time",
+                              "rotating-batch",
+                              "per-relying-party"
+                            ]
+                          }
+                        },
+                        "batch_size": {
+                          "type": "integer",
+                          "minimum": 2,
+                          "maximum": 9007199254740991
+                        },
+                        "reissue_trigger_unused": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reissue_trigger_lifetime_left": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "format",
+              "display"
+            ],
+            "additionalProperties": false,
+            "description": "Issuer metadata-facing credential configuration."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CredentialConfigCreate/$defs/__schema0"
+            },
+            "description": "Claim field definitions for credential issuance."
+          },
+          "attributeProviderId": {
+            "description": "Optional attribute provider id used to resolve claim values.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "webhookEndpointId": {
+            "description": "Receives the wallet unit revocation webhook (revokeWithWalletUnit). Not used for notifications: they go to the webhook endpoint of the offer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policyId": {
+            "description": "Optional issuance policy (ID) whose rules this configuration must meet; a configuration that contradicts it is rejected. Every credential issued under it carries the policy OID as `credential_policy_oid`, and the session records the policy ID and version.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": "^[A-Za-z0-9._-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vct": {
+            "description": "Optional VCT value or structured VCT metadata.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vct": {
+                    "description": "VCT identifier.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Human-readable VCT name.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "description": "Optional VCT description.",
+                    "type": "string"
+                  },
+                  "extends": {
+                    "description": "Optional base VCT reference.",
+                    "type": "string"
+                  },
+                  "extends#integrity": {
+                    "description": "Integrity hash for the extends reference.",
+                    "type": "string"
+                  },
+                  "schema_uri": {
+                    "description": "Optional schema URI for the VCT.",
+                    "type": "string"
+                  },
+                  "schema_uri#integrity": {
+                    "description": "Integrity hash for schema_uri.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyBinding": {
+            "description": "Enable key binding requirements.",
+            "type": "boolean"
+          },
+          "keyChainId": {
+            "description": "Optional key chain id used for credential signing.",
+            "type": "string",
+            "minLength": 1
+          },
+          "statusManagement": {
+            "description": "Enable status management for issued credentials.",
+            "type": "boolean"
+          },
+          "activeCredentials": {
+            "description": "Optional issuer-side policy limiting simultaneously active credentials per subject. Requires statusManagement.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Ensure a subject has at most one active credential of this configuration."
+                  },
+                  "tracking": {
+                    "description": "How the subject's active credential set is tracked. Only 'internal' (pseudonymous, issuer-side) is currently supported.",
+                    "type": "string",
+                    "enum": [
+                      "internal"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false,
+                "description": "Issuer-side policy limiting the number of simultaneously active credentials per subject."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokeWithWalletUnit": {
+            "description": "Revoke issued credentials when the wallet unit attestation (the key attestation of the proof) they were bound to is revoked. Requires statusManagement and config.keyAttestationsRequired.",
+            "type": "boolean"
+          },
+          "iaeActions": {
+            "description": "Interactive authorization steps (a presentation or a web flow) that the wallet completes, in order, before the credential is issued.",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "openid4vp_presentation",
+                          "description": "Trigger an OpenID4VP presentation action."
+                        },
+                        "label": {
+                          "description": "Optional UI label for the action.",
+                          "type": "string"
+                        },
+                        "presentationConfigId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Presentation configuration id to execute."
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "presentationConfigId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "redirect_to_web",
+                          "description": "Trigger a redirect-to-web action."
+                        },
+                        "label": {
+                          "description": "Optional UI label for the action.",
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Destination URL for the redirect action."
+                        },
+                        "callbackUrl": {
+                          "description": "Optional callback URL after redirect completion.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "description": {
+                          "description": "Optional action description.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "In-app experience action definitions."
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sdJwtTrustFormat": {
+            "description": "Trust format used for SD-JWT verification metadata.",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "x5c",
+                  "federation"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lifeTime": {
+            "description": "Credential lifetime in seconds.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "schemaMeta": {
+            "description": "Optional schema metadata and trust bindings.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "Optional schema metadata identifier.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Optional schema metadata name.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Schema metadata version."
+                  },
+                  "rulebookURI": {
+                    "description": "Optional rulebook URI reference.",
+                    "type": "string"
+                  },
+                  "attestationLoS": {
+                    "type": "string",
+                    "enum": [
+                      "iso_18045_high",
+                      "iso_18045_moderate",
+                      "iso_18045_enhanced-basic",
+                      "iso_18045_basic"
+                    ],
+                    "description": "Assurance level for attestation requirements."
+                  },
+                  "bindingType": {
+                    "type": "string",
+                    "enum": [
+                      "claim",
+                      "key",
+                      "biometric",
+                      "none"
+                    ],
+                    "description": "Subject binding type."
+                  },
+                  "schemaURIs": {
+                    "description": "Optional schema URI entries.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "credentialConfigId": {
+                          "description": "Optional credential configuration id this schema URI applies to.",
+                          "type": "string"
+                        },
+                        "format": {
+                          "description": "Optional credential format for this schema URI.",
+                          "type": "string"
+                        },
+                        "uri": {
+                          "description": "Schema URI reference.",
+                          "type": "string"
+                        },
+                        "meta": {
+                          "description": "Optional metadata attached to the schema URI.",
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "trustedAuthorities": {
+                    "description": "Optional trusted authority entries.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "trustListId": {
+                          "description": "Optional trust list id.",
+                          "type": "string"
+                        },
+                        "frameworkType": {
+                          "description": "Trust framework type. `x509` takes a root certificate in `value` and no `verificationMethod`.",
+                          "type": "string",
+                          "enum": [
+                            "aki",
+                            "etsi_tl",
+                            "openid_federation",
+                            "x509"
+                          ]
+                        },
+                        "value": {
+                          "description": "Framework-specific authority value, for example the trust list URL for `etsi_tl` or the root certificate (base64 DER or PEM) for `x509`.",
+                          "type": "string"
+                        },
+                        "verificationMethod": {
+                          "description": "Verification method descriptor.",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "attestationLoS",
+                  "bindingType"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "embeddedDisclosurePolicy": {
+            "description": "Optional embedded disclosure policy.",
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "attestationBased",
+                        "description": "Attestation-based policy discriminator."
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "claims": {
+                              "description": "Claims constraints considered by policy evaluation.",
+                              "type": "array",
+                              "items": {}
+                            },
+                            "credentials": {
+                              "type": "array",
+                              "items": {},
+                              "description": "Credential constraints considered by policy evaluation."
+                            },
+                            "credential_sets": {
+                              "description": "Optional credential set constraints.",
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "credentials"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Attestation requirements used for policy enforcement."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "none",
+                        "description": "No disclosure policy enforcement."
+                      }
+                    },
+                    "required": [
+                      "policy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "allowList",
+                        "description": "Allow-list based policy discriminator."
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Allowed values for policy checks."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "rootOfTrust",
+                        "description": "Root-of-trust policy discriminator."
+                      },
+                      "values": {
+                        "type": "string",
+                        "description": "Root-of-trust identifier or reference."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Embedded disclosure policy configuration."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subjectBinding": {
+            "description": "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "credentialQueryId": {
+                    "description": "Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "fields": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "presented": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          },
+                          "description": "Path of the claim in the presented credential, for example [\"family_name\"]. For mDOC, the element identifier without its namespace."
+                        },
+                        "source": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          },
+                          "description": "Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example [\"surname\"]."
+                        },
+                        "normalize": {
+                          "description": "Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.",
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "case",
+                              "diacritics",
+                              "whitespace",
+                              "date"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "presented",
+                        "source"
+                      ],
+                      "additionalProperties": false,
+                      "description": "One pair of claims that must hold the same value."
+                    },
+                    "description": "Claim pairs to compare (at most 32); all must match."
+                  },
+                  "onMatch": {
+                    "description": "Action when every pair matches: issue (default), defer or reject.",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onMismatch": {
+                    "description": "Action when a pair differs: issue, defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onIncomplete": {
+                    "description": "Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  }
+                },
+                "required": [
+                  "fields"
+                ],
+                "additionalProperties": false,
+                "description": "Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disabled": {
+            "description": "Disable the configuration: it is left out of the issuer metadata, and new offers, the redemption of open offers and refresh tokens of sessions that include it are refused. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working. Default false.",
+            "type": "boolean"
+          },
+          "approval": {
+            "description": "Optional approval of every credential before it is issued. Without it, credentials are issued without approval.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fourEyes": {
+                    "description": "Require two approvals by different people. The second approver may not be the person who created the offer.",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "config",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "description": "Payload for creating credential issuance configuration.",
+        "$defs": {
+          "__schema0": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "description": "Path to this claim inside the credential payload."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "object",
+                  "array"
+                ],
+                "description": "Data type of the claim value."
+              },
+              "format": {
+                "description": "JSON Schema format of a \"string\" claim: \"date\" for an RFC 3339 full-date (YYYY-MM-DD), \"date-time\" for an RFC 3339 date-time, \"byte\" for a base64 or base64url value (not a data URL). Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes; SD-JWT VC credentials issue the string unchanged. Only allowed with type \"string\". mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require \"byte\".",
+                "type": "string",
+                "enum": [
+                  "date",
+                  "date-time",
+                  "byte"
+                ]
+              },
+              "defaultValue": {
+                "description": "Optional default value for this field."
+              },
+              "mandatory": {
+                "description": "Whether the field is required at issuance time.",
+                "type": "boolean"
+              },
+              "disclosable": {
+                "description": "Whether the claim is selectively disclosable.",
+                "type": "boolean"
+              },
+              "namespace": {
+                "description": "Optional namespace for claim grouping.",
+                "type": "string"
+              },
+              "display": {
+                "description": "Localized display metadata for this field.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Locale tag for the display entry."
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Human-readable field name."
+                    },
+                    "description": {
+                      "description": "Optional field description for this locale.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "constraints": {
+                "description": "Optional JSON Schema 2020-12 validation keywords for the claim value. Only the JSON Schema keywords listed under Constraints in the claims documentation are accepted (validation keywords such as pattern, minLength or enum, subschemas such as items or properties, and annotations); other keys, such as $ref or format (use the field's format instead), are refused.",
+                "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+              },
+              "children": {
+                "description": "Nested child claim definitions for object or array fields.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/CredentialConfigCreate/$defs/__schema0"
+                }
+              }
+            },
+            "required": [
+              "path",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "ClaimConstraints": {
+            "type": "object",
+            "properties": {
+              "type": {},
+              "enum": {},
+              "const": {},
+              "multipleOf": {},
+              "maximum": {},
+              "exclusiveMaximum": {},
+              "minimum": {},
+              "exclusiveMinimum": {},
+              "maxLength": {},
+              "minLength": {},
+              "pattern": {},
+              "maxItems": {},
+              "minItems": {},
+              "uniqueItems": {},
+              "maxContains": {},
+              "minContains": {},
+              "maxProperties": {},
+              "minProperties": {},
+              "required": {},
+              "dependentRequired": {},
+              "title": {},
+              "description": {},
+              "default": {},
+              "examples": {},
+              "deprecated": {},
+              "readOnly": {},
+              "writeOnly": {},
+              "$comment": {},
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "contains": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "if": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "else": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "unevaluatedItems": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "unevaluatedProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "prefixItems": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "allOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "anyOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "oneOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "patternProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "dependentSchemas": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "title": "CredentialConfigCreate"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v2/ClientConfigFile.schema.json",
     "title": "ClientConfigFile",
     "type": "object",
@@ -14569,6 +15769,191 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+    "title": "WebhookEndpointConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CreateWebhookEndpointDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CreateWebhookEndpointDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique webhook endpoint identifier."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name of the webhook endpoint."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional webhook endpoint description."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Destination URL for webhook delivery."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "none",
+                    "description": "Disable webhook authentication."
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "No webhook authentication variant."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "apiKey",
+                    "description": "Use API key authentication for webhook requests."
+                  },
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "headerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "HTTP header name for the API key."
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "API key value sent with webhook requests."
+                      }
+                    },
+                    "required": [
+                      "headerName",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "description": "API key webhook authentication settings."
+                  }
+                },
+                "required": [
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false,
+                "description": "API key webhook authentication variant."
+              }
+            ],
+            "description": "Authentication configuration applied to outgoing webhook requests."
+          },
+          "events": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 13,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "presentation.result",
+                    "credential.notification",
+                    "session.cancelled",
+                    "credentials.revoked",
+                    "session.fetched",
+                    "session.expired",
+                    "credentials.status_changed",
+                    "deferred.pending",
+                    "deferred.completed",
+                    "deferred.failed",
+                    "deferred.approved",
+                    "deferred.rejected",
+                    "deferred.delivered"
+                  ]
+                },
+                "description": "Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "auth"
+        ],
+        "additionalProperties": false,
+        "title": "CreateWebhookEndpointDto"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
     "title": "ClientConfigFile",
     "type": "object",
@@ -19705,6 +21090,390 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v5/KeyChainConfigFile.schema.json",
+    "title": "KeyChainConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v5/KeyChainConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "usageType": {
+            "type": "string",
+            "enum": [
+              "access",
+              "authorizationServer",
+              "attestation",
+              "trustList",
+              "statusList",
+              "federation",
+              "encrypt"
+            ]
+          },
+          "type": {
+            "description": "Key chain type. For a `private-jwk` key source without `activeJwk`, `standalone` makes `jwk` the signing key and `crt` its chain, leaf first; `internalChain` makes `jwk` a CA key and the last `crt` entry its CA certificate (created if `crt` is omitted), and the import generates a new signing key with a certificate issued by it. Without `type`, `jwk` is a CA key only if `rotationPolicy.enabled` is true and `crt` is not a single self-signed certificate that is not a CA. For `regenerate`, it is the type of the new key chain and must equal `keySource.keyChainType` if both are set. For the other key sources, it must match the key chain they describe.",
+            "type": "string",
+            "enum": [
+              "standalone",
+              "internalChain"
+            ]
+          },
+          "keySource": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "private-jwk"
+                  },
+                  "jwk": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string",
+                        "description": "Key type (for example EC)."
+                      },
+                      "x": {
+                        "type": "string",
+                        "description": "Elliptic curve public x coordinate."
+                      },
+                      "y": {
+                        "type": "string",
+                        "description": "Elliptic curve public y coordinate."
+                      },
+                      "crv": {
+                        "type": "string",
+                        "description": "Elliptic curve name."
+                      },
+                      "d": {
+                        "type": "string",
+                        "description": "Private key value."
+                      },
+                      "alg": {
+                        "description": "Optional algorithm hint.",
+                        "type": "string"
+                      },
+                      "kid": {
+                        "description": "Optional key identifier.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "x",
+                      "y",
+                      "crv",
+                      "d"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "activeJwk": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string",
+                        "description": "Key type (for example EC)."
+                      },
+                      "x": {
+                        "type": "string",
+                        "description": "Elliptic curve public x coordinate."
+                      },
+                      "y": {
+                        "type": "string",
+                        "description": "Elliptic curve public y coordinate."
+                      },
+                      "crv": {
+                        "type": "string",
+                        "description": "Elliptic curve name."
+                      },
+                      "d": {
+                        "type": "string",
+                        "description": "Private key value."
+                      },
+                      "alg": {
+                        "description": "Optional algorithm hint.",
+                        "type": "string"
+                      },
+                      "kid": {
+                        "description": "Optional key identifier.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "x",
+                      "y",
+                      "crv",
+                      "d"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "type",
+                  "jwk"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "external-reference"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "externalKeyId": {
+                    "type": "string"
+                  },
+                  "publicJwk": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string"
+                      },
+                      "x": {
+                        "type": "string"
+                      },
+                      "y": {
+                        "type": "string"
+                      },
+                      "crv": {
+                        "type": "string"
+                      },
+                      "alg": {
+                        "type": "string"
+                      },
+                      "kid": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "x",
+                      "y",
+                      "crv"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "activeExternalKeyId": {
+                    "type": "string"
+                  },
+                  "activePublicJwk": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string"
+                      },
+                      "x": {
+                        "type": "string"
+                      },
+                      "y": {
+                        "type": "string"
+                      },
+                      "crv": {
+                        "type": "string"
+                      },
+                      "alg": {
+                        "type": "string"
+                      },
+                      "kid": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "x",
+                      "y",
+                      "crv"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "type",
+                  "provider",
+                  "externalKeyId",
+                  "publicJwk"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "required"
+                  },
+                  "publicJwk": {
+                    "type": "object",
+                    "properties": {
+                      "kty": {
+                        "type": "string"
+                      },
+                      "x": {
+                        "type": "string"
+                      },
+                      "y": {
+                        "type": "string"
+                      },
+                      "crv": {
+                        "type": "string"
+                      },
+                      "alg": {
+                        "type": "string"
+                      },
+                      "kid": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kty",
+                      "x",
+                      "y",
+                      "crv"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "regenerate"
+                  },
+                  "keyChainType": {
+                    "type": "string",
+                    "enum": [
+                      "standalone",
+                      "internalChain"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "crt": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "activeCertificate": {
+            "description": "Active certificate for an internal key chain.",
+            "type": "string"
+          },
+          "kmsProvider": {
+            "type": "string"
+          },
+          "rotationPolicy": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalDays": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 3650
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "certValidityDays": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 3650
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false
+          },
+          "credentialHeaders": {
+            "type": "object",
+            "properties": {
+              "x5u": {
+                "description": "Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.",
+                "type": "boolean"
+              },
+              "thumbprint": {
+                "description": "Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither."
+          }
+        },
+        "required": [
+          "usageType",
+          "keySource"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "$schema",
+      "metadata",
+      "spec"
+    ],
+    "additionalProperties": false
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v5/PresentationConfigFile.schema.json",
     "title": "PresentationConfigFile",
     "type": "object",
@@ -23315,6 +25084,210 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
         "title": "PresentationConfigCreateDto"
       }
     }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
+    "title": "TenantConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "default": "EUDIPLO",
+            "description": "Display name of the tenant.",
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "description": "Optional tenant description.",
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionConfig": {
+            "description": "Optional tenant-specific session storage configuration.",
+            "type": "object",
+            "properties": {
+              "ttlSeconds": {
+                "description": "Retention of session claims in seconds.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "cleanupMode": {
+                "description": "Whether sessions are deleted once their retention ends ('full', except kept issuance records and sessions under legal hold) or only anonymized.",
+                "type": "string",
+                "enum": [
+                  "full",
+                  "anonymize"
+                ]
+              },
+              "evidenceRetentionSeconds": {
+                "description": "Retention in seconds of presented credentials and their verification results; unset follows the TTL.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "logRetentionSeconds": {
+                "description": "Retention in seconds of session log entries, counted from each entry; unset keeps them until their session is deleted.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 3153600000
+              },
+              "keepIssuanceRecords": {
+                "description": "Never delete issuance sessions whose credentials carry a status; the retention job only anonymizes them.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "statusListConfig": {
+            "description": "Optional tenant-specific status list defaults.",
+            "type": "object",
+            "properties": {
+              "capacity": {
+                "description": "Default status list capacity.",
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 9007199254740991
+              },
+              "bits": {
+                "description": "Bits-per-status setting (1, 2, 4, or 8).",
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "const": 1
+                  },
+                  {
+                    "type": "number",
+                    "const": 2
+                  },
+                  {
+                    "type": "number",
+                    "const": 4
+                  },
+                  {
+                    "type": "number",
+                    "const": 8
+                  }
+                ]
+              },
+              "ttl": {
+                "description": "JWT TTL for status list tokens in seconds.",
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 9007199254740991
+              },
+              "immediateUpdate": {
+                "description": "Regenerate status list JWTs immediately after status updates.",
+                "type": "boolean"
+              },
+              "enableAggregation": {
+                "description": "Include aggregation_uri in generated status list JWTs.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "statusListPublication": {
+            "description": "Optional target the tenant's status list tokens are pushed to after every update.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "s3",
+                    "description": "S3-compatible object storage (AWS S3, MinIO, RustFS, Ceph, …)."
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "description": "URL of the S3 API, for example https://s3.eu-central-1.amazonaws.com. It is checked against the outbound URL policy (OUTBOUND_URL_*) when stored and on every push."
+                  },
+                  "region": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Region of the bucket, for example eu-central-1."
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+                    "description": "Bucket the tokens are written to."
+                  },
+                  "prefix": {
+                    "description": "Key prefix of the objects, ending in `/`. Default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` and `<prefix><list ID>.cwt`.",
+                    "type": "string",
+                    "pattern": "^(?:[A-Za-z0-9!_.*'()-]+\\/)*$"
+                  },
+                  "forcePathStyle": {
+                    "description": "Address the bucket in the path instead of the host name, as most S3-compatible servers need. Default false.",
+                    "type": "boolean"
+                  },
+                  "accessKeyId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Access key ID of the credentials that may write the objects."
+                  },
+                  "secretAccessKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference."
+                  },
+                  "publicBaseUrl": {
+                    "description": "HTTPS URL under which the bucket's objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "endpoint",
+                  "region",
+                  "bucket",
+                  "accessKeyId",
+                  "secretAccessKey"
+                ],
+                "additionalProperties": false,
+                "description": "Push status list tokens to S3-compatible object storage."
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "description": "Payload used when importing tenant metadata from config files."
+      }
+    },
+    "required": [
+      "$schema",
+      "metadata",
+      "spec"
+    ],
+    "additionalProperties": false
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -27313,6 +29286,1202 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
         ],
         "additionalProperties": false,
         "title": "IssuanceConfig"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v9/CredentialConfigFile.schema.json",
+    "title": "CredentialConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v9/CredentialConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CredentialConfigCreate"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CredentialConfigCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Credential configuration identifier."
+          },
+          "description": {
+            "description": "Optional description for operators and tooling.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "enum": [
+                  "mso_mdoc",
+                  "dc+sd-jwt"
+                ],
+                "description": "Credential format emitted by this configuration."
+              },
+              "display": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Language tag of this entry, for example en-US. Each locale may appear once."
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Credential name shown by wallets."
+                    },
+                    "description": {
+                      "description": "Optional description of the credential for this locale.",
+                      "type": "string"
+                    },
+                    "background_color": {
+                      "description": "Optional background color for card-style rendering, as a CSS Color Level 3 numerical value: #rgb, #rrggbb, transparent, or lowercase rgb(), rgba(), hsl() or hsla() with comma-separated values. Without it, wallets use their own.",
+                      "type": "string",
+                      "pattern": "^(?:#(?:[0-9a-fA-F]{3}){1,2}|rgb\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *\\)|rgb\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|rgba\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|rgba\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|hsl\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|hsla\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|transparent)$"
+                    },
+                    "text_color": {
+                      "description": "Optional text color for card-style rendering, as a CSS Color Level 3 numerical value: #rgb, #rrggbb, transparent, or lowercase rgb(), rgba(), hsl() or hsla() with comma-separated values. Without it, wallets use their own.",
+                      "type": "string",
+                      "pattern": "^(?:#(?:[0-9a-fA-F]{3}){1,2}|rgb\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *\\)|rgb\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|rgba\\( *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?\\d+ *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|rgba\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|hsl\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *\\)|hsla\\( *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)% *, *[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+) *\\)|transparent)$"
+                    },
+                    "background_image": {
+                      "description": "Optional background image.",
+                      "type": "object",
+                      "properties": {
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Image URI."
+                        }
+                      },
+                      "required": [
+                        "uri"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "logo": {
+                      "description": "Optional logo image.",
+                      "type": "object",
+                      "properties": {
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Image URI."
+                        }
+                      },
+                      "required": [
+                        "uri"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "Display metadata shown by wallets, one entry per locale."
+              },
+              "scope": {
+                "description": "Optional OAuth scope associated with this credential type.",
+                "type": "string"
+              },
+              "docType": {
+                "description": "Optional mDoc document type.",
+                "type": "string"
+              },
+              "keyAttestationsRequired": {
+                "description": "Optional key attestation requirements.",
+                "type": "object",
+                "properties": {
+                  "key_storage": {
+                    "description": "Required key storage attestations.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "user_authentication": {
+                    "description": "Required user authentication attestations.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "proofTypesSupported": {
+                "description": "Supported proof types for issuance requests.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "jwt",
+                    "attestation"
+                  ]
+                }
+              },
+              "credentialReusePolicy": {
+                "description": "Optional PID/EAA reuse policy published in credential metadata.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "details": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "once_only",
+                              "limited_time",
+                              "limited-time",
+                              "rotating-batch",
+                              "per-relying-party"
+                            ]
+                          }
+                        },
+                        "batch_size": {
+                          "type": "integer",
+                          "minimum": 2,
+                          "maximum": 9007199254740991
+                        },
+                        "reissue_trigger_unused": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "reissue_trigger_lifetime_left": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "details"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "format",
+              "display"
+            ],
+            "additionalProperties": false,
+            "description": "Issuer metadata-facing credential configuration."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CredentialConfigCreate/$defs/__schema0"
+            },
+            "description": "Claim field definitions for credential issuance."
+          },
+          "attributeProviderId": {
+            "description": "Optional attribute provider id used to resolve claim values.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "webhookEndpointId": {
+            "description": "Receives the wallet unit revocation webhook (revokeWithWalletUnit). Not used for notifications: they go to the webhook endpoint of the offer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policyId": {
+            "description": "Optional issuance policy (ID) whose rules this configuration must meet; a configuration that contradicts it is rejected. Every credential issued under it carries the policy OID as `credential_policy_oid`, and the session records the policy ID and version.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": "^[A-Za-z0-9._-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vct": {
+            "description": "Optional VCT value or structured VCT metadata.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vct": {
+                    "description": "VCT identifier.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Human-readable VCT name.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "description": "Optional VCT description.",
+                    "type": "string"
+                  },
+                  "extends": {
+                    "description": "Optional base VCT reference.",
+                    "type": "string"
+                  },
+                  "extends#integrity": {
+                    "description": "Integrity hash for the extends reference.",
+                    "type": "string"
+                  },
+                  "schema_uri": {
+                    "description": "Optional schema URI for the VCT.",
+                    "type": "string"
+                  },
+                  "schema_uri#integrity": {
+                    "description": "Integrity hash for schema_uri.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyBinding": {
+            "description": "Enable key binding requirements.",
+            "type": "boolean"
+          },
+          "keyChainId": {
+            "description": "Optional key chain id used for credential signing.",
+            "type": "string",
+            "minLength": 1
+          },
+          "statusManagement": {
+            "description": "Enable status management for issued credentials.",
+            "type": "boolean"
+          },
+          "activeCredentials": {
+            "description": "Optional issuer-side policy limiting simultaneously active credentials per subject. Requires statusManagement.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Ensure a subject has at most one active credential of this configuration."
+                  },
+                  "tracking": {
+                    "description": "How the subject's active credential set is tracked. Only 'internal' (pseudonymous, issuer-side) is currently supported.",
+                    "type": "string",
+                    "enum": [
+                      "internal"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false,
+                "description": "Issuer-side policy limiting the number of simultaneously active credentials per subject."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revokeWithWalletUnit": {
+            "description": "Revoke issued credentials when the wallet unit attestation (the key attestation of the proof) they were bound to is revoked. Requires statusManagement and config.keyAttestationsRequired.",
+            "type": "boolean"
+          },
+          "iaeActions": {
+            "description": "Interactive authorization steps (a presentation or a web flow) that the wallet completes, in order, before the credential is issued.",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "openid4vp_presentation",
+                          "description": "Trigger an OpenID4VP presentation action."
+                        },
+                        "label": {
+                          "description": "Optional UI label for the action.",
+                          "type": "string"
+                        },
+                        "presentationConfigId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Presentation configuration id to execute."
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "presentationConfigId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "redirect_to_web",
+                          "description": "Trigger a redirect-to-web action."
+                        },
+                        "label": {
+                          "description": "Optional UI label for the action.",
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Destination URL for the redirect action."
+                        },
+                        "callbackUrl": {
+                          "description": "Optional callback URL after redirect completion.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "description": {
+                          "description": "Optional action description.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "In-app experience action definitions."
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sdJwtTrustFormat": {
+            "description": "Trust format used for SD-JWT verification metadata.",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "x5c",
+                  "federation"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lifeTime": {
+            "description": "Credential lifetime in seconds.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "schemaMeta": {
+            "description": "Optional schema metadata and trust bindings.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "Optional schema metadata identifier.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Optional schema metadata name.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "Schema metadata version."
+                  },
+                  "rulebookURI": {
+                    "description": "Optional rulebook URI reference.",
+                    "type": "string"
+                  },
+                  "attestationLoS": {
+                    "type": "string",
+                    "enum": [
+                      "iso_18045_high",
+                      "iso_18045_moderate",
+                      "iso_18045_enhanced-basic",
+                      "iso_18045_basic"
+                    ],
+                    "description": "Assurance level for attestation requirements."
+                  },
+                  "bindingType": {
+                    "type": "string",
+                    "enum": [
+                      "claim",
+                      "key",
+                      "biometric",
+                      "none"
+                    ],
+                    "description": "Subject binding type."
+                  },
+                  "schemaURIs": {
+                    "description": "Optional schema URI entries.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "credentialConfigId": {
+                          "description": "Optional credential configuration id this schema URI applies to.",
+                          "type": "string"
+                        },
+                        "format": {
+                          "description": "Optional credential format for this schema URI.",
+                          "type": "string"
+                        },
+                        "uri": {
+                          "description": "Schema URI reference.",
+                          "type": "string"
+                        },
+                        "meta": {
+                          "description": "Optional metadata attached to the schema URI.",
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "trustedAuthorities": {
+                    "description": "Optional trusted authority entries.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "trustListId": {
+                          "description": "Optional trust list id.",
+                          "type": "string"
+                        },
+                        "frameworkType": {
+                          "description": "Trust framework type. `x509` takes a root certificate in `value` and no `verificationMethod`.",
+                          "type": "string",
+                          "enum": [
+                            "aki",
+                            "etsi_tl",
+                            "openid_federation",
+                            "x509"
+                          ]
+                        },
+                        "value": {
+                          "description": "Framework-specific authority value, for example the trust list URL for `etsi_tl` or the root certificate (base64 DER or PEM) for `x509`.",
+                          "type": "string"
+                        },
+                        "verificationMethod": {
+                          "description": "Verification method descriptor.",
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "attestationLoS",
+                  "bindingType"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "embeddedDisclosurePolicy": {
+            "description": "Optional embedded disclosure policy.",
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "attestationBased",
+                        "description": "Attestation-based policy discriminator."
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "claims": {
+                              "description": "Claims constraints considered by policy evaluation.",
+                              "type": "array",
+                              "items": {}
+                            },
+                            "credentials": {
+                              "type": "array",
+                              "items": {},
+                              "description": "Credential constraints considered by policy evaluation."
+                            },
+                            "credential_sets": {
+                              "description": "Optional credential set constraints.",
+                              "type": "array",
+                              "items": {}
+                            }
+                          },
+                          "required": [
+                            "credentials"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "Attestation requirements used for policy enforcement."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "none",
+                        "description": "No disclosure policy enforcement."
+                      }
+                    },
+                    "required": [
+                      "policy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "allowList",
+                        "description": "Allow-list based policy discriminator."
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Allowed values for policy checks."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "policy": {
+                        "type": "string",
+                        "const": "rootOfTrust",
+                        "description": "Root-of-trust policy discriminator."
+                      },
+                      "values": {
+                        "type": "string",
+                        "description": "Root-of-trust identifier or reference."
+                      }
+                    },
+                    "required": [
+                      "policy",
+                      "values"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Embedded disclosure policy configuration."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subjectBinding": {
+            "description": "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "credentialQueryId": {
+                    "description": "Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "fields": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "presented": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          },
+                          "description": "Path of the claim in the presented credential, for example [\"family_name\"]. For mDOC, the element identifier without its namespace."
+                        },
+                        "source": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          },
+                          "description": "Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example [\"surname\"]."
+                        },
+                        "normalize": {
+                          "description": "Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.",
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "case",
+                              "diacritics",
+                              "whitespace",
+                              "date"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "presented",
+                        "source"
+                      ],
+                      "additionalProperties": false,
+                      "description": "One pair of claims that must hold the same value."
+                    },
+                    "description": "Claim pairs to compare (at most 32); all must match."
+                  },
+                  "onMatch": {
+                    "description": "Action when every pair matches: issue (default), defer or reject.",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onMismatch": {
+                    "description": "Action when a pair differs: issue, defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onIncomplete": {
+                    "description": "Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  }
+                },
+                "required": [
+                  "fields"
+                ],
+                "additionalProperties": false,
+                "description": "Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approval": {
+            "description": "Optional approval of every credential before it is issued. Without it, credentials are issued without approval.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fourEyes": {
+                    "description": "Require two approvals by different people. The second approver may not be the person who created the offer.",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "config",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "description": "Payload for creating credential issuance configuration.",
+        "$defs": {
+          "__schema0": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "null"
+                  ]
+                },
+                "description": "Path to this claim inside the credential payload."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "number",
+                  "integer",
+                  "boolean",
+                  "object",
+                  "array"
+                ],
+                "description": "Data type of the claim value."
+              },
+              "format": {
+                "description": "JSON Schema format of a \"string\" claim: \"date\" for an RFC 3339 full-date (YYYY-MM-DD), \"date-time\" for an RFC 3339 date-time, \"byte\" for a base64 or base64url value (not a data URL). Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes; SD-JWT VC credentials issue the string unchanged. Only allowed with type \"string\". mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require \"byte\".",
+                "type": "string",
+                "enum": [
+                  "date",
+                  "date-time",
+                  "byte"
+                ]
+              },
+              "defaultValue": {
+                "description": "Optional default value for this field."
+              },
+              "mandatory": {
+                "description": "Whether the field is required at issuance time.",
+                "type": "boolean"
+              },
+              "disclosable": {
+                "description": "Whether the claim is selectively disclosable.",
+                "type": "boolean"
+              },
+              "namespace": {
+                "description": "Optional namespace for claim grouping.",
+                "type": "string"
+              },
+              "display": {
+                "description": "Localized display metadata for this field.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Locale tag for the display entry."
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Human-readable field name."
+                    },
+                    "description": {
+                      "description": "Optional field description for this locale.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "constraints": {
+                "description": "Optional JSON Schema 2020-12 validation keywords for the claim value. Only the JSON Schema keywords listed under Constraints in the claims documentation are accepted (validation keywords such as pattern, minLength or enum, subschemas such as items or properties, and annotations); other keys, such as $ref or format (use the field's format instead), are refused.",
+                "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+              },
+              "children": {
+                "description": "Nested child claim definitions for object or array fields.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/CredentialConfigCreate/$defs/__schema0"
+                }
+              }
+            },
+            "required": [
+              "path",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "ClaimConstraints": {
+            "type": "object",
+            "properties": {
+              "type": {},
+              "enum": {},
+              "const": {},
+              "multipleOf": {},
+              "maximum": {},
+              "exclusiveMaximum": {},
+              "minimum": {},
+              "exclusiveMinimum": {},
+              "maxLength": {},
+              "minLength": {},
+              "pattern": {},
+              "maxItems": {},
+              "minItems": {},
+              "uniqueItems": {},
+              "maxContains": {},
+              "minContains": {},
+              "maxProperties": {},
+              "minProperties": {},
+              "required": {},
+              "dependentRequired": {},
+              "title": {},
+              "description": {},
+              "default": {},
+              "examples": {},
+              "deprecated": {},
+              "readOnly": {},
+              "writeOnly": {},
+              "$comment": {},
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "contains": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "if": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "then": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "else": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "unevaluatedItems": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "unevaluatedProperties": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                  }
+                ]
+              },
+              "prefixItems": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "allOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "anyOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "oneOf": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "properties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "patternProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              },
+              "dependentSchemas": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "$ref": "#/$defs/CredentialConfigCreate/$defs/ClaimConstraints"
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "title": "CredentialConfigCreate"
       }
     }
   }

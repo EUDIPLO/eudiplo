@@ -747,6 +747,61 @@ describe("KmsConfigService", () => {
             logged.mockRestore();
         });
 
+        it("names an identifier placeholder, refused and unset variables of a tenant configuration in one error", () => {
+            vi.stubEnv("UNSET_URL", "");
+            const service = createService("/config", "TENANT_TOKEN,UNSET_*");
+            let message = "";
+            try {
+                service.resolveTenantConfig(
+                    {
+                        providers: [
+                            {
+                                id: "${TENANT_TOKEN}",
+                                type: "vault",
+                                vaultUrl: "${UNSET_URL}",
+                                vaultToken: "${MASTER_SECRET}",
+                            },
+                        ],
+                    },
+                    "tenant KMS configuration",
+                );
+                expect.unreachable("expected the configuration to fail");
+            } catch (error) {
+                message = (error as { getResponse: () => any }).getResponse()
+                    .message;
+            }
+            expect(message).toMatch(
+                /providers\.0\.id names \$\{TENANT_TOKEN\}: the identifiers of a tenant kms\.json cannot hold a placeholder/,
+            );
+            expect(message).toMatch(/\$\{MASTER_SECRET\} names a setting/);
+            expect(message).toMatch(/Missing environment variables: UNSET_URL/);
+            expect(message).not.toMatch(/tenant-token|do-not-leak/);
+        });
+
+        it("names the schema's issues with an identifier placeholder", () => {
+            const service = createService("/config", "TENANT_TOKEN");
+            let response: any;
+            try {
+                service.resolveTenantConfig(
+                    {
+                        providers: [
+                            { id: "${TENANT_TOKEN}", type: "no-such-type" },
+                        ],
+                    },
+                    "tenant KMS configuration",
+                );
+                expect.unreachable("expected the configuration to fail");
+            } catch (error) {
+                response = (error as { getResponse: () => any }).getResponse();
+            }
+            expect(response.message).toMatch(
+                /providers\.0\.id names \$\{TENANT_TOKEN\}: the identifiers of a tenant kms\.json cannot hold a placeholder/,
+            );
+            expect(response.errors).toContainEqual(
+                expect.objectContaining({ path: ["providers", 0, "type"] }),
+            );
+        });
+
         it("reports tenant files with refused variables at startup", () => {
             const logged = vi
                 .spyOn(Logger.prototype, "error")

@@ -332,6 +332,23 @@ describe('CredentialStatusCardComponent', () => {
     expect(text).toContain('By: System');
   });
 
+  it('says when reconciling re-applied a change from the event register', async () => {
+    const element = await render([
+      {
+        ...valid,
+        status: 1,
+        statusUpdatedAt: '2026-12-01T10:00:00Z',
+        cause: 'reconcile',
+        reason: 'fraud',
+        changedBy: { type: 'system' },
+      },
+    ]);
+
+    const text = element.querySelector('.last-changed')?.textContent ?? '';
+    expect(text).toContain('Re-applied from the event register');
+    expect(text).toContain('By: System');
+  });
+
   it('offers the default reason codes when the configured ones cannot be read', async () => {
     sessions.getStatusChangeReasons.mockRejectedValue(new Error('offline'));
     await render([valid]);

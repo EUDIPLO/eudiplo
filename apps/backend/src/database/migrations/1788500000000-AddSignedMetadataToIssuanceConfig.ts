@@ -6,10 +6,10 @@ import { MigrationInterface, QueryRunner, TableColumn } from "typeorm";
  * of the JWT. Nullable; existing configurations keep signing with the
  * default access key chain.
  */
-export class AddSignedMetadataToIssuanceConfig1788300000000
+export class AddSignedMetadataToIssuanceConfig1788500000000
     implements MigrationInterface
 {
-    name = "AddSignedMetadataToIssuanceConfig1788300000000";
+    name = "AddSignedMetadataToIssuanceConfig1788500000000";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const table = await queryRunner.getTable("issuance_config");

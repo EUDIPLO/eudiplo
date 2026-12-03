@@ -23,7 +23,7 @@ const granted = "${env:E2E_ROOT_SHOP_TOKEN}";
 describe("Secret references in webhook endpoints, attribute providers and the issuance configuration", () => {
     let app: INestApplication<App>;
     let authToken: string;
-    let policyDir: string;
+    let configFolder: string;
 
     const api = () => request(app.getHttpServer());
     const post = (path: string, body: unknown) =>
@@ -39,16 +39,17 @@ describe("Secret references in webhook endpoints, attribute providers and the is
     });
 
     beforeAll(async () => {
-        policyDir = mkdtempSync(join(tmpdir(), "eudiplo-secret-policy-"));
-        const policyFile = join(policyDir, "secret-policy.json");
+        // Not the shared CONFIG_FOLDER: only the secret policy is needed.
+        configFolder = mkdtempSync(join(tmpdir(), "eudiplo-secret-policy-"));
         writeFileSync(
-            policyFile,
+            join(configFolder, "secret-policy.json"),
             JSON.stringify({ tenants: { root: { env: ["E2E_ROOT_*"] } } }),
         );
-        process.env.SECRET_POLICY_FILE = policyFile;
         process.env.E2E_ROOT_SHOP_TOKEN = "value-from-env";
         process.env.E2E_OTHER_TOKEN = "not-granted";
-        ({ app, authToken } = await setupIssuanceTestApp());
+        ({ app, authToken } = await setupIssuanceTestApp({
+            appConfigFolder: configFolder,
+        }));
     });
 
     afterEach(() => {
@@ -57,10 +58,9 @@ describe("Secret references in webhook endpoints, attribute providers and the is
 
     afterAll(async () => {
         await app?.close();
-        delete process.env.SECRET_POLICY_FILE;
         delete process.env.E2E_ROOT_SHOP_TOKEN;
         delete process.env.E2E_OTHER_TOKEN;
-        rmSync(policyDir, { recursive: true, force: true });
+        rmSync(configFolder, { recursive: true, force: true });
     });
 
     test("stores a granted reference, shows it and sends its value", async () => {

@@ -38,7 +38,7 @@ EUDIPLO answers `201` with:
 - `uri` is the offer to render as QR code or deep link. The wallet resolves the offer by reference at `/issuers/{tenant}/vci/credential-offers/{offerId}`. `offerId` is the last segment of `credential_offer_uri`, a random value that is also the offer's `issuer_state` in the authorization code flow; it is not `session`, and the session ID is not accepted in its place.
 - `session` identifies the issuance session. Use it to follow the status (`GET /api/session/{session}`: `active`, then `fetched` after the first credential, `completed` or `failed` after the wallet's [notification](notifications.md), or `expired`), to [revoke credentials](revocation.md) and to correlate [attribute provider](attribute-provider.md) requests.
 
-`response_type` is required by the schema, but issuance offers always answer with this JSON; use `uri`. Unknown credential configurations and inline claims that do not match the configuration answer `409`, an unknown or disabled `authorization_server` answers `400`.
+`response_type` is required by the schema, but issuance offers always answer with this JSON; use `uri`. Unknown credential configurations and inline claims that do not match the configuration answer `409`, a [disabled](credential-configuration.md#disable-a-configuration) credential configuration answers `400` naming it, an unknown or disabled `authorization_server` answers `400`.
 
 ## Choose the flow and authorization server
 
@@ -65,12 +65,31 @@ Priority, identity and validation rules are described in [Claims](claims.md).
 
 ## Lifetime and expiry
 
-Since 9.0, an offer can expire:
+Since 9.0, an offer can expire (for the validity of the issued credentials, see [Credential lifetime](#credential-lifetime)):
 
 - `offerLifetimeSeconds` in the request, or the default `offerLifetimeSeconds` of the [issuance configuration](issuance-configuration.md), sets how long the offer can be redeemed. Without both, the offer does not expire until the session is removed by the session retention (`SESSION_TTL`, 24 hours by default).
 - After expiry, the offer URI answers `404`, the token endpoint `invalid_grant` ("The credential offer has expired"), and authorization requests with its `issuer_state` are rejected. Tokens issued before keep their own lifetimes.
 - The session's `expiresAt` holds the deadline. A maintenance job marks unredeemed offers as `expired` every `SESSION_TIDY_UP_INTERVAL`; expiry is enforced at request time regardless.
 - Pre-authorized codes additionally expire with the session retention time (`SESSION_TTL` or the tenant's session settings).
+
+## Credential lifetime
+
+`offerLifetimeSeconds` limits how long the offer can be redeemed, not how long the credentials are valid. The credentials' validity comes from the credential configuration's `lifeTime` (an mDOC without `lifeTime` is valid for one year; an SD-JWT VC without it has no `exp`). `credentialLifetimeSeconds` shortens it for one offer, per credential configuration:
+
+```json
+{
+    "response_type": "uri",
+    "flow": "pre_authorized_code",
+    "credentialConfigurationIds": ["pid", "pid-mdoc"],
+    "credentialLifetimeSeconds": { "pid": 86400, "pid-mdoc": 86400 }
+}
+```
+
+- Each key must be in `credentialConfigurationIds`, and a value is a whole number of seconds from 1 to 3153600000 (100 years). A value can only shorten the lifetime: one longer than the configuration's `lifeTime` (one year for an mDOC without it) or the `maxCredentialLifetimeSeconds` of its [issuance policy](issuance-policies.md) is refused with `400`, naming the field (`credentialLifetimeSeconds.pid`). An equal value is accepted. For an SD-JWT VC without `lifeTime` and without such a policy, any value is accepted and gives the credential an `exp`.
+- The session records the values (`credentialLifetimes`), and the `offer.created` event in the [event register](../reference/event-register.md) lists them. Each `credential.prepared` event records the lifetime the credential was signed with (`lifetimeSeconds`) and where it came from (`lifetimeSource`: `offer`, `configuration` or `default`).
+- The lifetime counts from when each credential is signed, as `lifeTime` does: `exp` (SD-JWT VC) and `validUntil` (mDOC) are the signing time plus the lifetime, rounded up to the hour, and, with `revokeWithWalletUnit`, still end before the status maintenance period of the wallet and key attestations ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)). A credential that would outlive its signing certificate chain is refused, as with `lifeTime` ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)); this also applies to an mDOC without `lifeTime`, whose one-year default is otherwise cut short at the certificate.
+- Every credential of the session gets it: each credential of a batch, a [deferred](deferred-issuance.md) credential when the transaction completes, and a credential the wallet requests again with a refresh token. A refreshed credential is valid for the offer's lifetime from its own signing time, never longer than the configuration allows at that time: if `lifeTime` was shortened below the offer's value after the offer was created, the shorter `lifeTime` applies.
+- Only the offer sets it. An attribute provider and a deferred completion cannot change the lifetime; create the offer with the lifetime the case needs.
 
 ## Single use
 

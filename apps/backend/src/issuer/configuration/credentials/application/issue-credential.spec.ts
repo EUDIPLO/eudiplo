@@ -18,6 +18,7 @@ function fixture(source?: unknown) {
         config: { format: "test", display: [] },
         fields: [{ path: ["name"], type: "string", defaultValue: "static" }],
         attributeProviderId: "provider",
+        version: 4,
     };
     const configs = {
         getForTenant: vi.fn().mockResolvedValue(configuration),
@@ -29,11 +30,13 @@ function fixture(source?: unknown) {
         trustChainForTenant: vi.fn().mockResolvedValue(["ec", "ta"]),
     };
     const issue = vi.fn().mockResolvedValue("signed");
+    const versions = { record: vi.fn() };
     const useCase = new IssueCredential(
         configs,
         federation,
         new CredentialIssuerFormatRegistry([{ format: "test", issue }]),
         { current: vi.fn().mockResolvedValue(null) },
+        versions,
     );
     const command = {
         credentialConfigurationId: "pid",
@@ -47,12 +50,39 @@ function fixture(source?: unknown) {
         configs,
         federation,
         issue,
+        versions,
         useCase,
         command,
     };
 }
 
 describe("IssueCredential", () => {
+    it("records the version of the configuration it issued under on the session", async () => {
+        const f = fixture();
+        await f.useCase.execute({ ...f.command, preloadedClaims: {} });
+        expect(f.versions.record).toHaveBeenCalledWith(f.session, "pid", 4);
+    });
+
+    it("issues a disabled configuration: existing sessions and deferred transactions complete", async () => {
+        const f = fixture();
+        f.configs.getForTenant.mockResolvedValue({
+            ...f.configuration,
+            disabled: true,
+        });
+        await expect(
+            f.useCase.execute({ ...f.command, preloadedClaims: {} }),
+        ).resolves.toBe("signed");
+    });
+
+    it("records no version when signing fails", async () => {
+        const f = fixture();
+        f.issue.mockRejectedValue(new Error("kms down"));
+        await expect(
+            f.useCase.execute({ ...f.command, preloadedClaims: {} }),
+        ).rejects.toThrow("kms down");
+        expect(f.versions.record).not.toHaveBeenCalled();
+    });
+
     it("issues the resolved claims and dispatches a third format without HTTP", async () => {
         const f = fixture({ type: "inline", claims: { name: "inline" } });
         await expect(
@@ -90,6 +120,28 @@ describe("IssueCredential", () => {
                 claims: { name: "static" },
                 federationEntityId: undefined,
             }),
+        );
+    });
+
+    it("hands the offer's credential lifetime of the configuration to the format", async () => {
+        const f = fixture();
+        f.session.credentialLifetimes = { pid: 600, other: 60 };
+        await f.useCase.execute(f.command);
+        expect(f.issue).toHaveBeenCalledWith(
+            expect.objectContaining({ offerLifetimeSeconds: 600 }),
+        );
+    });
+
+    it("reads only an own credential lifetime of the configuration", async () => {
+        const f = fixture();
+        f.configuration.id = "constructor";
+        f.session.credentialLifetimes = { other: 60 };
+        await f.useCase.execute({
+            ...f.command,
+            credentialConfigurationId: "constructor",
+        });
+        expect(f.issue.mock.calls[0][0]).not.toHaveProperty(
+            "offerLifetimeSeconds",
         );
     });
 

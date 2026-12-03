@@ -22,6 +22,10 @@ import type {
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import {
+    type DeferredTransactionEvents,
+    NO_DEFERRED_TRANSACTION_EVENTS,
+} from "../ports/deferred-transaction-events.js";
 import type { IssueDeferredCredential } from "./issue-deferred-credential.js";
 
 export interface CompleteDeferredCredentialInput {
@@ -62,6 +66,7 @@ export class CompleteDeferredCredential {
         private readonly issue: Pick<IssueDeferredCredential, "execute">,
         private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
     ) {}
 
     async execute(
@@ -184,6 +189,15 @@ export class CompleteDeferredCredential {
                 credentialConfigurationId:
                     transaction.credentialConfigurationId,
             },
+        });
+        await this.transactionEvents.publish({
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            transactionId: transaction.transactionId,
+            credentialConfigurationId: transaction.credentialConfigurationId,
+            change: "failed",
+            changedAt: new Date(),
+            reason,
         });
         return failed;
     }

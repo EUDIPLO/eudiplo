@@ -1,5 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { SessionStore } from "../../../session/application/session-store.js";
+import { SessionModule } from "../../../session/session.module.js";
 import { FederationTrustService } from "../../../trust/federation-trust.service.js";
 import { TrustModule } from "../../../trust/trust.module.js";
 import { WebhookModule } from "../../../webhook/webhook.module.js";
@@ -18,6 +20,7 @@ import { IssuancePolicyService } from "../issuance-policy/issuance-policy.servic
 import { ConfiguredIssuerFederationContext } from "./adapters/issuer-federation-context.js";
 import { MdocCredentialIssuerFormat } from "./adapters/mdoc-credential-issuer-format.js";
 import { SdjwtvcCredentialIssuerFormat } from "./adapters/sdjwtvc-credential-issuer-format.js";
+import { SessionStoreCredentialConfigVersionRecorder } from "./adapters/session-store-credential-config-version-recorder.js";
 import { WebhookRemoteCredentialClaims } from "./adapters/webhook-remote-credential-claims.js";
 import { ConfiguredCredentialClaimsProvider } from "./application/configured-credential-claims.provider.js";
 import { CredentialIssuerFormatRegistry } from "./application/credential-issuer-format-registry.js";
@@ -28,6 +31,10 @@ import { CredentialsService } from "./credentials.service.js";
 import { CREDENTIAL_CLAIMS_PROVIDER } from "./domain/credential-claims.js";
 import { MdocIssuerService } from "./issuer/mdoc-issuer/mdoc-issuer.service.js";
 import { SdjwtvcIssuerService } from "./issuer/sdjwtvc-issuer/sdjwtvc-issuer.service.js";
+import {
+    CREDENTIAL_CONFIG_VERSION_RECORDER,
+    type CredentialConfigVersionRecorder,
+} from "./ports/credential-config-version-recorder.js";
 import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
     type CredentialConfigurationRepository,
@@ -51,6 +58,7 @@ import {
         CredentialConfigModule,
         IssuanceConfigModule,
         IssuancePolicyModule,
+        SessionModule,
         StatusListModule,
         TrustModule,
         WebhookModule,
@@ -72,19 +80,34 @@ import {
                 new ServiceIssuancePolicyLookup(policies),
         },
         {
+            provide: CREDENTIAL_CONFIG_VERSION_RECORDER,
+            inject: [SessionStore],
+            useFactory: (sessions: SessionStore) =>
+                new SessionStoreCredentialConfigVersionRecorder(sessions),
+        },
+        {
             provide: IssueCredential,
             inject: [
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
                 ISSUER_FEDERATION_CONTEXT,
                 CredentialIssuerFormatRegistry,
                 ISSUANCE_POLICY_LOOKUP,
+                CREDENTIAL_CONFIG_VERSION_RECORDER,
             ],
             useFactory: (
                 configs: CredentialConfigurationRepository,
                 federation: IssuerFederationContext,
                 formats: CredentialIssuerFormatRegistry,
                 policies: IssuancePolicyLookup,
-            ) => new IssueCredential(configs, federation, formats, policies),
+                versions: CredentialConfigVersionRecorder,
+            ) =>
+                new IssueCredential(
+                    configs,
+                    federation,
+                    formats,
+                    policies,
+                    versions,
+                ),
         },
         {
             provide: CREDENTIAL_SETTINGS,

@@ -13,7 +13,9 @@ import { removedSkipFlagError } from "./removed-skip-flags.js";
  * only their value `true` matters; {@link removedEnvironmentError} asks both.
  */
 const REMOVED_SETTINGS: Record<string, string> = {
-    KMS_TENANT_VARIABLES: `KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0; it existed only in development builds before the release. A tenant kms.json follows the rule of every file of a tenant folder: its \${VAR} placeholders may name only ${BUILT_IN_TENANT_VARIABLES.join(", ")} and the variables templates.tenant of the secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER) lists. Write a credential as a secret reference such as \${env:NAME} or \${vault:…} instead, or list the variable in templates.tenant, and unset KMS_TENANT_VARIABLES.`,
+    KMS_TENANT_VARIABLES: `KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0; it existed only in development builds before the release. A tenant kms.json follows the rule of every file of a tenant folder: its \${VAR} placeholders may name only ${BUILT_IN_TENANT_VARIABLES.join(", ")} and the variables templates.tenant of the secret policy (secret-policy.json in CONFIG_FOLDER) lists. Write a credential as a secret reference such as \${env:NAME} or \${vault:…} instead, or list the variable in templates.tenant, and unset KMS_TENANT_VARIABLES.`,
+    SECRET_POLICY_FILE:
+        "SECRET_POLICY_FILE is no setting of EUDIPLO 11.0; it existed only in development builds before the release. EUDIPLO reads the secret policy from secret-policy.json in CONFIG_FOLDER, next to the global kms.json, if that file exists. Move the policy file there and unset SECRET_POLICY_FILE; to run without a policy, remove secret-policy.json from CONFIG_FOLDER.",
 };
 
 /**

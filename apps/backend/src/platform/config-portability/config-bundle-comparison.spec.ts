@@ -258,7 +258,10 @@ describe("configuration comparisons", () => {
         async function exportedKeyChain(result: any) {
             const none = { find: async () => [], findOneBy: async () => null };
             Object.assign(result.repos, {
-                tenants: { findOneByOrFail: async () => ({ name: "Tenant" }) },
+                tenants: {
+                    findOneByOrFail: async () => ({ name: "Tenant" }),
+                    findOne: async () => null,
+                },
                 clients: none,
                 issuanceConfigs: none,
                 credentialConfigs: none,

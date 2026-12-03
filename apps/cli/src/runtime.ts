@@ -8,12 +8,14 @@ import {
 import { createConfigCommand } from "./commands/config/index.js";
 import { createDemoCommand } from "./commands/demo/index.js";
 import { createDeploymentCommands } from "./commands/deployment/index.js";
-import { createEventsCommand } from "./commands/events/index.js";
 import { createDoctorCommand } from "./commands/doctor/index.js";
+import { createEventsCommand } from "./commands/events/index.js";
+import { createExportCommand } from "./commands/export/index.js";
 import { createInitCommand } from "./commands/init/index.js";
 import { createInstanceCommand } from "./commands/instance/index.js";
 import { createOpenCommand } from "./commands/open/index.js";
 import { createStatusCommand } from "./commands/status/index.js";
+import { createStatusListsCommand } from "./commands/status-lists/index.js";
 import { createUpgradeCommand } from "./commands/upgrade/index.js";
 import { createVersionCommand, versionText } from "./commands/version/index.js";
 import { detectInstallationMethod } from "./installation-method.js";
@@ -71,6 +73,8 @@ export function createProgram(
     program.addCommand(createInstanceCommand(context, setExitCode));
     program.addCommand(createConfigCommand(context, setExitCode));
     program.addCommand(createEventsCommand(context, setExitCode));
+    program.addCommand(createExportCommand(context, setExitCode));
+    program.addCommand(createStatusListsCommand(context, setExitCode));
     program.addCommand(createDoctorCommand(context, setExitCode));
     program.addCommand(createStatusCommand(context, setExitCode));
     program.addCommand(createVersionCommand(context, setExitCode));

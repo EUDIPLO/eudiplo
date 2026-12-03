@@ -5,7 +5,8 @@ title: Database
 # Database
 
 Connect EUDIPLO to SQLite or PostgreSQL, understand how schema migrations run,
-and set how long session data is kept. Sensitive columns are encrypted; the key
+back up and restore the database without undoing revocations, and set how long
+session data is kept. Sensitive columns are encrypted; the key
 is configured in [Encryption keys](encryption-keys.md).
 
 ## Choose a database
@@ -73,12 +74,156 @@ Plan upgrades with migrations in mind:
   remove data and cannot be reverted (for example the move of keys into key
   chains, or the removal of `provided_attestations` in 9.0). Starting the
   previous image afterwards does not restore the old schema. To roll back,
-  restore the backup and run the previous version.
+  restore the backup and run the previous version. A version without the
+  event register cannot re-apply the revocations made since the backup:
+  export the register before the rollback and repeat them from the export.
+  Within one version, use the [restore procedure](#restore-procedure-postgresql).
 - **Let one process migrate.** With several replicas, scale to one replica (or
   start one new replica first), wait until it is healthy, then scale up.
 
 Developers who create migrations find the commands in the
 [backend architecture guide](../contributing/backend-architecture.md).
+
+## Back up and restore
+
+All state is in the database, including the status lists and the
+[event register](../concepts/event-register.md). A restore brings the status
+lists back to the time of the backup: a credential revoked or suspended after
+the backup is valid again in the restored list and in the token EUDIPLO
+publishes next. The event register records every status change
+(`credential.status_changed`) and is not pruned, so EUDIPLO re-applies those
+changes from it after a restore, as long as **the register is not restored
+from the same backup**. Keep it apart:
+
+- **Export the register regularly** with `eudiplo events export` (role
+  `audit:read`), one file per tenant, and keep the files outside the database
+  host. Keep at least each export's `headHash` and `lastSequence`.
+- **Before a restore, export again and save the register table.** The export
+  is the evidence; the table copy is what you put back into the restored
+  database.
+
+### Restore procedure (PostgreSQL)
+
+1. Export the register of every tenant while the instance still runs:
+
+   ```bash
+   eudiplo events export --output before-restore-<tenant>.jsonl
+   ```
+
+2. Stop every backend instance, so nothing is issued or revoked against the
+   restored lists before they are reconciled.
+3. Save the current register table:
+
+   ```bash
+   pg_dump -Fc --data-only -t register_event eudiplo > register.dump
+   ```
+
+4. Restore the backup, for example `pg_restore --clean -d eudiplo eudiplo.dump`.
+5. Put the saved register back over the restored one:
+
+   ```bash
+   psql -d eudiplo -c 'TRUNCATE register_event'
+   pg_restore --data-only -t register_event -d eudiplo register.dump
+   ```
+
+   The saved table and the restored schema must have the same columns, so
+   this works for a restore within one EUDIPLO version (or between versions
+   whose `register_event` table is the same).
+6. Start one backend instance. With `STATUS_LIST_RECONCILE_ON_STARTUP=true`
+   (the default) it [reconciles the status lists](#reconcile-status-lists-after-a-restore)
+   of every tenant before it serves requests and logs what it re-applied. If
+   reconciling fails for a tenant, the instance still starts, logs an error
+   and leaves that tenant's lists as restored: run step 7 without `--dry-run`
+   to repeat it.
+7. Check each tenant against the export from step 1, then start the other
+   instances:
+
+   ```bash
+   eudiplo status-lists reconcile --dry-run --register-export before-restore-<tenant>.jsonl
+   ```
+
+   It reports nothing to re-apply and no `registerBehind` finding when the
+   register is complete.
+
+With SQLite, stop the backend, copy `service.db` aside, restore the backup
+file, and copy the `register_event` rows over with the `sqlite3` shell
+(`ATTACH` the copy, `DELETE FROM register_event`, `INSERT INTO register_event
+SELECT * FROM copy.register_event`). Continue with step 6.
+
+If the register was restored from the same backup (step 5 skipped), it lacks
+the changes made after the backup. Reconcile with the export from step 1: the
+CLI sends its latest status change per entry and the indexes of the
+credentials it records as issued along, and EUDIPLO applies them like the
+register's own (role `tenant:admin`, since EUDIPLO cannot verify the export;
+a reason not in `STATUS_CHANGE_REASONS` is dropped):
+
+```bash
+eudiplo status-lists reconcile --register-export before-restore-<tenant>.jsonl --apply-export
+```
+
+Without an export taken before the restore, the changes after the backup are
+lost and must be repeated by hand.
+
+### Reconcile status lists after a restore
+
+Reconciling compares each status list of a tenant with the latest
+`credential.status_changed` event per entry in the event register:
+
+- **Revocations and suspensions are re-applied.** An entry the register shows
+  as revoked is revoked again; one it shows as suspended is suspended again
+  if the list holds it as valid.
+- **Nothing is reinstated.** A revoked entry is never changed, and a change
+  back to valid (or from revoked to suspended) is not re-applied but reported
+  under `kept`, for you to decide.
+- **Issued indexes are reserved.** Indexes of credentials issued after the
+  backup (`credential.prepared`) are taken off the free entries, so a new
+  credential never gets the index of one that is already out.
+- **Lists with re-applied entries are published.** Their tokens are signed
+  again right away, whatever `immediateUpdate` says, recorded as
+  `status_list.published` (trigger `status_changed`) and pushed to the
+  tenant's [publication target](../issuance/revocation.md#publish-status-lists-outside-eudiplo)
+  like any other update, unless the signing
+  certificate chain has expired (`published: false`; see
+  [Revocation](../issuance/revocation.md#public-endpoints)). A list that only had
+  indexes reserved keeps its token.
+- **Only the list's own events count.** Events recorded before a list was
+  created belong to an earlier list with the same ID (deleted and created
+  again from configuration) and are ignored.
+- **Everything is recorded.** Each changed list is recorded as
+  `status_list.reconciled` in the register and `status_list_reconciled` in the
+  [audit log](logging.md#audit-log). Each re-applied entry also gets a
+  `credential.status_changed` event with cause `reconcile`, so the register
+  holds it even when the change came from an export. The re-applied changes are also reported
+  like other status changes, with cause `reconcile` and the reason of the
+  original change: `credential_status_changed` audit entries and
+  `credentials.status_changed` events (see
+  [Revocation](../issuance/revocation.md#reasons-and-requester)). They are
+  recorded as `system` at startup and as the caller for the API or CLI.
+
+It runs at every start unless `STATUS_LIST_RECONCILE_ON_STARTUP=false`; when
+the lists match the register, it changes nothing. It reads each tenant's
+`credential.status_changed` and `credential.prepared` events before the
+instance serves requests, so the start takes longer as the register grows;
+allow for that in startup and readiness probe timeouts (the shipped Kubernetes
+manifest allows 5 minutes). Run it at any time with
+`eudiplo status-lists reconcile` or `POST /api/status-lists/reconcile` (role
+`credentials:status`; refused for clients limited to some credential
+configurations). `--dry-run` (`dryRun`) only reports. `--register-export`
+(`expectedHead`) and `--apply-export` (`exportedChanges`, `exportedIssued`)
+need `tenant:admin`.
+
+`registerBehind` in the result, and an error in the startup log, warn that the
+register looks older than the status lists:
+
+| Finding | Meaning |
+| --- | --- |
+| `expected_head_missing`, `expected_head_mismatch` | The register no longer holds the head of the export you passed with `--register-export` (`expectedHead`): it was restored as well. |
+| `published_token_not_in_register` | A status list serves a token issued after the newest `status_list.published` the register records for that list: the register ends before the latest published token. Lists without a recorded publication are not checked. |
+| `status_changes_not_in_register` | A status entry changed after the register's last status change: the register is older than the database. Changes made before the register's first event, for example before an upgrade to the release that added it, are not counted. |
+
+Without an export to compare with, a register restored from the same backup
+as the status lists cannot be told apart from one where nothing happened
+after the backup. That is why the export before the restore matters.
 
 ## Session retention
 

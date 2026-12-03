@@ -76,10 +76,24 @@
               Choose which credential configs to include in this offer.
             </p>
 
+            @if (unavailableOfferConfigIds.length) {
+              <div class="no-configs-hint" role="note">
+                <mat-icon>info</mat-icon>
+                <span>
+                  Not offered again: {{ unavailableOfferConfigIds.join(', ') }}. They are disabled
+                  or were deleted; a disabled config can be enabled on its page.
+                </span>
+              </div>
+            }
             @if (availableCredentialConfigs.length === 0) {
               <div class="no-configs-hint">
                 <mat-icon>info</mat-icon>
-                @if (credentialConfigs.length === 0) {
+                @if (credentialConfigs.length === 0 && disabledCredentialConfigIds.length) {
+                  <span>
+                    All credential configs are disabled, and disabled configs cannot be offered.
+                    <a routerLink="/credential-config">Enable one</a> on its page.
+                  </span>
+                } @else if (credentialConfigs.length === 0) {
                   <span>
                     No credential configs available.
                     @if (canCreateCredentialConfigs) {

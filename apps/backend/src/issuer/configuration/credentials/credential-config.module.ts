@@ -23,6 +23,7 @@ import { TypeOrmCredentialConfigurationRepository } from "./adapters/typeorm-cre
 import { CredentialConfigService } from "./credential-config/credential-config.service.js";
 import { CredentialConfigController } from "./credential-config.controller.js";
 import { CredentialConfig } from "./entities/credential.entity.js";
+import { CredentialConfigVersionEntity } from "./entities/credential-config-version.entity.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "./ports/credential-configuration.repository.js";
 import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocation.js";
 
@@ -32,7 +33,10 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
  */
 @Module({
     imports: [
-        TypeOrmModule.forFeature([CredentialConfig]),
+        TypeOrmModule.forFeature([
+            CredentialConfig,
+            CredentialConfigVersionEntity,
+        ]),
         AttributeProviderModule,
         AuditLogModule,
         IssuancePolicyModule,
@@ -45,9 +49,18 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
         CredentialConfigService,
         {
             provide: CREDENTIAL_CONFIGURATION_REPOSITORY,
-            inject: [getRepositoryToken(CredentialConfig)],
-            useFactory: (repository: Repository<CredentialConfig>) =>
-                new TypeOrmCredentialConfigurationRepository(repository),
+            inject: [
+                getRepositoryToken(CredentialConfig),
+                getRepositoryToken(CredentialConfigVersionEntity),
+            ],
+            useFactory: (
+                repository: Repository<CredentialConfig>,
+                versions: Repository<CredentialConfigVersionEntity>,
+            ) =>
+                new TypeOrmCredentialConfigurationRepository(
+                    repository,
+                    versions,
+                ),
         },
         {
             provide: ISSUED_CREDENTIAL_REVOCATION,

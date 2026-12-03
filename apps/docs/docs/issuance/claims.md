@@ -91,6 +91,7 @@ A field of `type: "string"` can declare a JSON Schema `format`:
 | --- | --- | --- | --- |
 | `date` | RFC 3339 `full-date`, for example `1964-08-12` | `full-date`, CBOR tag 1004 ([RFC 8943](https://www.rfc-editor.org/rfc/rfc8943)) | the string as given |
 | `date-time` | RFC 3339 `date-time`, for example `2026-11-20T10:00:00+01:00` | `tdate`, CBOR tag 0, in UTC with whole seconds (`2026-11-20T09:00:00Z`) | the string as given |
+| `byte` | base64 or base64url value, for example of a JPEG ([Images](#images)) | byte string (`bstr`) of the decoded bytes | the string as given |
 
 ```json
 {
@@ -107,3 +108,27 @@ The PID Rulebook gives the PID's `birth_date` the encoding `full-date`, and `iss
 A claim that is not a calendar date or not a valid RFC 3339 date-time (for example `1964-02-30`, or a date-time without an offset) fails validation like any other claim, with `409` when an offer with inline claims is created and `credential_request_denied` at the credential request; the message names the path, for example `/birth_date: must match format "date"`. A `format` on a field of another type is refused with `400` when the configuration is saved. Fields without `format` are issued as before: an mDOC date stays a text string.
 
 When EUDIPLO verifies an mDOC presentation, `full-date` and `tdate` data elements are released as strings, a `full-date` as issued (`1964-08-12`) and a `tdate` in UTC with milliseconds (`2026-11-20T09:00:00.000Z`), so DCQL `values` and claim mappings compare them as strings. Dates nested inside arrays or maps are not converted.
+
+### Images
+
+mDOC encodes images as byte strings (`bstr`). A `string` field with `"format": "byte"` takes the image as a base64 or base64url value (RFC 4648, padding optional, not a data URL such as `data:image/jpeg;base64,...`); mDOC issuance decodes it and issues the bytes, SD-JWT VC issues the string as given.
+
+```json
+{
+    "namespace": "org.iso.18013.5.1",
+    "path": ["portrait"],
+    "type": "string",
+    "format": "byte",
+    "mandatory": true
+}
+```
+
+In an mDOC configuration, these data elements must be declared with `type: "string"` and `format: "byte"`:
+
+| Namespace | Data elements |
+| --- | --- |
+| `org.iso.18013.5.1` (mDL, ISO/IEC 18013-5) | `portrait`, `signature_usual_mark` |
+| `org.iso.23220.1` (ISO/IEC 23220-2, for example the Photo ID) | `portrait` |
+| `eu.europa.ec.eudi.pid.1` (PID) | `portrait` |
+
+A configuration that declares one of them otherwise is refused with `400` when it is saved or imported, naming the field. At issuance, a claim for one of them that is not a byte string, for example from a configuration stored before 11.0 or a claim without a field, is refused like any other invalid claim, and so is a `byte` claim that is not base64; the message names the element or path, never the value.

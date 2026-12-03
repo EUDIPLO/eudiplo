@@ -42,6 +42,8 @@ import { MissingIssuancePolicy } from "../../configuration/credentials/applicati
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
+import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
+import { CredentialConfigurationDisabled } from "../../configuration/credentials/domain/credential-configuration.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
@@ -52,6 +54,8 @@ import { CredentialProofType } from "../../configuration/credentials/entities/cr
 import { InvalidClaimsException } from "../../configuration/credentials/exceptions/invalid-claims.exception.js";
 import { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import { issuanceRequestRefusal } from "../../configuration/issuance-policy/domain/issuance-policy.js";
+import type { IssuedStatusEntry } from "../../status-list/domain/issued-status-entry.js";
+import { StatusListService } from "../../status-list/status-list.service.js";
 import { SubjectKeyService } from "../../status-list/subject-key.service.js";
 import { dropUnsupportedCredentialResponseCompression } from "./adapters/credential-request-compat.js";
 import { BuildIssuerMetadata } from "./application/build-issuer-metadata.js";
@@ -86,6 +90,7 @@ import {
 import { DeferredCredentialService } from "./deferred-credential.service.js";
 import { AuthorizationServerError } from "./domain/authorization-server-errors.js";
 import {
+    CredentialLifetimeTooLong,
     InvalidCredentialOffer,
     PresentationRequiredByPolicy,
 } from "./domain/credential-offer-errors.js";
@@ -96,10 +101,15 @@ import {
     InvalidCredentialRequestEncryption,
 } from "./domain/credential-request-encryption.js";
 import { approvalsRequired } from "./domain/deferred-approval.js";
+import { deferralCause } from "./domain/deferred-transaction-event.js";
+import { disabledConfigurationRequestRefused } from "./domain/disabled-configuration-request.js";
 import type { KeyAttestationRequirements } from "./domain/key-attestation-requirements.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
 import { OfferRequestDto, OfferResponse } from "./dto/offer-request.dto.js";
-import { CredentialRequestException } from "./exceptions/index.js";
+import {
+    CredentialIssuerServerError,
+    CredentialRequestException,
+} from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciSdkFactory } from "./oid4vci-sdk.factory.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
@@ -129,6 +139,7 @@ export class Oid4vciService {
         private readonly encryptionService: EncryptionService,
         private readonly nonceService: NonceService,
         private readonly subjectKeyService: SubjectKeyService,
+        private readonly statusEntries: StatusListService,
         private readonly changeSessionState: ChangeSessionState,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
         private readonly issuancePolicies: ResolveSessionIssuancePolicies,
@@ -196,21 +207,30 @@ export class Oid4vciService {
         } catch (error) {
             if (error instanceof InvalidCredentialOffer)
                 throw new ConflictException(error.message);
-            if (error instanceof PresentationRequiredByPolicy)
+            if (
+                error instanceof PresentationRequiredByPolicy ||
+                error instanceof CredentialConfigurationDisabled ||
+                error instanceof CredentialLifetimeTooLong
+            )
                 throw new BadRequestException(error.message);
             throw toHttpError(error);
         }
     }
 
     /**
-     * Build the issuer metadata; authorization-server problems become 400.
+     * Build the issuer metadata for checking wallet requests, with disabled
+     * credential configurations; authorization-server problems become 400.
      */
     private async issuerMetadata(
         tenantId: string,
         issuer: Openid4vciIssuer,
     ): Promise<IssuerMetadataResult> {
         try {
-            return await this.buildIssuerMetadata.execute(tenantId, issuer);
+            // Requests of sessions that include a disabled configuration
+            // are still served.
+            return await this.buildIssuerMetadata.execute(tenantId, issuer, {
+                includeDisabled: true,
+            });
         } catch (error) {
             throw toHttpError(error);
         }
@@ -332,6 +352,17 @@ export class Oid4vciService {
             throw new CredentialRequestException(
                 "credential_request_denied",
                 "The issuer cannot issue this credential at the moment.",
+            );
+        }
+
+        // A fault of the signing service (KMS or CSC), not of the request:
+        // nothing was issued, so the wallet can send the request again. The
+        // log keeps the service's error, the wallet gets neither it nor the
+        // provider.
+        if (error instanceof CredentialSigningFailed) {
+            this.logger.error(error.logMessage);
+            throw new CredentialIssuerServerError(
+                CREDENTIAL_SIGNING_FAILED_DESCRIPTION,
             );
         }
 
@@ -708,6 +739,25 @@ export class Oid4vciService {
                 credentialConfigurationId,
             );
 
+        if (
+            disabledConfigurationRequestRefused(
+                await this.credentialsService.getCredentialConfig(
+                    credentialConfigurationId,
+                    tenantId,
+                ),
+                session,
+            )
+        ) {
+            this.logger.warn(
+                `[${tenantId}] Credential request of session ${session.id} for disabled credential configuration ${credentialConfigurationId}, which its offer did not name, refused`,
+            );
+            // Not in the published metadata: unknown to the wallet.
+            throw new CredentialRequestException(
+                "unknown_credential_configuration",
+                `Credential configuration '${credentialConfigurationId}' is disabled`,
+            );
+        }
+
         await this.applyIssuancePolicy(
             session,
             credentialConfigurationId,
@@ -770,6 +820,10 @@ export class Oid4vciService {
             },
         });
 
+        // The status entries of the credentials signed for this request:
+        // released when the request fails before they are delivered, so the
+        // wallet's retry leaves one entry per credential.
+        const issuedStatusEntries: IssuedStatusEntry[] = [];
         try {
             // The dataset an approver reviews is checked against the
             // configuration first, as issuance would check it.
@@ -817,6 +871,7 @@ export class Oid4vciService {
                         interval: claimsResult?.deferred
                             ? claimsResult.interval
                             : undefined,
+                        cause: deferralCause(claimsResult),
                         issuanceSetId,
                         keyAttestationsRequired,
                         revokeWithWalletUnit,
@@ -863,6 +918,7 @@ export class Oid4vciService {
                     walletAttestationPolicy.walletAttestationStatusCheckMode,
                 keyAttestationsRequired,
                 revokeWithWalletUnit,
+                issuedStatusEntries,
                 onIssued: (credentialSize) =>
                     this.auditLogger.logCredentialIssuance(
                         logContext,
@@ -903,6 +959,16 @@ export class Oid4vciService {
                 credentialsIssued: credentials.length,
                 notificationId,
             });
+            // Built before delivery is recorded: a response that cannot be
+            // built (or encrypted) releases the status entries instead.
+            const response = await issuer.createCredentialResponse({
+                credentials,
+                credentialRequest: parsedCredentialRequest,
+                cNonce: tokenPayload.nonce as string,
+                notificationId,
+                credentialResponseEncryption:
+                    parsedCredentialRequest.credentialResponseEncryption,
+            });
             await this.events.recordQuietly({
                 ...eventSubject,
                 type: "credential.delivered",
@@ -914,16 +980,12 @@ export class Oid4vciService {
                     ),
                 },
             });
-
-            return issuer.createCredentialResponse({
-                credentials,
-                credentialRequest: parsedCredentialRequest,
-                cNonce: tokenPayload.nonce as string,
-                notificationId,
-                credentialResponseEncryption:
-                    parsedCredentialRequest.credentialResponseEncryption,
-            });
+            return response;
         } catch (error) {
+            await this.statusEntries.releaseUnissuedEntries(
+                session,
+                issuedStatusEntries,
+            );
             this.logger.warn(
                 `[${tenantId}] OID4VCI credential request failed: sessionId=${session.id}, credentialConfigurationId=${credentialConfigurationId}, error=${error instanceof Error ? error.message : "unknown"}`,
             );
@@ -1340,4 +1402,9 @@ const EXPECTED_ERRORS: (abstract new (...args: never[]) => Error)[] = [
     InvalidCredentialProof,
     CredentialLifetimeExhausted,
     CredentialOutlivesSigningCertificate,
+    CredentialSigningFailed,
 ];
+
+/** What the wallet receives when the signing of its credential failed. */
+const CREDENTIAL_SIGNING_FAILED_DESCRIPTION =
+    "The credential could not be signed. Request a new nonce and send the request again.";

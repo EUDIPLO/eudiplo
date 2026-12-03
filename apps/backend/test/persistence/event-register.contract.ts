@@ -322,4 +322,99 @@ export function eventRegisterContract(getDb: () => DataSource): void {
             ).toEqual([4]);
         });
     });
+
+    describe("listByDetail", () => {
+        const publish = (tenantId: string, statusListId: string) =>
+            service.append({
+                tenantId,
+                type: "status_list.published",
+                details: { statusListId, listVersion: 1 },
+            });
+
+        test("finds events of one type by a member of their details", async () => {
+            await publish("t1", "list-a");
+            await publish("t1", "list-b");
+            await service.append({
+                tenantId: "t1",
+                type: "credential.status_changed",
+                details: { statusListId: "list-a" },
+            });
+            await publish("t1", "list-a");
+            await publish("t2", "list-a");
+
+            const ofListA = await service.listByDetail(
+                "t1",
+                {
+                    type: "status_list.published",
+                    key: "statusListId",
+                    value: "list-a",
+                },
+                10,
+            );
+            expect(ofListA.map((event) => event.sequence)).toEqual([1, 4]);
+            const newestFirst = await service.listByDetail(
+                "t1",
+                {
+                    type: "status_list.published",
+                    key: "statusListId",
+                    value: "list-a",
+                    order: "DESC",
+                },
+                1,
+            );
+            expect(newestFirst.map((event) => event.sequence)).toEqual([4]);
+            const paged = await service.listByDetail(
+                "t1",
+                {
+                    type: "status_list.published",
+                    key: "statusListId",
+                    value: "list-a",
+                    order: "DESC",
+                    beforeSequence: 4,
+                },
+                10,
+            );
+            expect(paged.map((event) => event.sequence)).toEqual([1]);
+            const later = await service.listByDetail(
+                "t1",
+                {
+                    type: "status_list.published",
+                    key: "statusListId",
+                    value: "list-a",
+                    afterSequence: 1,
+                    fromTimestamp: "2000-01-01T00:00:00.000Z",
+                },
+                10,
+            );
+            expect(later.map((event) => event.sequence)).toEqual([4]);
+            const [fourth] = await service.list("t1", { afterSequence: 3 }, 1);
+            const afterFourth = await service.listByDetail(
+                "t1",
+                {
+                    type: "status_list.published",
+                    key: "statusListId",
+                    value: "list-a",
+                    fromTimestamp: new Date(
+                        Date.parse(fourth.timestamp) + 1,
+                    ).toISOString(),
+                },
+                10,
+            );
+            expect(afterFourth).toEqual([]);
+        });
+
+        test("refuses a detail key that is not a plain name", async () => {
+            await expect(
+                service.listByDetail(
+                    "t1",
+                    {
+                        type: "status_list.published",
+                        key: "statusListId') OR 1=1 --",
+                        value: "x",
+                    },
+                    10,
+                ),
+            ).rejects.toThrow("Invalid detail key");
+        });
+    });
 }

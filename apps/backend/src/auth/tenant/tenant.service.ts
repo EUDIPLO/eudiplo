@@ -49,7 +49,14 @@ import type {
     CreateTenant,
     UpdateTenant,
 } from "./schemas/create-tenant.schema.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../../platform/secrets/application/secret-references.js";
+import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { ImportTenantSchema } from "./schemas/create-tenant.schema.js";
+import type { StatusListPublication } from "./schemas/status-list-publication.schema.js";
+import { assertStatusListPublicationTarget } from "./status-list-publication-target.js";
 
 @Injectable()
 export class TenantService implements OnApplicationBootstrap {
@@ -70,6 +77,9 @@ export class TenantService implements OnApplicationBootstrap {
         private readonly configMigrationService: ConfigMigrationService,
         private readonly configImportModeService: ConfigImportModeService,
         private readonly keyChainService: KeyChainService,
+        @Inject(SECRET_REFERENCES)
+        private readonly secrets: SecretReferences,
+        private readonly outboundUrlPolicy: OutboundUrlPolicyService,
     ) {
         this.tenantTotal = metricService.getUpDownCounter("tenant_total", {
             description: "Total number of tenants",
@@ -150,6 +160,10 @@ export class TenantService implements OnApplicationBootstrap {
                 return false;
             }
 
+            this.assertStatusListPublication(
+                tenantId,
+                validationResult.data.statusListPublication,
+            );
             // ID is always derived from folder name, not from config file
             await this.createTenant({
                 ...validationResult.data,
@@ -231,6 +245,17 @@ export class TenantService implements OnApplicationBootstrap {
             return;
         }
 
+        try {
+            this.assertStatusListPublication(
+                tenantId,
+                validationResult.data.statusListPublication,
+            );
+        } catch (error) {
+            this.logger.warn(
+                `[${tenantId}] info.json is not applied: ${(error as Error).message}`,
+            );
+            return;
+        }
         await this.tenantRepository.update(tenantId, validationResult.data);
         await this.configOwnershipService.markApplied({
             tenantId,
@@ -476,6 +501,26 @@ export class TenantService implements OnApplicationBootstrap {
                 requestMeta,
             });
         }
+    }
+
+    /**
+     * Checks the status list publication target of an `info.json`: its
+     * endpoint against the outbound URL policy, a secret reference against
+     * the secret policy.
+     *
+     * @throws BadRequestException naming the field
+     */
+    private assertStatusListPublication(
+        tenantId: string,
+        target: StatusListPublication | undefined,
+    ): void {
+        if (target)
+            assertStatusListPublicationTarget(
+                this.secrets,
+                this.outboundUrlPolicy,
+                tenantId,
+                target,
+            );
     }
 
     private sanitizeTenantForLog(tenant: TenantData): Record<string, unknown> {

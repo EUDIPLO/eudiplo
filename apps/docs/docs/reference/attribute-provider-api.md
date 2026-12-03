@@ -99,7 +99,7 @@ To issue later, answer `200` with:
 | `interval` | Polling interval in seconds suggested to the wallet. Default `5`. |
 | `session` | Optional; when present it must equal the request's session. |
 
-EUDIPLO answers the wallet with a `transaction_id`. Completing or failing the transaction is described in [Deferred issuance](../issuance/deferred-issuance.md).
+EUDIPLO answers the wallet with a `transaction_id`. Your endpoint does not receive it in this exchange; a webhook endpoint that lists `deferred.pending` does ([Learn the transaction ID](../issuance/deferred-issuance.md#learn-the-transaction-id)). Completing or failing the transaction is described in [Deferred issuance](../issuance/deferred-issuance.md).
 
 ## Errors
 

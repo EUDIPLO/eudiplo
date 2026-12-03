@@ -5,6 +5,8 @@ import {
   statusListManagementControllerCreateList,
   statusListManagementControllerUpdateList,
   statusListManagementControllerDeleteList,
+  statusListManagementControllerGetPublications,
+  StatusListPublicationDto,
   StatusListResponseDto,
   CreateStatusListDto,
   UpdateStatusListDto,
@@ -62,6 +64,22 @@ export class StatusListManagementService {
       throw new Error('Failed to update status list');
     }
     return response.data;
+  }
+
+  /**
+   * The recorded publications of a status list, newest first.
+   * @param beforeSequence The sequence of the last publication of the previous page
+   */
+  async getPublications(
+    listId: string,
+    limit: number,
+    beforeSequence?: number
+  ): Promise<StatusListPublicationDto[]> {
+    const response = await statusListManagementControllerGetPublications({
+      path: { listId },
+      query: { limit, beforeSequence },
+    });
+    return response.data ?? [];
   }
 
   /**

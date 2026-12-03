@@ -22,6 +22,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { StatusListResponseDto, CredentialConfig, KeyChainResponseDto } from '@eudiplo/sdk-core';
 import { StatusListManagementService } from '../status-list-management.service';
+import { StatusListPublicationsComponent } from '../status-list-publications/status-list-publications.component';
 import { formatCapacity, getUsageColor, getUsagePercentage } from '../status-list-usage';
 import { CredentialConfigService } from '../../issuance/credential-config/credential-config.service';
 import { KeyChainService } from '../../key-management/key-chain.service';
@@ -67,6 +68,7 @@ type StatusListEditSource = 'credentialConfigs' | 'keyChains';
     ReadOnlyNoticeComponent,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    StatusListPublicationsComponent,
   ],
   templateUrl: './status-list-edit.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -76,6 +78,11 @@ export class StatusListEditComponent implements OnInit, PageWithUnsavedChanges {
   /** Creating, changing and deleting it needs issuance:manage; reading needs less. */
   readonly writeRoles = ISSUANCE_WRITE_ROLES;
   private readonly jwtService = inject(JwtService);
+
+  /** The publication history is read from the event register, which needs audit:read. */
+  get canReadPublications(): boolean {
+    return this.jwtService.hasRole('audit:read');
+  }
 
   /** A caller without the write role reads the form, disabled, with a notice why. */
   get readOnly(): boolean {
@@ -307,12 +314,44 @@ export class StatusListEditComponent implements OnInit, PageWithUnsavedChanges {
     control?.markAsDirty();
   }
 
+  /** Whether mDOC credentials reference another URI than SD-JWT VCs: a list served from the publication target. */
+  hasCwtUri(): boolean {
+    return !!this.statusList?.cwtUri && this.statusList.cwtUri !== this.statusList.uri;
+  }
+
+  /**
+   * The push to the tenant's publication target, once one was tried: without a
+   * target nothing is pushed and the state stays pending, which is not shown.
+   */
+  publicationState(): 'failed' | 'published' | undefined {
+    const publication = this.statusList?.publication;
+    if (!publication) return undefined;
+    if (publication.attempts > 0) return 'failed';
+    return publication.publishedAt ? 'published' : undefined;
+  }
+
+  /** "1 failed attempt", "3 failed attempts". */
+  attemptsLabel(): string {
+    const attempts = this.statusList?.publication?.attempts ?? 0;
+    return `${attempts} failed attempt${attempts === 1 ? '' : 's'}`;
+  }
+
+  async copyCwtUri(): Promise<void> {
+    if (!this.statusList?.cwtUri) return;
+    await copyToClipboard(
+      this.snackBar,
+      this.statusList.cwtUri,
+      'CWT URI copied to clipboard',
+      'Could not copy the CWT URI. Select it in the CWT URI field and copy it by hand.'
+    );
+  }
+
   async copyUri(): Promise<void> {
     if (!this.statusList?.uri) return;
     await copyToClipboard(
       this.snackBar,
       this.statusList.uri,
-      'URI copied to clipboard',
+      this.hasCwtUri() ? 'JWT URI copied to clipboard' : 'URI copied to clipboard',
       'Could not copy the URI. Select it in the URI field and copy it by hand.'
     );
   }

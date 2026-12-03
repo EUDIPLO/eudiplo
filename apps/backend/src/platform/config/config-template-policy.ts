@@ -15,6 +15,3 @@ export interface ConfigTemplatePolicy {
      */
     tenant?: readonly string[];
 }
-
-/** A variable name, or a prefix of names ending in `*` (shared with the CLI). */
-export { TEMPLATE_PATTERN } from "@eudiplo/config-format/tenant-placeholders.js";

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { INestApplication } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
+import { ConfigModule, ConfigService } from "@nestjs/config";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Test, TestingModule } from "@nestjs/testing";
 import { CallbackContext } from "@openid4vc/oauth2";
@@ -617,19 +617,34 @@ export interface IssuanceTestContext {
  * @param exceptionFilter - Registers the exception filter of bootstrap.ts,
  * so domain errors such as a missing session answer with their status
  * instead of 500
+ * @param appConfigFolder - CONFIG_FOLDER of the app, for example a temporary
+ * folder with a secret-policy.json. AppModule is imported statically here,
+ * so setting the environment variable in the suite comes too late.
  */
 export async function setupIssuanceTestApp({
     extraRoles = [],
     exceptionFilter = false,
+    appConfigFolder,
 }: {
     extraRoles?: Role[];
     exceptionFilter?: boolean;
+    appConfigFolder?: string;
 } = {}): Promise<IssuanceTestContext> {
     // Delete the database
     rmSync("../../tmp/service.db", { force: true });
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
-        imports: [AppModule],
+        imports: [
+            ...(appConfigFolder
+                ? [
+                      ConfigModule.forRoot({
+                          isGlobal: true,
+                          load: [() => ({ CONFIG_FOLDER: appConfigFolder })],
+                      }),
+                  ]
+                : []),
+            AppModule,
+        ],
     }).compile();
 
     const app = moduleFixture.createNestApplication<NestExpressApplication>();

@@ -44,10 +44,5 @@ export class SecretUnavailableError extends Error {
     }
 }
 
-/** The operator's secret policy is not valid. */
-export class SecretPolicyError extends Error {
-    constructor(readonly issues: string[]) {
-        super(`Invalid secret policy: ${issues.join("; ")}`);
-        this.name = "SecretPolicyError";
-    }
-}
+/** The operator's secret policy is not valid; shared with the CLI. */
+export { SecretPolicyError } from "@eudiplo/config-format/secret-policy.js";
