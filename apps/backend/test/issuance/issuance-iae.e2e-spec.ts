@@ -548,7 +548,9 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             return (await issueIaeCodeForOffer()).code;
         }
 
-        async function issueIaeCodeForOffer(): Promise<{
+        async function issueIaeCodeForOffer(
+            authorizationDetails?: Record<string, unknown>[],
+        ): Promise<{
             code: string;
             offerSession: string;
         }> {
@@ -572,6 +574,10 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
                     issuer_state: issuerStateOf(offerResponse.body.uri),
                     code_challenge: codeChallenge,
                     code_challenge_method: "S256",
+                    ...(authorizationDetails && {
+                        authorization_details:
+                            JSON.stringify(authorizationDetails),
+                    }),
                 })
                 .expect(200);
             await completeWebAuth(initialResponse.body.auth_session).expect(
@@ -626,6 +632,31 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             ).expect(200);
 
             expect(response.body.access_token).toBeDefined();
+            // Requested without authorization_details: the wallet requests
+            // by credential_configuration_id (OID4VCI Sections 6.2 and 8.2).
+            expect(response.body.authorization_details).toBeUndefined();
+        });
+
+        test("returns the requested authorization_details, limited to the offer", async () => {
+            const { code } = await issueIaeCodeForOffer([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid-no-key",
+                },
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "not-offered",
+                },
+            ]);
+
+            const response = await redeem(code, codeVerifier).expect(200);
+            expect(response.body.authorization_details).toEqual([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid-no-key",
+                    credential_identifiers: ["pid-no-key"],
+                },
+            ]);
         });
 
         test("rejects an expired IAE authorization code", async () => {

@@ -40,6 +40,7 @@ import {
     assertCodeIssuedForGrant,
     assertIssuedToClient,
     authorizationDetailsForToken,
+    authorizationDetailsForTokenResponse,
     builtInAccessTokenSettings,
     clientInstanceKeyThumbprint,
     DEFAULT_TX_CODE_MAX_ATTEMPTS,
@@ -515,9 +516,12 @@ export class ExchangeAccessToken {
                 accessTokenSettings.signingKeyId,
             );
 
-        // The JWT (for the credential endpoint) and the token response (for
-        // the wallet) carry the same authorization_details (OID4VCI Section 6).
+        // The JWT bounds what the credential endpoint issues. The token
+        // response repeats it only where the wallet should request by
+        // credential_identifier (OID4VCI Sections 6.2 and 8.2).
         const authorizationDetails = authorizationDetailsForToken(session);
+        const responseAuthorizationDetails =
+            authorizationDetailsForTokenResponse(session, authorizationDetails);
 
         // The header names the key as the JWKS publishes it, which is the
         // key chain ID only for a key without its own kid.
@@ -541,9 +545,13 @@ export class ExchangeAccessToken {
                 additionalAccessTokenPayload: authorizationDetails
                     ? { authorization_details: authorizationDetails }
                     : undefined,
-                additionalAccessTokenResponsePayload: authorizationDetails
-                    ? { authorization_details: authorizationDetails }
-                    : undefined,
+                additionalAccessTokenResponsePayload:
+                    responseAuthorizationDetails
+                        ? {
+                              authorization_details:
+                                  responseAuthorizationDetails,
+                          }
+                        : undefined,
             })
             .catch((err) => {
                 throw new OAuthError(
