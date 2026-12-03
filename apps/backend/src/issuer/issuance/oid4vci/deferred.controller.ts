@@ -6,11 +6,13 @@ import {
     Get,
     HttpCode,
     HttpStatus,
+    Logger,
     NotFoundException,
     Param,
     ParseUUIDPipe,
     Post,
     Query,
+    ServiceUnavailableException,
 } from "@nestjs/common";
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
@@ -21,6 +23,7 @@ import {
 import { Role } from "../../../auth/roles/role.enum.js";
 import { Secured } from "../../../auth/secure.decorator.js";
 import { Token, TokenPayload } from "../../../auth/token.decorator.js";
+import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import { SubjectBindingSessionMismatch } from "../../configuration/credentials/domain/subject-binding.js";
 import { CompleteDeferredCredential } from "./application/complete-deferred-credential.js";
@@ -57,6 +60,13 @@ type DeferredTransactionData = Omit<
     NonNullable<Awaited<ReturnType<GetDeferredTransaction["execute"]>>>,
     "subjectBinding"
 >;
+
+/** The body message of the 503 for a failed signing call. */
+const SIGNING_FAILED_MESSAGE =
+    "The credential could not be signed; the transaction stays pending. Send the request again.";
+const SIGNING_FAILED_RESPONSE = `The KMS or CSC provider failed to sign the credential; nothing was issued. Message: "${SIGNING_FAILED_MESSAGE}"`;
+
+const signingLogger = new Logger("DeferredCredentialSigning");
 
 @ApiTags("Issuer")
 @Secured([Role.IssuanceOffer])
@@ -145,6 +155,10 @@ export class DeferredController {
         status: 409,
         description:
             "The caller approved this transaction already, created the offer and would give the second approval, or has a token that names neither a user nor a client; the digest is not the one of the current dataset; the transaction holds no dataset that waits for approval or changed concurrently; or the credential would outlive its signing certificate (the approval is withdrawn)",
+    })
+    @ApiResponse({
+        status: 503,
+        description: `${SIGNING_FAILED_RESPONSE} The approval is withdrawn.`,
     })
     @Secured([Role.IssuanceApprove])
     @HttpCode(HttpStatus.OK)
@@ -264,6 +278,10 @@ export class DeferredController {
         description:
             "The transaction changed at the same moment (retry), or the credential would be valid longer than its signing certificate chain. The transaction stays pending.",
     })
+    @ApiResponse({
+        status: 503,
+        description: SIGNING_FAILED_RESPONSE,
+    })
     @HttpCode(HttpStatus.OK)
     @Post(":transactionId/complete")
     async completeDeferred(
@@ -296,7 +314,7 @@ export class DeferredController {
                 if (error instanceof SubjectBindingSessionMismatch) {
                     throw new BadRequestException(error.message);
                 }
-                throw error;
+                throw toSigningFailedHttpError(error);
             });
 
         if (!transaction) {
@@ -403,7 +421,17 @@ function toDecisionHttpError(error: unknown): never {
         error instanceof CredentialOutlivesSigningCertificate
     )
         throw new ConflictException(error.message);
-    throw error;
+    throw toSigningFailedHttpError(error);
+}
+
+/**
+ * A failed signing call leaves the transaction pending; the caller can try
+ * again. The signing service's error is logged, not returned.
+ */
+function toSigningFailedHttpError(error: unknown): unknown {
+    if (!(error instanceof CredentialSigningFailed)) return error;
+    signingLogger.error(error.logMessage);
+    return new ServiceUnavailableException(SIGNING_FAILED_MESSAGE);
 }
 
 function toDto(transaction: DeferredTransactionData): DeferredTransactionDto {

@@ -310,7 +310,7 @@ behind and `--apply-export` was not given. See
 | `EUDIPLO_CLI_HOME`                           | Directory of `config.json` (default `~/.eudiplo`)                              |
 | `EUDIPLO_CLI_CONFIG`                         | Path of the CLI config file; overrides `EUDIPLO_CLI_HOME`                     |
 | `EUDIPLO_CLIENT_ID`, `EUDIPLO_CLIENT_SECRET` | Client credentials for the authenticated `doctor` checks                      |
-| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export` and `status-lists reconcile` (or `--token`) |
+| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export`, `export --all` and `status-lists reconcile` (or `--token`) |
 | `EUDIPLO_IMAGE_TAG`                          | Image tag for `demo` and `init` (default `latest`)                            |
 | `EUDIPLO_CONTAINER_RUNTIME`                  | `docker` or `podman` for Compose instances                                    |
 | `EUDIPLO_KUBECTL`                            | Path of the `kubectl` binary for Kubernetes instances                         |

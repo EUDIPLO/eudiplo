@@ -98,7 +98,7 @@ federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
 and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
-reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
 resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
 is recorded as `credential_status_changed` and every bulk revocation as
 `bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and

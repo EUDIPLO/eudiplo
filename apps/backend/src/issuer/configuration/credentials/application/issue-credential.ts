@@ -1,5 +1,6 @@
 import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import { assertClaimsMatchConfiguration } from "../domain/credential-claims-validation.js";
 import type { AppliedIssuancePolicy } from "../domain/credential-issuer-format.js";
@@ -41,6 +42,8 @@ export class IssueCredential {
         preloadedClaims?: Record<string, unknown>;
         issuanceSetId?: string;
         walletUnit?: WalletUnitReference;
+        /** See `CredentialIssuanceContext.issuedStatusEntries`. */
+        issuedStatusEntries?: IssuedStatusEntry[];
     }): Promise<string> {
         const { credentialConfigurationId, session } = command;
         const configuration = await this.configurations.getForTenant(
@@ -82,6 +85,7 @@ export class IssueCredential {
                     this.federation.trustChainForTenant(session.tenantId),
                 issuanceSetId: command.issuanceSetId,
                 walletUnit: command.walletUnit,
+                issuedStatusEntries: command.issuedStatusEntries,
                 // Added by the format after the claims were validated: no claim
                 // source can set it, since a configuration may not define it.
                 ...(issuancePolicy ? { issuancePolicy } : {}),

@@ -48,3 +48,21 @@ export class CredentialRequestException extends HttpException {
         super(response, HttpStatus.BAD_REQUEST);
     }
 }
+
+/**
+ * The issuer failed to handle a valid credential request, for example
+ * because its signing service did not answer. This is no credential request
+ * error of OID4VCI 1.0 Section 8.3.1.2, which are errors of the request and
+ * answered with HTTP 400; `credential_request_denied` in particular tells
+ * the wallet not to try again. The response is HTTP 500 with `server_error`
+ * (RFC 6749 Section 4.1.2.1), and the wallet can send the request again with
+ * a fresh nonce.
+ */
+export class CredentialIssuerServerError extends HttpException {
+    constructor(errorDescription: string) {
+        super(
+            { error: "server_error", error_description: errorDescription },
+            HttpStatus.INTERNAL_SERVER_ERROR,
+        );
+    }
+}

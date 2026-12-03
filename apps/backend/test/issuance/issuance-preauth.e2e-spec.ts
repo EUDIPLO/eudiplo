@@ -147,6 +147,15 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 credentialOffer,
                 issuerMetadata,
             });
+        // Pre-authorized codes keep authorization_details with
+        // credential_identifiers in the token response.
+        expect(accessTokenResponse.authorization_details).toEqual(
+            credentialOffer.credential_configuration_ids.map((id) => ({
+                type: "openid_credential",
+                credential_configuration_id: id,
+                credential_identifiers: [id],
+            })),
+        );
 
         // Request nonce from the nonce endpoint (OID4VCI spec)
         const nonceResponse = await client.requestNonce({ issuerMetadata });

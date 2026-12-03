@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Openid4vpClient } from "@openid4vc/openid4vp";
-import { CryptoKey, generateKeyPair, importJWK } from "jose";
+import { CryptoKey, decodeJwt, generateKeyPair, importJWK } from "jose";
 import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
@@ -548,7 +548,9 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             return (await issueIaeCodeForOffer()).code;
         }
 
-        async function issueIaeCodeForOffer(): Promise<{
+        async function issueIaeCodeForOffer(
+            authorizationDetails?: Record<string, unknown>[],
+        ): Promise<{
             code: string;
             offerSession: string;
         }> {
@@ -572,6 +574,10 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
                     issuer_state: issuerStateOf(offerResponse.body.uri),
                     code_challenge: codeChallenge,
                     code_challenge_method: "S256",
+                    ...(authorizationDetails && {
+                        authorization_details:
+                            JSON.stringify(authorizationDetails),
+                    }),
                 })
                 .expect(200);
             await completeWebAuth(initialResponse.body.auth_session).expect(
@@ -626,6 +632,29 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             ).expect(200);
 
             expect(response.body.access_token).toBeDefined();
+            // Requested without authorization_details: the wallet requests
+            // by credential_configuration_id (OID4VCI Sections 6.2 and 8.2).
+            expect(response.body.authorization_details).toBeUndefined();
+        });
+
+        // A configuration outside the offer is refused before any step
+        // (see "Steps of every authorized configuration").
+        test("returns the requested authorization_details", async () => {
+            const { code } = await issueIaeCodeForOffer([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid-no-key",
+                },
+            ]);
+
+            const response = await redeem(code, codeVerifier).expect(200);
+            expect(response.body.authorization_details).toEqual([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid-no-key",
+                    credential_identifiers: ["pid-no-key"],
+                },
+            ]);
         });
 
         test("rejects an expired IAE authorization code", async () => {
@@ -1019,6 +1048,137 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
                 await presentationResponse(first.resolved),
             ).expect(400);
             expect(response.body.error).toBe("access_denied");
+        });
+    });
+
+    describe("Steps of every authorized configuration", () => {
+        // pid-no-key has no iaeActions; citizen requires a presentation.
+        const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+        async function offerBoth(): Promise<string> {
+            const offerResponse = await request(app.getHttpServer())
+                .post("/issuer/offer")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    response_type: "uri",
+                    credentialConfigurationIds: ["pid-no-key", "citizen"],
+                    flow: "authorization_code",
+                })
+                .expect(201);
+            return issuerStateOf(offerResponse.body.uri)!;
+        }
+
+        const start = (
+            issuerState: string,
+            ids: string[] | undefined,
+            interactionTypes: string,
+        ) =>
+            request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .send({
+                    response_type: "code",
+                    client_id: "test-wallet",
+                    interaction_types_supported: interactionTypes,
+                    issuer_state: issuerState,
+                    ...(ids && {
+                        authorization_details: JSON.stringify(
+                            ids.map((id) => ({
+                                type: "openid_credential",
+                                credential_configuration_id: id,
+                            })),
+                        ),
+                    }),
+                    ...pkce,
+                });
+
+        test.each([[["pid-no-key", "citizen"]], [undefined]])(
+            "does not let the generic web step stand in for citizen's presentation (%j)",
+            async (ids) => {
+                const webOnly = await start(
+                    await offerBoth(),
+                    ids,
+                    "redirect_to_web",
+                ).expect(400);
+                expect(webOnly.body).toEqual({
+                    error: "invalid_request",
+                    error_description:
+                        "Wallet does not support openid4vp_presentation interaction type",
+                });
+
+                const initial = await start(
+                    await offerBoth(),
+                    ids,
+                    "openid4vp_presentation,redirect_to_web",
+                ).expect(200);
+                expect(initial.body.type).toBe("openid4vp_presentation");
+                const authSession = initial.body.auth_session as string;
+
+                // Neither a web completion nor a code_verifier finishes it.
+                const completed =
+                    await completeWebAuth(authSession).expect(200);
+                expect(completed.body.error).toBe("not_found");
+                const followUp = await request(app.getHttpServer())
+                    .post(`/issuers/${tenantId}/authorize/interactive`)
+                    .send({
+                        auth_session: authSession,
+                        code_verifier: codeVerifier,
+                    })
+                    .expect(400);
+                expect(followUp.body.code).toBeUndefined();
+            },
+        );
+
+        test.each([[["pid-mdoc-no-key"]], [["pid-no-key", "pid-mdoc-no-key"]]])(
+            "refuses authorization_details %j naming a configuration outside the offer",
+            async (ids) => {
+                const response = await start(
+                    await offerBoth(),
+                    ids,
+                    "redirect_to_web",
+                ).expect(400);
+
+                expect(response.body).toEqual({
+                    error: "invalid_authorization_details",
+                    error_description:
+                        "authorization_details names a credential configuration that is not in the credential offer: pid-mdoc-no-key",
+                });
+            },
+        );
+
+        test("a token from the generic step of pid-no-key does not cover citizen", async () => {
+            const initial = await start(
+                await offerBoth(),
+                ["pid-no-key"],
+                "redirect_to_web",
+            ).expect(200);
+            expect(initial.body.type).toBe("redirect_to_web");
+            await completeWebAuth(initial.body.auth_session).expect(200);
+            const codeResponse = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .send({
+                    auth_session: initial.body.auth_session,
+                    code_verifier: codeVerifier,
+                })
+                .expect(200);
+
+            const token = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/token`)
+                .type("form")
+                .send({
+                    grant_type: "authorization_code",
+                    code: codeResponse.body.code,
+                    client_id: "test-wallet",
+                    code_verifier: codeVerifier,
+                })
+                .expect(200);
+
+            const authorized = (
+                decodeJwt(token.body.access_token).authorization_details as {
+                    credential_configuration_id: string;
+                }[]
+            ).map((detail) => detail.credential_configuration_id);
+            expect(authorized).toEqual(["pid-no-key"]);
         });
     });
 

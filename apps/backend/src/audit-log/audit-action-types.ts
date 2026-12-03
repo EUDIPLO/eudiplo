@@ -7,6 +7,7 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     tenant_created: "tenant",
     tenant_updated: "tenant",
     tenant_deleted: "tenant",
+    tenant_exported: "tenant",
     presentation_config_created: "presentation_config",
     presentation_config_updated: "presentation_config",
     presentation_config_deleted: "presentation_config",

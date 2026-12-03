@@ -45,6 +45,7 @@ import {
     KeyChainReferences,
 } from "../../crypto/key/application/key-chain-references.js";
 import { authorizationServerKeyChainUsageRefusal } from "../../crypto/key/domain/authorization-server-keys.js";
+import { isSelfSignedDer } from "../../crypto/key/domain/certificate-issuer.js";
 import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import { defaultKeyChainUsageRefusal } from "../../crypto/key/domain/default-access-key-chain.js";
 import {
@@ -61,6 +62,10 @@ import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.s
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
+import {
+    signedMetadataKeyChainRefusal,
+    signedMetadataKeyChainUsageRefusal,
+} from "../../issuer/configuration/issuance/domain/signed-metadata.js";
 import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
 import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
 import {
@@ -1946,6 +1951,120 @@ export class ConfigBundleService {
     }
 
     /**
+     * `signedMetadata.keyChainId` must name a key chain with usage type
+     * `access`, else the issuance configuration is refused when applied. A
+     * missing key chain is reported as a missing reference, and a stored
+     * key chain also needs a CA-issued certificate
+     * (`KEY_CHAIN_CERTIFICATE_REFUSED`). As for
+     * `token.signingKeyId`, a value the stored configuration already has
+     * only warns, as signed metadata requests fail until it is changed.
+     */
+    private async checkSignedMetadataKeyChain(
+        tenantId: string,
+        documents: ConfigDocument[],
+        availableKeyChains: Set<string> | undefined,
+    ): Promise<ConfigMigrationIssue[]> {
+        const named = documents.flatMap((document) => {
+            if (document.kind !== "IssuanceConfig") return [];
+            const keyChainId = signedMetadataKeyChainId(document.spec);
+            return keyChainId && availableKeyChains?.has(keyChainId)
+                ? [{ document, keyChainId }]
+                : [];
+        });
+        if (named.length === 0) return [];
+        const stored = await this.issuanceConfigs.findOne({
+            where: { tenantId },
+            select: { tenantId: true, signedMetadata: true },
+        });
+        const refusals = await Promise.all(
+            named.map(({ keyChainId }) =>
+                this.signedMetadataKeyChainRefusal(
+                    tenantId,
+                    documents,
+                    keyChainId,
+                ),
+            ),
+        );
+        return named.flatMap(
+            ({ document, keyChainId }, index): ConfigMigrationIssue[] => {
+                const refusal = refusals[index];
+                if (!refusal) return [];
+                return [
+                    {
+                        severity:
+                            signedMetadataKeyChainId(stored) === keyChainId
+                                ? "warning"
+                                : "error",
+                        code: refusal.code,
+                        path: "/spec/signedMetadata/keyChainId",
+                        message: refusal.message,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    },
+                ];
+            },
+        );
+    }
+
+    /**
+     * Why the key chain cannot sign the issuer metadata, with the issue code:
+     * `KEY_CHAIN_USAGE_MISMATCH` for another usage type, else
+     * `KEY_CHAIN_CERTIFICATE_REFUSED` for a self-signed certificate (or an
+     * unreadable one of a stored key chain). A key chain of the bundle
+     * without a certificate gets one when applied, which checks it then.
+     */
+    private async signedMetadataKeyChainRefusal(
+        tenantId: string,
+        documents: ConfigDocument[],
+        keyChainId: string,
+    ): Promise<{ code: string; message: string } | undefined> {
+        const usage = signedMetadataKeyChainUsageRefusal(
+            keyChainId,
+            await this.keyChainUsageType(tenantId, documents, keyChainId),
+        );
+        if (usage) return { code: "KEY_CHAIN_USAGE_MISMATCH", message: usage };
+        const bundled = documents.find(
+            (document) =>
+                document.kind === "KeyChain" &&
+                resourceId(document) === keyChainId,
+        );
+        if (bundled) {
+            // A bundled key chain with a certificate is checked by it; one
+            // without (EUDIPLO creates it) is checked when applied.
+            const spec = bundled.spec as {
+                type?: unknown;
+                crt?: unknown;
+            };
+            const leaf = Array.isArray(spec.crt) ? spec.crt[0] : undefined;
+            return spec.type !== "internalChain" &&
+                typeof leaf === "string" &&
+                isSelfSignedDer(
+                    leaf.replace(/-----(BEGIN|END) CERTIFICATE-----|\s/g, ""),
+                )
+                ? {
+                      code: "KEY_CHAIN_CERTIFICATE_REFUSED",
+                      message: `Key chain ${JSON.stringify(keyChainId)} has a self-signed certificate; signed issuer metadata needs a certificate issued by a CA (HAIP 1.0 Section 4.1).`,
+                  }
+                : undefined;
+        }
+        const keyChain = await this.keyChains.findOne({
+            where: { tenantId, id: keyChainId },
+            select: {
+                id: true,
+                usageType: true,
+                activeCertificate: true,
+                rootCertificate: true,
+            },
+        });
+        const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
+        return refusal
+            ? { code: "KEY_CHAIN_CERTIFICATE_REFUSED", message: refusal }
+            : undefined;
+    }
+
+    /**
      * The key chain that signs a trust list the import writes, the one in
      * `keyChainId` or else the one the stored list is signed with, must have
      * usage type `trustList`, else applying the document fails. A document
@@ -2374,6 +2493,11 @@ export class ConfigBundleService {
                 written,
                 available.get("KeyChain"),
             )),
+            ...(await this.checkSignedMetadataKeyChain(
+                tenantId,
+                written,
+                available.get("KeyChain"),
+            )),
             ...(await this.checkTrustListKeyChains(
                 tenantId,
                 written,
@@ -2564,6 +2688,8 @@ export class ConfigBundleService {
                     txCodeMaxAttempts: entity.txCodeMaxAttempts,
                     offerLifetimeSeconds:
                         entity.offerLifetimeSeconds ?? undefined,
+                    // The schema accepts null, and applying null clears it.
+                    signedMetadata: entity.signedMetadata ?? null,
                 };
             case "CredentialConfig":
                 return {
@@ -3422,6 +3548,19 @@ export class ConfigBundleService {
                 return (await this.statusLists.countBy({ tenantId, id })) > 0;
         }
     }
+}
+
+/**
+ * The `signedMetadata.keyChainId` of an issuance configuration spec or
+ * entity, if it names one.
+ */
+function signedMetadataKeyChainId(spec: unknown): string | undefined {
+    const keyChainId = (
+        spec as { signedMetadata?: { keyChainId?: unknown } | null } | null
+    )?.signedMetadata?.keyChainId;
+    return typeof keyChainId === "string" && keyChainId !== ""
+        ? keyChainId
+        : undefined;
 }
 
 /**
