@@ -637,15 +637,13 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             expect(response.body.authorization_details).toBeUndefined();
         });
 
-        test("returns the requested authorization_details, limited to the offer", async () => {
+        // A configuration outside the offer is refused before any step
+        // (see "Steps of every authorized configuration").
+        test("returns the requested authorization_details", async () => {
             const { code } = await issueIaeCodeForOffer([
                 {
                     type: "openid_credential",
                     credential_configuration_id: "pid-no-key",
-                },
-                {
-                    type: "openid_credential",
-                    credential_configuration_id: "not-offered",
                 },
             ]);
 
