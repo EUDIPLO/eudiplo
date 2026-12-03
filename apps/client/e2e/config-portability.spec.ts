@@ -426,18 +426,31 @@ test('blocks a value that is only a placeholder until it is resolved', async ({ 
   const tenant = await createTenant();
   await openConfigPortability(page, tenant);
 
-  await submitBundle(
-    page,
-    endpointBundle(tenant.id, {
-      ...endpointSpec,
-      auth: { type: 'apiKey', config: { headerName: 'X-Key', value: '${EVENTS_KEY}' } },
-    })
-  );
+  await submitBundle(page, endpointBundle(tenant.id, { ...endpointSpec, name: '${EVENTS_NAME}' }));
 
   await expect(page.getByText('Resolve blocking issues before import')).toBeVisible();
   const issue = page.locator('div.issue', { hasText: 'SECRET_REQUIRED' });
   await expect(issue).toHaveCount(1);
-  await expect(issue).toContainText('Resolve ${EVENTS_KEY} before applying this resource.');
-  await expect(issue).toContainText('/spec/auth/config/value');
+  await expect(issue).toContainText('Resolve ${EVENTS_NAME} before applying this resource.');
+  await expect(issue).toContainText('/spec/name');
   await expect(page.getByRole('button', { name: 'Apply bundle' })).toBeDisabled();
+});
+
+// In a secret field, a whole placeholder is a secret reference: read when the value is used,
+// never stored, so it needs no value to plan and blocks nothing.
+test('plans a placeholder in a secret field as a secret reference', async ({ page }) => {
+  const tenant = await createTenant();
+  await openConfigPortability(page, tenant);
+  const variable = `EUDIPLO_${tenant.id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}__EVENTS_KEY`;
+
+  await planBundle(
+    page,
+    endpointBundle(tenant.id, {
+      ...endpointSpec,
+      auth: { type: 'apiKey', config: { headerName: 'X-Key', value: `\${${variable}}` } },
+    })
+  );
+
+  await expect(page.locator('div.issue', { hasText: 'SECRET_REQUIRED' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Apply bundle' })).toBeEnabled();
 });
