@@ -9,7 +9,7 @@ import type { IssuanceConfig } from "../entities/issuance-config.entity.js";
 
 /**
  * The tenant's issuance configuration, when the `token.signingKeyId` of an
- * authorization server names the key chain.
+ * authorization server or `signedMetadata.keyChainId` names the key chain.
  */
 export class TypeOrmIssuanceConfigKeyChainReferences
     implements KeyChainReferenceSource
@@ -19,14 +19,18 @@ export class TypeOrmIssuanceConfigKeyChainReferences
     constructor(private readonly repository: Repository<IssuanceConfig>) {}
 
     namesKeyChain(config: unknown, keyChain: ReferencedKeyChain): boolean {
-        const { authorizationServers } =
+        const { authorizationServers, signedMetadata } =
             (config as Partial<IssuanceConfig> | null) ?? {};
         const servers: unknown = authorizationServers;
         return (
-            Array.isArray(servers) &&
-            servers.some((server) =>
-                keyChainIdNamesKeyChain(server?.token?.signingKeyId, keyChain),
-            )
+            keyChainIdNamesKeyChain(signedMetadata?.keyChainId, keyChain) ||
+            (Array.isArray(servers) &&
+                servers.some((server) =>
+                    keyChainIdNamesKeyChain(
+                        server?.token?.signingKeyId,
+                        keyChain,
+                    ),
+                ))
         );
     }
 
@@ -38,6 +42,7 @@ export class TypeOrmIssuanceConfigKeyChainReferences
             select: {
                 tenantId: true,
                 authorizationServers: true,
+                signedMetadata: true,
             },
         });
         return config && this.namesKeyChain(config, keyChain)

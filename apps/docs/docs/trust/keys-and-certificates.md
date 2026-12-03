@@ -157,7 +157,7 @@ The JWKS publishes the active key and, for one access token lifetime of that aut
 `DELETE /api/key-chain/{id}` answers `204` and, where the KMS provider supports it, also deletes the key in the KMS. It answers `409` while a configuration of the tenant names the key chain, because that configuration could no longer sign or publish the key chain's certificate. These fields count:
 
 - an entry of the tenant's key chain defaults, `access` ([Default access key chain](#default-access-key-chain)) or `authorizationServer` ([Authorization server key chain](#authorization-server-key-chain)),
-- `token.signingKeyId` of each authorization server of the issuance configuration,
+- `token.signingKeyId` of each authorization server and `signedMetadata.keyChainId` of the issuance configuration,
 - `keyChainId` of a credential configuration,
 - `accessKeyChainId` of a presentation configuration,
 - `keyChainId` of a status list,
@@ -191,7 +191,7 @@ Certificates always belong to a key chain. Which one a wallet or verifier has to
 
 | Certificate                 | Who checks it                                                                 | Typical source                                                                                  |
 | --------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Access certificate          | Wallets, when they receive a presentation request or signed issuer metadata    | Self-signed for development; registrar or ecosystem operator for production ([wallet requirements](wallet-registrars.md)) |
+| Access certificate          | Wallets, when they receive a presentation request or signed issuer metadata    | Self-signed for development; registrar or ecosystem operator for production ([wallet requirements](wallet-registrars.md)). HAIP wallets reject signed issuer metadata with a self-signed certificate ([Signed metadata](../issuance/issuance-configuration.md#signed-metadata)) |
 | Attestation certificate     | Wallets and verifiers, through the `x5c` chain in each credential and a trust list | Internal or external CA chain; your issuer PKI                                              |
 | Status list certificate     | Verifiers, as the revocation certificate of your trust list entry             | Internal or external CA chain; standalone                                                       |
 | Trust list certificate      | Consumers of your trust list, who pin it as `verifierX509Der`                  | Standalone or internal chain                                                                    |
@@ -218,7 +218,7 @@ Existing key chains get the profile with their next signing certificate: when th
 
 ### Default access key chain
 
-Presentation requests (OID4VP and ISO 18013-7) of a configuration without `accessKeyChainId` and signed issuer metadata use the tenant's default access key chain. A presentation configuration's `accessKeyChainId` always takes precedence; the issuer metadata has no such field, so all issuance of a tenant uses the default.
+Presentation requests (OID4VP and ISO 18013-7) of a configuration without `accessKeyChainId` and signed issuer metadata use the tenant's default access key chain. A presentation configuration's `accessKeyChainId` always takes precedence, and for the issuer metadata `signedMetadata.keyChainId` of the [issuance configuration](../issuance/issuance-configuration.md#signed-metadata) does.
 
 To choose the default, set `access` of the tenant's key chain defaults:
 

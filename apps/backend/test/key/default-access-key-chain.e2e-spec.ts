@@ -11,6 +11,7 @@ import type { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
+import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
 import { KeyUsageType } from "../../src/crypto/key/types/key-usage-type.js";
 import type {
     ConfigBundle,
@@ -449,6 +450,93 @@ describe("default access key chain in configuration imports", () => {
                 (issue) => issue.code === "KEY_CHAIN_USAGE_MISMATCH",
             ),
         ).toEqual([]);
+    });
+
+    test("accepts only a CA-issued access key chain as signedMetadata.keyChainId", async () => {
+        const issuance = (
+            keyChainId: string,
+            keyChains: Array<Record<string, any>> = [],
+        ) =>
+            bundleOf([
+                ...keyChains.map((spec) => ({
+                    kind: "KeyChain" as const,
+                    spec,
+                })),
+                {
+                    kind: "IssuanceConfig",
+                    spec: {
+                        authorizationServers: [
+                            { type: "built-in", id: "issuer-built-in" },
+                        ],
+                        signedMetadata: { keyChainId },
+                    },
+                },
+            ]);
+        const refusals = (result: ConfigImportPlan) =>
+            result.issues.filter(
+                (issue) => issue.path === "/spec/signedMetadata/keyChainId",
+            );
+
+        const wrong = await plan(issuance(attestation));
+        expect(wrong.applicable).toBe(false);
+        expect(refusals(wrong)).toEqual([
+            expect.objectContaining({
+                severity: "error",
+                code: "KEY_CHAIN_USAGE_MISMATCH",
+                resource: { kind: "IssuanceConfig", id: "issuance" },
+            }),
+        ]);
+        expect(refusals(await plan(issuance("missing")))).toContainEqual(
+            expect.objectContaining({ code: "MISSING_RESOURCE_REFERENCE" }),
+        );
+
+        // `access` is a standalone key chain with a self-signed certificate.
+        const selfSigned = await plan(issuance(access));
+        expect(selfSigned.applicable).toBe(false);
+        expect(refusals(selfSigned)).toEqual([
+            expect.objectContaining({
+                severity: "error",
+                code: "KEY_CHAIN_CERTIFICATE_REFUSED",
+            }),
+        ]);
+        const caIssued = await createKeyChain(
+            app,
+            auth.replace("Bearer ", ""),
+            {
+                usageType: KeyUsageType.Access,
+                type: KeyChainType.InternalChain,
+            },
+        );
+        expect(refusals(await plan(issuance(caIssued)))).toEqual([]);
+
+        // A key chain of the bundle: only its usage type is checked here.
+        const bundledAccess = fixtureKeyChainSpec("access");
+        const bundledAttestation = fixtureKeyChainSpec("attestation");
+        expect(
+            refusals(await plan(issuance(bundledAccess.id, [bundledAccess]))),
+        ).toEqual([]);
+        expect(
+            refusals(
+                await plan(
+                    issuance(bundledAttestation.id, [bundledAttestation]),
+                ),
+            ),
+        ).toEqual([
+            expect.objectContaining({ code: "KEY_CHAIN_USAGE_MISMATCH" }),
+        ]);
+        // A bundled access key chain with a self-signed certificate.
+        const bundledSelfSigned = {
+            ...bundledAttestation,
+            id: "bundled-self-signed-access",
+            usageType: "access",
+        };
+        expect(
+            refusals(
+                await plan(issuance(bundledSelfSigned.id, [bundledSelfSigned])),
+            ),
+        ).toEqual([
+            expect.objectContaining({ code: "KEY_CHAIN_CERTIFICATE_REFUSED" }),
+        ]);
     });
 
     test("sets the default from key-chain-defaults.json and removes it with an empty one", async () => {

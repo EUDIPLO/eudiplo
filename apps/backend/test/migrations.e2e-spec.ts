@@ -41,6 +41,7 @@ import { AddTrustListProfile1787250000000 } from "../src/database/migrations/178
 import { AddEventsToWebhookEndpoint1787400000000 } from "../src/database/migrations/1787400000000-AddEventsToWebhookEndpoint.js";
 import { AddStatusListPublication1788400000000 } from "../src/database/migrations/1788400000000-AddStatusListPublication.js";
 import { AddTenantStatusListPublication1788400000001 } from "../src/database/migrations/1788400000001-AddTenantStatusListPublication.js";
+import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../src/database/migrations/1788500000000-AddSignedMetadataToIssuanceConfig.js";
 import { AddCredentialStatusChanges1787560000000 } from "../src/database/migrations/1787560000000-AddCredentialStatusChanges.js";
 import { AddLegalHold1787700000000 } from "../src/database/migrations/1787700000000-AddLegalHold.js";
 import { AddIssuancePolicy1787800000000 } from "../src/database/migrations/1787800000000-AddIssuancePolicy.js";
@@ -1284,6 +1285,31 @@ describe("Migration tests", () => {
                 `INSERT INTO "key_chain" ("id", "tenantId", "usageType", "activeJwk", "activeCertificate", "previousJwk", "previousCertificate") VALUES ('k', 't', 'attestation', 'active-ciphertext', 'active-pem', 'previous-ciphertext', 'previous-pem')`,
             ],
             row: `"id" = 'k'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddSignedMetadataToIssuanceConfig1788500000000",
+        new AddSignedMetadataToIssuanceConfig1788500000000(),
+        {
+            table: "issuance_config",
+            column: "signedMetadata",
+            entities: async () => {
+                const [{ IssuanceConfig }, { TenantEntity }, { ClientEntity }] =
+                    await Promise.all([
+                        import(
+                            "../src/issuer/configuration/issuance/entities/issuance-config.entity.js"
+                        ),
+                        import("../src/auth/tenant/entities/tenant.entity.js"),
+                        import("../src/auth/client/entities/client.entity.js"),
+                    ]);
+                return [IssuanceConfig, TenantEntity, ClientEntity];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "issuance_config" ("tenantId") VALUES ('t')`,
+            ],
+            row: `"tenantId" = 't'`,
         },
     );
 
