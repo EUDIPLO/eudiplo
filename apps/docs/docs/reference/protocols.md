@@ -5,7 +5,7 @@ description: Standards support matrix for issuance, presentation, credential for
 
 # Supported protocols
 
-This page lists every standard and feature EUDIPLO implements, grouped by area, with a link to the guide that explains how to use it. EUDIPLO implements only the protocols of the EUDI Wallet ecosystem, so it stays interoperable with the reference wallets and uses one trust model.
+This page lists every standard and feature EUDIPLO implements, grouped by area, with a link to the guide that explains how to use it. EUDIPLO implements only the protocols of the EUDI Wallet ecosystem, so it stays interoperable with the reference wallets and uses one trust model. Which element of a qualified electronic attestation of attributes each feature produces is mapped in [QEAA profile mapping](qeaa-profile.md).
 
 **Legend:** ✅ supported · ⚠️ partial or experimental (see note) · ❌ not supported
 
