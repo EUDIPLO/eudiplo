@@ -10,6 +10,7 @@ import { KeyChainSignedLifetimes } from "./application/key-chain-signed-lifetime
 import { CertService } from "./cert/cert.service.js";
 import { CertificateBuilderService } from "./cert/certificate-builder.service.js";
 import { CrlValidationService } from "./cert/crl-validation.service.js";
+import { CertificateChainPublicController } from "./certificate-chain-public.controller.js";
 import { CryptoImplementationModule } from "./crypto-implementation/crypto-implementation.module.js";
 import { KeyChainEntity } from "./entities/key-chain.entity.js";
 import { KeyChainController } from "./key-chain.controller.js";
@@ -36,7 +37,7 @@ export class KeyModule {
                 SecretsModule,
                 TypeOrmModule.forFeature([KeyChainEntity, TenantEntity]),
             ],
-            controllers: [KeyChainController],
+            controllers: [KeyChainController, CertificateChainPublicController],
             providers: [
                 KmsConfigService,
                 KmsProviderRegistry,

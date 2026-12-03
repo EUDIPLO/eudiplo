@@ -15,6 +15,7 @@ sequenceDiagram
     W->>E: Credential request
     E->>B: Attribute provider request
     B-->>E: {"deferred": true, "interval": 5}
+    E-)B: Webhook deferred.pending {"transaction_id", "session"} (optional)
     E-->>W: 202 {"transaction_id", "interval"}
     W->>E: Deferred credential request
     E-->>W: 202 {"transaction_id", "interval"}
@@ -67,9 +68,25 @@ curl -X POST "$EUDIPLO_URL/api/issuer/deferred/$TRANSACTION_ID/fail" \
   -d '{ "error": "Identity verification failed" }'
 ```
 
-`error` is optional; the wallet's next poll receives HTTP `400` with `credential_request_denied` and `error` as `error_description` (or `The credential issuance has failed`), and should stop polling ([OID4VCI 1.0, Section 9.3](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-error-r)). The wallet receives `error` as it is, so do not put internal details in it. `complete` answers `404` for an unknown transaction, one that is no longer pending, or one of a credential configuration outside the client's `allowedIssuanceConfigs`; `fail` for an unknown transaction or one of a credential configuration outside the client's `allowedIssuanceConfigs` ([API clients with least privilege](../operate/tenants-and-access.md#api-clients-with-least-privilege)). `complete` answers `409` and leaves the transaction pending when another call changed the transaction at the same time (retry), or when the credential would be valid longer than its signing certificate chain; the `message` names the key chain and both dates. Rotate the key chain or shorten `lifeTime`, then complete the transaction again ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). With `revokeWithWalletUnit`, `complete` marks the transaction failed instead of issuing when the status maintenance period of its wallet or key attestation has ended in the meantime, and returns it with status `failed` ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
+`error` is optional; the wallet's next poll receives HTTP `400` with `credential_request_denied` and `error` as `error_description` (or `Transaction marked as failed`), and should stop polling ([OID4VCI 1.0, Section 9.3](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-deferred-credential-error-r)). The wallet receives `error` as it is, so do not put internal details in it. `complete` answers `404` for an unknown transaction, one that is no longer pending, or one of a credential configuration outside the client's `allowedIssuanceConfigs`; `fail` for an unknown transaction or one of a credential configuration outside the client's `allowedIssuanceConfigs` ([API clients with least privilege](../operate/tenants-and-access.md#api-clients-with-least-privilege)). `complete` answers `409` and leaves the transaction pending when another call changed the transaction at the same time (retry), or when the credential would be valid longer than its signing certificate chain; the `message` names the key chain and both dates. Rotate the key chain or shorten `lifeTime` (an offer's `credentialLifetimeSeconds` is stored with the session and cannot be changed, so with one, rotation is the remedy unless `lifeTime` drops below it), then complete the transaction again ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)). `complete` answers `503` and leaves the transaction pending when the KMS or CSC provider failed to sign the credential; complete it again once the provider is back ([When signing fails](../operate/kms.md#when-signing-fails)). With `revokeWithWalletUnit`, `complete` marks the transaction failed instead of issuing when the status maintenance period of its wallet or key attestation has ended in the meantime, and returns it with status `failed` ([Expiry within the status maintenance period](../trust/attestation.md#expiry-within-the-status-maintenance-period)).
 
-The attribute provider request carries only the session ID, not the `transaction_id`. To find the transaction of a session, list the pending transactions (`GET /api/issuer/deferred?status=pending`, see [List transactions](#list-transactions)); each names its `sessionId`.
+## Learn the transaction ID
+
+The attribute provider request carries only the session ID, not the `transaction_id`: the transaction is created after your provider answered, and only when the credential request is deferred. To learn it, let a [webhook endpoint](../reference/webhooks.md#webhook-endpoints) list `deferred.pending` in its `events`: the endpoint of the credential configuration when it names one, otherwise the endpoint of the offer. An endpoint on the credential configuration takes all its deferred events, also when it does not list them, so add the events there:
+
+```json
+{
+    "id": "attribute-provider-events",
+    "name": "Deferred transactions",
+    "url": "https://backend.example.com/eudiplo/deferred",
+    "auth": { "type": "none" },
+    "events": ["deferred.pending", "deferred.completed", "deferred.failed", "deferred.rejected", "deferred.delivered"]
+}
+```
+
+When a credential request is deferred, whether by your attribute provider, by a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` or for [approval](#approve-before-issuance), the endpoint receives `deferred.pending` with the `transaction_id`, the `session`, your `reference`, the credential configuration and the `cause`, stored before the wallet receives the `transaction_id`. The other `deferred.*` events report the transaction's later changes. No claim values are sent. Payload and fields: [Deferred transaction webhook](../reference/webhook-events.md#deferred-transaction-webhook).
+
+Without such a webhook, list the pending transactions (`GET /api/issuer/deferred?status=pending`, see [List transactions](#list-transactions)); each names its `sessionId`.
 
 ## Approve before issuance
 
@@ -125,6 +142,7 @@ The approval names the digest the approver reviewed. The approval that completes
 | `403` | The caller lacks `issuance:approve` |
 | `404` | No pending transaction with this ID, or one of a credential configuration outside the client's `allowedIssuanceConfigs` |
 | `409` | The caller approved this transaction already, created the offer and would give the second approval, or has a token that names neither a user nor a client. The digest is not the one of the current dataset (the claims changed since the review), the transaction holds no dataset yet, another decision came first, or the credential would outlive its signing certificate. In the last case the approval is withdrawn, so the transaction can be approved again once the key chain is rotated or `lifeTime` shortened. |
+| `503` | The KMS or CSC provider failed to sign the credential. The approval is withdrawn and the transaction stays pending; approve it again once the provider is back ([When signing fails](../operate/kms.md#when-signing-fails)). |
 
 ### Reject
 

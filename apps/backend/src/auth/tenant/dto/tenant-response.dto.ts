@@ -10,7 +10,10 @@ export class TenantClientCredentialsDto {
     clientSecret!: string;
 }
 
-const TenantBaseResponseDto = OmitType(TenantEntity, ["clients"] as const);
+const TenantBaseResponseDto = OmitType(TenantEntity, [
+    "clients",
+    "statusListPublication",
+] as const);
 
 export class TenantCreateResponseDto extends TenantBaseResponseDto {
     @ApiPropertyOptional({

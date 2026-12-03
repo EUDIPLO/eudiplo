@@ -112,7 +112,7 @@ Rotation creates a new key and certificate as listed in the table above. The JWK
 
 Credentials are signed without a trusted timestamp, so verifiers check them against the signing certificate chain as it is when they check, not as it was at `iat`. A signing certificate therefore has to outlive every credential its key signs; otherwise a verifier could accept the credential only by trusting `iat`, and a leaked old key could sign backdated credentials. EUDIPLO keeps to this rule:
 
-- **Issuance:** a credential whose `lifeTime` would end after the signing certificate or its CA certificate expires is refused with `credential_request_denied`; its expiry is not shortened. The backend log names the key chain and both dates. An mDOC without `lifeTime` (default one year) and an SD-JWT VC whose expiry only follows from `revokeWithWalletUnit` end no later than the certificate chain, and are refused as well once the chain has expired. Completing a deferred transaction for such a credential answers `409` and leaves the transaction pending, so it can be completed again after the key chain is rotated. Status list tokens expire no later than their certificate chain, and no token is signed once it has expired ([Status list tokens](../issuance/revocation.md#public-endpoints)).
+- **Issuance:** a credential whose `lifeTime`, or the offer's [`credentialLifetimeSeconds`](../issuance/credential-offers.md#credential-lifetime), would end after the signing certificate or its CA certificate expires is refused with `credential_request_denied`; its expiry is not shortened. The backend log names the key chain and both dates. An mDOC without `lifeTime` and offer lifetime (default one year) and an SD-JWT VC whose expiry only follows from `revokeWithWalletUnit` end no later than the certificate chain, and are refused as well once the chain has expired. Completing a deferred transaction for such a credential answers `409` and leaves the transaction pending, so it can be completed again after the key chain is rotated. Status list tokens expire no later than their certificate chain, and no token is signed once it has expired ([Status list tokens](../issuance/revocation.md#public-endpoints)).
 - **Rotation:** a key may sign for `intervalDays`, but only as long as its certificate has at least the longest `lifeTime` of the credential configurations that use the key chain left, plus a margin of one day and one hour (one run of the daily check, and the hour by which expiry times are rounded). The daily check, which also runs once when the backend starts, rotates a key chain with rotation enabled before its interval once that is no longer the case. Configurations that name no key chain count for the tenant's default attestation key chain. The usage period of a key is therefore about `min(intervalDays, certValidityDays - longest lifeTime)`. If `certValidityDays`, or what the CA certificate has left, is shorter than the longest `lifeTime` plus that margin, no rotation helps: the key chain is rotated on its interval only, the log reports it at every check, and those credentials are refused. Choose `certValidityDays` of at least `intervalDays` plus the longest `lifeTime` plus two days, for example `"intervalDays": 90, "certValidityDays": 457` for credentials valid a year; with the exact sum, the margin makes the key chain rotate about a day before each interval.
 - **New signing certificates** end no later than the CA certificate that issues them.
 - **After a rotation** the replaced key no longer signs, but stays published until its certificate chain (including the CA certificate) expires, however often the key chain rotates in between: its public key in the [OpenID Federation entity configuration](federation.md#publish-your-entity-configuration) (`metadata.openid_credential_issuer.jwks` for attestation and status list key chains, `metadata.openid_credential_verifier.jwks` for access key chains, the top-level `jwks` for the federation key chain), where verifiers look keys up by `kid`, and, in the trust lists built from the key chain, the last certificate of its chain where that differs from the one listed for the active key: the replaced self-signed certificate of a standalone key chain, or the last certificate of the CA-issued chain of an imported key that a rotation replaced. An internal or external CA chain keeps its root across rotations, so trust lists list it once. Only the public key and the certificate chain are kept for this. The daily rotation check removes them once the chain has expired; it also runs for key chains without automatic rotation. `previousPublicKey`, `previousCertificate` and `previousKeyExpiry` of `GET /api/key-chain/{id}` still show the key the last rotation replaced; `previousKeyExpiry` is the end of its certificate chain. The 30 days of earlier releases apply only when that chain cannot be read.
@@ -126,6 +126,10 @@ Key chains without rotation are never rotated automatically: once their certific
 :::warning[Rotating imported keys]
 Rotating a standalone or imported key chain replaces its certificate with a self-signed one. Do not rotate key chains whose certificate comes from a registrar or an external PKI; import the renewed key and certificate, [request a renewed certificate with a CSR](#request-a-certificate-with-a-csr), or use an external CA chain.
 :::
+
+## Certificate headers in credentials
+
+Credentials always carry the signing certificate chain (`x5c`, `x5chain`). An attestation key chain can add `x5u` and the certificate thumbprint as well, as ETSI TS 119 472-1 requires for QEAA and PuB-EAA: see [Certificate headers in credentials](credential-certificate-headers.md).
 
 ## Authorization server key chain
 
@@ -153,7 +157,7 @@ The JWKS publishes the active key and, for one access token lifetime of that aut
 `DELETE /api/key-chain/{id}` answers `204` and, where the KMS provider supports it, also deletes the key in the KMS. It answers `409` while a configuration of the tenant names the key chain, because that configuration could no longer sign or publish the key chain's certificate. These fields count:
 
 - an entry of the tenant's key chain defaults, `access` ([Default access key chain](#default-access-key-chain)) or `authorizationServer` ([Authorization server key chain](#authorization-server-key-chain)),
-- `token.signingKeyId` of each authorization server of the issuance configuration,
+- `token.signingKeyId` of each authorization server and `signedMetadata.keyChainId` of the issuance configuration,
 - `keyChainId` of a credential configuration,
 - `accessKeyChainId` of a presentation configuration,
 - `keyChainId` of a status list,
@@ -187,7 +191,7 @@ Certificates always belong to a key chain. Which one a wallet or verifier has to
 
 | Certificate                 | Who checks it                                                                 | Typical source                                                                                  |
 | --------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Access certificate          | Wallets, when they receive a presentation request or signed issuer metadata    | Self-signed for development; registrar or ecosystem operator for production ([wallet requirements](wallet-registrars.md)) |
+| Access certificate          | Wallets, when they receive a presentation request or signed issuer metadata    | Self-signed for development; registrar or ecosystem operator for production ([wallet requirements](wallet-registrars.md)). HAIP wallets reject signed issuer metadata with a self-signed certificate ([Signed metadata](../issuance/issuance-configuration.md#signed-metadata)) |
 | Attestation certificate     | Wallets and verifiers, through the `x5c` chain in each credential and a trust list | Internal or external CA chain; your issuer PKI                                              |
 | Status list certificate     | Verifiers, as the revocation certificate of your trust list entry             | Internal or external CA chain; standalone                                                       |
 | Trust list certificate      | Consumers of your trust list, who pin it as `verifierX509Der`                  | Standalone or internal chain                                                                    |
@@ -214,7 +218,7 @@ Existing key chains get the profile with their next signing certificate: when th
 
 ### Default access key chain
 
-Presentation requests (OID4VP and ISO 18013-7) of a configuration without `accessKeyChainId` and signed issuer metadata use the tenant's default access key chain. A presentation configuration's `accessKeyChainId` always takes precedence; the issuer metadata has no such field, so all issuance of a tenant uses the default.
+Presentation requests (OID4VP and ISO 18013-7) of a configuration without `accessKeyChainId` and signed issuer metadata use the tenant's default access key chain. A presentation configuration's `accessKeyChainId` always takes precedence, and for the issuer metadata `signedMetadata.keyChainId` of the [issuance configuration](../issuance/issuance-configuration.md#signed-metadata) does.
 
 To choose the default, set `access` of the tenant's key chain defaults:
 

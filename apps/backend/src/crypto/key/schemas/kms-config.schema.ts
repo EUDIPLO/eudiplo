@@ -9,6 +9,7 @@ import {
     textField,
     toValidationIssues,
     urlField,
+    type ValidationIssue,
     withMeta,
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { KMS_SIGNING_ALGS } from "../domain/signing-algs.js";
@@ -454,40 +455,98 @@ export function parseRawKmsConfig(
     return parsed.data;
 }
 
+/** What {@link checkKmsConfig} finds in a KMS configuration as written. */
+export interface KmsConfigCheck {
+    /** The configuration, when it fits the schema. */
+    config?: KmsConfig;
+    /** Why it does not fit the schema. */
+    schema: ValidationIssue[];
+    /** Every refused variable, and every unset one it may use. */
+    variables: ValidationIssue[];
+}
+
+/**
+ * Check a KMS configuration as written, without resolving anything. The
+ * variables are those of the parsed configuration, or of the input as it is
+ * when it does not fit the schema, so that both are reported at once.
+ *
+ * @param refuse the reason the configuration may not use a variable, or
+ * undefined when it may. A refused variable is never read.
+ */
+export function checkKmsConfig(
+    input: unknown,
+    refuse: (variableName: string) => string | undefined,
+): KmsConfigCheck {
+    const parsed = KmsConfigSchema.safeParse(input);
+    const checked = parsed.success ? parsed.data : input;
+    return {
+        config: parsed.success ? parsed.data : undefined,
+        schema: parsed.success ? [] : toValidationIssues(parsed.error.issues),
+        variables: [
+            ...findRefusedEnvPlaceholderIssues(checked, refuse),
+            // A refused variable is reported as refused, and never read.
+            ...findMissingEnvPlaceholderIssues(
+                checked,
+                [],
+                (name) => refuse(name) !== undefined,
+            ),
+        ],
+    };
+}
+
+/**
+ * The `400` for a KMS configuration with `issues`, naming each of them once
+ * and the unset variables in one list, so that one attempt shows all.
+ */
+export function kmsConfigIssuesException(
+    source: string,
+    issues: ValidationIssue[],
+) {
+    const missing = issues.filter(
+        (issue) => issue.code === "missing_environment_variable",
+    );
+    const missingVariables = [
+        ...new Set(
+            missing
+                .map((issue) => issue.message.match(/'([^']+)'/)?.[1])
+                .filter((value): value is string => value !== undefined),
+        ),
+    ];
+    const messages = [
+        ...new Set(
+            issues
+                .filter((issue) => !missing.includes(issue))
+                .map((issue) => issue.message),
+        ),
+        ...(missingVariables.length > 0
+            ? [`Missing environment variables: ${missingVariables.join(", ")}`]
+            : []),
+    ];
+    return createValidationException(
+        issues,
+        `${source}: ${messages.join("; ")}`,
+    );
+}
+
 /**
  * Validate a KMS configuration and replace its `${VAR}` placeholders with
  * the values of the environment.
  *
  * @param refuse the reason the configuration may not use a variable, or
  * undefined when it may. A refused variable is never read.
+ * @throws BadRequestException with the schema's issues when it does not fit
+ * the schema, else naming every refused and unset variable at once.
  */
 export function parseResolvedKmsConfig(
     input: unknown,
     source: string,
     refuse: (variableName: string) => string | undefined,
 ): KmsConfig {
-    const raw = parseRawKmsConfig(input, source);
-    const refusedIssues = findRefusedEnvPlaceholderIssues(raw, refuse);
-    if (refusedIssues.length > 0) {
-        throw createValidationException(
-            refusedIssues,
-            `${source}: ${[...new Set(refusedIssues.map((issue) => issue.message))].join("; ")}`,
-        );
-    }
-    const missingEnvIssues = findMissingEnvPlaceholderIssues(raw);
-    if (missingEnvIssues.length > 0) {
-        const missingVariables = [
-            ...new Set(
-                missingEnvIssues
-                    .map((issue) => issue.message.match(/'([^']+)'/)?.[1])
-                    .filter((value): value is string => value !== undefined),
-            ),
-        ];
-        throw createValidationException(
-            missingEnvIssues,
-            `${source}: Missing environment variables: ${missingVariables.join(", ")}`,
-        );
-    }
+    const { config: raw, schema, variables } = checkKmsConfig(input, refuse);
+    // The schema first, alone: a plan reports such a file as invalid, not as
+    // one with a refused placeholder (KmsTenantConfigService.refusedSetting).
+    if (!raw) throw createValidationException(schema, source);
+    if (variables.length > 0) throw kmsConfigIssuesException(source, variables);
 
     const resolved = resolveEnvPlaceholders(raw);
     const parsed = KmsConfigSchema.safeParse(resolved);

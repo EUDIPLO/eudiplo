@@ -5,6 +5,8 @@ import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../audit-log/audit-log.module.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
+import { SecretsModule } from "../../platform/secrets/secrets.module.js";
+import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { ClientModule } from "../client/client.module.js";
 import { TypeOrmTenantRepository } from "./adapters/typeorm-tenant.repository.js";
 import { TypeOrmTenantKeyChainReferences } from "./adapters/typeorm-tenant-key-chain-references.js";
@@ -21,6 +23,8 @@ import { TenantService } from "./tenant.service.js";
         AuditLogModule,
         ClientModule,
         CryptoModule,
+        SecretsModule,
+        OutboundUrlPolicyModule,
     ],
     providers: [
         TenantService,

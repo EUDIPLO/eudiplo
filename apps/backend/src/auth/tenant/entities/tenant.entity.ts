@@ -1,6 +1,12 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+    ApiHideProperty,
+    ApiProperty,
+    ApiPropertyOptional,
+} from "@nestjs/swagger";
 import { Column, Entity, OneToMany, PrimaryColumn } from "typeorm";
+import { encryptedJsonPaths } from "../../../platform/data-encryption/encrypted-column.transformer.js";
 import { ClientEntity } from "../../client/entities/client.entity.js";
+import type { StatusListPublication } from "../schemas/status-list-publication.schema.js";
 import { DefaultKeyChains } from "./default-key-chains.js";
 import { SessionStorageConfig } from "./session-storage-config.js";
 import { StatusListConfig } from "./status-list-config.js";
@@ -67,6 +73,20 @@ export class TenantEntity {
     })
     @Column("json", { nullable: true })
     statusListConfig?: StatusListConfig | null;
+
+    /**
+     * Where the tenant's status list tokens are pushed after every update,
+     * or null. Not part of any API response: it holds a credential, which is
+     * encrypted at rest, and only loaded where a query selects it. Read and
+     * written through `/api/status-list-config/publication`.
+     */
+    @ApiHideProperty()
+    @Column("json", {
+        nullable: true,
+        select: false,
+        transformer: encryptedJsonPaths("secretAccessKey"),
+    })
+    statusListPublication?: StatusListPublication | null;
 
     /**
      * The tenant's key chain per usage type, used where no configuration

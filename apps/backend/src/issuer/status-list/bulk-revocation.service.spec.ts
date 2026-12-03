@@ -83,6 +83,7 @@ describe("BulkRevocationService", () => {
                 statusCapacity: 4,
                 statusBits: 1,
                 statusChangeReasons: ["security_compromise", "other"],
+                reconcileOnStartup: false,
             },
             {} as never,
             {} as never,

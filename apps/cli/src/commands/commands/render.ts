@@ -35,10 +35,23 @@ function renderMarkdownReference(program: Command): string {
         const description =
             index === 0
                 ? "Generated from the CLI command definitions. Do not edit this page manually."
-                : command.description();
+                : markdownText(command.description());
         return `${heading}\n\n${description}\n\n\`\`\`text\n${command.helpInformation().trim()}\n\`\`\``;
     });
     return `${sections.join("\n\n")}\n`;
+}
+
+/**
+ * A description as Markdown prose. The docs render the reference as MDX,
+ * which reads `{…}` as an expression and `<…>` as a tag, so a description
+ * such as "writes ${env:VAR}" must escape them. The help text in the code
+ * blocks needs no escaping. `&` and `\` are left as they are: no
+ * description holds an entity or an escape of its own.
+ */
+function markdownText(text: string): string {
+    return text.replace(/[{}<]/g, (character) =>
+        character === "<" ? "&lt;" : `\\${character}`,
+    );
 }
 
 function collectCommands(program: Command): Command[] {

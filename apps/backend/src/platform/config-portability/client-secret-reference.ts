@@ -1,4 +1,5 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
+import { CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 import type { SecretReferences } from "../secrets/application/secret-references.js";
 import {
     SecretMissingError,
@@ -8,7 +9,7 @@ import {
 } from "../secrets/domain/secret-errors.js";
 
 /** The field of a client secret in grants of the secret policy. */
-export const CLIENT_SECRET_FIELD = "Client:secret";
+export { CLIENT_SECRET_FIELD };
 
 /**
  * A secret field holds what parses as a secret reference, and it cannot be
@@ -50,7 +51,7 @@ export function referenceWithoutPolicy(
 ): string | undefined {
     const parsed = parseSecretReference(value);
     if (!parsed || secrets.enabled) return undefined;
-    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.`;
+    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.`;
 }
 
 /**

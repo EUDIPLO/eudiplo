@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
+import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { createDpopHeadersForRequest } from "@openid4vc/oauth2";
 import { type Jwk } from "@owf/jose";
@@ -189,25 +189,31 @@ describe("Issuance - Chained AS Flow", () => {
     let publicUrl: string;
     let sessionStore: SessionStore;
 
-    let policyDir: string;
+    let policyFolder: string;
 
     beforeAll(async () => {
         // Delete the database
         rmSync("../../tmp/service.db", { force: true });
 
         // Read when the app starts. A literal client secret stays a literal.
-        policyDir = mkdtempSync(join(tmpdir(), "eudiplo-chained-policy-"));
-        const policyFile = join(policyDir, "secret-policy.json");
+        // A CONFIG_FOLDER of its own that holds only the secret policy; the
+        // shared one stays untouched.
+        policyFolder = mkdtempSync(join(tmpdir(), "eudiplo-chained-policy-"));
         writeFileSync(
-            policyFile,
+            join(policyFolder, "secret-policy.json"),
             JSON.stringify({ tenants: { haip: { env: ["E2E_HAIP_*"] } } }),
         );
-        process.env.SECRET_POLICY_FILE = policyFile;
         process.env[SECRET_ENV] = SECRET_VALUE;
         delete process.env[MISSING_ENV];
 
         const moduleFixture: TestingModule = await Test.createTestingModule({
-            imports: [AppModule],
+            imports: [
+                ConfigModule.forRoot({
+                    isGlobal: true,
+                    load: [() => ({ CONFIG_FOLDER: policyFolder })],
+                }),
+                AppModule,
+            ],
         }).compile();
 
         app = moduleFixture.createNestApplication();
@@ -321,9 +327,8 @@ describe("Issuance - Chained AS Flow", () => {
 
     afterAll(async () => {
         await app?.close();
-        delete process.env.SECRET_POLICY_FILE;
         delete process.env[SECRET_ENV];
-        rmSync(policyDir, { recursive: true, force: true });
+        rmSync(policyFolder, { recursive: true, force: true });
     });
 
     async function configureChainedAs(

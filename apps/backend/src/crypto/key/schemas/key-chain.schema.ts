@@ -34,6 +34,43 @@ export const RotationPolicyCreateSchema = z
 
 const KeyChainTypeSchema = z.enum(KEY_CHAIN_TYPES);
 
+/** Descriptions shared by the schema and the OpenAPI DTOs. */
+export const CREDENTIAL_HEADERS_DESCRIPTIONS = {
+    x5u: "Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.",
+    thumbprint:
+        "Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.",
+    object: "Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.",
+    update: "Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.",
+};
+
+export const CredentialHeadersSchema = z
+    .object({
+        x5u: z
+            .boolean()
+            .optional()
+            .describe(CREDENTIAL_HEADERS_DESCRIPTIONS.x5u),
+        thumbprint: z
+            .boolean()
+            .optional()
+            .describe(CREDENTIAL_HEADERS_DESCRIPTIONS.thumbprint),
+    })
+    .strict()
+    .refine((headers) => !headers.x5u || headers.thumbprint === true, {
+        message:
+            "x5u needs thumbprint: the thumbprint binds the certificate x5u points at to the signature (RFC 9360, ETSI TS 119 472-1).",
+        path: ["thumbprint"],
+    })
+    .describe(CREDENTIAL_HEADERS_DESCRIPTIONS.object);
+
+/** Only attestation key chains sign credentials. */
+const credentialHeadersOnAttestation = {
+    check: (value: { usageType?: string; credentialHeaders?: unknown }) =>
+        value.credentialHeaders === undefined ||
+        value.usageType === KeyUsageType.Attestation,
+    message: "credentialHeaders is only allowed for usage type attestation.",
+    path: ["credentialHeaders"],
+};
+
 export const KeyChainCreateSchema = z
     .object({
         usageType: z
@@ -57,9 +94,14 @@ export const KeyChainCreateSchema = z
         rotationPolicy: RotationPolicyCreateSchema.optional().describe(
             "Optional rotation policy.",
         ),
+        credentialHeaders: CredentialHeadersSchema.optional(),
     })
     .describe("Payload for creating a key chain.")
-    .strict();
+    .strict()
+    .refine(credentialHeadersOnAttestation.check, {
+        message: credentialHeadersOnAttestation.message,
+        path: credentialHeadersOnAttestation.path,
+    });
 
 export const EcJwkSchema = z
     .object({
@@ -132,10 +174,15 @@ export const KeyChainImportSchema = z
         rotationPolicy: RotationPolicyImportSchema.optional().describe(
             "Optional rotation policy for imported key chains.",
         ),
+        credentialHeaders: CredentialHeadersSchema.optional(),
     })
     .refine((value) => Boolean(value.key) !== Boolean(value.keyPem), {
         message: "Provide exactly one of key or keyPem.",
         path: ["key"],
+    })
+    .refine(credentialHeadersOnAttestation.check, {
+        message: credentialHeadersOnAttestation.message,
+        path: credentialHeadersOnAttestation.path,
     })
     .describe("Payload for importing key chains from JSON configuration.")
     .strict();
@@ -207,8 +254,13 @@ const PortableKeyChainSpecSchema = z
             .describe("Active certificate for an internal key chain."),
         kmsProvider: z.string().optional(),
         rotationPolicy: PortableRotationPolicySchema.optional(),
+        credentialHeaders: CredentialHeadersSchema.optional(),
     })
-    .strict();
+    .strict()
+    .refine(credentialHeadersOnAttestation.check, {
+        message: credentialHeadersOnAttestation.message,
+        path: credentialHeadersOnAttestation.path,
+    });
 
 const ConfigDocumentMetadataSchema = z
     .object({
@@ -265,6 +317,9 @@ export const KeyChainUpdateSchema = z
             .string()
             .optional()
             .describe("Optional active certificate override."),
+        credentialHeaders: CredentialHeadersSchema.optional().describe(
+            CREDENTIAL_HEADERS_DESCRIPTIONS.update,
+        ),
     })
     .describe("Payload for updating key chain metadata and rotation settings.")
     .strict();

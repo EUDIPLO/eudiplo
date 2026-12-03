@@ -18,6 +18,7 @@ import { KeyChainService } from "../../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../../crypto/key/types/key-usage-type.js";
 import type { SessionData as Session } from "../../../session/domain/session-data.js";
 import { VCT } from "../../issuance/oid4vci/metadata/dto/vct.dto.js";
+import type { IssuedStatusEntry } from "../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../status-list/domain/wallet-unit-reference.js";
 import { IssueCredential } from "./application/issue-credential.js";
 import {
@@ -137,16 +138,18 @@ export class CredentialsService {
      */
     async getCredentialConfigurationSupported(
         tenantId: string,
+        { includeDisabled = false }: { includeDisabled?: boolean } = {},
     ): Promise<Record<string, CredentialConfigurationSupported>> {
         const credentialConfigurationsSupported: Record<
             string,
             CredentialConfigurationSupported
         > = {};
 
-        const configs =
-            await this.credentialConfigurationRepository.listForTenant(
-                tenantId,
-            );
+        // A disabled configuration is not published; requests of sessions
+        // that include it are still parsed against it (`includeDisabled`).
+        const configs = (
+            await this.credentialConfigurationRepository.listForTenant(tenantId)
+        ).filter((config) => includeDisabled || !config.disabled);
 
         const signingAlgs = await Promise.all(
             configs.map((entity) => this.signingAlgOf(entity, tenantId)),
@@ -535,6 +538,7 @@ export class CredentialsService {
         preloadedClaims?: Record<string, any>,
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
+        issuedStatusEntries?: IssuedStatusEntry[],
     ) {
         return this.issueCredential
             .execute({
@@ -544,6 +548,7 @@ export class CredentialsService {
                 preloadedClaims,
                 issuanceSetId,
                 walletUnit,
+                issuedStatusEntries,
             })
             .catch((error: unknown) => {
                 throw toInvalidClaimsException(error);

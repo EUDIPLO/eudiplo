@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ResponseType } from "../../../../verifier/oid4vp/dto/presentation-request.schema.js";
 import { WebhookConfigSchema } from "../../../../webhook/webhook.schema.js";
+import { MAX_OFFER_CREDENTIAL_LIFETIME_SECONDS } from "../../../configuration/credentials/domain/credential-lifetime.js";
 
 export const FlowType = {
     AUTH_CODE: "authorization_code",
@@ -106,6 +107,19 @@ export const OfferRequestSchema = z
             .describe(
                 "Lifetime of this offer in seconds. Overrides offerLifetimeSeconds of the issuance configuration; without both the offer does not expire.",
             ),
+        credentialLifetimeSeconds: z
+            .record(
+                z.string(),
+                z.coerce
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(MAX_OFFER_CREDENTIAL_LIFETIME_SECONDS),
+            )
+            .optional()
+            .describe(
+                "Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration's lifeTime (one year for an mDOC without lifeTime) or its issuance policy's maxCredentialLifetimeSeconds is refused. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.",
+            ),
         reference: z
             .string()
             .trim()
@@ -118,20 +132,22 @@ export const OfferRequestSchema = z
     })
     .strict()
     .superRefine((data, ctx) => {
-        if (!data.credentialClaims) {
-            return;
-        }
-
         const allowed = new Set(data.credentialConfigurationIds);
-        const invalidKeys = Object.keys(data.credentialClaims).filter(
-            (key) => !allowed.has(key),
-        );
-
-        if (invalidKeys.length > 0) {
-            ctx.addIssue({
-                code: "custom",
-                path: ["credentialClaims"],
-                message: `credentialClaims contains keys [${invalidKeys.join(", ")}] that are not in credentialConfigurationIds [${data.credentialConfigurationIds.join(", ")}]`,
-            });
+        for (const field of [
+            "credentialClaims",
+            "credentialLifetimeSeconds",
+        ] as const) {
+            const entries = data[field];
+            if (!entries) continue;
+            const invalidKeys = Object.keys(entries).filter(
+                (key) => !allowed.has(key),
+            );
+            if (invalidKeys.length > 0) {
+                ctx.addIssue({
+                    code: "custom",
+                    path: [field],
+                    message: `${field} contains keys [${invalidKeys.join(", ")}] that are not in credentialConfigurationIds [${data.credentialConfigurationIds.join(", ")}]`,
+                });
+            }
         }
     });

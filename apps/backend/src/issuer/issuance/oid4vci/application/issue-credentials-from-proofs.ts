@@ -12,6 +12,7 @@ import {
     assertMaintenancePeriodOpen,
     maintenancePeriodEnd,
 } from "../../../configuration/credentials/domain/maintenance-period.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import { InvalidCredentialProof } from "../domain/credential-proof-errors.js";
 import {
@@ -51,6 +52,12 @@ export interface IssueCredentialsFromProofsCommand {
      * status maintenance period of its attestations bounds them.
      */
     revokeWithWalletUnit?: boolean;
+    /**
+     * Receives the status entries of the signed credentials. The caller
+     * releases them when it does not deliver the credentials, also when this
+     * use case fails after some of them were signed.
+     */
+    issuedStatusEntries?: IssuedStatusEntry[];
     onIssued: (credentialSize: number) => void;
 }
 
@@ -168,10 +175,14 @@ export class IssueCredentialsFromProofs {
             | "claims"
             | "issuanceSetId"
             | "onIssued"
+            | "issuedStatusEntries"
         >,
         verifiedProofs: VerifiedProof[],
     ): Promise<{ credential: string }[]> {
         const result: { credential: string }[] = [];
+        // A batch is delivered whole or not at all: when a later credential
+        // fails, the ones signed before it are discarded; the caller releases
+        // their status entries.
         for (const { holderKeys, walletUnit } of verifiedProofs) {
             const credentials = await this.issue.execute({
                 credentialConfigurationId: command.credentialConfigurationId,
@@ -180,12 +191,12 @@ export class IssueCredentialsFromProofs {
                 claims: command.claims,
                 issuanceSetId: command.issuanceSetId,
                 walletUnit,
+                issuedStatusEntries: command.issuedStatusEntries,
             });
-            for (const credential of credentials) {
-                result.push({ credential });
-                command.onIssued(credential.length);
-            }
+            for (const credential of credentials) result.push({ credential });
         }
+        for (const { credential } of result)
+            command.onIssued(credential.length);
         return result;
     }
 }

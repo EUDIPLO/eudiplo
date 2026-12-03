@@ -12,6 +12,7 @@ describe("ServiceIssuancePolicyLookup", () => {
                 issuanceMode: "immediate",
                 requiredPresentationConfigId: "pid",
                 statusManagementRequired: true,
+                maxCredentialLifetimeSeconds: 600,
             },
         });
         const lookup = new ServiceIssuancePolicyLookup({ find });
@@ -21,6 +22,7 @@ describe("ServiceIssuancePolicyLookup", () => {
             oid: "1.2.3",
             issuanceMode: "immediate",
             requiredPresentationConfigId: "pid",
+            maxCredentialLifetimeSeconds: 600,
         });
         find.mockResolvedValueOnce(null);
         expect(await lookup.current("t", "gone")).toBeNull();

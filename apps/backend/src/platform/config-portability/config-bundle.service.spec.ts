@@ -273,6 +273,7 @@ describe("ConfigBundleService issuance export", () => {
             display: null,
             txCodeMaxAttempts: null,
             walletAttestationStatusCheckMode: null,
+            signedMetadata: null,
         });
 
         for (const field of ["walletProviderTrustLists", "display"]) {
@@ -284,7 +285,14 @@ describe("ConfigBundleService issuance export", () => {
             registrationCertificate: null,
             txCodeMaxAttempts: null,
             walletAttestationStatusCheckMode: null,
+            signedMetadata: null,
         });
+        expect(
+            canonicalEntitySpec.call(service, "IssuanceConfig", {
+                authorizationServers: [{ type: "built-in", id: "built-in" }],
+                signedMetadata: { keyChainId: "access", lifetimeSeconds: 600 },
+            }).signedMetadata,
+        ).toEqual({ keyChainId: "access", lifetimeSeconds: 600 });
         expect(
             canonicalEntitySpec.call(service, "IssuanceConfig", {
                 authorizationServers: [],
@@ -337,6 +345,21 @@ describe("ConfigBundleService issuance export", () => {
                 approval: null,
             }).approval,
         ).toBeUndefined();
+        // disabled only when true; the version is instance state.
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                disabled: true,
+                version: 3,
+            }),
+        ).toMatchObject({ disabled: true });
+        const enabled = canonicalEntitySpec.call(service, "CredentialConfig", {
+            ...credentialConfig,
+            disabled: false,
+            version: 3,
+        });
+        expect(enabled.disabled).toBeUndefined();
+        expect(enabled).not.toHaveProperty("version");
     });
 });
 

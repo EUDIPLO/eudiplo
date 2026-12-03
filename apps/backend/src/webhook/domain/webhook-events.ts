@@ -24,6 +24,21 @@ export const WebhookEvent = {
      * policy changed).
      */
     CredentialsStatusChanged: "credentials.status_changed",
+    /**
+     * Issuance was deferred: a deferred transaction was created and the
+     * wallet received its `transaction_id`.
+     */
+    DeferredPending: "deferred.pending",
+    /** The credential of a deferred transaction was issued and waits for the wallet. */
+    DeferredCompleted: "deferred.completed",
+    /** A deferred transaction failed; the wallet receives `credential_request_denied`. */
+    DeferredFailed: "deferred.failed",
+    /** A person approved the dataset of a deferred transaction. */
+    DeferredApproved: "deferred.approved",
+    /** A person rejected a deferred transaction. */
+    DeferredRejected: "deferred.rejected",
+    /** The wallet fetched the credential of a deferred transaction. */
+    DeferredDelivered: "deferred.delivered",
 } as const;
 export type WebhookEvent = (typeof WebhookEvent)[keyof typeof WebhookEvent];
 

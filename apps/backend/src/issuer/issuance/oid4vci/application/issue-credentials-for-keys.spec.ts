@@ -11,6 +11,7 @@ describe("IssueCredentialsForKeys", () => {
         };
         const session = { id: "session-1", tenantId: "tenant-1" } as any;
         const useCase = new IssueCredentialsForKeys(issuer);
+        const issuedStatusEntries: { uri: string; idx: number }[] = [];
 
         await expect(
             useCase.execute({
@@ -19,6 +20,7 @@ describe("IssueCredentialsForKeys", () => {
                 session,
                 claims: { given_name: "Ada" },
                 issuanceSetId: "set-1",
+                issuedStatusEntries,
             }),
         ).resolves.toEqual(["credential-1", "credential-2"]);
 
@@ -30,6 +32,7 @@ describe("IssueCredentialsForKeys", () => {
                 { given_name: "Ada" },
                 "set-1",
                 undefined,
+                issuedStatusEntries,
             ],
             [
                 "credential-config",
@@ -38,6 +41,7 @@ describe("IssueCredentialsForKeys", () => {
                 { given_name: "Ada" },
                 "set-1",
                 undefined,
+                issuedStatusEntries,
             ],
         ]);
     });
@@ -60,6 +64,7 @@ describe("IssueCredentialsForKeys", () => {
                 session,
                 undefined,
                 "set-1",
+                undefined,
                 undefined,
             ],
         ]);

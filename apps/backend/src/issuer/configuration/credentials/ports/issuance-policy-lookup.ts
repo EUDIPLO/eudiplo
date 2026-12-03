@@ -7,7 +7,10 @@ export const ISSUANCE_POLICY_LOOKUP = Symbol("ISSUANCE_POLICY_LOOKUP");
 
 /** The current version of an issuance policy, as issuance applies it. */
 export interface AppliedIssuancePolicyVersion
-    extends Pick<IssuancePolicyRules, "requiredPresentationConfigId"> {
+    extends Pick<
+        IssuancePolicyRules,
+        "requiredPresentationConfigId" | "maxCredentialLifetimeSeconds"
+    > {
     id: string;
     version: number;
     oid: string;

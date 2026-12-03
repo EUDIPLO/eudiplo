@@ -43,7 +43,7 @@ Pin a full version tag (`:9.0.0`) in production. The release images are also tag
 The images of the latest release are rebuilt when its operating system packages get a HIGH or CRITICAL security fix. The code and the version stay the same, but the tag then points to a new digest: pull the tag again, for example once a week, to get the fixes: `eudiplo pull` and `eudiplo up` for a CLI-managed instance (`eudiplo upgrade` to the version you already run changes nothing), `docker compose pull` and `docker compose up -d` for Compose, and on Kubernetes a new digest or `imagePullPolicy: Always`, because the shipped manifests use `IfNotPresent`. To run one exact image, pin its digest (`ghcr.io/eudiplo/eudiplo:9.0.0@sha256:…`); you then get no rebuilds.
 
 :::warning[No downgrades]
-Database migrations are not reverted when you start an older image. To go back, restore the backup taken in step 2.
+Database migrations are not reverted when you start an older image. To go back, restore the backup taken in step 2. Revocations and suspensions made since the backup are undone by that restore: export the event register first (`eudiplo events export`) and repeat them from the export. Within one version, the [restore procedure](../operate/database.md#restore-procedure-postgresql) re-applies them automatically.
 :::
 
 :::danger[`:main` images]

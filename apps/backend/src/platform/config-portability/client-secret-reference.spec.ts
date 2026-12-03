@@ -57,7 +57,7 @@ describe("clientSecretValue", () => {
             ),
         ).rejects.toThrow(
             new SecretFieldReferenceError(
-                "Client 'shop': The env secret reference at /spec/secret is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
+                "Client 'shop': The env secret reference at /spec/secret is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
             ),
         );
     });

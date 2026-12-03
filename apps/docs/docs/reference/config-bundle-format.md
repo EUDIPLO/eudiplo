@@ -64,13 +64,13 @@ rejects versions newer than its own.
 
 | Kind                 | `<File>`                      | Current version | Singleton |
 | -------------------- | ----------------------------- | --------------- | --------- |
-| `Tenant`             | `TenantConfigFile`            | 5               | yes       |
+| `Tenant`             | `TenantConfigFile`            | 6               | yes       |
 | `Client`             | `ClientConfigFile`            | 4               |           |
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
-| `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
+| `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 8               | yes       |
+| `CredentialConfig`   | `CredentialConfigFile`        | 9               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
@@ -203,6 +203,21 @@ published. An enabled certificate in `generate` mode then without `jwt` gets the
 warning `ISSUER_REGISTRATION_CERTIFICATE_NOT_GENERATED`. 9.x cannot read v7
 files.
 
+**IssuanceConfig v8** came with EUDIPLO 11.0. It adds the optional
+`signedMetadata` (`enabled`, `keyChainId`, `lifetimeSeconds`): whether the
+credential issuer metadata is signed, the access key chain that signs it
+instead of the default access key chain, and the lifetime of the JWT
+([Signed metadata](../issuance/issuance-configuration.md#signed-metadata)). A
+v7 document is a valid v8 document and is migrated unchanged; its metadata
+is still signed with the default access key chain. `signedMetadata.keyChainId` must name a key chain with
+usage type `access` and a CA-issued certificate, else the plan reports
+`KEY_CHAIN_USAGE_MISMATCH` (another usage type) or
+`KEY_CHAIN_CERTIFICATE_REFUSED` (a self-signed or unreadable certificate), as
+a warning when the stored configuration already has the value. For a key
+chain of the same bundle the plan checks only the usage type; applying checks
+the certificate. Exports write `signedMetadata: null` when it is not set, so
+applying an export resets it to the defaults. 10.x cannot read v8 files.
+
 **CredentialConfig v2** came with EUDIPLO 10.0. It accepts `x509` as
 `frameworkType` of `schemaMeta.trustedAuthorities` entries, with the root
 certificate in `value`. A v1 document is migrated unchanged; 9.x cannot read v2
@@ -256,9 +271,20 @@ credential configuration file with `subjectBinding` as v7. 10.x cannot read v7 f
 every credential waits until a person with `issuance:approve` approves it
 ([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
 The v7 to v8 step changes nothing, and `eudiplo config upgrade` wraps a bare
-credential configuration file with `approval` as v8. 10.x cannot read v8 files. **IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
+credential configuration file with `approval` as v8. 10.x cannot read v8 files.
+
+**IssuancePolicy v1**, a new kind in `issuance/policies/`, also comes
 with 11.0, and **IssuancePolicy v2**, in which a credential configuration with
 `approval` can name a policy with `issuanceMode: deferred-with-approval`.
+
+**CredentialConfig v9**, also with EUDIPLO 11.0, adds the claim field format `byte`: a base64 or base64url value that mDOC issuance encodes as a byte string. In an mDOC configuration, the image data elements (`portrait` and `signature_usual_mark` of the mDL, `portrait` of `org.iso.23220.1` and the PID) require it. The v8 to v9 step sets `format: "byte"` on such a `string` field without a format, nested fields of objects included, with the warning `MDOC_IMAGE_FORMAT_BYTE`, and stops on one typed otherwise (`MDOC_IMAGE_FORMAT_BYTE`, required input). A bare file with a `byte` field is wrapped as v9. 10.x cannot read v9 files. See [Images](../issuance/claims.md#images).
+
+**CredentialConfig v10**, also with EUDIPLO 11.0, adds the optional `disabled`:
+new offers of the configuration are refused and it is left out of the issuer
+metadata ([Disable a configuration](../issuance/credential-configuration.md#disable-a-configuration)).
+The v9 to v10 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `disabled` as v10. 10.x cannot read v10 files.
+The configuration's version is instance state and not part of the document.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
@@ -279,6 +305,12 @@ for the key chains that sign access tokens
 A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key chain file with usage
 type `authorizationServer` as v4 (as 10.x read it).
 
+**KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
+`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
+A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
+chain file with `credentialHeaders` as v5.
+
 **KeyChainDefaults v1** came with EUDIPLO 10.0. The singleton
 `KeyChainDefaults/defaults` (`key-chain-defaults.json`) holds the tenant's key
 chain per usage type, used where no configuration names one. v1 has one entry,
@@ -297,6 +329,12 @@ access tokens of authorization servers without `token.signingKeyId`
 ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)).
 A v1 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
 `key-chain-defaults.json` with `authorizationServer` as v2 (as 10.x read it).
+
+**Tenant v6** comes with EUDIPLO 11.0. It adds the optional
+`statusListPublication`, the target status list tokens are pushed to
+([Publish status lists outside EUDIPLO](../issuance/revocation.md#publish-status-lists-outside-eudiplo)).
+A v5 document is migrated unchanged; `eudiplo config upgrade` wraps a bare
+`info.json` with the field as v6; 10.x cannot read v6 files.
 
 **Tenant v5** comes with EUDIPLO 11.0. It adds the optional `sessionConfig`
 fields `evidenceRetentionSeconds`, `logRetentionSeconds` and
@@ -320,6 +358,10 @@ document is migrated unchanged; 9.x cannot read v2 files.
 the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
 document is migrated unchanged and keeps the default events. 10.x cannot read
 v2 files.
+
+**WebhookEndpoint v3** comes with EUDIPLO 11.0 as well. `events` may also list
+the [deferred transaction events](webhook-events.md#deferred-transaction-webhook)
+(`deferred.*`). A v2 document is migrated unchanged. 10.x cannot read v3 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
@@ -358,9 +400,8 @@ same message, as there is no current version to upgrade it to.
 
 Startup import reads `CONFIG_FOLDER` (`/app/config/config` in the image). Every
 directory in it, including symlinked ones, is a tenant folder, except one whose
-name contains `\` or is `kms.json` or `secret-policy.json`, which is skipped with a warning
-(while `SECRET_POLICY_FILE` is unset, a `secret-policy.json` directory stops
-the startup instead); a tenant
+name contains `\` or is `kms.json`, which is skipped with a warning, or is
+`secret-policy.json`, which stops the startup; a tenant
 that does not exist yet is created only if its folder contains `info.json`.
 Each file is a [document](#document-envelope); only `kms.json` may hold the
 bare `spec`. `secret-policy.json` is no tenant configuration but the
@@ -369,9 +410,9 @@ bare `spec`. `secret-policy.json` is no tenant configuration but the
 ```text
 <CONFIG_FOLDER>/
 ├── kms.json                    global KMS providers
-├── secret-policy.json          secret policy, while SECRET_POLICY_FILE is unset
+├── secret-policy.json          secret policy of the instance, optional
 └── <tenant-id>/
-    ├── info.json               Tenant (name, description, session and status-list defaults)
+    ├── info.json               Tenant (name, description, session and status-list defaults, status list publication target)
     ├── kms.json                tenant KMS providers, merged over the global file
     ├── key-chain-defaults.json KeyChainDefaults (default key chains: access, authorizationServer)
     ├── clients/<id>.json
@@ -426,7 +467,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -532,7 +573,18 @@ A file that names a refused variable is rejected, with every value of
 tenant fails, also when the file is the tenant's `kms.json`, which in addition
 is not loaded for key operations
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
-Other tenants continue. The log names the file and the variable:
+Other tenants continue. The log names, in one start, every file of the tenant
+folder that cannot be read: a refused or unset variable, a placeholder in an
+identifier of a tenant `kms.json`
+([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), no
+JSON, no document envelope or an upgrade that needs input. Per file it lists
+every placeholder in an identifier, every refused variable and, unless
+`CONFIG_VARIABLE_STRICT` is `ignore` or `false`, every unset one (with those
+values, the unset ones are logged as warnings), separated by semicolons within
+a file and by ` | ` between files. A resource the plan blocks once every file
+reads is reported by the plan at a later start. `info.json` is applied before
+the other files and is not part of this
+message:
 
 ```text
 [acme] Failed to import tenant: clients/shop-backend.json: ${SHOP_BACKEND_SECRET} is not available to tenants, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as ${env:SHOP_BACKEND_SECRET} or ${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list SHOP_BACKEND_SECRET in templates.tenant of the secret policy
@@ -604,7 +656,7 @@ it contains `${VAR}`: nothing resolves it.
 | `unchanged` | Already matches, or a key chain or `!generate` client document this source already applied (see below); only ownership metadata may be updated |
 | `skip`      | Exists and is left alone: in `create` mode (`RESOURCE_EXISTS`), in a startup import when the resource was detached from that folder (`RESOURCE_DETACHED`) or has a newer stored generation (`STALE_GENERATION`), or because it is the tenant's encryption key chain (`KEY_CHAIN_ID_RESERVED`), or a client record that `replace` keeps with `OIDC_PROVIDER=generic` (`CLIENT_MANAGED_BY_IDENTITY_PROVIDER`, [see below](#clients-with-another-identity-provider)) |
 | `delete`    | Will be removed (`replace` mode)                                                            |
-| `blocked`   | Cannot be applied, for example `STALE_GENERATION`, `MISSING_RESOURCE_REFERENCE`, `STATUS_LIST_LAYOUT_IMMUTABLE`, `REGISTRATION_CERTIFICATE_REFUSED` for an imported registration certificate that fails its checks, for example because it is expired or does not cover the DCQL query ([Validation](../trust/registration-certificates.md#validation)), a missing secret or key, `UNSUPPORTED_KEY_ALGORITHM` for a key chain whose key uses an algorithm its KMS provider does not offer ([Signing algorithms](../operate/kms.md#signing-algorithms)), `KMS_CONFIG_FOLDER_MISSING` on a `KmsConfig` document for a tenant whose ID is no folder name ([Per-tenant providers](../operate/kms.md#per-tenant-providers)), `KMS_PLACEHOLDER_REFUSED` on a `KmsConfig` document that brings in a `${VAR}` placeholder or keeps one the tenant cannot load ([Placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), `KMS_SETTING_REFUSED` on a `KmsConfig` document that brings in a PKCS#11 `library` or an mTLS file, names one that is not listed in `KMS_TENANT_FILES`, brings in an `aws-kms` provider without credentials or keeps one while `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is not set, sets a `keysPath`, `healthPath` or `apiPath` that leaves the provider's `baseUrl`, names a server the outbound URL policy refuses, or names a secret reference the secret policy does not let the tenant use for that server ([Secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)) ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson); [Files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)) (neither `KMS_PLACEHOLDER_REFUSED` nor `KMS_SETTING_REFUSED` is raised on a `KmsConfig` document the plan skips, for example in `create` mode when the tenant has a `kms.json`, or when the resource is detached from the bundle's source), `KMS_REFERENCE_REFUSED` on a `KeyChain` document that refers to a key of a shared KMS provider that no key chain of the tenant holds, `KMS_PROVIDER_IN_USE` on a `KmsConfig` document, or on the removal of the tenant's `kms.json` by `replace`, that would take a provider of the tenant's own from the key chains that use it ([Keys of a provider that tenants share](../operate/kms.md#keys-of-a-provider-that-tenants-share)), `CLIENT_MANAGED_BY_IDENTITY_PROVIDER` on a `Client` document with `OIDC_PROVIDER=generic` ([see below](#clients-with-another-identity-provider)), `TRUST_LIST_IN_USE` on a trust list that `replace` would delete while a configuration still references it ([Delete a trust list](../trust/trust-lists.md#delete-a-trust-list)), `MISSING_RESOURCE_REFERENCE` on a presentation configuration that names, or the issuance configuration that adds, an OpenID Federation trust anchor neither the tenant nor the bundle registers, `FEDERATION_TRUST_ANCHOR_IN_USE` on a trust anchor that the import would delete or give another entity ID while a configuration still names it ([Delete a trust anchor](../trust/federation.md#delete-a-trust-anchor)), `KEY_CHAIN_IN_USE` on a key chain that `replace` would delete while a configuration still names it ([Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)), `ISSUANCE_POLICY_VIOLATION` on a credential configuration, issuance policy or issuance configuration of the bundle that would contradict an issuance policy once applied, or on a policy that `replace` would delete while a credential configuration still references it ([Issuance policies](../issuance/issuance-policies.md#manage-policies-as-files)), or `KEY_CHAIN_USAGE_MISMATCH` on the key chain defaults (`KeyChainDefaults`) when an entry names a key chain of another usage type ([Default access key chain](../trust/keys-and-certificates.md#default-access-key-chain)), on the issuance configuration when a `token.signingKeyId` it sets names no `authorizationServer` key chain ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)), or on a trust list when an internal entity names a key chain of another usage type in `issuerKeyChainId` or `revocationKeyChainId` that the stored list does not already name there and the import does not skip the list, or when the key chain that signs a list the import writes, in `keyChainId` or kept from the stored list, has no usage type `trustList` ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). `KEY_CHAIN_USAGE_MISMATCH` takes the usage type from a `KeyChain` document of the bundle that the import writes, else from the stored key chain; a `KeyChain` document the plan skips does not count. One blocked item blocks the whole plan |
+| `blocked`   | Cannot be applied, for example `STALE_GENERATION`, `MISSING_RESOURCE_REFERENCE`, `STATUS_LIST_LAYOUT_IMMUTABLE`, `REGISTRATION_CERTIFICATE_REFUSED` for an imported registration certificate that fails its checks, for example because it is expired or does not cover the DCQL query ([Validation](../trust/registration-certificates.md#validation)), a missing secret or key, `UNSUPPORTED_KEY_ALGORITHM` for a key chain whose key uses an algorithm its KMS provider does not offer ([Signing algorithms](../operate/kms.md#signing-algorithms)), `KMS_CONFIG_FOLDER_MISSING` on a `KmsConfig` document for a tenant whose ID is no folder name ([Per-tenant providers](../operate/kms.md#per-tenant-providers)), `KMS_PLACEHOLDER_REFUSED` on a `KmsConfig` document that brings in a `${VAR}` placeholder or keeps one the tenant cannot load ([Placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), `KMS_SETTING_REFUSED` on a `KmsConfig` document that brings in a PKCS#11 `library` or an mTLS file, names one that is not listed in `KMS_TENANT_FILES`, brings in an `aws-kms` provider without credentials or keeps one while `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is not set, sets a `keysPath`, `healthPath` or `apiPath` that leaves the provider's `baseUrl`, names a server the outbound URL policy refuses, or names a secret reference the secret policy does not let the tenant use for that server ([Secret references in a tenant `kms.json`](../operate/kms.md#secret-references-in-a-tenant-kmsjson)) ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson); [Files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)) (neither `KMS_PLACEHOLDER_REFUSED` nor `KMS_SETTING_REFUSED` is raised on a `KmsConfig` document the plan skips, for example in `create` mode when the tenant has a `kms.json`, or when the resource is detached from the bundle's source), `KMS_REFERENCE_REFUSED` on a `KeyChain` document that refers to a key of a shared KMS provider that no key chain of the tenant holds, `KMS_PROVIDER_IN_USE` on a `KmsConfig` document, or on the removal of the tenant's `kms.json` by `replace`, that would take a provider of the tenant's own from the key chains that use it ([Keys of a provider that tenants share](../operate/kms.md#keys-of-a-provider-that-tenants-share)), `CLIENT_MANAGED_BY_IDENTITY_PROVIDER` on a `Client` document with `OIDC_PROVIDER=generic` ([see below](#clients-with-another-identity-provider)), `TRUST_LIST_IN_USE` on a trust list that `replace` would delete while a configuration still references it ([Delete a trust list](../trust/trust-lists.md#delete-a-trust-list)), `MISSING_RESOURCE_REFERENCE` on a presentation configuration that names, or the issuance configuration that adds, an OpenID Federation trust anchor neither the tenant nor the bundle registers, `FEDERATION_TRUST_ANCHOR_IN_USE` on a trust anchor that the import would delete or give another entity ID while a configuration still names it ([Delete a trust anchor](../trust/federation.md#delete-a-trust-anchor)), `KEY_CHAIN_IN_USE` on a key chain that `replace` would delete while a configuration still names it ([Delete a key chain](../trust/keys-and-certificates.md#delete-a-key-chain)), `ISSUANCE_POLICY_VIOLATION` on a credential configuration, issuance policy or issuance configuration of the bundle that would contradict an issuance policy once applied, or on a policy that `replace` would delete while a credential configuration still references it ([Issuance policies](../issuance/issuance-policies.md#manage-policies-as-files)), `KEY_CHAIN_CERTIFICATE_REFUSED` on the issuance configuration when its `signedMetadata.keyChainId` names a stored access key chain with a self-signed or unreadable certificate ([Signed metadata](../issuance/issuance-configuration.md#signed-metadata)), or `KEY_CHAIN_USAGE_MISMATCH` on the key chain defaults (`KeyChainDefaults`) when an entry names a key chain of another usage type ([Default access key chain](../trust/keys-and-certificates.md#default-access-key-chain)), on the issuance configuration when a `token.signingKeyId` it sets names no `authorizationServer` key chain ([Authorization server key chain](../trust/keys-and-certificates.md#authorization-server-key-chain)) or its `signedMetadata.keyChainId` names no `access` key chain ([Signed metadata](../issuance/issuance-configuration.md#signed-metadata)), or on a trust list when an internal entity names a key chain of another usage type in `issuerKeyChainId` or `revocationKeyChainId` that the stored list does not already name there and the import does not skip the list, or when the key chain that signs a list the import writes, in `keyChainId` or kept from the stored list, has no usage type `trustList` ([Trust lists](../trust/trust-lists.md#publish-a-managed-trust-list)). `KEY_CHAIN_USAGE_MISMATCH` takes the usage type from a `KeyChain` document of the bundle that the import writes, else from the stored key chain; a `KeyChain` document the plan skips does not count. One blocked item blocks the whole plan |
 
 An `update` item lists its field changes in `changes`: the `path` in the document, the stored value as `before` and the value after the import as `after`. Without `before`, the import adds the field; without `after`, it removes the stored value. Entries with `redacted: true` hide the values: a secret reads `[redacted]`, and a value that changes between an object, a list and a plain value reads `[changed]` on both sides.
 
