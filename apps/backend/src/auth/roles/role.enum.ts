@@ -28,11 +28,11 @@ export enum Role {
     Users = "users:manage",
     // platform operator role, needs no tenant: to create, change and delete any tenant, rotate client secrets, see the cached status lists and clear the trust list, federation and status list caches of all tenants; with a token of a tenant it also has every role of that tenant
     Tenants = "tenants:manage",
-    // to administer the current tenant: it has every role of the tenant, uses configuration bundles and may grant every role except tenants:manage and tenant:admin
+    // to administer the current tenant: it has every role of the tenant, uses configuration bundles, writes the full tenant export and may grant every role except tenants:manage and tenant:admin
     TenantAdmin = "tenant:admin",
     // to request certificates from a registrar such as the EUDI Hub: list the organizations of a portal token and request access certificates for access key chains; registration certificates also need presentation:manage or issuance:manage
     Registrar = "registrar:manage",
-    // to read the tenant's audit log, its legal holds and its event register of issuance steps, verify the register's hash chain and export it
+    // to read the tenant's audit log, its legal holds and its event register of issuance steps, verify the register's hash chain and export it, and to write the audit variant of the tenant export
     AuditRead = "audit:read",
     // to read the tenant's issuance and presentation sessions, their logs, events, webhook events and statistics and the status of issued credentials, without creating, cancelling or deleting them
     SessionsRead = "sessions:read",

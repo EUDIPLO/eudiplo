@@ -10,6 +10,7 @@ import { createDemoCommand } from "./commands/demo/index.js";
 import { createDeploymentCommands } from "./commands/deployment/index.js";
 import { createDoctorCommand } from "./commands/doctor/index.js";
 import { createEventsCommand } from "./commands/events/index.js";
+import { createExportCommand } from "./commands/export/index.js";
 import { createInitCommand } from "./commands/init/index.js";
 import { createInstanceCommand } from "./commands/instance/index.js";
 import { createOpenCommand } from "./commands/open/index.js";
@@ -72,6 +73,7 @@ export function createProgram(
     program.addCommand(createInstanceCommand(context, setExitCode));
     program.addCommand(createConfigCommand(context, setExitCode));
     program.addCommand(createEventsCommand(context, setExitCode));
+    program.addCommand(createExportCommand(context, setExitCode));
     program.addCommand(createStatusListsCommand(context, setExitCode));
     program.addCommand(createDoctorCommand(context, setExitCode));
     program.addCommand(createStatusCommand(context, setExitCode));

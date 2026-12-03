@@ -22,6 +22,7 @@ export const ACTION_TYPES = everyActionType([
   'tenant_created',
   'tenant_updated',
   'tenant_deleted',
+  'tenant_exported',
   'presentation_config_created',
   'presentation_config_updated',
   'presentation_config_deleted',

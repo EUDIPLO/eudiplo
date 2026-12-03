@@ -133,6 +133,7 @@ const sidebars: SidebarsConfig = {
         'reference/attribute-provider-api',
         'reference/session-outcome',
         'reference/event-register',
+        'reference/tenant-export',
         // Configuration and operation.
         'reference/credential-configuration',
         'reference/presentation-configuration',

@@ -49,4 +49,4 @@ Events are kept beyond the lifetime of sessions and credentials: the [session cl
 
 The register is also what [reconciles the status lists after a database restore](../operate/database.md#reconcile-status-lists-after-a-restore): its status changes are re-applied to lists a backup brought back to an older state. Keep it out of that restore, and export it before restoring.
 
-Deleting a tenant does not delete its events either. A tenant created again with the same ID continues the old chain, and its `audit:read` callers can read the old events. Export the register before deleting a tenant, and do not reuse the ID of a deleted tenant for another organization.
+Deleting a tenant does not delete its events either. A tenant created again with the same ID continues the old chain, and its `audit:read` callers can read the old events. Export the register, or the whole tenant with the [tenant export](../reference/tenant-export.md), before deleting a tenant, and do not reuse the ID of a deleted tenant for another organization.
