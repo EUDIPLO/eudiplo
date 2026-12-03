@@ -15,11 +15,11 @@ export function createSecretPolicyCommand(
     secretPolicy
         .command("suggest <config-folder>")
         .description(
-            "Print the grants (per tenant env and vault entries, instance entries for the global kms.json) and templates.tenant entries the files of a configuration folder need beyond its secret-policy.json. A ${VAR} placeholder in a secret field is suggested as a secret reference ${env:VAR} with its grant, not as a templates.tenant entry. Exits with 1 when the backend would still refuse a reference with the suggested policy",
+            "Print the variables a tenant's files name outside its own, with the name to rename each to (EUDIPLO_<TENANT>__…, which needs no grant), and the grants (per tenant vault entries, instance entries for the global kms.json) the files of a configuration folder need beyond its secret-policy.json. Exits with 1 while a variable is left to rename or the backend would still refuse a reference with the suggested policy",
         )
         .option(
             "--write",
-            "merge the suggestions into secret-policy.json of the folder (created if missing); existing entries are never removed",
+            "merge the suggested grants into secret-policy.json of the folder (created if missing); existing entries are never removed, and no tenant file is changed",
         )
         .addOption(
             new Option("--format <text|json>", "output format")

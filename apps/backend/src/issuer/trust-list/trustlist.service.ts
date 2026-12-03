@@ -549,9 +549,14 @@ export class TrustListService {
                 fileExtension: ".json",
                 validationSchema: TrustListCreateSchema,
                 resourceType: "trustlist",
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(filePath, TrustListCreateSchema, (value) =>
-                        this.configImportService.replacePlaceholders(value),
+                        this.configImportService.replacePlaceholders(
+                            value,
+                            "tenant",
+                            "resolve",
+                            tenantId,
+                        ),
                     ),
                 checkExists: (tenantId, data) => {
                     return this.findOne(tenantId, data.id!)

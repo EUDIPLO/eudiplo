@@ -10,15 +10,15 @@ import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * Exports name secrets as references in the tenant's own namespace,
- * `${env:<TENANT>__…}`, which one grant of the secret policy covers. A
- * stored reference is exported as written.
+ * `${env:EUDIPLO_<TENANT>__…}`, which the tenant may name without a secret
+ * policy. A stored reference is exported as written.
  */
 describe("Secret references written by exports", () => {
     let app: INestApplication;
     let runtimeFolder: string;
     let auth: string;
     const tenant = "exports-rt";
-    const prefix = "EXPORTS_RT__";
+    const prefix = "EUDIPLO_EXPORTS_RT__";
     const adminSecret = "exports-admin-secret";
     const literals = {
         hook: "literal-hook-key",
@@ -29,7 +29,7 @@ describe("Secret references written by exports", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
-        "E2E_EXPORTS_HOOK",
+        "EUDIPLO_EXPORTS_RT__HOOK",
     ];
     const before = Object.fromEntries(
         keys.map((key) => [key, process.env[key]]),
@@ -59,10 +59,7 @@ describe("Secret references written by exports", () => {
                 roles: ["tenant:admin"],
             },
         });
-        write(join(runtimeFolder, "config", "secret-policy.json"), {
-            tenants: { [tenant]: { env: [`${prefix}*`, "E2E_EXPORTS_*"] } },
-        });
-        process.env.E2E_EXPORTS_HOOK = "value-of-the-stored-reference";
+        process.env.EUDIPLO_EXPORTS_RT__HOOK = "value-of-the-stored-reference";
         Object.assign(process.env, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
@@ -119,13 +116,13 @@ describe("Secret references written by exports", () => {
         await request(http())
             .post("/issuer/webhook-endpoints")
             .set("Authorization", auth)
-            .send(webhook("stored-ref", "${env:E2E_EXPORTS_HOOK}"))
+            .send(webhook("stored-ref", "${env:EUDIPLO_EXPORTS_RT__HOOK}"))
             .expect(201);
         const bundle = await exportBundle();
         expect(
             documentOf(bundle, "WebhookEndpoint", "stored-ref").spec.auth.config
                 .value,
-        ).toBe("${env:E2E_EXPORTS_HOOK}");
+        ).toBe("${env:EUDIPLO_EXPORTS_RT__HOOK}");
         expect(
             bundle.manifest.requirements.filter(
                 (requirement: any) => requirement.resource.id === "stored-ref",

@@ -7,7 +7,7 @@ You keep the API key of a webhook endpoint out of EUDIPLO's database: the backen
 
 ## What you will build
 
-An environment variable `MEMBERSHIP_WEBHOOK_KEY` of the backend, a policy file that lets tenant `membership-demo` name it, and a webhook endpoint `membership-secret` whose API key is the reference `${env:MEMBERSHIP_WEBHOOK_KEY}`. A cancelled offer sends a webhook to a small receiver that checks the key.
+An environment variable `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` of the backend, which belongs to tenant `membership-demo` by its name, and a webhook endpoint `membership-secret` whose API key is the reference `${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}`. A cancelled offer sends a webhook to a small receiver that checks the key.
 
 ## Before you start
 
@@ -25,16 +25,21 @@ ADMIN_TOKEN=$(curl -s -X POST "$EUDIPLO/api/oauth2/token" \
 
 ## Step 1: Put the key in the backend's environment
 
-Generate a key and append it to `.eudiplo.env`. The two `OUTBOUND_URL_*` lines let EUDIPLO call a receiver on your computer over HTTP; leave them out if [Integrate into your backend](integrate-backend.md#step-2-run-a-webhook-receiver) already added them, and never set them in production.
+A tenant may name the variables whose names start with `EUDIPLO_`, its ID in upper case with `_` for `-`, and two underscores: `EUDIPLO_MEMBERSHIP_DEMO__` for `membership-demo`. They need no grant or policy file, and no other tenant can name them ([a tenant's variables](../operate/secret-references.md#a-tenants-variables)).
+
+Generate a key, append it to `.eudiplo.env` and recreate the backend, so that it reads the new environment. The two `OUTBOUND_URL_*` lines let EUDIPLO call a receiver on your computer over HTTP; leave them out if [Integrate into your backend](integrate-backend.md#step-2-run-a-webhook-receiver) already added them, and never set them in production.
 
 ```bash
 WEBHOOK_KEY=$(openssl rand -hex 16)
 cat >> .eudiplo.env <<EOF
-MEMBERSHIP_WEBHOOK_KEY=$WEBHOOK_KEY
+EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY=$WEBHOOK_KEY
 OUTBOUND_URL_ALLOW_HTTP=true
 OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true
 EOF
+eudiplo up --instance cookbook
 ```
+
+`eudiplo up` recreates the backend because `.eudiplo.env` changed; `eudiplo restart` would keep the old environment.
 
 Save as `secret-receiver.mjs`:
 
@@ -55,36 +60,17 @@ createServer((req, res) => {
 Start it in a second terminal in the same directory:
 
 ```bash
-WEBHOOK_API_KEY=$(grep '^MEMBERSHIP_WEBHOOK_KEY=' .eudiplo.env | cut -d= -f2) node secret-receiver.mjs
+WEBHOOK_API_KEY=$(grep '^EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY=' .eudiplo.env | cut -d= -f2) node secret-receiver.mjs
 ```
 
-**Checkpoint:** a request with another key is refused. This prints `401`, and the receiver prints `test wrong API key`:
+**Checkpoint:** `curl $EUDIPLO/health` returns JSON with `"status":"ok"`, and a request with another key is refused. This prints `401`, and the receiver prints `test wrong API key`:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8788/eudiplo \
   -H 'x-api-key: wrong' -d '{"status": "test"}'
 ```
 
-## Step 2: Grant the variable to the tenant
-
-The policy file decides which tenant may name which variable. `config/` is mounted at `/app/config` in the backend container; the backend imports only the folders in it, so a file there is not mistaken for a tenant.
-
-```bash
-cat > config/secret-policy.json <<'EOF'
-{
-  "tenants": {
-    "membership-demo": { "env": ["MEMBERSHIP_WEBHOOK_KEY"] }
-  }
-}
-EOF
-eudiplo up --instance cookbook
-```
-
-EUDIPLO reads the policy once at startup and does not start when it is invalid. `eudiplo up` recreates the backend only when `.eudiplo.env` or the Compose file changed; after a change to the policy file alone, run `eudiplo restart --instance cookbook --service eudiplo`.
-
-**Checkpoint:** `curl $EUDIPLO/health` returns JSON with `"status":"ok"`.
-
-## Step 3: Store the reference as the API key
+## Step 2: Store the reference as the API key
 
 The single quotes keep the shell from expanding `${env:…}`. Inside the container, `host.docker.internal` reaches your computer with Docker Desktop; use `host.containers.internal` with Podman, or your computer's LAN IP address with Docker Engine on Linux.
 
@@ -95,16 +81,16 @@ curl -s -X POST "$EUDIPLO/api/issuer/webhook-endpoints" \
     "id": "membership-secret",
     "name": "Membership secret reference",
     "url": "http://host.docker.internal:8788/eudiplo",
-    "auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": "${env:MEMBERSHIP_WEBHOOK_KEY}" } }
+    "auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": "${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}" } }
   }' -o /dev/null -w '%{http_code}\n'
 
 curl -s "$EUDIPLO/api/issuer/webhook-endpoints/membership-secret" \
   -H "Authorization: Bearer $ADMIN_TOKEN" | jq -r .auth.config.value
 ```
 
-**Checkpoint:** the first call prints `201`, the second `${env:MEMBERSHIP_WEBHOOK_KEY}`. A variable the policy does not grant, such as `${env:OTHER_KEY}`, is refused with `400` and an error that names `auth.config.value`.
+**Checkpoint:** the first call prints `201`, the second `${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}`. A variable that is not the tenant's, such as `${env:OTHER_KEY}` or another tenant's `${env:EUDIPLO_ACME__WEBHOOK_KEY}`, is refused with `400` and an error that names `auth.config.value`.
 
-## Step 4: Send a webhook and check what is shown
+## Step 3: Send a webhook and check what is shown
 
 Create an offer that uses the endpoint, then cancel it. The cancellation sends a [cancellation webhook](../reference/webhooks.md#cancellation-webhook) without a wallet:
 
@@ -126,7 +112,7 @@ curl -s -X POST "$EUDIPLO/api/session/$SESSION/cancel" \
   -d '{}' -w '%{http_code}\n'
 ```
 
-**Checkpoint:** the cancel call prints `204`, and the receiver prints `cancelled API key matches`. The value appears neither in the session nor in an export of the tenant. The first command prints `0`; the second prints `"${WEBHOOKENDPOINT_MEMBERSHIP_SECRET_AUTH_CONFIG_VALUE}"`:
+**Checkpoint:** the cancel call prints `204`, and the receiver prints `cancelled API key matches`. The value appears neither in the session nor in an export of the tenant. The first command prints `0`; the second prints the reference, `"${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}"`:
 
 ```bash
 curl -s "$EUDIPLO/api/session/$SESSION" -H "Authorization: Bearer $ADMIN_TOKEN" | grep -c "$WEBHOOK_KEY"
@@ -135,22 +121,20 @@ curl -s "$EUDIPLO/api/config-bundles/export" -H "Authorization: Bearer $ADMIN_TO
   | jq '.documents[] | select(.spec.id == "membership-secret") | .spec.auth.config.value'
 ```
 
-An export replaces every API key with a placeholder, reference or not, so set the reference again on the target instance ([Export a tenant](../operate/configuration-as-code.md#export-a-tenant)).
+An export keeps a stored reference as written and names a literal API key as a reference to one of the tenant's own variables, so set the variable on the target instance ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 
 ## Use Vault instead
 
-With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership-demo/webhook#key}`, and the policy file gets a `sources.vault` entry and a `vault` grant for the tenant; the [Secret references](../operate/secret-references.md) guide has both. The operator decides in the policy file which tenant may name which variable or path; a tenant can only use what it was granted. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
+With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership-demo/webhook#key}`, and a policy file, `config/secret-policy.json`, gets a `sources.vault` entry and a `vault` grant for the tenant; the [Secret references](../operate/secret-references.md) guide has both. The operator decides in the policy file which tenant may name which Vault path; a tenant can only use what it was granted. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The backend does not start after step 2 | The policy file is invalid or not readable at `/app/config/secret-policy.json` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, fix the file and run `eudiplo restart --instance cookbook --service eudiplo`. |
-| Step 3 prints `<redacted>` instead of the reference | The backend runs without a secret policy, so EUDIPLO stores the text as a literal API key: `config/secret-policy.json` is missing, or the backend was not restarted after step 2 | Check the file, then run `eudiplo restart --instance cookbook --service eudiplo`. The stored value is read as a reference from then on. |
-| Step 3 returns `400` naming `auth.config.value` | The policy grants the variable to another tenant ID or under another name | Correct `config/secret-policy.json` and run `eudiplo restart --instance cookbook --service eudiplo`. |
-| An edit to the policy file has no effect | `eudiplo up` left the backend running, so it still has the old policy | Run `eudiplo restart --instance cookbook --service eudiplo`. |
+| The backend does not start after step 1 | A `config/secret-policy.json` is invalid, for example one with `env` grants for a tenant or with `templates` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, take out the entries it names (or the whole file, if it holds nothing else) and run `eudiplo restart --instance cookbook --service eudiplo`. |
+| Step 2 returns `400` naming `auth.config.value` | The variable does not start with the tenant's prefix `EUDIPLO_MEMBERSHIP_DEMO__`, or the token belongs to another tenant | Rename the variable in `.eudiplo.env` and in the request, then run `eudiplo up --instance cookbook`. |
 | Creating the endpoint fails for its `url` | The outbound URL policy refuses it, or the host does not resolve in the container | Check the two `OUTBOUND_URL_*` lines and the host name. |
-| The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `MEMBERSHIP_WEBHOOK_KEY` is empty or missing in the container, or the policy no longer grants it to the tenant | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`; check the policy file and run `eudiplo restart --instance cookbook --service eudiplo`. |
+| The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` is empty or missing in the container | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`. |
 | The receiver prints nothing, and the backend log shows another error for the `webhookUrl` | The receiver is not running or not reachable from the container | Start the receiver and check the host name. |
 
 General problems are covered in [Troubleshooting](../troubleshooting.md).

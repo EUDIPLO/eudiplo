@@ -323,7 +323,8 @@ describe("eudiplo config validate tenant(s)", () => {
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         await writeResource(tenantDir, "clients", "root.json", {
             clientId: "root",
-            secret: "${ROOT_CLIENT_SECRET}",
+            secret: "secret",
+            description: "${EUDIPLO_ROOT__CLIENT_DESCRIPTION}",
             roles: ["issuance:manage"],
         });
 
@@ -334,18 +335,19 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(1);
         expect(output.stdout).toContain(
-            "Unresolved placeholder ${ROOT_CLIENT_SECRET}",
+            "Unresolved placeholder ${EUDIPLO_ROOT__CLIENT_DESCRIPTION}",
         );
     });
 
     it("resolves placeholders from the environment for validation", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.ROOT_CLIENT_SECRET = "super-secret-value";
+        context.env.EUDIPLO_ROOT__CLIENT_DESCRIPTION = "super-secret-value";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         await writeResource(tenantDir, "clients", "root.json", {
             clientId: "root",
-            secret: "${ROOT_CLIENT_SECRET}",
+            secret: "secret",
+            description: "${EUDIPLO_ROOT__CLIENT_DESCRIPTION}",
             roles: ["issuance:manage"],
         });
 
@@ -356,6 +358,53 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(0);
         expect(output.stdout).not.toContain("super-secret-value");
+    });
+
+    it("reads a whole ${NAME} in a client secret as a reference, which needs no value to validate", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "${EUDIPLO_ROOT__CLIENT_SECRET}",
+            roles: ["issuance:manage"],
+        });
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir],
+            context,
+        );
+
+        expect(code).toBe(0);
+        expect(output.stdout).not.toContain("Unresolved placeholder");
+    });
+
+    it("refuses ${NAME:default} in a client secret", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "${EUDIPLO_ROOT__CLIENT_SECRET:fallback-secret}",
+            roles: ["issuance:manage"],
+        });
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        expect(tenant.errors).toEqual([
+            {
+                file: "clients/root.json",
+                path: "spec.secret",
+                message:
+                    "${EUDIPLO_ROOT__CLIENT_SECRET} in a secret field is read when it is used and has no default; set EUDIPLO_ROOT__CLIENT_SECRET instead of a default, or write the value",
+            },
+        ]);
+        expect(output.stdout).not.toContain("fallback-secret");
     });
 
     it("reads $${ in a tenant file as text, not as a placeholder", async () => {
@@ -506,7 +555,7 @@ describe("eudiplo config validate tenant(s)", () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeKms(tenantDir, "$${UNSET}");
+        await writeKms(tenantDir, "$${EUDIPLO_ROOT__UNSET}");
 
         const code = await runCli(
             ["config", "validate", "tenant", tenantDir],
@@ -514,7 +563,9 @@ describe("eudiplo config validate tenant(s)", () => {
         );
 
         expect(code).toBe(1);
-        expect(output.stdout).toContain("Unresolved placeholder ${UNSET}");
+        expect(output.stdout).toContain(
+            "Unresolved placeholder ${EUDIPLO_ROOT__UNSET}",
+        );
     });
 
     it("refuses the cloud credentials of the instance in a tenant file, with the backend's reason", async () => {
@@ -525,6 +576,7 @@ describe("eudiplo config validate tenant(s)", () => {
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         await writeResource(tenantDir, "clients", "root.json", {
             clientId: "root",
+            // In a secret field: the reference ${env:AWS_SECRET_ACCESS_KEY}.
             secret: "${AWS_SECRET_ACCESS_KEY}",
             description: "${AZURE_CLIENT_SECRET:none}",
             roles: ["issuance:manage"],
@@ -540,14 +592,31 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(tenant.errors).toEqual([
             {
                 file: "clients/root.json",
-                message: expect.stringMatching(
-                    /^\$\{AWS_SECRET_ACCESS_KEY\} holds the AWS credentials of the instance, so a file of a tenant folder cannot use it as a placeholder\. For a secret, write a secret reference such as \$\{env:AWS_SECRET_ACCESS_KEY\}.*list AWS_SECRET_ACCESS_KEY by its exact name in templates\.tenant/,
-                ),
+                message:
+                    "${AZURE_CLIENT_SECRET} is not available to tenant 'root': its files may name only PUBLIC_URL and the variables starting with EUDIPLO_ROOT__. Rename the variable, for example to EUDIPLO_ROOT__AZURE_CLIENT_SECRET",
             },
+        ]);
+        expect(output.stdout).not.toContain("instance-credential");
+
+        // The references of a file are checked once its placeholders pass.
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "${AWS_SECRET_ACCESS_KEY}",
+            roles: ["issuance:manage"],
+        });
+        output.stdout = "";
+        expect(
+            await runCli(
+                ["config", "validate", "tenant", tenantDir, "--format", "json"],
+                context,
+            ),
+        ).toBe(1);
+        expect(JSON.parse(output.stdout).tenants[0].errors).toEqual([
             {
                 file: "clients/root.json",
+                path: "secret",
                 message: expect.stringContaining(
-                    "${AZURE_CLIENT_SECRET} holds the Azure credentials of the instance",
+                    "${env:AWS_SECRET_ACCESS_KEY} is refused: no grant of tenant 'root' covers it; name a variable starting with EUDIPLO_ROOT__, which is the tenant's own",
                 ),
             },
         ]);
@@ -566,7 +635,7 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(1);
         expect(output.stdout).toContain(
-            "${AWS_SESSION_TOKEN} holds the AWS credentials of the instance",
+            "${AWS_SESSION_TOKEN} is not available to tenant 'root'",
         );
         expect(output.stdout).not.toContain("Unresolved placeholder");
     });
@@ -576,7 +645,7 @@ describe("eudiplo config validate tenant(s)", () => {
         await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
         await writeResource(join(cwd, "root"), "clients", "x.json", {
             clientId: "x",
-            secret: "${AWS_ACCESS_KEY_ID}",
+            description: "${AWS_ACCESS_KEY_ID}",
             roles: ["issuance:manage"],
         });
 
@@ -587,20 +656,63 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(1);
         const [tenant] = JSON.parse(output.stdout).tenants;
-        expect(tenant.errors[0].message).toContain("holds the AWS credentials");
+        expect(tenant.errors[0].message).toContain(
+            "${AWS_ACCESS_KEY_ID} is not available to tenant 'root'",
+        );
+    });
+
+    it("fails both tenant folders whose IDs map to the same variable prefix", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.EUDIPLO_A_B__NAME = "Shop";
+        await writeTenantInfo(join(cwd, "a-b"), {
+            name: "${EUDIPLO_A_B__NAME}",
+        });
+        await writeTenantInfo(join(cwd, "a_b"), { name: "Other" });
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const report = JSON.parse(output.stdout);
+        expect(
+            report.tenants.map((tenant: { id: string; valid: boolean }) => [
+                tenant.id,
+                tenant.valid,
+            ]),
+        ).toEqual([
+            ["a-b", false],
+            ["a_b", false],
+        ]);
+        const [first, second] = report.tenants;
+        expect(first.errors).toEqual([
+            {
+                file: "a-b",
+                message:
+                    "The tenant IDs a-b and a_b map to the same variable prefix EUDIPLO_A_B__, so neither can name environment variables; rename one of the tenant folders",
+            },
+            {
+                file: "info.json",
+                message: expect.stringContaining(
+                    "${EUDIPLO_A_B__NAME} is not available to tenant 'a-b', which has no variables of its own",
+                ),
+            },
+        ]);
+        expect(second.errors).toEqual([
+            {
+                file: "a_b",
+                message:
+                    "The tenant IDs a_b and a-b map to the same variable prefix EUDIPLO_A_B__, so neither can name environment variables; rename one of the tenant folders",
+            },
+        ]);
     });
 
     it("reads a relative --secret-policy path from the working directory", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_URL = "https://shop.example";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeResource(tenantDir, "clients", "root.json", {
-            clientId: "root",
-            secret: "secret",
-            description: "${SHOP_URL}",
-            roles: ["issuance:manage"],
-        });
+        await writeWebhook(tenantDir, "${vault:kv/tenants/root/shop#key}");
         const args = [
             "config",
             "validate",
@@ -610,21 +722,13 @@ describe("eudiplo config validate tenant(s)", () => {
             "p.json",
         ];
 
-        await writeFile(
-            join(cwd, "p.json"),
-            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
-        );
+        await writeFile(join(cwd, "p.json"), JSON.stringify(VAULT_POLICY));
         expect(await runCli(args, context)).toBe(0);
 
-        await writeFile(
-            join(cwd, "p.json"),
-            JSON.stringify({ templates: { tenant: [] } }),
-        );
+        await writeFile(join(cwd, "p.json"), "{}");
         output.stdout = "";
         expect(await runCli(args, context)).toBe(1);
-        expect(output.stdout).toContain(
-            "${SHOP_URL} is not available to tenants",
-        );
+        expect(output.stdout).toContain(VAULT_REFUSED);
     });
 
     it("stops on a secret policy file that does not exist", async () => {
@@ -653,15 +757,9 @@ describe("eudiplo config validate tenant(s)", () => {
 
     it("reads secret-policy.json of the configuration folder without --secret-policy", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_URL = "https://shop.example";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeResource(tenantDir, "clients", "root.json", {
-            clientId: "root",
-            secret: "secret",
-            description: "${SHOP_URL}",
-            roles: ["issuance:manage"],
-        });
+        await writeWebhook(tenantDir, "${vault:kv/tenants/root/shop#key}");
         const policy = join(cwd, "secret-policy.json");
         const runs = [
             ["config", "validate", "tenant", tenantDir],
@@ -669,23 +767,18 @@ describe("eudiplo config validate tenant(s)", () => {
             ["config", "tenant", "validate", "--config-directory", cwd],
         ];
 
-        await writeFile(policy, JSON.stringify({ templates: { tenant: [] } }));
+        await writeFile(policy, "{}");
         for (const args of runs) {
             output.stdout = "";
             expect(await runCli(args, context), args.join(" ")).toBe(1);
-            expect(output.stdout).toContain(
-                "${SHOP_URL} is not available to tenants",
-            );
+            expect(output.stdout).toContain(VAULT_REFUSED);
         }
 
-        await writeFile(
-            policy,
-            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
-        );
+        await writeFile(policy, JSON.stringify(VAULT_POLICY));
         for (const args of runs) {
             output.stdout = "";
             expect(await runCli(args, context), args.join(" ")).toBe(0);
-            expect(output.stdout).not.toContain("SHOP_URL");
+            expect(output.stdout).not.toContain("vault");
         }
 
         expect(output.stderr).toContain(
@@ -708,25 +801,13 @@ describe("eudiplo config validate tenant(s)", () => {
 
     it("prefers --secret-policy over secret-policy.json of the configuration folder", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_URL = "https://shop.example";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeResource(tenantDir, "clients", "root.json", {
-            clientId: "root",
-            secret: "secret",
-            description: "${SHOP_URL}",
-            roles: ["issuance:manage"],
-        });
-        await writeFile(
-            join(cwd, "secret-policy.json"),
-            JSON.stringify({ templates: { tenant: [] } }),
-        );
+        await writeWebhook(tenantDir, "${vault:kv/tenants/root/shop#key}");
+        await writeFile(join(cwd, "secret-policy.json"), "{}");
         const policyDir = await mkdtemp(join(tmpdir(), "eudiplo-cli-policy-"));
         const policy = join(policyDir, "other.json");
-        await writeFile(
-            policy,
-            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
-        );
+        await writeFile(policy, JSON.stringify(VAULT_POLICY));
 
         const code = await runCli(
             ["config", "validate", "tenants", cwd, "--secret-policy", policy],
@@ -739,7 +820,7 @@ describe("eudiplo config validate tenant(s)", () => {
         );
     });
 
-    it("checks without a secret policy with --no-secret-policy", async () => {
+    it("checks as an instance without a policy file with --no-secret-policy", async () => {
         const { context, output, cwd } = await createContext();
         context.env.SHOP_URL = "https://shop.example";
         context.env.PUBLIC_URL = "https://eudiplo.example";
@@ -751,7 +832,9 @@ describe("eudiplo config validate tenant(s)", () => {
             description: "${SHOP_URL} at ${PUBLIC_URL}",
             roles: ["issuance:manage"],
         });
-        // Would allow SHOP_URL, and is not valid: neither may be read.
+        await writeWebhook(tenantDir, "${vault:kv/tenants/root/shop#key}");
+        // Would allow the vault reference, and is not valid: neither may be
+        // read.
         await writeFile(join(cwd, "secret-policy.json"), "[]");
 
         for (const args of [
@@ -769,19 +852,24 @@ describe("eudiplo config validate tenant(s)", () => {
             output.stdout = "";
             output.stderr = "";
             expect(await runCli(args, context), args.join(" ")).toBe(1);
+            // The variables and references are still checked.
             expect(output.stdout).toContain(
-                "${SHOP_URL} is not available to tenants",
+                "${SHOP_URL} is not available to tenant 'root'",
             );
-            expect(output.stdout).not.toContain("PUBLIC_URL");
+            expect(output.stdout).toContain(VAULT_REFUSED);
+            expect(output.stdout).not.toContain("${PUBLIC_URL}");
             expect(output.stderr).not.toMatch(/secret policy/i);
         }
 
         // Given both, the last one wins.
+        await writeResource(tenantDir, "clients", "root.json", {
+            clientId: "root",
+            secret: "secret",
+            description: "${PUBLIC_URL}",
+            roles: ["issuance:manage"],
+        });
         const allowing = join(cwd, "allowing.json");
-        await writeFile(
-            allowing,
-            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
-        );
+        await writeFile(allowing, JSON.stringify(VAULT_POLICY));
         const base = ["config", "validate", "tenants", cwd];
         output.stdout = "";
         expect(
@@ -790,9 +878,7 @@ describe("eudiplo config validate tenant(s)", () => {
                 context,
             ),
         ).toBe(1);
-        expect(output.stdout).toContain(
-            "${SHOP_URL} is not available to tenants",
-        );
+        expect(output.stdout).toContain(VAULT_REFUSED);
         expect(
             await runCli(
                 [...base, "--no-secret-policy", "--secret-policy", allowing],
@@ -803,14 +889,11 @@ describe("eudiplo config validate tenant(s)", () => {
 
     it("checks every tenant under a root against --secret-policy, also through config tenant validate", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_URL = "https://shop.example";
         await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
-        await writeResource(join(cwd, "root"), "clients", "root.json", {
-            clientId: "root",
-            secret: "secret",
-            description: "${SHOP_URL}",
-            roles: ["issuance:manage"],
-        });
+        await writeWebhook(
+            join(cwd, "root"),
+            "${vault:kv/tenants/root/shop#key}",
+        );
         // Outside the root, which holds only tenant folders.
         const policyDir = await mkdtemp(join(tmpdir(), "eudiplo-cli-policy-"));
         const policy = join(policyDir, "p.json");
@@ -837,23 +920,18 @@ describe("eudiplo config validate tenant(s)", () => {
             ],
         ];
 
-        await writeFile(policy, JSON.stringify({ templates: { tenant: [] } }));
+        await writeFile(policy, "{}");
         for (const args of runs) {
             output.stdout = "";
             expect(await runCli(args, context), args.join(" ")).toBe(1);
-            expect(output.stdout).toContain(
-                "${SHOP_URL} is not available to tenants",
-            );
+            expect(output.stdout).toContain(VAULT_REFUSED);
         }
 
-        await writeFile(
-            policy,
-            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
-        );
+        await writeFile(policy, JSON.stringify(VAULT_POLICY));
         for (const args of runs) {
             output.stdout = "";
             expect(await runCli(args, context), args.join(" ")).toBe(0);
-            expect(output.stdout).not.toContain("SHOP_URL");
+            expect(output.stdout).not.toContain("vault");
         }
     });
 
@@ -861,32 +939,48 @@ describe("eudiplo config validate tenant(s)", () => {
         ["a tenant kms.json", "kms.json"],
         ["any other file of a tenant folder", "clients/root.json"],
     ])(
-        "warns that %s resolves a variable only if the instance's secret policy lists it",
+        "refuses a variable outside the tenant's own in %s, with or without a policy, and takes the renamed one",
         async (_case, file) => {
             const { context, output, cwd } = await createContext();
             context.env.SHOP_VAULT_TOKEN = "vault-token-value";
+            context.env.EUDIPLO_ROOT__SHOP_VAULT_TOKEN = "vault-token-value";
             const tenantDir = join(cwd, "root");
             await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-            if (file === "kms.json")
-                await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
-            else
-                await writeResource(tenantDir, "clients", "root.json", {
-                    clientId: "root",
-                    secret: "${SHOP_VAULT_TOKEN}",
-                    roles: ["issuance:manage"],
-                });
+            const write = (variable: string) =>
+                file === "kms.json"
+                    ? writeKms(tenantDir, `\${${variable}}`)
+                    : writeResource(tenantDir, "clients", "root.json", {
+                          clientId: "root",
+                          description: `\${${variable}}`,
+                          roles: ["issuance:manage"],
+                      });
+            const policy = join(cwd, "secret-policy.json");
 
-            const code = await runCli(
-                ["config", "validate", "tenant", tenantDir],
-                context,
-            );
+            await write("SHOP_VAULT_TOKEN");
+            for (const extra of [[], ["--secret-policy", policy]]) {
+                await writeFile(policy, "{}");
+                output.stdout = "";
+                const code = await runCli(
+                    ["config", "validate", "tenant", tenantDir, ...extra],
+                    context,
+                );
+                expect(code).toBe(1);
+                expect(output.stdout).toContain(
+                    `${file}\n    \${SHOP_VAULT_TOKEN} is not available to tenant 'root': its files may name only PUBLIC_URL and the variables starting with EUDIPLO_ROOT__. Rename the variable, for example to EUDIPLO_ROOT__SHOP_VAULT_TOKEN`,
+                );
+                expect(output.stdout).not.toContain("vault-token-value");
+                await rm(policy);
+            }
 
-            // A warning: without --secret-policy the CLI cannot tell.
-            expect(code).toBe(0);
-            expect(output.stdout).toContain(
-                `warning ${file}: \${SHOP_VAULT_TOKEN} is resolved only if templates.tenant of the instance's secret policy lists SHOP_VAULT_TOKEN (check with --secret-policy, or with secret-policy.json in the configuration folder)`,
-            );
-            expect(output.stdout).toContain("${env:SHOP_VAULT_TOKEN}");
+            await write("EUDIPLO_ROOT__SHOP_VAULT_TOKEN");
+            output.stdout = "";
+            expect(
+                await runCli(
+                    ["config", "validate", "tenant", tenantDir],
+                    context,
+                ),
+            ).toBe(0);
+            expect(output.stdout).not.toContain("warning");
             expect(output.stdout).not.toContain("vault-token-value");
         },
     );
@@ -905,7 +999,7 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(1);
         expect(output.stdout).toContain(
-            "${AWS_SECRET_ACCESS_KEY} holds the AWS credentials of the instance",
+            "${AWS_SECRET_ACCESS_KEY} is not available to tenant 'root'",
         );
         expect(output.stdout).not.toContain("instance-credential");
     });
@@ -930,38 +1024,25 @@ describe("eudiplo config validate tenant(s)", () => {
         }
     });
 
-    it("checks the placeholders against templates.tenant of --secret-policy", async () => {
+    it("checks the placeholders against the tenant's own prefix, not another tenant's", async () => {
         const { context, output, cwd } = await createContext();
-        context.env.SHOP_URL = "https://shop.example";
-        context.env.SHOP_VAULT_TOKEN = "vault-token-value";
-        context.env.AWS_SECRET_ACCESS_KEY = "instance-credential";
-        const tenantDir = join(cwd, "root");
-        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
-        await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
-        await writeResource(tenantDir, "clients", "root.json", {
-            clientId: "root",
-            secret: "${AWS_SECRET_ACCESS_KEY}",
-            description: "${SHOP_URL} ${PARTNER_URL:x}",
+        context.env.EUDIPLO_ACME__SHOP_URL = "https://shop.example";
+        context.env.EUDIPLO_ACME__VAULT_TOKEN = "vault-token-value";
+        context.env.EUDIPLO_ACME_SHOP__URL = "https://other.example";
+        const tenantDir = join(cwd, "acme");
+        await writeTenantInfo(tenantDir, { name: "Acme" });
+        await writeKms(tenantDir, "${EUDIPLO_ACME__VAULT_TOKEN}");
+        await writeResource(tenantDir, "clients", "acme.json", {
+            clientId: "acme",
+            secret: "secret",
+            // The prefix of tenants acme-shop and beta, not of acme.
+            description:
+                "${EUDIPLO_ACME__SHOP_URL} ${EUDIPLO_ACME_SHOP__URL} ${EUDIPLO_BETA__URL:x}",
             roles: ["issuance:manage"],
         });
-        const policy = join(cwd, "secret-policy.json");
-        // A prefix never covers a cloud credential; its exact name does.
-        await writeFile(
-            policy,
-            JSON.stringify({ templates: { tenant: ["SHOP_*", "AWS_*"] } }),
-        );
 
         const code = await runCli(
-            [
-                "config",
-                "validate",
-                "tenant",
-                tenantDir,
-                "--secret-policy",
-                policy,
-                "--format",
-                "json",
-            ],
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
             context,
         );
 
@@ -971,48 +1052,26 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(
             tenant.errors.map(
                 (error: { file: string; message: string }) =>
-                    `${error.file}: ${error.message.split(",")[0]}`,
+                    `${error.file}: ${error.message.split(":")[0]}`,
             ),
         ).toEqual([
-            "clients/root.json: ${AWS_SECRET_ACCESS_KEY} holds the AWS credentials of the instance",
-            "clients/root.json: ${PARTNER_URL} is not available to tenants",
+            "clients/acme.json: ${EUDIPLO_ACME_SHOP__URL} is not available to tenant 'acme'",
+            "clients/acme.json: ${EUDIPLO_BETA__URL} is not available to tenant 'acme'",
         ]);
-        expect(output.stdout).not.toMatch(/instance-credential|vault-token/);
-
-        // Listed by its exact name, the cloud credential resolves.
-        await writeFile(
-            policy,
-            JSON.stringify({
-                templates: {
-                    tenant: ["SHOP_*", "PARTNER_URL", "AWS_SECRET_ACCESS_KEY"],
-                },
-            }),
-        );
-        output.stdout = "";
-        expect(
-            await runCli(
-                [
-                    "config",
-                    "validate",
-                    "tenant",
-                    tenantDir,
-                    "--secret-policy",
-                    policy,
-                ],
-                context,
-            ),
-        ).toBe(0);
-        expect(output.stdout).not.toContain("warning");
+        expect(output.stdout).not.toMatch(/https:|vault-token/);
     });
 
-    it("refuses a policy without templates.tenant every variable but PUBLIC_URL", async () => {
+    it("refuses a variable the policy grants the instance", async () => {
         const { context, output, cwd } = await createContext();
         context.env.SHOP_VAULT_TOKEN = "vault-token-value";
         const tenantDir = join(cwd, "root");
         await writeTenantInfo(tenantDir, { name: "Root Tenant" });
         await writeKms(tenantDir, "${SHOP_VAULT_TOKEN}");
         const policy = join(cwd, "secret-policy.json");
-        await writeFile(policy, JSON.stringify({ instance: { env: ["X"] } }));
+        await writeFile(
+            policy,
+            JSON.stringify({ instance: { env: ["SHOP_*"] } }),
+        );
 
         const code = await runCli(
             [
@@ -1028,7 +1087,7 @@ describe("eudiplo config validate tenant(s)", () => {
 
         expect(code).toBe(1);
         expect(output.stdout).toContain(
-            "${SHOP_VAULT_TOKEN} is not available to tenants",
+            "${SHOP_VAULT_TOKEN} is not available to tenant 'root'",
         );
     });
 
@@ -1040,24 +1099,29 @@ describe("eudiplo config validate tenant(s)", () => {
             "(root): Invalid input: expected object",
         ],
         [
+            "templates, which were removed",
+            JSON.stringify({ templates: { tenant: ["SHOP_URL"] } }),
+            "templates: templates.tenant was removed: the files of a tenant folder may name PUBLIC_URL and the variables starting with EUDIPLO_<TENANT>__ without a grant; rename the variables and remove templates",
+        ],
+        [
             "templates as a list",
             JSON.stringify({ templates: [] }),
-            "templates: Invalid input: expected object",
+            "templates: templates.tenant was removed",
         ],
         [
-            "templates without tenant",
-            JSON.stringify({ templates: {} }),
-            "templates.tenant: Invalid input: expected array",
+            "an env grant to a tenant",
+            JSON.stringify({ tenants: { root: { env: ["SHOP_*"] } } }),
+            "tenants.root.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
         ],
         [
-            "an unknown key under templates",
-            JSON.stringify({ templates: { tenant: [], global: [] } }),
-            'templates: Unrecognized key: "global"',
+            "an env grant to every tenant",
+            JSON.stringify({ tenants: { "*": { env: ["SHOP_*"] } } }),
+            "tenants.*.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant",
         ],
         [
-            "an entry that is no variable name",
-            JSON.stringify({ templates: { tenant: ["shop-url"] } }),
-            "templates.tenant.0: a template grant is a variable name",
+            "an instance grant inside a tenant's variables",
+            JSON.stringify({ instance: { env: ["EUDIPLO_ROOT__TOKEN"] } }),
+            "instance.env: 'EUDIPLO_ROOT__TOKEN': lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
         ],
     ])("stops on a secret policy file with %s", async (_case, text, reason) => {
         const { context, output, cwd } = await createContext();
@@ -1164,7 +1228,35 @@ const FOLDER_KINDS: Record<string, ConfigResourceKind> = {
     clients: "Client",
     "issuance/credentials": "CredentialConfig",
     "federation-trust-anchors": "FederationTrustAnchor",
+    "webhook-endpoints": "WebhookEndpoint",
 };
+
+/** A policy that lets tenant root name its Vault secrets under kv/tenants/root/. */
+const VAULT_POLICY = {
+    sources: {
+        vault: {
+            address: "https://vault.example",
+            auth: { method: "token" },
+            mounts: { kv: { version: 2 } },
+        },
+    },
+    tenants: { "*": { vault: ["kv/tenants/{tenant}/"] } },
+};
+
+/** Why a Vault reference is refused by an instance without that source. */
+const VAULT_REFUSED = "the source 'vault' is not configured on this instance";
+
+async function writeWebhook(tenantDir: string, value: string): Promise<void> {
+    await writeResource(tenantDir, "webhook-endpoints", "shop.json", {
+        id: "shop",
+        name: "Shop",
+        url: "https://shop.example/hook",
+        auth: {
+            type: "apiKey",
+            config: { headerName: "x-api-key", value },
+        },
+    });
+}
 
 /** A spec as a document of the current version; a document unchanged. */
 function document(kind: ConfigResourceKind, payload: unknown): unknown {

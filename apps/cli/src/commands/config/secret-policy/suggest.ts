@@ -12,18 +12,21 @@ import {
 import {
     kmsNamedSecrets,
     type SecretFieldValue,
+    secretFieldReferences,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
 import {
     type SecretPolicy,
     type SecretScope,
     secretIdentity,
+    type TenantVariableNamespaces,
 } from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
-    BUILT_IN_TENANT_VARIABLES,
     CLOUD_CREDENTIAL_VARIABLES,
-    templateAllowed,
+    TenantVariableNamespaceRegistry,
+    tenantVariableAllowed,
+    tenantVariablePrefix,
 } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     CLI_VALIDATED_REGISTRY,
@@ -47,18 +50,15 @@ interface SuggestedGrant {
     files: string[];
 }
 
-/** A variable `templates.tenant` must list for a `${VAR}` placeholder. */
-interface SuggestedTemplate {
+/**
+ * A variable a tenant's files name outside the tenant's own variables, with
+ * the name inside them (`EUDIPLO_<TENANT>__…`) that needs no grant.
+ */
+interface SuggestedRename {
+    tenant: string;
     variable: string;
+    rename: string;
     files: string[];
-}
-
-/** A `${VAR}` placeholder in a secret field, better written as a reference. */
-interface SuggestedRewrite {
-    file: string;
-    path: string;
-    placeholder: string;
-    reference: string;
 }
 
 /** Something a grant cannot fix. */
@@ -70,8 +70,7 @@ interface SecretPolicyProblem {
 
 export interface SecretPolicySuggestion {
     grants: SuggestedGrant[];
-    templates: SuggestedTemplate[];
-    rewrites: SuggestedRewrite[];
+    renames: SuggestedRename[];
     /** What the backend would still refuse with the suggested policy. */
     problems: SecretPolicyProblem[];
     /** The policy file with the suggestions merged in. */
@@ -86,15 +85,11 @@ interface ScannedFile {
     file: string;
     scope: SecretScope;
     fields: SecretFieldValue[];
-    /** The variables of `${VAR}` placeholders outside rewritten fields. */
+    /** The variables of `${VAR}` placeholders outside secret fields. */
     variables: Set<string>;
-    rewrites: SuggestedRewrite[];
     /** For a kms.json: the secrets it names. */
     kmsSecrets?: Set<string>;
 }
-
-/** A secret field that holds exactly one placeholder, `${VAR}`. */
-const WHOLE_PLACEHOLDER = /^\$\{([A-Z0-9_]+)\}$/;
 
 /** The identifiers of a tenant kms.json, which may hold no placeholder. */
 const KMS_IDENTIFIER = /^(?:defaultProvider|providers\[\d+\]\.id)$/;
@@ -163,32 +158,30 @@ async function scanFile(
     }
     const spec = specOf(payload);
     const kms = kind === "KmsConfig";
-    const fields = secretFieldValues(kind, spec, scope);
-    const rewrites: SuggestedRewrite[] = [];
-    const rewritten = new Set<string>();
-    // The global kms.json may name any variable.
-    if (scope.type === "tenant")
-        for (const field of fields) {
-            const match = WHOLE_PLACEHOLDER.exec(field.value);
-            if (!match) continue;
-            const reference = `\${env:${match[1]}}`;
-            rewrites.push({
-                file,
-                path: field.path,
-                placeholder: field.value,
-                reference,
-            });
-            rewritten.add(field.path);
-            field.value = reference;
-        }
+    // A whole ${VAR} in a secret field of a tenant file is the reference
+    // ${env:VAR}, as the backend reads it (secretFieldReferences, which
+    // leaves a kms.json alone). The global kms.json may name any variable.
+    const read =
+        scope.type === "tenant"
+            ? secretFieldReferences(kind, spec, scope)
+            : { spec, issues: [] };
+    for (const issue of read.issues)
+        problems.push({ file, path: issue.path, message: issue.message });
+    const fields = secretFieldValues(kind, read.spec, scope);
+    // The rewritten fields and those with a default name no template.
+    const rewritten = new Set([
+        ...read.issues.map((issue) => issue.path),
+        ...secretFieldValues(kind, spec, scope)
+            .filter((field, index) => field.value !== fields[index]?.value)
+            .map((field) => field.path),
+    ]);
     const variables = new Set<string>();
     // The global kms.json may name any variable.
     if (scope.type === "tenant")
         for (const { path, value } of strings(spec)) {
             if (rewritten.has(path)) continue;
             const named = placeholderVariables(value, kms);
-            // No templates.tenant entry allows these; the backend refuses
-            // them whatever the policy lists.
+            // No variable name makes these work; the backend refuses them.
             if (kms && named.length > 0 && KMS_IDENTIFIER.test(path)) {
                 problems.push({
                     file,
@@ -205,7 +198,6 @@ async function scanFile(
         scope,
         fields,
         variables,
-        rewrites,
         ...(kms ? { kmsSecrets: kmsNamedSecrets(spec) } : {}),
     };
 }
@@ -259,13 +251,12 @@ const scopeKey = (scope: SecretScope) =>
     scope.type === "instance" ? "instance" : `tenants.${scope.tenantId}`;
 
 /**
- * The grants and `templates.tenant` entries the files of a configuration
- * folder need, beyond what `existing` (the text of its secret-policy.json,
- * if any) grants: per tenant the exact `env` variables and `vault` keys its
- * secret fields name, `instance` grants for the global kms.json, and the
- * variables of `${VAR}` placeholders. A secret field that holds a `${VAR}`
- * placeholder gets a rewrite to `${env:VAR}` and its grant instead of a
- * template entry, as a secret belongs in a reference.
+ * What the files of a configuration folder need beyond what `existing` (the
+ * text of its secret-policy.json, if any) grants: per tenant the exact
+ * `vault` keys its secret fields name, `instance` grants for the global
+ * kms.json, and the renames of the variables a tenant's files name outside
+ * its own, `EUDIPLO_<TENANT>__…`, which need no grant. A whole `${VAR}` in a
+ * secret field is a secret reference, as the backend reads it.
  *
  * Existing entries are never removed. The merged policy is checked as the
  * backend checks it, and every reference it would still refuse is listed
@@ -280,10 +271,6 @@ export async function suggestSecretPolicy(
     root: string,
     existing: string | undefined,
 ): Promise<SecretPolicySuggestion> {
-    const current = existing ? readSecretPolicy(existing) : undefined;
-    // Without a file the instance has only the env source and no grants.
-    const policy = (current ?? readSecretPolicy("{}")).policy;
-    const problems: SecretPolicyProblem[] = [];
     // As the backend, only folders named like a tenant ID are tenants.
     const tenants = (await readdir(root, { withFileTypes: true }))
         .filter(
@@ -292,9 +279,42 @@ export async function suggestSecretPolicy(
         )
         .map((entry) => entry.name)
         .sort(compareCodePoints);
+    // As the backend, two tenants whose IDs map to one prefix get none.
+    const namespaces = new TenantVariableNamespaceRegistry().load(tenants);
+    const current = existing
+        ? readSecretPolicy(existing, namespaces)
+        : undefined;
+    // Without a file the instance has only the env source and no grants.
+    const policy = (current ?? readSecretPolicy("{}", namespaces)).policy;
+    const problems: SecretPolicyProblem[] = [];
     const scanned: ScannedFile[] = [];
     for (const tenantId of tenants)
         scanned.push(...(await scanTenant(root, tenantId, problems)));
+    for (const tenantId of tenants) {
+        const other = namespaces.sharingPrefix(tenantId);
+        if (other !== undefined && tenantId < other)
+            problems.push({
+                file: `${tenantId}, ${other}`,
+                message: `the tenant IDs ${tenantId} and ${other} map to the same variable prefix ${tenantVariablePrefix(tenantId)}, so neither can name environment variables; rename a tenant folder`,
+            });
+    }
+    const prefixOf = (tenantId: string) => namespaces.prefix(tenantId);
+    const renames = new Map<string, SuggestedRename>();
+    const rename = (file: ScannedFile, variable: string) => {
+        if (file.scope.type !== "tenant") return;
+        const prefix = prefixOf(file.scope.tenantId);
+        if (prefix === undefined || tenantVariableAllowed(variable, prefix))
+            return;
+        const key = `${file.scope.tenantId}\u0000${variable}`;
+        const entry = renames.get(key) ?? {
+            tenant: file.scope.tenantId,
+            variable,
+            rename: `${prefix}${variable}`,
+            files: [],
+        };
+        if (!entry.files.includes(file.file)) entry.files.push(file.file);
+        renames.set(key, entry);
+    };
     if (existsSync(join(root, "kms.json"))) {
         const instance = await scanFile(
             root,
@@ -313,6 +333,19 @@ export async function suggestSecretPolicy(
     const decided = new Set<string>();
     for (const file of scanned)
         for (const field of file.fields) {
+            const parsed = parseSecretReference(field.value);
+            if (
+                file.scope.type === "tenant" &&
+                parsed?.ok &&
+                parsed.reference.source === "env" &&
+                !parsed.reference.variable.startsWith(
+                    prefixOf(file.scope.tenantId) ?? "\u0000",
+                )
+            ) {
+                rename(file, parsed.reference.variable);
+                decided.add(`${file.file}\u0000${field.path}`);
+                continue;
+            }
             const needed = neededGrant(field, policy, instanceSecrets);
             if (!needed) continue;
             if ("decision" in needed) {
@@ -334,44 +367,27 @@ export async function suggestSecretPolicy(
             grants.set(key, grant);
         }
 
-    const templates = new Map<string, SuggestedTemplate>();
-    const allowed = current?.tenantTemplates ?? [];
     for (const file of scanned)
-        for (const variable of file.variables) {
-            if (
-                BUILT_IN_TENANT_VARIABLES.includes(variable) ||
-                templateAllowed(variable, allowed)
-            )
-                continue;
-            if (CLOUD_CREDENTIAL_VARIABLES.has(variable)) {
-                problems.push({
-                    file: file.file,
-                    message: `\${${variable}} names a cloud credential of the instance; list it in templates.tenant by its exact name only if every tenant may use it`,
-                });
-                continue;
-            }
-            const template = templates.get(variable) ?? {
-                variable,
-                files: [],
-            };
-            if (!template.files.includes(file.file))
-                template.files.push(file.file);
-            templates.set(variable, template);
-        }
+        for (const variable of file.variables) rename(file, variable);
 
     const suggestion = {
         grants: [...grants.values()],
-        templates: [...templates.values()].sort((left, right) =>
-            compareCodePoints(left.variable, right.variable),
+        renames: [...renames.values()].sort(
+            (left, right) =>
+                compareCodePoints(left.tenant, right.tenant) ||
+                compareCodePoints(left.variable, right.variable),
         ),
-        rewrites: scanned.flatMap((file) => file.rewrites),
     };
     const merged = mergePolicy(
         existing ? (JSON.parse(existing) as Record<string, unknown>) : {},
         suggestion.grants,
-        suggestion.templates,
     );
-    const remaining = remainingProblems(merged, scanned, kmsSecrets);
+    const remaining = remainingProblems(
+        merged,
+        scanned,
+        kmsSecrets,
+        namespaces,
+    );
     problems.push(
         ...remaining.problems.filter(
             (problem) => !decided.has(`${problem.file}\u0000${problem.path}`),
@@ -433,11 +449,10 @@ function neededGrant(
     return { source: reference.source, pattern };
 }
 
-/** `existing` with the grants and templates added, nothing removed. */
+/** `existing` with the grants added, nothing removed. */
 function mergePolicy(
     existing: Record<string, unknown>,
     grants: SuggestedGrant[],
-    templates: SuggestedTemplate[],
 ): Record<string, unknown> {
     const merged = structuredClone(existing);
     const objectAt = (
@@ -475,11 +490,6 @@ function mergePolicy(
                   );
         append(scope, grant.source, grant.pattern);
     }
-    if (templates.length > 0) {
-        const section = objectAt(merged, "templates");
-        for (const template of templates)
-            append(section, "tenant", template.variable);
-    }
     return merged;
 }
 
@@ -491,6 +501,7 @@ function remainingProblems(
     merged: Record<string, unknown>,
     scanned: ScannedFile[],
     kmsSecrets: Map<string, Set<string>>,
+    namespaces: TenantVariableNamespaces,
 ): { valid: boolean; problems: SecretPolicyProblem[] } {
     let policy: SecretPolicy;
     try {

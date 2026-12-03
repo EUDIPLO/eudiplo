@@ -49,9 +49,9 @@ const prefixOf = (pattern: string) =>
  * (Kubernetes service links, sidecar tokens). Settings of EUDIPLO itself
  * (`declared`) are refused as for the `${VAR}` placeholders of configuration
  * files ({@link settingRefusal}). A prefix never covers a setting of
- * EUDIPLO, nor for a tenant the cloud credentials of the instance; the
- * operator can only grant those by name, as `templates.tenant` does for
- * `${VAR}` placeholders.
+ * EUDIPLO, nor the cloud credentials of the instance; the operator can
+ * only grant those by name. A tenant has no `env` grants: its variables are
+ * those of its prefix, `EUDIPLO_<TENANT>__`.
  */
 export class EnvSecretRules implements SecretSourceRules {
     readonly type = "env";

@@ -15,14 +15,15 @@ import { validateConfigDocument } from "@eudiplo/config-format/config-validator.
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
     kmsNamedSecrets,
+    secretFieldReferences,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
 import type { SecretPolicy } from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
-    BUILT_IN_TENANT_VARIABLES,
-    CLOUD_CREDENTIAL_VARIABLES,
-    templateAllowed,
+    TenantVariableNamespaceRegistry,
+    tenantVariableAllowed,
+    tenantVariablePrefix,
     tenantVariableRefusal,
 } from "@eudiplo/config-format/tenant-placeholders.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
@@ -60,17 +61,28 @@ export async function validateTenantsRoot(
     }
 
     const tenantIds = await discoverTenantDirectories(rootPath);
+    // As the backend, two tenants whose IDs map to one prefix get none.
+    const namespaces = new TenantVariableNamespaceRegistry().load(tenantIds);
     const results: TenantValidationResult[] = [];
     for (const tenantId of tenantIds) {
-        results.push(
-            await validateTenantDirectory(
-                join(rootPath, tenantId),
-                tenantId,
-                schemas,
-                env,
-                options,
-            ),
+        const prefix = tenantVariablePrefix(tenantId);
+        const other = namespaces.sharingPrefix(tenantId);
+        const sharing = other === undefined ? [] : [other];
+        const result = await validateTenantDirectory(
+            join(rootPath, tenantId),
+            tenantId,
+            schemas,
+            env,
+            { ...options, sharedPrefix: sharing.length > 0 },
         );
+        if (sharing.length > 0) {
+            result.errors.unshift({
+                file: tenantId,
+                message: `The tenant IDs ${[tenantId, ...sharing].join(" and ")} map to the same variable prefix ${prefix}, so neither can name environment variables; rename one of the tenant folders`,
+            });
+            result.valid = false;
+        }
+        results.push(result);
     }
     return results;
 }
@@ -91,17 +103,16 @@ export interface TenantValidationOptions {
      */
     folderVariablePolicy?: boolean;
     /**
-     * `templates.tenant` of the instance's secret policy, read with
-     * `readSecretPolicy`, for {@link folderVariablePolicy}. Without
-     * it the CLI cannot tell which variables the instance allows and warns
-     * for each one it does not know.
+     * Whether another tenant folder maps to the same variable prefix: the
+     * tenant then has no variables of its own.
      */
-    tenantTemplates?: readonly string[];
+    sharedPrefix?: boolean;
     /**
      * The grants of the instance's secret policy, read with
-     * `readSecretPolicy`: check every secret reference in a secret field
-     * against them, as the backend does when it stores the resource.
-     * Without it secret references are not checked.
+     * `readSecretPolicy` (`readSecretPolicy("{}")` without a policy file):
+     * check every secret reference in a secret field against them, as the
+     * backend does when it stores the resource. Without it secret
+     * references are not checked.
      */
     secretPolicy?: SecretPolicy;
 }
@@ -125,7 +136,9 @@ export async function validateTenantDirectory(
         warnings: [],
         allowUnresolvedPlaceholders: options.allowUnresolvedPlaceholders,
         folderVariablePolicy: options.folderVariablePolicy,
-        tenantTemplates: options.tenantTemplates,
+        tenantPrefix: options.sharedPrefix
+            ? undefined
+            : tenantVariablePrefix(tenantId),
         tenantId,
         secretPolicy: options.secretPolicy,
         secretFields: [],
@@ -178,7 +191,8 @@ interface TenantValidationState {
     warnings: ValidationIssue[];
     allowUnresolvedPlaceholders?: boolean;
     folderVariablePolicy?: boolean;
-    tenantTemplates?: readonly string[];
+    /** `EUDIPLO_<TENANT>__`, or undefined when the tenant has none. */
+    tenantPrefix?: string;
     tenantId: string;
     secretPolicy?: SecretPolicy;
     /** The secret fields of the valid files, checked once all are read. */
@@ -323,6 +337,20 @@ async function validateResourceFile(
     }
 
     const errorsBefore = errors.length;
+    // As the backend: a whole ${NAME} in a secret field is ${env:NAME}.
+    if (isConfigDocument(payload)) {
+        const read = secretFieldReferences(kind, payload.spec, {
+            type: "tenant",
+            tenantId: state.tenantId,
+        });
+        for (const issue of read.issues)
+            errors.push({
+                file: relativeFile,
+                path: `spec.${issue.path}`,
+                message: issue.message,
+            });
+        payload = { ...payload, spec: read.spec };
+    }
     let resolved = resolvePlaceholders(payload, relativeFile, kind, state);
     if (errors.length > errorsBefore) {
         return false;
@@ -438,12 +466,17 @@ function resolvePlaceholders(
     const refused = new Set<string>();
     if (state.folderVariablePolicy)
         for (const variable of [...named].sort(compareCodePoints)) {
-            const check = checkFolderVariable(variable, state.tenantTemplates);
-            if (check?.refused) {
-                refused.add(variable);
-                state.errors.push({ file, message: check.message, variable });
-            } else if (check)
-                state.warnings.push({ file, message: check.message, variable });
+            if (tenantVariableAllowed(variable, state.tenantPrefix)) continue;
+            refused.add(variable);
+            state.errors.push({
+                file,
+                message: tenantVariableRefusal(
+                    variable,
+                    state.tenantId,
+                    state.tenantPrefix,
+                ),
+                variable,
+            });
         }
     const placeholderIssues = state.allowUnresolvedPlaceholders
         ? state.unresolved
@@ -458,39 +491,6 @@ function resolvePlaceholders(
                 variable: issue.variable,
             });
     return result.value;
-}
-
-/**
- * What the backend's variable policy says about `${variable}` in a file of a
- * tenant folder, its `kms.json` included, as far as the CLI can tell:
- *
- * - `PUBLIC_URL` is always allowed.
- * - With the instance's `templates.tenant` (`--secret-policy`, or the
- *   default policy file), every other variable it does not list is refused,
- *   with the backend's reason; `--no-secret-policy` gives an empty list.
- * - Without it, the cloud credentials of the instance are refused, as the
- *   backend does unless the operator lists one by its exact name, and every
- *   other variable gets a warning that the instance must list it.
- *
- * The backend also refuses the variables that configure EUDIPLO itself
- * (its environment schema), listed or not; the CLI does not have that list
- * and reports them like any other variable.
- */
-function checkFolderVariable(
-    variable: string,
-    tenantTemplates: readonly string[] | undefined,
-): { refused: boolean; message: string } | undefined {
-    if (BUILT_IN_TENANT_VARIABLES.includes(variable)) return undefined;
-    if (tenantTemplates)
-        return templateAllowed(variable, tenantTemplates)
-            ? undefined
-            : { refused: true, message: tenantVariableRefusal(variable) };
-    if (CLOUD_CREDENTIAL_VARIABLES.has(variable))
-        return { refused: true, message: tenantVariableRefusal(variable) };
-    return {
-        refused: false,
-        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy, or with secret-policy.json in the configuration folder); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
-    };
 }
 
 /**

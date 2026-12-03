@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { TENANT_ID_PATTERN } from "./config-format.js";
 import { parseSecretReference, type SecretReference } from "./config-values.js";
+import {
+    inTenantVariableSpace,
+    tenantVariablePrefix,
+} from "./tenant-placeholders.js";
 
 /*
  * The operator's secret policy (`secret-policy.json` in CONFIG_FOLDER): the
@@ -112,6 +116,21 @@ export interface SecretReservations {
      */
     reservedFor(reference: SecretReference, use: SecretUse): string | undefined;
 }
+
+/**
+ * The environment variables of each tenant: the prefix its references may
+ * name without a grant ({@link tenantVariablePrefix}). The backend withholds
+ * the prefix from tenants whose IDs map to the same one.
+ */
+export interface TenantVariableNamespaces {
+    /** The prefix of `tenantId`'s variables, or undefined for none. */
+    prefix(tenantId: string): string | undefined;
+}
+
+/** Every tenant's prefix as its ID gives it, without knowing other tenants. */
+export const NAMESPACES_BY_TENANT_ID: TenantVariableNamespaces = {
+    prefix: tenantVariablePrefix,
+};
 
 /**
  * What makes two references name the same secret: the variable of `env`,
@@ -235,16 +254,22 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         private readonly sources: ReadonlyMap<SecretSourceType, S>,
         private readonly instance: Grants,
         private readonly tenants: ReadonlyMap<string, Grants>,
+        private readonly namespaces: TenantVariableNamespaces,
     ) {}
 
-    /** A policy that lets nothing be named. */
+    /**
+     * The policy without a policy file: each tenant may name the variables
+     * of its own prefix, and nothing else is granted.
+     */
     static empty<S extends SecretSourceRules>(
         sources: readonly S[],
+        namespaces: TenantVariableNamespaces = NAMESPACES_BY_TENANT_ID,
     ): SecretPolicy<S> {
         return new SecretPolicy<S>(
             new Map(sources.map((source) => [source.type, source])),
             NO_GRANTS,
             new Map(),
+            namespaces,
         );
     }
 
@@ -256,6 +281,7 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
     static create<S extends SecretSourceRules>(
         input: unknown,
         sources: readonly S[],
+        namespaces: TenantVariableNamespaces = NAMESPACES_BY_TENANT_ID,
     ): SecretPolicy<S> {
         const bySource = new Map(
             sources.map((source) => [source.type, source]),
@@ -314,6 +340,7 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
                         scope.grants,
                     ]),
             ),
+            namespaces,
         );
     }
 
@@ -342,23 +369,31 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         const refused = source.refusal(reference, scope.type);
         if (refused) return refused;
         const candidates = this.grantsOf(scope);
-        if (inOwnNamespace(reference, source, candidates, scope.type))
+        if (
+            this.inTenantVariables(reference, scope) ||
+            inOwnNamespace(reference, source, candidates, scope.type)
+        )
             return reservationRefusal(reference, use, reservations);
-        return boundRefusal(reference, use, candidates);
+        return boundRefusal(reference, use, candidates, this.prefixHint(scope));
     }
 
     /**
      * Whether `use` may not name `reference` only because no grant of its
      * scope names it: the source exists and allows it, it lies in no own
      * namespace and no bound grant of the scope names it. An own-namespace
-     * grant would then let the scope name it.
+     * grant would then let the scope name it. Never for a tenant's `env`
+     * reference: a tenant has no `env` grants, its variables are those of its
+     * prefix.
      */
     lacksGrant(reference: SecretReference, use: SecretUse): boolean {
         if (reference.source === "required") return false;
+        if (reference.source === "env" && use.scope.type === "tenant")
+            return false;
         const source = this.source(reference.source);
         if (!source || source.refusal(reference, use.scope.type)) return false;
         const candidates = this.grantsOf(use.scope);
         return (
+            !this.inTenantVariables(reference, use.scope) &&
             !inOwnNamespace(reference, source, candidates, use.scope.type) &&
             !candidates.some(({ grants }) =>
                 grants.bound.some(
@@ -367,6 +402,26 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
                 ),
             )
         );
+    }
+
+    /** Whether `reference` names a variable of the tenant's own prefix. */
+    private inTenantVariables(
+        reference: SecretReference,
+        scope: SecretScope,
+    ): boolean {
+        if (reference.source !== "env" || scope.type !== "tenant")
+            return false;
+        const prefix = this.namespaces.prefix(scope.tenantId);
+        return prefix !== undefined && reference.variable.startsWith(prefix);
+    }
+
+    /** Where a tenant's own variables are, for a refusal's message. */
+    private prefixHint(scope: SecretScope): string | undefined {
+        if (scope.type !== "tenant") return undefined;
+        const prefix = this.namespaces.prefix(scope.tenantId);
+        return prefix
+            ? `name a variable starting with ${prefix}, which is the tenant's own`
+            : undefined;
     }
 
     /**
@@ -433,6 +488,7 @@ function boundRefusal(
     reference: SecretReference,
     use: SecretUse,
     candidates: Candidates,
+    hint?: string,
 ): string | undefined {
     const scope = describeScope(use.scope);
     const bound = candidates.flatMap(({ grants }) =>
@@ -440,7 +496,8 @@ function boundRefusal(
             (grant) => grant.reference.reference === reference.reference,
         ),
     );
-    if (bound.length === 0) return `no grant of ${scope} covers it`;
+    if (bound.length === 0)
+        return `no grant of ${scope} covers it${reference.source === "env" && hint ? `; ${hint}` : ""}`;
     const inField = bound.filter((grant) =>
         grant.fields.some((field) => fieldMatches(field.parts, use.field)),
     );
@@ -477,6 +534,12 @@ function readGrants(
     const own = new Map<SecretSourceType, string[]>();
     for (const [key, value] of Object.entries(raw)) {
         if (key === "bound") continue;
+        if (key === "env" && scopeType === "tenant") {
+            issues.push(
+                `${path}.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list`,
+            );
+            continue;
+        }
         const source = sources.get(key as SecretSourceType);
         if (!source) {
             issues.push(
@@ -485,12 +548,11 @@ function readGrants(
             continue;
         }
         const patterns = (value as string[]).filter((pattern) => {
-            const problem = ownPatternProblem(
-                pattern,
-                source,
-                scopeType,
-                everyTenant,
-            );
+            const problem =
+                ownPatternProblem(pattern, source, scopeType, everyTenant) ??
+                (source.type === "env"
+                    ? tenantSpaceProblem(pattern.replace(/\*$/, ""))
+                    : undefined);
             if (problem)
                 issues.push(`${path}.${key}: '${pattern}': ${problem}`);
             return !problem;
@@ -540,6 +602,20 @@ function ownPatternProblem(
     return source.validatePattern(pattern, scopeType);
 }
 
+/**
+ * Why an operator grant of `name` (a variable or the fixed part of a prefix)
+ * would hand a tenant the operator's secret: it lies inside a tenant's
+ * namespace, which that tenant names without a grant. A broader instance
+ * grant, such as `EUDIPLO_*` or `*`, holds whole tenant namespaces: the
+ * instance may name the tenants' variables, which is no secret of the
+ * operator's that a tenant gains.
+ */
+function tenantSpaceProblem(name: string): string | undefined {
+    return inTenantVariableSpace(name)
+        ? "lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them"
+        : undefined;
+}
+
 function readBoundGrant(
     grant: z.infer<typeof boundGrantSchema>,
     at: string,
@@ -561,7 +637,11 @@ function readBoundGrant(
                 `${at}.ref: the source '${reference.source}' cannot be granted`,
             ],
         };
-    const refused = source.refusal(reference, scopeType);
+    const refused =
+        source.refusal(reference, scopeType) ??
+        (reference.source === "env"
+            ? tenantSpaceProblem(reference.variable)
+            : undefined);
     if (refused) return { issues: [`${at}.ref: ${refused}`] };
     const issues: string[] = [];
     const fields = grant.fields.filter((field) => {

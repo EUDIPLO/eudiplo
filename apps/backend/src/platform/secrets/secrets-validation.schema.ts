@@ -3,8 +3,8 @@ import Joi from "joi";
 /**
  * Settings of secret references (`${env:…}`, `${vault:…}`) in the secret
  * fields (webhook endpoints, attribute providers, upstream client secrets
- * and KMS provider credentials), and of the allow-list for placeholders of
- * tenant folders. The policy file itself is secret-policy.json in
+ * and KMS provider credentials). Each tenant names its own variables,
+ * EUDIPLO_<TENANT>__…; the policy file is secret-policy.json in
  * CONFIG_FOLDER (secrets.module.ts).
  */
 export const SECRETS_VALIDATION_SCHEMA = Joi.object({

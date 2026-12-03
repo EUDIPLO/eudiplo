@@ -117,17 +117,8 @@ describe("single-resource configuration documents", () => {
         process.env.CONFIG_IMPORT_MODE = "create";
         process.env.FOLDER = runtimeFolder;
         // The downloaded documents name their secrets as env references
-        // in each tenant's own namespace, `<TENANT>__*`, which the policy
-        // grants to that tenant only. No templates.tenant is needed.
-        writeFileSync(
-            join(configRoot, "secret-policy.json"),
-            JSON.stringify({
-                tenants: {
-                    demo: { env: ["DEMO__*"] },
-                    haip: { env: ["HAIP__*"] },
-                },
-            }),
-        );
+        // in each tenant's own namespace, `EUDIPLO_<TENANT>__*`, which that
+        // tenant may name without a secret policy, and no other tenant.
 
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({
@@ -183,9 +174,9 @@ describe("single-resource configuration documents", () => {
                 for (const [, name] of JSON.stringify(document).matchAll(
                     /\$\{env:([A-Z0-9_]+)\}/g,
                 )) {
-                    expect(name.startsWith(`${tenant.toUpperCase()}__`)).toBe(
-                        true,
-                    );
+                    expect(
+                        name.startsWith(`EUDIPLO_${tenant.toUpperCase()}__`),
+                    ).toBe(true);
                     placeholders.add(name);
                     const secret = fixtureSecrets[resource.id];
                     expect(secret, `fixture secret of ${name}`).toBeDefined();
@@ -258,7 +249,7 @@ describe("single-resource configuration documents", () => {
                     hook.id,
                 ).expect(200);
                 expect(JSON.stringify(exported.body)).toContain(
-                    "${env:HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
+                    "${env:EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
                 );
                 expect(JSON.stringify(exported.body)).not.toContain("foo-bar");
             }
@@ -288,7 +279,7 @@ describe("single-resource configuration documents", () => {
 
         // The export names the API key as a reference, which the folder reads.
         const reference =
-            "HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
+            "EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
         expect(JSON.stringify(exported.body)).toContain(`\${env:${reference}}`);
         process.env[reference] = fixtureSecrets.notification;
         placeholders.add(reference);
@@ -328,7 +319,7 @@ describe("single-resource configuration documents", () => {
 
     it("does not let another tenant's folder read a tenant's exported secret", async () => {
         // haip's folder gets a client that names demo's exported reference.
-        const name = `DEMO__CLIENT_${adminClientId("demo").toUpperCase().replaceAll("-", "_")}_SECRET`;
+        const name = `EUDIPLO_DEMO__CLIENT_${adminClientId("demo").toUpperCase().replaceAll("-", "_")}_SECRET`;
         // Set, as a round trip of demo would set it.
         process.env[name] = adminSecret;
         placeholders.add(name);

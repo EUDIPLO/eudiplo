@@ -452,8 +452,8 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
-| Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Client secrets (stored as bcrypt hash)                                | The reference `${env:EUDIPLO_<TENANT>__CLIENT_<ID>_SECRET}`  | `CLIENT_SECRET_REQUIRED` | Set the variable, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
 | Sessions, status values, caches                                       | not exported                                                 | -                        | -                                                                     |
@@ -462,35 +462,27 @@ exception ([single resources](#single-resources)).
 ### Exported secrets
 
 An export names each secret it leaves out as a secret reference to an
-environment variable in the tenant's own namespace,
-`${env:<TENANT>__<KIND>_<ID>_<PATH>}`, for example
-`${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}`. `<TENANT>` is the
-tenant ID in upper case with `_` for every character that is no letter or
-digit, and two underscores end it, so that one grant per tenant covers its
-secrets and no other tenant's:
+environment variable of the [tenant's own](../operate/secret-references.md#a-tenants-variables),
+`${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}`, for example
+`${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}`. `<TENANT>` is
+the tenant ID in upper case with `_` for every run of characters that are no
+letter or digit, and two underscores end it. The tenant names these variables
+without a grant or a secret policy, and no other tenant can name them.
 
-```json
-{ "tenants": { "acme": { "env": ["ACME__*"] } } }
-```
-
-The [secret policy](../operate/secret-references.md#grants) refuses two
-tenants whose prefixes overlap. Tenant IDs that differ only in case or in `-`
-and `_`, such as `acme-shop` and `acme_shop`, get the same prefix, so they
-cannot both have the `<TENANT>__*` grant: rename one of the tenants, or grant
-each the exact variable names its exports use, which works only for names the
-two tenants do not share. Each requirement of a secret names the
+Tenant IDs that differ only in `-` and `_`, such as `acme-shop` and
+`acme_shop`, map to the same prefix: EUDIPLO refuses to create the second with
+`409`, and when both exist already, neither has variables of its own, so
+their exports name variables neither can read. Delete one of them, or replace
+the references with the values. Each requirement of a secret names the
 variable (`placeholder`) and the reference (`reference`); a private key is
 asked for with `keySource: { "type": "required" }` and has neither. Such a reference
 works in a tenant folder, in a bundle sent to the API and with
 `eudiplo config import`, which leaves it to the backend: `--allow-env` fills
-`${VAR}` placeholders only. Without a secret policy no reference is read: a
-plan blocks each one in a secret field with `SECRET_REFERENCE_WITHOUT_POLICY`,
-so that its text never becomes the secret; replace it with the value. With a
-policy, a plan blocks a client secret whose reference the policy refuses or
-whose variable has no value (`SECRET_REFERENCE_REFUSED`); the other fields
-are checked when the resource is stored. Another tenant
-cannot use a reference of this tenant: the policy refuses it, and the import
-fails with the reference and the reason, never the value.
+`${VAR}` placeholders only. A plan blocks a client secret whose reference
+is refused or whose variable has no value (`SECRET_REFERENCE_REFUSED`); the
+other fields are checked when the resource is stored. Another tenant cannot
+use a reference of this tenant: it is refused, and the import fails with the
+reference and the reason, never the value.
 
 A secret that is not set, such as the API key of a webhook endpoint without authentication, is left out of the export and adds no requirement. Exception: with Keycloak (`OIDC` set and `OIDC_PROVIDER` unset or `keycloak`), Keycloak holds the client secrets, so every client gets the reference and `CLIENT_SECRET_REQUIRED`; the value of the reference is set as the client's secret in Keycloak when the document is applied.
 
@@ -524,7 +516,11 @@ A `private-jwk` key source takes one of two forms:
 **Placeholders.** Any string value can be `${VAR}` or `${VAR:default}`
 (uppercase letters, digits, `_`; an empty variable counts as unset). Values are
 substituted once and not interpreted again. `$${` is the escaped form of the
-text `${` ([placeholders and the API](#placeholders-and-the-api)). In tenant folders, unresolved
+text `${` ([placeholders and the API](#placeholders-and-the-api)). A whole
+`${VAR}` in a secret field is no placeholder but the secret reference
+`${env:VAR}`, read when the value is used
+([reference syntax](../operate/secret-references.md#reference-syntax)); the
+rest of this section is about the other values. In tenant folders, unresolved
 placeholders are handled according to `CONFIG_VARIABLE_STRICT`:
 
 | Value                    | Effect                                                                 |
@@ -537,21 +533,24 @@ placeholders are handled according to `CONFIG_VARIABLE_STRICT`:
 Who wrote a file decides which environment variables of the backend its
 placeholders can name. The global `kms.json` is the operator's and can name
 the operator's own variables. A file of a tenant folder, the tenant's
-`kms.json` included, can name only the variables EUDIPLO lets every tenant
-file use, `PUBLIC_URL`, and those the operator lists in `templates.tenant` of
-the [secret policy](../operate/secret-references.md#placeholders-in-tenant-folders).
+`kms.json` included, can name only `PUBLIC_URL` and the
+[tenant's own variables](../operate/secret-references.md#a-tenants-variables),
+those that start with `EUDIPLO_<TENANT>__`, such as `EUDIPLO_ACME__SHOP_URL`
+for the tenant `acme`
+([placeholders in tenant folders](../operate/secret-references.md#placeholders-in-tenant-folders)).
 The variables that configure EUDIPLO itself
 ([environment variables](environment-variables.md)) are not available to
-tenant files at all, listed or not, so that a file cannot hand a secret such
-as `MASTER_SECRET` to a URL it names.
+tenant files at all, so that a file cannot hand a secret such as
+`MASTER_SECRET` to a URL it names.
 
 | Variable                                   | Files of a tenant folder, `kms.json` included | Global `kms.json` |
 | ------------------------------------------ | --------------------------------------------- | ----------------- |
 | `PUBLIC_URL`                               | resolved                                      | resolved          |
+| The tenant's own variables, such as `EUDIPLO_ACME__SHOP_URL` in a file of `acme` | resolved          | resolved          |
 | `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_REGION`  | refused                                       | resolved          |
 | Every other variable of EUDIPLO            | refused                                       | refused           |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_PASSWORD` | refused, unless `templates.tenant` lists it by its exact name | resolved |
-| Your own variables, such as `SHOP_BACKEND_SECRET` | refused, unless `templates.tenant` lists it or a prefix of it | resolved |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_PASSWORD` | refused | resolved |
+| Other variables, such as `SHOP_BACKEND_SECRET` or another tenant's `EUDIPLO_BETA__SHOP_URL` | refused | resolved |
 
 A file that names a refused variable is rejected, with every value of
 `CONFIG_VARIABLE_STRICT` and also for `${VAR:default}`: the import of its
@@ -572,26 +571,30 @@ the other files and is not part of this
 message:
 
 ```text
-[acme] Failed to import tenant: clients/shop-backend.json: ${SHOP_BACKEND_SECRET} is not available to tenants, so a file of a tenant folder cannot use it as a placeholder. For a secret, write a secret reference such as ${env:SHOP_BACKEND_SECRET} or ${vault:…} in a secret field, which the secret policy grants; for a value the operator approves, list SHOP_BACKEND_SECRET in templates.tenant of the secret policy
+[acme] Failed to import tenant: webhook-endpoints/shop.json: ${SHOP_URL} is not available to tenant 'acme': its files may name only PUBLIC_URL and the variables starting with EUDIPLO_ACME__. Rename the variable, for example to EUDIPLO_ACME__SHOP_URL
 ```
 
-There are two ways out:
-
-- **A secret** in a field that takes [secret references](../operate/secret-references.md#where-references-are-read)
-  (the API key of a webhook endpoint or attribute provider, the upstream client
-  secret of a chained authorization server, the credentials of a KMS provider,
-  a client secret): write `${env:SHOP_TOKEN}` or `${vault:…}` instead of
-  `${SHOP_TOKEN}`. The secret policy grants it per tenant, and the value is
-  read when it is used (a client secret when its document is applied, and
-  only its hash is stored).
-- **Any other value** the operator approves for every tenant, such as a URL:
-  list the variable in `templates.tenant`.
+Rename the variable into the tenant's prefix, in the file and in the
+backend's environment: `${SHOP_URL}` becomes `${EUDIPLO_ACME__SHOP_URL}`. A
+value several tenants need is set once per tenant.
+`eudiplo config secret-policy suggest` lists every variable to rename
+([suggest a policy from the folder](../operate/secret-references.md#suggest-a-policy-from-the-folder)).
+A secret belongs in a field that takes [secret references](../operate/secret-references.md#where-references-are-read)
+(the API key of a webhook endpoint or attribute provider, the upstream client
+secret of a chained authorization server, a client secret): there a whole
+`${EUDIPLO_ACME__SHOP_TOKEN}` is read as the reference
+`${env:EUDIPLO_ACME__SHOP_TOKEN}` when it is used and never stored (a client
+secret when its document is applied, and only its hash is stored), and
+`${VAR:default}` fails the file (in a bundle plan with `SECRET_FIELD_DEFAULT`);
+`${vault:…}` reads a Vault path the secret policy grants. The credentials of
+a KMS provider in a tenant `kms.json` keep their placeholders, which the file
+reads when it is loaded ([KMS](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
 
 A tenant `kms.json` with `${VAR:default}` fails the import in the same way:
 `kms.json` has no default form. So does one with a placeholder in
 `defaultProvider` or the `id` of a provider, whatever the variable. To
-use the value of a refused setting of EUDIPLO, set a variable of your own to
-the same value, list it in `templates.tenant` and name that one.
+use the value of a refused setting of EUDIPLO, set a variable of the tenant
+to the same value and name that one.
 
 ### Placeholders and the API
 
@@ -612,7 +615,10 @@ it contains `${VAR}`: nothing resolves it.
   no placeholder from the backend's environment. A value that is a
   placeholder and nothing else, also `${VAR:default}`, is planned with the
   issue `SECRET_REQUIRED`, which blocks the resource: replace it with the
-  value. A placeholder inside a longer value is stored as text, with the plan
+  value. In a secret field, a whole `${VAR}` is the reference `${env:VAR}`
+  instead, read when it is used under the
+  [tenant's variables and grants](../operate/secret-references.md#a-tenants-variables),
+  and `${VAR:default}` there is refused with `SECRET_FIELD_DEFAULT`. A placeholder inside a longer value is stored as text, with the plan
   warning `PLACEHOLDER_STORED_AS_TEXT`: replace it with the value, or write
   `$${` to say that you mean the text.
 - **Requests that create or update a resource**, such as
@@ -735,9 +741,8 @@ this document as `<id>.json`, and the import of **Settings > Config
 Portability** accepts it in place of a bundle.
 
 Secrets are secret references as in a bundle export
-([exported secrets](#exported-secrets)): set the variables and grant
-`<TENANT>__*` to the tenant in the secret policy, or replace them with the
-values. The Web Client names them after the download.
+([exported secrets](#exported-secrets)): set the variables, which are the
+tenant's own and need no grant, or replace them with the values. The Web Client names them after the download.
 Image references name
 the file, which has to be in the folder's `images/` or already stored on the
 target instance. Unlike a bundle, a `KeyChain` document of a key held in the

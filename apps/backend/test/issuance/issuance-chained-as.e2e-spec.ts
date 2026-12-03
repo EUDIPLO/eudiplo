@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
-import { ConfigModule, ConfigService } from "@nestjs/config";
+import { ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { createDpopHeadersForRequest } from "@openid4vc/oauth2";
 import { type Jwk } from "@owf/jose";
@@ -61,12 +60,12 @@ const UPSTREAM_CLIENT_ID = "eudiplo-chained";
 const UPSTREAM_CLIENT_SECRET = "test-secret";
 
 /**
- * The secret policy of this suite lets tenant `haip` name environment
- * variables starting with `E2E_HAIP_` as secret references.
+ * Tenant `haip` names the environment variables starting with
+ * `EUDIPLO_HAIP__` as secret references without any grant.
  */
-const SECRET_ENV = "E2E_HAIP_UPSTREAM_SECRET";
+const SECRET_ENV = "EUDIPLO_HAIP__UPSTREAM_SECRET";
 const SECRET_VALUE = "upstream-secret-from-env";
-const MISSING_ENV = "E2E_HAIP_NOT_SET";
+const MISSING_ENV = "EUDIPLO_HAIP__NOT_SET";
 
 /**
  * Sets up nock mocks for the upstream OIDC provider
@@ -189,31 +188,17 @@ describe("Issuance - Chained AS Flow", () => {
     let publicUrl: string;
     let sessionStore: SessionStore;
 
-    let policyFolder: string;
-
     beforeAll(async () => {
         // Delete the database
         rmSync("../../tmp/service.db", { force: true });
 
-        // Read when the app starts. A literal client secret stays a literal.
-        // A CONFIG_FOLDER of its own that holds only the secret policy; the
-        // shared one stays untouched.
-        policyFolder = mkdtempSync(join(tmpdir(), "eudiplo-chained-policy-"));
-        writeFileSync(
-            join(policyFolder, "secret-policy.json"),
-            JSON.stringify({ tenants: { haip: { env: ["E2E_HAIP_*"] } } }),
-        );
+        // Read when the reference is used. A literal client secret stays a
+        // literal.
         process.env[SECRET_ENV] = SECRET_VALUE;
         delete process.env[MISSING_ENV];
 
         const moduleFixture: TestingModule = await Test.createTestingModule({
-            imports: [
-                ConfigModule.forRoot({
-                    isGlobal: true,
-                    load: [() => ({ CONFIG_FOLDER: policyFolder })],
-                }),
-                AppModule,
-            ],
+            imports: [AppModule],
         }).compile();
 
         app = moduleFixture.createNestApplication();
@@ -328,7 +313,6 @@ describe("Issuance - Chained AS Flow", () => {
     afterAll(async () => {
         await app?.close();
         delete process.env[SECRET_ENV];
-        rmSync(policyFolder, { recursive: true, force: true });
     });
 
     async function configureChainedAs(
@@ -726,7 +710,7 @@ describe("Issuance - Chained AS Flow", () => {
                         upstream: {
                             issuer: UPSTREAM_ISSUER,
                             clientId: UPSTREAM_CLIENT_ID,
-                            // Not under E2E_HAIP_, and no setting of EUDIPLO.
+                            // Not under EUDIPLO_HAIP__, and no setting of EUDIPLO.
                             clientSecret: "${env:OTHER_UPSTREAM_SECRET}",
                         },
                         requireDPoP: false,
@@ -738,7 +722,7 @@ describe("Issuance - Chained AS Flow", () => {
             "authorizationServers[0].upstream.clientSecret",
         );
         expect(JSON.stringify(response.body)).toContain(
-            "no grant of tenant 'haip'",
+            "no grant of tenant 'haip' covers it; name a variable starting with EUDIPLO_HAIP__, which is the tenant's own",
         );
     });
 

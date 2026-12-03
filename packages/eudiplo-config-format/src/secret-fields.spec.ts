@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     kmsNamedSecrets,
     kmsReservedFor,
+    secretFieldReferences,
     secretFieldValues,
 } from "./secret-fields.js";
 import { parseSecretPolicyFile } from "./secret-policy-file.js";
@@ -30,6 +31,7 @@ describe("secret fields", () => {
         ).toEqual([
             {
                 path: "providers[0].clientSecret",
+                at: ["providers", 0, "clientSecret"],
                 value: "${env:ACME_CSC}",
                 use: {
                     scope: tenant,
@@ -39,6 +41,7 @@ describe("secret fields", () => {
             },
             {
                 path: "providers[0].authorizeAuthData[0].value",
+                at: ["providers", 0, "authorizeAuthData", 0, "value"],
                 value: "1234",
                 use: {
                     scope: tenant,
@@ -67,6 +70,7 @@ describe("secret fields", () => {
         ).toEqual([
             {
                 path: "authorizationServers[1].upstream.clientSecret",
+                at: ["authorizationServers", 1, "upstream", "clientSecret"],
                 value: "${env:ACME_IDP}",
                 use: {
                     scope: tenant,
@@ -144,8 +148,77 @@ describe("secret fields", () => {
     });
 });
 
+describe("placeholders in secret fields", () => {
+    it("reads a whole ${NAME} in a secret field as a reference", () => {
+        const spec = {
+            url: "${EUDIPLO_ACME__CRM_URL}",
+            auth: {
+                type: "apiKey",
+                config: { headerName: "x-key", value: "${EUDIPLO_ACME__CRM}" },
+            },
+        };
+        expect(
+            secretFieldReferences("WebhookEndpoint", spec, tenant),
+        ).toEqual({
+            spec: {
+                url: "${EUDIPLO_ACME__CRM_URL}",
+                auth: {
+                    type: "apiKey",
+                    config: {
+                        headerName: "x-key",
+                        value: "${env:EUDIPLO_ACME__CRM}",
+                    },
+                },
+            },
+            issues: [],
+        });
+        // The input is left as it is.
+        expect(spec.auth.config.value).toBe("${EUDIPLO_ACME__CRM}");
+        expect(
+            secretFieldReferences(
+                "Client",
+                { secret: "${EUDIPLO_ACME__CLIENT}" },
+                tenant,
+            ).spec,
+        ).toEqual({ secret: "${env:EUDIPLO_ACME__CLIENT}" });
+    });
+
+    it("refuses a default in a secret field and leaves other values alone", () => {
+        const withDefault = { secret: "${EUDIPLO_ACME__CLIENT:changeme}" };
+        expect(secretFieldReferences("Client", withDefault, tenant)).toEqual({
+            spec: withDefault,
+            issues: [
+                {
+                    path: "secret",
+                    at: ["secret"],
+                    message:
+                        "${EUDIPLO_ACME__CLIENT} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__CLIENT instead of a default, or write the value",
+                },
+            ],
+        });
+        for (const secret of [
+            "plain",
+            "${env:EUDIPLO_ACME__CLIENT}",
+            "$${EUDIPLO_ACME__CLIENT}",
+            "x-${EUDIPLO_ACME__CLIENT}",
+        ]) {
+            const spec = { secret };
+            expect(secretFieldReferences("Client", spec, tenant).spec).toBe(
+                spec,
+            );
+        }
+        // A tenant kms.json reads its placeholders when it is loaded.
+        const kms = {
+            providers: [
+                { id: "v", type: "vault", vaultToken: "${EUDIPLO_ACME__V}" },
+            ],
+        };
+        expect(secretFieldReferences("KmsConfig", kms, tenant).spec).toBe(kms);
+    });
+});
+
 describe("secret policy file", () => {
-    it("splits the file into sources, templates and grants", () => {
+    it("splits the file into sources and grants", () => {
         expect(
             parseSecretPolicyFile(
                 JSON.stringify({
@@ -156,8 +229,7 @@ describe("secret policy file", () => {
                             mounts: { kv: { version: 2 } },
                         },
                     },
-                    templates: { tenant: ["SHOP_*"] },
-                    tenants: { acme: { env: ["ACME_*"] } },
+                    tenants: { acme: { vault: ["kv/acme/"] } },
                 }),
             ),
         ).toEqual({
@@ -166,9 +238,16 @@ describe("secret policy file", () => {
                 auth: { method: "token" },
                 mounts: { kv: { version: 2 } },
             },
-            tenantTemplates: ["SHOP_*"],
-            grants: { tenants: { acme: { env: ["ACME_*"] } } },
+            grants: { tenants: { acme: { vault: ["kv/acme/"] } } },
         });
+    });
+
+    it("refuses templates, which the tenant prefix replaced", () => {
+        expect(() =>
+            parseSecretPolicyFile(
+                JSON.stringify({ templates: { tenant: ["SHOP_*"] } }),
+            ),
+        ).toThrow("templates.tenant was removed");
     });
 
     it.each([

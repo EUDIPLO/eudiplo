@@ -6,13 +6,13 @@ import {
     type PlaceholderEscapes,
     resolveConfigVariables,
 } from "@eudiplo/config-format/config-values.js";
+import {
+    NAMESPACES_BY_TENANT_ID,
+    type TenantVariableNamespaces,
+} from "@eudiplo/config-format/secret-policy.js";
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { tenantConfigFolder } from "../../shared/utils/tenant-config-folder.util.js";
-import {
-    CONFIG_TEMPLATE_POLICY,
-    type ConfigTemplatePolicy,
-} from "../config/config-template-policy.js";
 import {
     type ConfigFileScope,
     refusedConfigVariable,
@@ -21,6 +21,7 @@ import { ConfigMigrationService } from "../config-portability/config-migration.s
 import { ConfigOwnershipService } from "../config-portability/config-ownership.service.js";
 import { ConfigResourceRegistry } from "../config-portability/config-resource.registry.js";
 import type { ConfigDocument } from "../config-portability/config-resource.types.js";
+import { TENANT_VARIABLE_NAMESPACES } from "../secrets/application/tenant-variable-namespaces.js";
 import { ConfigImportModeService } from "./config-import-mode.service.js";
 import { TenantImportOptions } from "./import-options.js";
 
@@ -54,10 +55,9 @@ export class ConfigImportService {
         private readonly ownershipService?: ConfigOwnershipService,
         @Optional()
         private readonly resourceRegistry?: ConfigResourceRegistry,
-        // Provided by SecretsModule, which ConfigImportModule imports, so a
-        // missing allow-list fails the startup instead of falling back.
-        @Inject(CONFIG_TEMPLATE_POLICY)
-        private readonly templatePolicy: ConfigTemplatePolicy = {},
+        // Provided by SecretsModule, which ConfigImportModule imports.
+        @Inject(TENANT_VARIABLE_NAMESPACES)
+        private readonly namespaces: TenantVariableNamespaces = NAMESPACES_BY_TENANT_ID,
     ) {}
 
     /**
@@ -116,6 +116,9 @@ export class ConfigImportService {
                 ) {
                     const payload = this.replacePlaceholders(
                         JSON.parse(raw),
+                        "tenant",
+                        "resolve",
+                        tenantId,
                     ) as Record<string, unknown>;
                     const upgraded = this.migrationService.upgrade(
                         this.migrationService.documentOfFile(
@@ -146,14 +149,22 @@ export class ConfigImportService {
                         upgraded.document,
                     ) as T;
                 } else if (options.loadData) {
-                    data = await Promise.resolve(options.loadData(filePath));
+                    data = await Promise.resolve(
+                        options.loadData(filePath, tenantId),
+                    );
                 } else {
                     const payload = JSON.parse(raw);
                     data = payload as T;
                 }
 
                 // Replace placeholders like ${ENV_VAR} or ${ENV_VAR:default}
-                if (!portableDocument) data = this.replacePlaceholders(data);
+                if (!portableDocument)
+                    data = this.replacePlaceholders(
+                        data,
+                        "tenant",
+                        "resolve",
+                        tenantId,
+                    );
 
                 // Validate if validation schema is provided
                 if (options.validationSchema) {
@@ -270,6 +281,9 @@ export class ConfigImportService {
      * @param scope where the file lives. It decides which variables the file
      * may name (see config-variable-scope.ts); a file that names another one
      * is rejected, whatever CONFIG_VARIABLE_STRICT says.
+     * @param tenantId the tenant whose folder holds the file: its files may
+     * name the variables of its prefix, EUDIPLO_<TENANT>__. Required, so that
+     * no caller restricts a file to the built-in variables by leaving it out.
      * @param escapes what becomes of the escaped form `$${`. `keep` when
      * the result is planned as a configuration bundle, which reads a file:
      * the escaped form stays, the values filled in are escaped, and a
@@ -280,8 +294,9 @@ export class ConfigImportService {
      */
     replacePlaceholders<T>(
         input: T,
-        scope: Exclude<ConfigFileScope, "global"> = "tenant",
-        escapes: Exclude<PlaceholderEscapes, "none"> = "resolve",
+        scope: Exclude<ConfigFileScope, "global">,
+        escapes: Exclude<PlaceholderEscapes, "none">,
+        tenantId: string,
     ): T {
         const configured = this.configService.get<any>(
             "CONFIG_VARIABLE_STRICT",
@@ -302,14 +317,14 @@ export class ConfigImportService {
         // the policy sees exactly the names the file uses.
         // Variable name to the reason it is refused.
         const refused = new Map<string, string>();
+        const tenant = {
+            id: tenantId,
+            prefix: this.namespaces.prefix(tenantId),
+        };
         const env = new Proxy(process.env, {
             get: (target, name) => {
                 if (typeof name !== "string") return undefined;
-                const reason = refusedConfigVariable(
-                    name,
-                    scope,
-                    this.templatePolicy?.tenant,
-                );
+                const reason = refusedConfigVariable(name, scope, tenant);
                 if (reason === undefined) return target[name];
                 refused.set(name, reason);
                 return undefined;

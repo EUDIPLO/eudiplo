@@ -4,8 +4,8 @@ import type { SecretResolver } from "../../platform/secrets/application/secret-r
 import { SecretReferenceRefusedError } from "../../platform/secrets/domain/secret-errors.js";
 import { REDACTED_SECRET } from "../../shared/utils/write-only-secrets.util.js";
 import {
-    StatusListPublicationSchema,
     type StatusListPublication,
+    StatusListPublicationSchema,
 } from "./schemas/status-list-publication.schema.js";
 import {
     assertStatusListPublicationTarget,

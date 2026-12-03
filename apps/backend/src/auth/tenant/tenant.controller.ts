@@ -62,7 +62,7 @@ export class TenantController {
     @ApiResponse({
         status: 409,
         description:
-            "The admin client ID `<id>-admin` is used by another tenant or the root client",
+            "The admin client ID `<id>-admin` is used by another tenant or the root client, or the ID maps to the same variable prefix (`EUDIPLO_<TENANT>__`) as a stored tenant, such as `acme_shop` next to `acme-shop`",
     })
     @ApiResponse({
         status: 501,

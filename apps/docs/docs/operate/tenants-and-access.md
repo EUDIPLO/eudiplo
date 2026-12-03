@@ -38,7 +38,9 @@ curl -X POST https://eudiplo.example.com/api/tenant \
 `_`, start with a letter or digit and have at most 63 characters, since the ID
 is also the name of the tenant's folder in `CONFIG_FOLDER`; other IDs answer
 `400`. The startup import does not check folder names against this rule, so
-name tenant folders by it as well.
+name tenant folders by it as well. An ID whose
+[variable prefix](secret-references.md#a-tenants-variables) a stored tenant
+has already, such as `acme_shop` next to `acme-shop`, answers `409`.
 
 If you pass `roles`, EUDIPLO also creates the client `acme-admin` with
 `clients:manage` plus these roles, and returns its secret once in the response.

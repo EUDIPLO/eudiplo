@@ -1,4 +1,3 @@
-import { exportedSecretPrefix } from '@eudiplo/config-format/tenant-placeholders.js';
 import { Injectable, signal } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { configPortabilityControllerExportDocument } from '@eudiplo/sdk-core';
@@ -78,14 +77,9 @@ export class ConfigDocumentService {
     this.running.update((running) => new Set(running).add(key));
     try {
       const placeholders = await this.download(kind, id);
-      // Secrets are `${env:…}` references in the tenant's namespace.
+      // Secrets are `${env:…}` references to the tenant's own variables.
       if (placeholders.length) {
-        // The prefix the backend names the tenant's exported secrets with.
-        const tenantId = this.jwt.getTenantId();
-        const grants = tenantId
-          ? `${exportedSecretPrefix(tenantId)}*`
-          : 'the prefix of this tenant';
-        const message = `Configuration downloaded. Its secrets are secret references to environment variables (${placeholders.join(', ')}). For a config folder, set them in the backend's environment and grant ${grants} to this tenant in the secret policy (tenants.<id>.env); templates.tenant is not needed. To import the file under Config Portability without a secret policy, replace them with the values.`;
+        const message = `Configuration downloaded. Its secrets are secret references to environment variables of this tenant (${placeholders.join(', ')}). Set them in the backend's environment, or replace them with the values. To import the file into another tenant, rename them to that tenant's prefix (EUDIPLO_<TENANT>__) or replace them with the values.`;
         // Open until closed, whatever its length: this is the only place that names the variables.
         this.snackBar.open(message, 'Close', { duration: 0 });
       } else {

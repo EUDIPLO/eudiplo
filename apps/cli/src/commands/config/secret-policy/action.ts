@@ -11,8 +11,9 @@ export interface SuggestOptions {
 
 /**
  * `eudiplo config secret-policy suggest <CONFIG_FOLDER>`: prints the grants
- * and templates the folder's files need beyond its secret-policy.json, and
- * with `--write` merges them into the file.
+ * the folder's files need beyond its secret-policy.json, and the variables
+ * to rename into each tenant's own, `EUDIPLO_<TENANT>__…`; with `--write` it
+ * merges the grants into the file.
  *
  * @returns 1 when the backend would still refuse a reference or placeholder
  * of the folder with the suggested policy, otherwise 0
@@ -37,8 +38,7 @@ export async function runSecretPolicySuggest(
             `Secret policy file ${path}: ${(error as Error).message}`,
         );
     }
-    const additions =
-        suggestion.grants.length + suggestion.templates.length > 0;
+    const additions = suggestion.grants.length > 0;
     // Never write a file the CLI can tell the backend would refuse at
     // startup; it cannot see grants of EUDIPLO's own settings.
     const written =
@@ -55,11 +55,8 @@ export async function runSecretPolicySuggest(
                   {
                       policy: path,
                       exists: existing !== undefined,
-                      add: {
-                          grants: suggestion.grants,
-                          templates: suggestion.templates,
-                      },
-                      rewrites: suggestion.rewrites,
+                      add: { grants: suggestion.grants },
+                      renames: suggestion.renames,
                       problems: suggestion.problems,
                       written,
                   },
@@ -71,7 +68,7 @@ export async function runSecretPolicySuggest(
                   written,
               }),
     );
-    return suggestion.problems.length > 0 ? 1 : 0;
+    return suggestion.problems.length + suggestion.renames.length > 0 ? 1 : 0;
 }
 
 /** The indentation of `text`, so that a rewritten file keeps its style. */
@@ -92,30 +89,24 @@ function formatSuggestion(
         `Secret policy: ${path}${exists ? "" : " (does not exist yet)"}`,
         "",
     ];
-    const additions = [
-        ...suggestion.grants.map(
-            (grant) =>
-                `+ ${grant.scope}.${grant.source}: ${quoted(grant.pattern)}  (${grant.files.join(", ")})`,
-        ),
-        ...suggestion.templates.map(
-            (template) =>
-                `+ templates.tenant: ${quoted(template.variable)}  (${template.files.join(", ")})`,
-        ),
-    ];
-    if (additions.length > 0)
-        lines.push("Grants and templates the folder needs:", ...additions, "");
-    else
+    const additions = suggestion.grants.map(
+        (grant) =>
+            `+ ${grant.scope}.${grant.source}: ${quoted(grant.pattern)}  (${grant.files.join(", ")})`,
+    );
+    if (suggestion.renames.length > 0)
         lines.push(
-            "The policy already grants every secret reference and placeholder variable of the folder.",
+            "Rename these variables to the tenant's own, which need no grant (in the files and in the backend's environment):",
+            ...suggestion.renames.map(
+                (rename) =>
+                    `  ${rename.variable} -> ${rename.rename}  (${rename.files.join(", ")})`,
+            ),
             "",
         );
-    if (suggestion.rewrites.length > 0)
+    if (additions.length > 0)
+        lines.push("Grants the folder needs:", ...additions, "");
+    else if (suggestion.renames.length === 0)
         lines.push(
-            "Write these placeholders in secret fields as secret references (the grants above assume it):",
-            ...suggestion.rewrites.map(
-                (rewrite) =>
-                    `  ${rewrite.file} ${rewrite.path}: ${rewrite.placeholder} -> ${rewrite.reference}`,
-            ),
+            "The policy already grants every secret reference of the folder, and every variable is the tenant's own.",
             "",
         );
     if (suggestion.problems.length > 0)

@@ -10,6 +10,7 @@ import {
     serializeDocument,
 } from "@eudiplo/config-format/config-format.js";
 import { readConfigFileValues } from "@eudiplo/config-format/config-values.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     compareCodePoints,
     imageContentType,
@@ -325,6 +326,7 @@ export class ConfigFolderBundleService {
             for (const filePath of this.resourceFiles(tenantRoot, resource)) {
                 try {
                     const { document, issues } = this.loadResourceDocument(
+                        tenantId,
                         resource,
                         filePath,
                     );
@@ -371,10 +373,15 @@ export class ConfigFolderBundleService {
     }
 
     private loadResourceDocument(
+        tenantId: string,
         resource: TenantFolderResource,
         filePath: string,
     ): { document: ConfigDocument; issues: ConfigMigrationIssue[] } {
-        const rawPayload = parseJsonFile(filePath);
+        const rawPayload = this.secretFieldReferencesOf(
+            tenantId,
+            resource.kind,
+            parseJsonFile(filePath),
+        ) as ReturnType<typeof parseJsonFile>;
         // Bare and as a document, so that neither form hides one. Checked
         // before the placeholders, and reported with their errors, so that
         // one of them does not hide the other.
@@ -395,6 +402,7 @@ export class ConfigFolderBundleService {
                 rawPayload,
                 resource.kind === "KmsConfig" ? "tenant-kms" : "tenant",
                 "keep",
+                tenantId,
             );
         } catch (error) {
             if (identifiers.length === 0) throw error;
@@ -444,6 +452,37 @@ export class ConfigFolderBundleService {
             );
         }
         return { document: result.document, issues: result.issues };
+    }
+
+    /**
+     * A file's document with each whole `${NAME}` of a secret field read as
+     * the secret reference `${env:NAME}`, before its placeholders are filled
+     * in: a secret field reads its variable when it is used, and the value is
+     * never stored (secretFieldReferences).
+     *
+     * @throws Error naming each `${NAME:default}` in a secret field, which has
+     * no default
+     */
+    private secretFieldReferencesOf(
+        tenantId: string,
+        kind: ConfigResourceKind,
+        payload: unknown,
+    ): unknown {
+        const spec = (payload as { spec?: unknown } | null)?.spec;
+        if (spec === undefined) return payload;
+        const read = secretFieldReferences(kind, spec, {
+            type: "tenant",
+            tenantId,
+        });
+        if (read.issues.length > 0)
+            throw new Error(
+                read.issues
+                    .map((issue) => `spec.${issue.path}: ${issue.message}`)
+                    .join("; "),
+            );
+        return read.spec === spec
+            ? payload
+            : { ...(payload as object), spec: read.spec };
     }
 
     /**
