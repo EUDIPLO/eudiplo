@@ -100,3 +100,4 @@ export { MdocImageFieldsByteFormat1788210000000 } from "./1788210000000-MdocImag
 export { AddCredentialConfigVersions1788300000000 } from "./1788300000000-AddCredentialConfigVersions.js";
 export { AddStatusListPublication1788400000000 } from "./1788400000000-AddStatusListPublication.js";
 export { AddTenantStatusListPublication1788400000001 } from "./1788400000001-AddTenantStatusListPublication.js";
+export { AddSignedMetadataToIssuanceConfig1788500000000 } from "./1788500000000-AddSignedMetadataToIssuanceConfig.js";

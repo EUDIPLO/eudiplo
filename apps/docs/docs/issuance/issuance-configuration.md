@@ -34,7 +34,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/config" \
   -d @issuance.json
 ```
 
-`POST /api/issuer/config` creates the configuration or updates it field by field: each top-level field you send replaces the stored value as a whole (an `authorizationServers` array replaces all servers), fields you leave out keep their stored value, and `null` clears the settings that accept it (`federation`, `registrationCertificate`, `txCodeMaxAttempts`, `offerLifetimeSeconds`). `GET /api/issuer/config` returns it; if none exists, a caller with `issuance:manage` creates a default one (a single built-in authorization server), and a caller that only reads gets the default without storing it. To manage it as a file, see [Configuration as code](../operate/configuration-as-code.md).
+`POST /api/issuer/config` creates the configuration or updates it field by field: each top-level field you send replaces the stored value as a whole (an `authorizationServers` array replaces all servers), fields you leave out keep their stored value, and `null` clears the settings that accept it (`federation`, `registrationCertificate`, `txCodeMaxAttempts`, `offerLifetimeSeconds`, `signedMetadata`). `GET /api/issuer/config` returns it; if none exists, a caller with `issuance:manage` creates a default one (a single built-in authorization server), and a caller that only reads gets the default without storing it. To manage it as a file, see [Configuration as code](../operate/configuration-as-code.md).
 
 **Check:** `GET /.well-known/openid-credential-issuer/issuers/{tenant}` shows your `display`, the `authorization_servers` and the endpoints. Until the configuration exists, the well-known metadata and JWKS endpoints of the tenant answer `404`, as for a tenant that only verifies.
 
@@ -55,6 +55,34 @@ curl -X POST "$EUDIPLO_URL/api/issuer/config" \
 | `walletAttestationStatusCheckMode` | unset (`best_effort`) | How the status list of a key attestation is checked at the credential endpoint, and default for wallet attestations at the authorization servers: `strict`, `best_effort` or `disabled`. `null` restores the default. See [Wallet and key attestation](../trust/attestation.md#2-require-wallet-attestation) and [key attestation](../trust/attestation.md#3-require-key-attestation). |
 | `federation` | none | See [OpenID Federation](../trust/federation.md). |
 | `registrationCertificate` | none | Publish a registration certificate in `issuer_info`. See [Registration certificates](../trust/registration-certificates.md). |
+| `signedMetadata` | unset (signed with the default access key chain) | Signed issuer metadata for wallets that ask for a JWT (11.0). `enabled: false` turns signing off, `keyChainId` names another access key chain, `lifetimeSeconds` sets `exp` (`60` to `31536000`, default `86400`). See [Signed metadata](#signed-metadata). |
+
+### Signed metadata
+
+Wallets that need to authenticate the issuer beyond TLS can ask for the metadata as a signed JWT ([OpenID4VCI 1.0, Section 12.2.3](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-signed-metadata); [HAIP 1.0, Section 4.1](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)). EUDIPLO signs it by default with the tenant's [default access key chain](../trust/keys-and-certificates.md#default-access-key-chain). `GET /.well-known/openid-credential-issuer/issuers/{tenant}` answers by the `Accept` header:
+
+| `Accept` | Answer |
+| --- | --- |
+| prefers `application/jwt`, for example `application/jwt` or `application/jwt, application/json` | `Content-Type: application/jwt`: a JWS with `typ` `openidvci-issuer-metadata+jwt`, `alg` of the key chain and its certificate chain in `x5c`, without the trust anchor. The payload has every metadata parameter as a top-level claim, plus `sub` and `iss` (the credential issuer identifier), `iat`, and `exp` (`iat` + `lifetimeSeconds`). |
+| missing, `*/*`, `application/json`, or prefers JSON (`application/jwt;q=0.5, application/json`) | `Content-Type: application/json`: the unsigned metadata. |
+
+Every metadata answer carries `Vary: Accept`, so caches in front of EUDIPLO keep both forms apart. EUDIPLO signs the metadata on every request.
+
+`signedMetadata` changes the defaults:
+
+```json
+{
+    "signedMetadata": { "keyChainId": "issuer-access", "lifetimeSeconds": 3600 }
+}
+```
+
+- `keyChainId` signs with this key chain instead of the default access key chain, for example a certificate a registrar issued for the issuer. It must belong to the tenant, have usage type `access` and a certificate issued by a CA: HAIP forbids a self-signed signing certificate. An internal chain (`"type": "internalChain"`) or a certificate from your PKI or a registrar qualifies; a standalone key chain with its self-signed certificate does not. Saving another key chain is refused with `400`, and a configuration import reports `KEY_CHAIN_USAGE_MISMATCH` for another usage type, `KEY_CHAIN_CERTIFICATE_REFUSED` for a self-signed certificate, or `MISSING_RESOURCE_REFERENCE`, at `/spec/signedMetadata/keyChainId`; for a key chain that comes in the same bundle, the plan checks only the usage type and applying checks the certificate. While the issuance configuration names the key chain, deleting it is refused with `KEY_CHAIN_IN_USE`. When it can no longer sign, for example because a rotation or an import left it with another usage type or a certificate that is expired or self-signed, the backend log names the key chain and the reason; the answer to the wallet gives neither.
+- `lifetimeSeconds` sets `exp`, from `60` to `31536000` seconds; the default is one day.
+- `enabled: false` serves the unsigned JSON with `Content-Type: application/json` to every request, as Section 12.2.2 allows.
+
+The default access key chain is not checked for a CA-issued certificate. A self-signed default still signs, but HAIP wallets reject it; name a CA-issued key chain in `keyChainId` for them. When signing fails, for example because the tenant has no access key chain, a request that also accepts JSON (`application/jwt, application/json` or `*/*`) gets the unsigned JSON with `Content-Type: application/json`, and the log says why; a request for `application/jwt` only answers `500`.
+
+**Check:** `curl -H "Accept: application/jwt" "$EUDIPLO_URL/.well-known/openid-credential-issuer/issuers/{tenant}"` returns a JWT; decode its header and verify the signature with the first `x5c` certificate.
 
 ### Encryption flags
 

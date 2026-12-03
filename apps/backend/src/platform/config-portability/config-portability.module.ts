@@ -91,6 +91,10 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
             useClass: ConfigGenerationInterceptor,
         },
     ],
-    exports: [ConfigResourceCoreModule, ConfigOwnershipService],
+    exports: [
+        ConfigResourceCoreModule,
+        ConfigOwnershipService,
+        ConfigBundleService,
+    ],
 })
 export class ConfigPortabilityModule {}

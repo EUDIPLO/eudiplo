@@ -1,4 +1,4 @@
-import { X509Certificate } from "node:crypto";
+import { keyChainCertificateIssuer, parseLeaf } from "./certificate-issuer.js";
 
 /** What the default access key chain rule needs to know about a key chain. */
 export interface AccessKeyChainCandidate {
@@ -78,9 +78,9 @@ function accessCertificateKind(
     >,
 ): AccessCertificateKind {
     if (candidate.rootCertificate) return AccessCertificateKind.InternalChain;
-    const leaf = parseLeaf(candidate.activeCertificate);
-    if (!leaf || isSelfSigned(leaf)) return AccessCertificateKind.SelfSigned;
-    return AccessCertificateKind.ExternallyIssued;
+    return keyChainCertificateIssuer(candidate) === "ca"
+        ? AccessCertificateKind.ExternallyIssued
+        : AccessCertificateKind.SelfSigned;
 }
 
 function rankCertificate(
@@ -93,28 +93,6 @@ function rankCertificate(
         new Date(leaf.validFrom) <= now &&
         now <= new Date(leaf.validTo);
     return { kind: accessCertificateKind(candidate), validity: valid ? 0 : 1 };
-}
-
-function parseLeaf(pem: string): X509Certificate | undefined {
-    const leaf =
-        /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(
-            pem,
-        )?.[0];
-    if (!leaf) return undefined;
-    try {
-        return new X509Certificate(leaf);
-    } catch {
-        return undefined;
-    }
-}
-
-/**
- * Same issuer as subject, as the self-signed certificate of a new standalone
- * key chain has. `checkIssued` is not used: it also checks the key usage, and
- * a self-signed leaf without `keyCertSign` would count as externally issued.
- */
-function isSelfSigned(certificate: X509Certificate): boolean {
-    return certificate.issuer === certificate.subject;
 }
 
 function compareIds(a: string, b: string): number {

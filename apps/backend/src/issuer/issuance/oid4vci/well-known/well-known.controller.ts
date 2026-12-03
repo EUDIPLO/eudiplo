@@ -1,7 +1,12 @@
-import { Controller, Get, Header, Param, Res } from "@nestjs/common";
-import { ApiOperation, ApiProduces, ApiTags } from "@nestjs/swagger";
-import { Response } from "express";
-import { ContentType } from "../../../../shared/utils/media-type/media-type.decorator.js";
+import { Controller, Get, Header, Param, Req, Res } from "@nestjs/common";
+import {
+    ApiHeader,
+    ApiOperation,
+    ApiProduces,
+    ApiResponse,
+    ApiTags,
+} from "@nestjs/swagger";
+import type { Request, Response } from "express";
 import { MediaType } from "../../../../shared/utils/media-type/media-type.enum.js";
 import { JwksResponseDto } from "./dto/jwks-response.dto.js";
 import { WellKnownService } from "./well-known.service.js";
@@ -19,34 +24,52 @@ export class WellKnownController {
     constructor(private readonly wellKnownService: WellKnownService) {}
 
     /**
-     * Retrieves the OpenID4VCI issuer metadata for a given tenant.
-     * @param tenantId
-     * @param contentType
-     * @returns
+     * The Credential Issuer metadata of a tenant (OpenID4VCI 1.0 Section
+     * 12.2.2). A request whose `Accept` header prefers `application/jwt` gets
+     * a signed JWT unless `signedMetadata.enabled` of the issuance
+     * configuration is false; every other request gets the unsigned JSON
+     * document. `Content-Type` names what was returned.
      */
     @ApiOperation({
         summary: "Get OpenID4VCI issuer metadata",
-        description: "Returns the OpenID4VCI issuer metadata.",
+        description:
+            "Returns the Credential Issuer metadata as JSON (application/json). A request that prefers application/jwt gets it as a JWT (typ openidvci-issuer-metadata+jwt, x5c header) signed with the tenant's default access key chain, or the one signedMetadata.keyChainId of the issuance configuration names, unless signedMetadata.enabled is false. When signing fails and the request also accepts JSON, the unsigned JSON is returned.",
     })
-    //we can not set the accept in the apiheader via swagger.
+    @ApiHeader({
+        name: "Accept",
+        required: false,
+        description:
+            "application/jwt asks for signed metadata; application/json or no header gives unsigned metadata.",
+    })
     @ApiProduces(MediaType.APPLICATION_JSON, MediaType.APPLICATION_JWT)
+    @ApiResponse({
+        status: 200,
+        description:
+            "The metadata: JSON, or a signed JWT when requested, unless signedMetadata.enabled is false.",
+    })
     @Get(".well-known/openid-credential-issuer/issuers/:tenantId")
     async issuerMetadata(
+        @Req() req: Request,
         @Res({ passthrough: true }) res: Response,
-        @ContentType() contentType: MediaType,
         @Param("tenantId") tenantId: string,
     ) {
+        const wantsJwt =
+            req.accepts([
+                MediaType.APPLICATION_JSON,
+                MediaType.APPLICATION_JWT,
+            ]) === MediaType.APPLICATION_JWT;
+        // The answer depends on the Accept header, for caches as well;
+        // set before the call so that error answers carry it too.
+        res.vary("Accept");
+        // Whether the wallet would also take JSON when signing fails.
+        const acceptsJson = req.accepts(MediaType.APPLICATION_JSON) !== false;
         const result = await this.wellKnownService.getIssuerMetadata(
             tenantId,
-            contentType,
+            wantsJwt,
+            acceptsJson,
         );
-
-        // Set Content-Type header based on requested media type
-        if (contentType === MediaType.APPLICATION_JWT) {
-            res.setHeader("Content-Type", MediaType.APPLICATION_JWT);
-        }
-
-        return result;
+        res.type(result.mediaType);
+        return result.body;
     }
 
     /**

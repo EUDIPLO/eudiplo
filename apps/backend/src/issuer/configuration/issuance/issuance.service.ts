@@ -43,6 +43,10 @@ import {
 } from "./domain/issuance-configuration.js";
 import { federationEntityIdProblem } from "./domain/own-federation-entity.js";
 import {
+    type SignedMetadataSettings,
+    signedMetadataKeyChainRefusal,
+} from "./domain/signed-metadata.js";
+import {
     REMOVED_CHAINED_VP_MESSAGE,
     usesRemovedChainedVp,
 } from "./domain/removed-authorization-servers.js";
@@ -395,6 +399,11 @@ export class IssuanceService {
             configuredAuthorizationServers,
             existingConfig.authorizationServers,
         );
+        await this.assertSignedMetadataKeyChain(
+            tenantId,
+            (filteredValue as Partial<IssuanceDto>).signedMetadata,
+            existingConfig.signedMetadata,
+        );
         // Only when this change sets authorizationServers, so other changes
         // are not refused for a reference the policy no longer grants; then
         // every server is checked, so a changed issuer is checked again.
@@ -513,6 +522,26 @@ export class IssuanceService {
         }
     }
 
+    /**
+     * Refuses a `signedMetadata.keyChainId` that names no access key chain
+     * with a CA-issued certificate. Like `token.signingKeyId`, only a value
+     * this change sets is checked; a stored one that stops qualifying fails
+     * the signed metadata requests until it is fixed.
+     */
+    private async assertSignedMetadataKeyChain(
+        tenantId: string,
+        signedMetadata: SignedMetadataSettings | null | undefined,
+        stored: SignedMetadataSettings | null | undefined,
+    ): Promise<void> {
+        const keyChainId = signedMetadata?.keyChainId;
+        if (!keyChainId || keyChainId === stored?.keyChainId) return;
+        const [keyChain] = await this.keyChainService.getEntities(tenantId, [
+            keyChainId,
+        ]);
+        const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
+        if (refusal) throw new BadRequestException(refusal);
+    }
+
     private sanitizeIssuanceConfigForLog(
         config: IssuanceConfig,
     ): Record<string, unknown> {
@@ -605,6 +634,7 @@ export class IssuanceService {
             credentialRequestEncryption: config.credentialRequestEncryption,
             txCodeMaxAttempts: config.txCodeMaxAttempts,
             offerLifetimeSeconds: config.offerLifetimeSeconds,
+            signedMetadata: config.signedMetadata,
         };
     }
 }
