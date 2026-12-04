@@ -108,7 +108,6 @@ import {
 import {
     clientSecretValue,
     referenceWithoutPolicy,
-    SecretFieldReferenceError,
 } from "./client-secret-reference.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
@@ -147,6 +146,8 @@ import {
     externalKeyIds,
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
+import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { SecretFieldReferenceError } from "./secret-field-reference.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
 const OMITTED_FIELDS = new Set([
@@ -731,7 +732,28 @@ export class ConfigBundleService {
             // of the backend with them. In a folder bundle the loader has
             // filled in the placeholders it could.
             const placeholders = readDocumentFile(result.document);
-            const wholePlaceholders = wholePlaceholderPaths(placeholders);
+            // A private key that is a reference is read once, here and on
+            // apply, and checked and compared as the key it reads.
+            const keys = await keyChainPrivateKeys(
+                this.secrets,
+                tenantId,
+                result.document.kind,
+                result.document.spec,
+            );
+            const keyDocument = keys
+                ? {
+                      ...result.document,
+                      spec: keys.spec as typeof result.document.spec,
+                  }
+                : result.document;
+            // A key that cannot be read is no invalid key: its refusal is
+            // reported instead.
+            const wholePlaceholders = keys?.refused.length
+                ? new Set([
+                      ...(wholePlaceholderPaths(placeholders) ?? []),
+                      ...keys.refused.map((refusal) => refusal.path),
+                  ])
+                : wholePlaceholderPaths(placeholders);
             upgradedDocuments.push(result.document);
             const exists = await this.exists(
                 tenantId,
@@ -765,7 +787,7 @@ export class ConfigBundleService {
                     resource: reference,
                 })),
                 ...this.documentValidationService.validate(
-                    result.document,
+                    keyDocument,
                     wholePlaceholders,
                 ),
             );
@@ -975,9 +997,22 @@ export class ConfigBundleService {
                         ? { unchanged: true, changes: [] }
                         : await this.compareDocument(
                               tenantId,
-                              result.document,
+                              keyDocument,
                               clientSecret,
                           );
+            }
+            // A key whose reference cannot be read fails on apply, unless
+            // the plan leaves the key chain as it is.
+            if (keys?.refused.length && !skipped && !comparison?.unchanged) {
+                for (const refusal of keys.refused)
+                    itemIssues.push({
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: `/spec${refusal.path}`,
+                        message: refusal.message,
+                        resource: reference,
+                    });
+                blocked = true;
             }
             // A client whose reference cannot be read fails on apply, unless
             // the plan leaves it as it is.

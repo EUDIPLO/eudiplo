@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { STATUS_LIST_PUBLICATION_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 import { BadRequestException } from "@nestjs/common";
 import type { SecretReferences } from "../../platform/secrets/application/secret-references.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
@@ -16,7 +17,7 @@ import {
 } from "./schemas/status-list-publication.schema.js";
 
 /** The field of the secret, as secret policies name it in `bound` grants. */
-export const STATUS_LIST_PUBLICATION_SECRET_FIELD = `Tenant:statusListPublication.${STATUS_LIST_PUBLICATION_SECRET_PATH}`;
+export { STATUS_LIST_PUBLICATION_SECRET_FIELD };
 
 /** Where the secret of a tenant's publication target is used. */
 export function statusListPublicationSecretUse(

@@ -22,7 +22,7 @@ export function buildJsonReport(all: TenantValidationResult[]) {
                 message: warning.message,
             })),
         })),
-        // The global kms.json, checked against the instance grants.
+        // The global kms.json, whose secret references are checked as the instance's.
         ...(instance
             ? {
                   instance: {

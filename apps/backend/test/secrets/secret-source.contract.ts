@@ -1,4 +1,3 @@
-import type { SecretReference } from "@eudiplo/config-format/config-values.js";
 import { describe, expect, it } from "vitest";
 import type { SecretSource } from "../../src/platform/secrets/ports/secret-source.js";
 import { reference } from "./secret-test-sources.js";
@@ -9,13 +8,11 @@ export interface SecretSourceContractSetup {
     present: { reference: string; value: string };
     /** A reference the source answers it does not hold. */
     missing: string;
-    /** Grant patterns of the source, valid for the instance. */
-    patterns: string[];
     /**
-     * References of the source to check the patterns against; none names
-     * something the source refuses (such as a setting of EUDIPLO).
+     * References of the source that it refuses to no scope, such as no
+     * setting of EUDIPLO; defaults to `present` and `missing`.
      */
-    references: string[];
+    accepted?: string[];
 }
 
 const FOREIGN: Record<string, string> = {
@@ -24,8 +21,8 @@ const FOREIGN: Record<string, string> = {
 };
 
 /**
- * What every SecretSource promises, and what SecretPolicy relies on to keep
- * tenants apart: run it from the spec of each adapter.
+ * What every SecretSource promises, and what SecretPolicy relies on: run it
+ * from the spec of each adapter.
  */
 export function secretSourceContract(
     name: string,
@@ -46,58 +43,21 @@ export function secretSourceContract(
             ).toBeUndefined();
         });
 
-        it("accepts its patterns for the instance", () => {
-            const { source, patterns } = setup();
-            for (const pattern of patterns)
-                expect(
-                    source.validatePattern(pattern, "instance"),
-                    pattern,
-                ).toBe(undefined);
-        });
-
-        it("never places a reference of another source inside a pattern", () => {
-            const { source, patterns } = setup();
-            const foreign = reference(FOREIGN[source.type]);
-            for (const pattern of patterns)
+        it("refuses none of its accepted references to any scope", () => {
+            const { source, present, missing, accepted } = setup();
+            for (const text of accepted ?? [present.reference, missing])
                 for (const scope of ["tenant", "instance"] as const)
                     expect(
-                        source.within(foreign, pattern, scope),
-                        pattern,
-                    ).toBe(false);
+                        source.refusal(reference(text), scope),
+                        `${text} for ${scope}`,
+                    ).toBeUndefined();
         });
 
-        it("keeps contains, overlaps and within consistent", () => {
-            const { source, patterns, references } = setup();
-            const refs: SecretReference[] = references.map(reference);
-            for (const outer of patterns) {
-                expect(source.contains(outer, outer), outer).toBe(true);
-                for (const inner of patterns) {
-                    const pair = `${outer} ${inner}`;
-                    expect(source.overlaps(outer, inner), pair).toBe(
-                        source.overlaps(inner, outer),
-                    );
-                    if (!source.contains(outer, inner)) continue;
-                    expect(source.overlaps(outer, inner), pair).toBe(true);
-                    for (const ref of refs)
-                        for (const scope of ["tenant", "instance"] as const)
-                            if (source.within(ref, inner, scope))
-                                expect(
-                                    source.within(ref, outer, scope),
-                                    `${ref.reference} in ${pair}`,
-                                ).toBe(true);
-                }
-                // A reference inside two patterns means they overlap.
-                for (const other of patterns)
-                    for (const ref of refs)
-                        if (
-                            source.within(ref, outer, "instance") &&
-                            source.within(ref, other, "instance")
-                        )
-                            expect(
-                                source.overlaps(outer, other),
-                                `${ref.reference} in ${outer} and ${other}`,
-                            ).toBe(true);
-            }
+        it("leaves a reference of another source to that source", () => {
+            const { source } = setup();
+            const foreign = reference(FOREIGN[source.type]);
+            for (const scope of ["tenant", "instance"] as const)
+                expect(source.refusal(foreign, scope), scope).toBeUndefined();
         });
     });
 }

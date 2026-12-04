@@ -642,6 +642,90 @@ describe("config plan / import with a tenant folder", () => {
         expect(output.stdout + output.stderr).not.toContain("s3cr3t-value");
     });
 
+    it("keeps a whole ${NAME} in a key chain's d, a kms.json credential and the publication key of info.json as references, not filled in from --allow-env", async () => {
+        context.env.EUDIPLO_ACME__KEY_D = "private-key-value";
+        context.env.EUDIPLO_ACME__VAULT_TOKEN = "vault-token-value";
+        context.env.EUDIPLO_ACME__STATUS_SECRET = "status-secret-value";
+        await writeConfig(join(tenant, "info.json"), {
+            name: "Acme",
+            statusListPublication: {
+                type: "s3",
+                endpoint: "https://s3.eu-central-1.amazonaws.com",
+                region: "eu-central-1",
+                bucket: "status",
+                accessKeyId: "AKIAEXAMPLE",
+                secretAccessKey: "${EUDIPLO_ACME__STATUS_SECRET}",
+                publicBaseUrl: "https://status.example.com",
+            },
+        });
+        await writeJson(join(tenant, "kms.json"), {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: "${EUDIPLO_ACME__VAULT_TOKEN}",
+                },
+            ],
+        });
+        await writeConfig(join(tenant, "key-chains", "status.json"), {
+            id: "status",
+            usageType: "statusList",
+            keySource: {
+                type: "private-jwk",
+                jwk: {
+                    crv: "P-256",
+                    kty: "EC",
+                    x: "sSdNHYiCOK0E8lNE9rUQLUN3MbVeDnxjRwVwRiI9BqY",
+                    y: "xRP83r38x_MYGsteGhUW25Q0XVXA-ZRXlP38a8URPDg",
+                    alg: "ES256",
+                    d: "${EUDIPLO_ACME__KEY_D}",
+                },
+            },
+        });
+
+        const code = await runPortabilityCommand(
+            "plan",
+            config,
+            {
+                positionals: ["acme"],
+                flags: {
+                    "allow-env":
+                        "EUDIPLO_ACME__PORTAL_SECRET,EUDIPLO_ACME__KEY_D,EUDIPLO_ACME__VAULT_TOKEN,EUDIPLO_ACME__STATUS_SECRET",
+                },
+            },
+            context,
+        );
+
+        expect(code).toBe(0);
+        const bundle = await sentBundle(bundleCalls(context)[0][1]);
+        const spec = (schema: string) =>
+            bundle.documents.find((document) =>
+                String(document.$schema).includes(schema),
+            )?.spec;
+        expect(spec("TenantConfigFile")).toMatchObject({
+            statusListPublication: {
+                secretAccessKey: "${env:EUDIPLO_ACME__STATUS_SECRET}",
+            },
+        });
+        expect(spec("KmsConfigFile")).toMatchObject({
+            providers: [{ vaultToken: "${env:EUDIPLO_ACME__VAULT_TOKEN}" }],
+        });
+        expect(spec("KeyChainConfigFile")).toMatchObject({
+            keySource: { jwk: { d: "${env:EUDIPLO_ACME__KEY_D}" } },
+        });
+        expect(output.stderr).not.toContain("Unresolved placeholder");
+        const sent = JSON.stringify(bundle.documents);
+        for (const value of [
+            "private-key-value",
+            "vault-token-value",
+            "status-secret-value",
+        ]) {
+            expect(sent).not.toContain(value);
+            expect(output.stdout + output.stderr).not.toContain(value);
+        }
+    });
+
     it("refuses ${NAME:default} in a client secret before sending the folder", async () => {
         await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
@@ -967,6 +1051,7 @@ function kindOf(path: string): ConfigResourceKind | undefined {
         return "KeyChainDefaults";
     if (normalized.endsWith("/issuance/issuance.json")) return "IssuanceConfig";
     if (normalized.includes("/clients/")) return "Client";
+    if (normalized.includes("/key-chains/")) return "KeyChain";
     return undefined;
 }
 

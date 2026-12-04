@@ -19,11 +19,14 @@ variables, `EUDIPLO_<TENANT>__…`, and never in `defaultProvider` or the `id`
 of a provider; neither file resolves the variables of EUDIPLO
 itself, apart from a few
 ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)).
-The `${VAR}` examples of the fields below work in the global file; in a
-tenant file, write a credential as a
+A credential is the exception: a whole `${VAR}` there is the
 [secret reference](../operate/kms.md#secret-references-in-a-tenant-kmsjson)
-such as `${env:EUDIPLO_ACME__VAULT_TOKEN}` instead.
+`${env:VAR}`, read when the provider is used, so an unset variable fails the
+key operation instead. In a tenant file it names one of the tenant's own
+variables, such as `${EUDIPLO_ACME__VAULT_TOKEN}`, unless a bound grant of
+the secret policy allows another.
 The body of `PUT /api/key-chain/providers/config` accepts no new placeholders
+outside a credential
 ([placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
 A tenant file can also name a PKCS#11 `library` or an mTLS file only if
 `KMS_TENANT_FILES` lists it, and its `aws-kms` providers need `accessKeyId` and

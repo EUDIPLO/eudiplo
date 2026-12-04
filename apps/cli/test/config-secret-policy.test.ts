@@ -10,14 +10,6 @@ import { describe, expect, it } from "vitest";
 import { runCli } from "../src/runtime.js";
 import type { CommandContext } from "../src/types.js";
 
-const vaultSource = {
-    vault: {
-        address: "https://vault.example",
-        auth: { method: "token" },
-        mounts: { kv: { version: 2 } },
-    },
-};
-
 describe("eudiplo config validate: secret references against the secret policy", () => {
     it("passes a reference to the tenant's own variables without a grant or a policy file", async () => {
         const { context, output, cwd } = await createContext();
@@ -129,22 +121,32 @@ describe("eudiplo config validate: secret references against the secret policy",
         );
     });
 
-    it("checks vault references against the mounts and grants of the policy", async () => {
+    it("checks vault references against SECRET_VAULT_MOUNTS and the tenant's own path", async () => {
         const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
         await writeTenant(cwd, "acme");
-        await writeWebhook(cwd, "acme", "${vault:kv/tenants/acme/shop#key}");
-        await writePolicy(cwd, {
-            sources: vaultSource,
-            tenants: { "*": { vault: ["kv/tenants/{tenant}/"] } },
-        });
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/acme/shop#key}");
+        await writePolicy(cwd, {});
 
-        const code = await runCli(
+        const passed = await runCli(
             ["config", "validate", "tenants", cwd],
             context,
         );
 
         expect(output.stdout).toContain("PASS acme");
-        expect(code).toBe(0);
+        expect(passed).toBe(0);
+
+        await writeWebhook(cwd, "acme", "${vault:kv/tenants/acme/shop#key}");
+        output.stdout = "";
+        const refused = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(refused).toBe(1);
+        expect(output.stdout).toContain(
+            "${vault:kv/tenants/acme/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own",
+        );
     });
 
     it("keeps a secret of kms.json to its credentials, as the backend does", async () => {
@@ -181,11 +183,11 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(output.stdout).not.toContain("not-a-name");
     });
 
-    it("checks the global kms.json against the instance grants", async () => {
+    it("checks the global kms.json as the instance's, which may name any variable", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
-        await writeGlobalKms(cwd, "${env:OPERATOR_VAULT_TOKEN}");
-        await writePolicy(cwd, { instance: { env: ["OTHER_*"] } });
+        await writeGlobalKms(cwd, "${vault:kv/operator/kms#token}");
+        await writePolicy(cwd, {});
 
         const refused = await runCli(
             ["config", "validate", "tenants", cwd],
@@ -195,11 +197,11 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(refused).toBe(1);
         expect(output.stdout).toContain("FAIL instance (global kms.json)");
         expect(output.stdout).toContain(
-            "providers[0].vaultToken: ${env:OPERATOR_VAULT_TOKEN} is refused: no grant of the instance covers it",
+            "providers[0].vaultToken: ${vault:kv/operator/kms#token} is refused: the source 'vault' is not configured on this instance",
         );
         expect(output.stdout).toContain("in the global kms.json.");
 
-        await writePolicy(cwd, { instance: { env: ["OPERATOR_*"] } });
+        await writeGlobalKms(cwd, "${env:OPERATOR_VAULT_TOKEN}");
         output.stdout = "";
         const passed = await runCli(
             ["config", "validate", "tenants", cwd, "--format", "json"],
@@ -219,10 +221,7 @@ describe("eudiplo config validate: secret references against the secret policy",
         await writeTenant(cwd, "acme");
         await writeWebhook(cwd, "acme", "${vault:kv/tenants/acme/shop#key}");
         // Ignored: the instance has no policy file.
-        await writePolicy(cwd, {
-            sources: vaultSource,
-            tenants: { "*": { vault: ["kv/tenants/{tenant}/"] } },
-        });
+        await writePolicy(cwd, { sources: {} });
 
         const refused = await runCli(
             ["config", "validate", "tenants", cwd, "--no-secret-policy"],
@@ -250,15 +249,42 @@ describe("eudiplo config validate: secret references against the secret policy",
         [
             "an env grant to a tenant",
             { tenants: { acme: { env: ["SHOP_*"] } } },
-            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
+            "tenants.acme: env grants were removed: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant",
         ],
         [
-            "an instance grant inside a tenant's variables",
-            { instance: { env: ["EUDIPLO_ACME__*"] } },
-            "instance.env: 'EUDIPLO_ACME__*': lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
+            "a vault grant to a tenant",
+            { tenants: { acme: { vault: ["kv/acme/"] } } },
+            "tenants.acme: vault grants were removed: a tenant's Vault secrets are those below <mount>/eudiplo/<tenant>/ and need no grant",
+        ],
+        [
+            "instance grants",
+            { instance: { env: ["OPERATOR_*"] } },
+            "(root): instance was removed",
+        ],
+        [
+            "sources",
+            { sources: { vault: { address: "https://vault.example" } } },
+            "(root): sources was removed: configure Vault with the SECRET_VAULT_* environment variables",
+        ],
+        [
+            "a bound grant inside another tenant's variables",
+            {
+                tenants: {
+                    acme: {
+                        bound: [
+                            {
+                                ref: "${env:EUDIPLO_BETA__SHOP_KEY}",
+                                fields: ["WebhookEndpoint:auth.config.value"],
+                                destinations: ["https://shop.example"],
+                            },
+                        ],
+                    },
+                },
+            },
+            "tenants.acme.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
         ],
     ])(
-        "stops on grants the backend refuses: %s",
+        "stops on a policy the backend refuses: %s",
         async (_name, policy, message) => {
             const { context, output, cwd } = await createContext();
             await writeTenant(cwd, "acme");
@@ -280,7 +306,8 @@ describe("eudiplo config validate: reports with the global kms.json", () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
         await writeWebhook(cwd, "acme", "${env:SHOP_KEY}");
-        await writeGlobalKms(cwd, "${env:OPERATOR_VAULT_TOKEN}");
+        // No Vault mount is listed (SECRET_VAULT_MOUNTS).
+        await writeGlobalKms(cwd, "${vault:kv/operator/kms#token}");
         await writePolicy(cwd, {});
 
         expect(
@@ -327,25 +354,32 @@ describe("eudiplo config validate: reports with the global kms.json", () => {
 });
 
 describe("eudiplo config secret-policy suggest", () => {
-    it("suggests the grants and renames a folder needs and merges the grants with --write", async () => {
+    it("suggests the renames and moves that make a folder's secrets the tenants' own", async () => {
         const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
         await writeTenant(cwd, "acme", "${SHOP_NAME}");
         await writeWebhook(cwd, "acme", "${env:SHOP_KEY}");
         // A whole ${NAME} in a secret field is the reference ${env:NAME}.
         await writeClient(cwd, "acme", "${CLIENT_SECRET}");
         await writeTenant(cwd, "beta");
         await writeWebhook(cwd, "beta", "${vault:kv/tenants/beta/shop#key}");
+        await writeTenantKms(
+            cwd,
+            "beta",
+            "${vault:kv/tenants/beta/shop#token}",
+        );
+        // The instance may name every key of a listed mount.
         await writeGlobalKms(cwd, "${vault:kv/operator/kms#token}");
-        const existing = { sources: vaultSource };
-        await writePolicy(cwd, existing);
 
         const code = await runCli(
             ["config", "secret-policy", "suggest", cwd],
             context,
         );
 
-        // The renames are left to the operator.
         expect(code).toBe(1);
+        expect(output.stdout).toContain(
+            `Secret policy: ${join(cwd, "secret-policy.json")} (none; no bound grants)`,
+        );
         expect(output.stdout).toContain(
             "Rename these variables to the tenant's own, which need no grant",
         );
@@ -359,35 +393,30 @@ describe("eudiplo config secret-policy suggest", () => {
             "  SHOP_NAME -> EUDIPLO_ACME__SHOP_NAME  (acme/info.json)",
         );
         expect(output.stdout).toContain(
-            '+ tenants.beta.vault: "kv/tenants/beta/shop#key"',
+            "Move these Vault secrets below the tenant's own path",
         );
+        // One secret, two keys: moved once.
         expect(output.stdout).toContain(
-            '+ instance.vault: "kv/operator/kms#token"  (kms.json)',
+            "  kv/tenants/beta/shop -> kv/eudiplo/beta/tenants/beta/shop  (beta/kms.json, beta/webhook-endpoints/shop.json)",
         );
-        // No env grants for a tenant, and no templates.
-        expect(output.stdout).not.toContain("+ tenants.acme");
-        expect(output.stdout).not.toContain("templates");
-        expect(output.stdout).toContain("Run with --write");
-        expect(await readPolicy(cwd)).toEqual(existing);
+        expect(output.stdout).not.toContain("operator");
+        expect(output.stdout).not.toContain("would still refuse");
+        expect(existsSync(join(cwd, "secret-policy.json"))).toBe(false);
 
-        output.stdout = "";
-        expect(
-            await runCli(
-                ["config", "secret-policy", "suggest", cwd, "--write"],
-                context,
-            ),
-        ).toBe(1);
-        expect(output.stdout).toContain("Added 2 entries");
-        expect(await readPolicy(cwd)).toEqual({
-            ...existing,
-            tenants: { beta: { vault: ["kv/tenants/beta/shop#key"] } },
-            instance: { vault: ["kv/operator/kms#token"] },
-        });
-
-        // With the variables renamed, the folder passes the policy it wrote.
+        // Renamed and moved, the folder passes.
         await writeTenant(cwd, "acme", "${EUDIPLO_ACME__SHOP_NAME}");
         await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
         await writeClient(cwd, "acme", "${EUDIPLO_ACME__CLIENT_SECRET}");
+        await writeWebhook(
+            cwd,
+            "beta",
+            "${vault:kv/eudiplo/beta/tenants/beta/shop#key}",
+        );
+        await writeTenantKms(
+            cwd,
+            "beta",
+            "${vault:kv/eudiplo/beta/tenants/beta/shop#token}",
+        );
         context.env.EUDIPLO_ACME__SHOP_NAME = "Shop";
         output.stdout = "";
         const validated = await runCli(
@@ -399,20 +428,22 @@ describe("eudiplo config secret-policy suggest", () => {
 
         output.stdout = "";
         expect(
-            await runCli(
-                ["config", "secret-policy", "suggest", cwd, "--write"],
-                context,
-            ),
+            await runCli(["config", "secret-policy", "suggest", cwd], context),
         ).toBe(0);
-        expect(output.stdout).toContain("The policy already grants");
+        expect(output.stdout).toContain(
+            "Every secret reference and variable of the folder is the tenant's own or covered by a bound grant.",
+        );
     });
 
-    it("reports the renames in its JSON output", async () => {
+    it("reports renames, moves and problems in its JSON output", async () => {
         const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
         await writeTenant(cwd, "acme", "${SHOP_NAME}");
         await writeWebhook(cwd, "acme", "${env:SHOP_KEY}");
+        await writeClient(cwd, "acme", "${vault:kv/shop#secret}");
         await writeTenant(cwd, "beta");
         await writeWebhook(cwd, "beta", "${env:SHOP_KEY}");
+        await writeClient(cwd, "beta", "${env:not-a-name}");
 
         const code = await runCli(
             ["config", "secret-policy", "suggest", cwd, "--format", "json"],
@@ -420,88 +451,79 @@ describe("eudiplo config secret-policy suggest", () => {
         );
 
         expect(code).toBe(1);
-        const report = JSON.parse(output.stdout);
-        expect(report.add).toEqual({ grants: [] });
-        expect(report.renames).toEqual([
-            {
-                tenant: "acme",
-                variable: "SHOP_KEY",
-                rename: "EUDIPLO_ACME__SHOP_KEY",
-                files: ["acme/webhook-endpoints/shop.json"],
-            },
-            {
-                tenant: "acme",
-                variable: "SHOP_NAME",
-                rename: "EUDIPLO_ACME__SHOP_NAME",
-                files: ["acme/info.json"],
-            },
-            {
-                tenant: "beta",
-                variable: "SHOP_KEY",
-                rename: "EUDIPLO_BETA__SHOP_KEY",
-                files: ["beta/webhook-endpoints/shop.json"],
-            },
-        ]);
-        expect(report.problems).toEqual([]);
-        expect(report.written).toBe(false);
+        expect(JSON.parse(output.stdout)).toEqual({
+            policy: join(cwd, "secret-policy.json"),
+            exists: false,
+            renames: [
+                {
+                    tenant: "acme",
+                    variable: "SHOP_KEY",
+                    rename: "EUDIPLO_ACME__SHOP_KEY",
+                    files: ["acme/webhook-endpoints/shop.json"],
+                },
+                {
+                    tenant: "acme",
+                    variable: "SHOP_NAME",
+                    rename: "EUDIPLO_ACME__SHOP_NAME",
+                    files: ["acme/info.json"],
+                },
+                {
+                    tenant: "beta",
+                    variable: "SHOP_KEY",
+                    rename: "EUDIPLO_BETA__SHOP_KEY",
+                    files: ["beta/webhook-endpoints/shop.json"],
+                },
+            ],
+            moves: [
+                {
+                    tenant: "acme",
+                    secret: "kv/shop",
+                    move: "kv/eudiplo/acme/shop",
+                    files: ["acme/clients/shop.json"],
+                },
+            ],
+            problems: [
+                {
+                    file: "beta/clients/shop.json",
+                    path: "secret",
+                    message: expect.stringContaining(
+                        "a malformed env reference",
+                    ),
+                },
+            ],
+        });
+        expect(output.stdout).not.toContain("not-a-name");
     });
 
-    it("creates secret-policy.json when the folder has none", async () => {
+    it.each([
+        ["--format", "json"],
+        ["--format", "text"],
+    ])("exits with 0 when nothing is left (%s %s)", async (...format) => {
         const { context, cwd } = await createContext();
         await writeTenant(cwd, "acme");
         await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
         await writeGlobalKms(cwd, "${env:OPERATOR_VAULT_TOKEN}");
+
+        expect(
+            await runCli(
+                ["config", "secret-policy", "suggest", cwd, ...format],
+                context,
+            ),
+        ).toBe(0);
+    });
+
+    it("no longer takes --write", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
 
         const code = await runCli(
             ["config", "secret-policy", "suggest", cwd, "--write"],
             context,
         );
 
-        expect(code).toBe(0);
-        expect(await readPolicy(cwd)).toEqual({
-            instance: { env: ["OPERATOR_VAULT_TOKEN"] },
-        });
-    });
-
-    it("lists what grants cannot fix and exits with 1", async () => {
-        const { context, output, cwd } = await createContext();
-        await writeTenant(cwd, "acme");
-        await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
-        await writeTenant(cwd, "gamma");
-        await writeWebhook(cwd, "gamma", "${vault:kv/gamma/shop#key}");
-        await writeGlobalKms(cwd, "${env:OPERATOR_VAULT_TOKEN}");
-
-        const code = await runCli(
-            [
-                "config",
-                "secret-policy",
-                "suggest",
-                cwd,
-                "--write",
-                "--format",
-                "json",
-            ],
-            context,
-        );
-
-        expect(code).toBe(1);
-        const report = JSON.parse(output.stdout);
-        // No vault grant without a vault source; the merged check reports it.
-        expect(report.problems).toEqual([
-            expect.objectContaining({
-                file: "gamma/webhook-endpoints/shop.json",
-                message: expect.stringContaining(
-                    "the source 'vault' is not configured on this instance",
-                ),
-            }),
-        ]);
-        expect(
-            report.add.grants.map(
-                (grant: { scope: string; pattern: string }) =>
-                    `${grant.scope}:${grant.pattern}`,
-            ),
-        ).toEqual(["instance:OPERATOR_VAULT_TOKEN"]);
-        expect(report.written).toBe(true);
+        expect(code).not.toBe(0);
+        expect(output.stderr).toContain("unknown option '--write'");
+        expect(existsSync(join(cwd, "secret-policy.json"))).toBe(false);
     });
 
     it("reports tenant folders whose IDs map to the same prefix and suggests no rename for them", async () => {
@@ -525,7 +547,7 @@ describe("eudiplo config secret-policy suggest", () => {
         });
     });
 
-    it("reports the vault source a reference needs", async () => {
+    it("reports a Vault reference without SECRET_VAULT_MOUNTS as a problem, not a move", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "gamma");
         await writeWebhook(cwd, "gamma", "${vault:kv/gamma/shop#key}");
@@ -536,44 +558,100 @@ describe("eudiplo config secret-policy suggest", () => {
         );
 
         expect(code).toBe(1);
+        expect(output.stdout).not.toContain("Move these");
         expect(output.stdout).toContain(
             "gamma/webhook-endpoints/shop.json auth.config.value: ${vault:kv/gamma/shop#key} is refused: the source 'vault' is not configured on this instance",
+        );
+
+        // Nor for a mount SECRET_VAULT_MOUNTS does not list.
+        context.env.SECRET_VAULT_MOUNTS = "secret:2";
+        output.stdout = "";
+        expect(
+            await runCli(["config", "secret-policy", "suggest", cwd], context),
+        ).toBe(1);
+        expect(output.stdout).toContain(
+            "${vault:kv/gamma/shop#key} is refused: 'kv' is no KV mount this instance lists for references",
+        );
+    });
+
+    it("stops on SECRET_VAULT_MOUNTS that lists no mount", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv";
+        await writeTenant(cwd, "acme");
+
+        const code = await runCli(
+            ["config", "secret-policy", "suggest", cwd],
+            context,
+        );
+
+        expect(code).not.toBe(0);
+        expect(output.stderr).toContain(
+            "SECRET_VAULT_MOUNTS: 'kv' is no KV mount",
         );
     });
 });
 
 describe("eudiplo config secret-policy suggest: what it leaves to the operator", () => {
-    it("suggests the tenant's own variable, not a grant, for a cloud credential of the instance", async () => {
+    it("suggests the tenant's own variable for a cloud credential of the instance", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme", "${AWS_ACCESS_KEY_ID}");
         await writeWebhook(cwd, "acme", "${AWS_SECRET_ACCESS_KEY}");
 
         const code = await runCli(
-            ["config", "secret-policy", "suggest", cwd, "--write"],
+            ["config", "secret-policy", "suggest", cwd],
             context,
         );
 
         expect(code).toBe(1);
-        expect(output.stdout).not.toContain("+ tenants.acme");
         expect(output.stdout).toContain(
             "  AWS_ACCESS_KEY_ID -> EUDIPLO_ACME__AWS_ACCESS_KEY_ID  (acme/info.json)",
         );
         expect(output.stdout).toContain(
             "  AWS_SECRET_ACCESS_KEY -> EUDIPLO_ACME__AWS_SECRET_ACCESS_KEY  (acme/webhook-endpoints/shop.json)",
         );
-        expect(existsSync(join(cwd, "secret-policy.json"))).toBe(false);
     });
 
-    it("suggests no tenant grant for a secret of the instance", async () => {
+    it("suggests no move for a secret below the tenants' Vault secrets", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
+        await writeTenant(cwd, "acme");
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/beta/shop#key}");
+
+        const code = await runCli(
+            ["config", "secret-policy", "suggest", cwd, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const report = JSON.parse(output.stdout);
+        expect(report.moves).toEqual([]);
+        expect(report.problems).toEqual([
+            {
+                file: "acme/webhook-endpoints/shop.json",
+                path: "auth.config.value",
+                message:
+                    "${vault:kv/eudiplo/beta/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own",
+            },
+        ]);
+    });
+
+    it("keeps a bound secret and reports the field its grant does not list", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
-        await writeWebhook(cwd, "acme", "${vault:kv/operator/token#key}");
-        await writeTenant(cwd, "beta");
-        await writeWebhook(cwd, "beta", "${vault:kv/operator/pin#key}");
-        await writeGlobalKms(cwd, "${vault:kv/operator/token#key}");
+        await writeWebhook(cwd, "acme", "${env:SHOP_KEY}");
+        await writeClient(cwd, "acme", "${env:SHOP_KEY}");
         await writePolicy(cwd, {
-            sources: vaultSource,
-            instance: { vault: ["kv/operator/"] },
+            tenants: {
+                acme: {
+                    bound: [
+                        {
+                            ref: "${env:SHOP_KEY}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://shop.example"],
+                        },
+                    ],
+                },
+            },
         });
 
         const code = await runCli(
@@ -583,24 +661,49 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
 
         expect(code).toBe(1);
         const report = JSON.parse(output.stdout);
-        expect(report.add.grants).toEqual([]);
-        expect(
-            report.problems.map(
-                (problem: { file: string; message: string }) =>
-                    `${problem.file}: ${problem.message.split(";")[0]}`,
-            ),
-        ).toEqual([
-            "acme/webhook-endpoints/shop.json: ${vault:kv/operator/token#key} is a secret of the instance",
-            "beta/webhook-endpoints/shop.json: ${vault:kv/operator/pin#key} is a secret of the instance",
+        expect(report.exists).toBe(true);
+        expect(report.renames).toEqual([]);
+        expect(report.problems).toEqual([
+            {
+                file: "acme/clients/shop.json",
+                path: "secret",
+                message:
+                    "${env:SHOP_KEY} is refused: tenant 'acme' may use it only in WebhookEndpoint:auth.config.value, not in Client:secret",
+            },
         ]);
     });
 
-    it("suggests no tenant grant for a secret the global kms.json names", async () => {
+    it("suggests names among the tenant's keys for a key chain's d", async () => {
         const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
         await writeTenant(cwd, "acme");
-        await writeWebhook(cwd, "acme", "${vault:kv/operator/kms#token}");
-        await writeGlobalKms(cwd, "${vault:kv/operator/kms#token}");
-        await writePolicy(cwd, { sources: vaultSource });
+        // Another field may name these; d may not.
+        await writeWebhook(cwd, "acme", "${EUDIPLO_ACME__ROOT}");
+        await writeKeyChain(cwd, "acme", "root", "${EUDIPLO_ACME__ROOT}");
+        await writeKeyChain(cwd, "acme", "status", "${env:STATUS_D}");
+        await writeKeyChain(
+            cwd,
+            "acme",
+            "own",
+            "${vault:kv/eudiplo/acme/signing#d}",
+        );
+        await writeKeyChain(cwd, "acme", "plain", "${vault:kv/signing#d}");
+        // Already among the keys.
+        await writeKeyChain(cwd, "acme", "kept", "${EUDIPLO_ACME__KEY_ROOT}");
+        // A bound grant does not let d name a secret outside the keys.
+        await writePolicy(cwd, {
+            tenants: {
+                acme: {
+                    bound: [
+                        {
+                            ref: "${env:STATUS_D}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://shop.example"],
+                        },
+                    ],
+                },
+            },
+        });
 
         const code = await runCli(
             ["config", "secret-policy", "suggest", cwd, "--format", "json"],
@@ -609,20 +712,158 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
 
         expect(code).toBe(1);
         const report = JSON.parse(output.stdout);
-        expect(
-            report.add.grants.map(
-                (grant: { scope: string; pattern: string }) =>
-                    `${grant.scope}:${grant.pattern}`,
-            ),
-        ).toEqual(["instance:kv/operator/kms#token"]);
-        expect(report.problems).toEqual([
-            expect.objectContaining({
-                file: "acme/webhook-endpoints/shop.json",
-                message: expect.stringContaining(
-                    "${vault:kv/operator/kms#token} is a secret of the instance",
-                ),
-            }),
+        expect(report.renames).toEqual([
+            {
+                tenant: "acme",
+                variable: "EUDIPLO_ACME__ROOT",
+                rename: "EUDIPLO_ACME__KEY_ROOT",
+                files: ["acme/key-chains/root.json"],
+            },
+            {
+                tenant: "acme",
+                variable: "STATUS_D",
+                rename: "EUDIPLO_ACME__KEY_STATUS_D",
+                files: ["acme/key-chains/status.json"],
+            },
         ]);
+        expect(report.moves).toEqual([
+            {
+                tenant: "acme",
+                secret: "kv/eudiplo/acme/signing",
+                move: "kv/eudiplo/acme/keys/signing",
+                files: ["acme/key-chains/own.json"],
+            },
+            {
+                tenant: "acme",
+                secret: "kv/signing",
+                move: "kv/eudiplo/acme/keys/signing",
+                files: ["acme/key-chains/plain.json"],
+            },
+        ]);
+        expect(report.problems).toEqual([]);
+
+        // Renamed and moved, the folder passes.
+        await writeKeyChain(cwd, "acme", "root", "${EUDIPLO_ACME__KEY_ROOT}");
+        await writeKeyChain(
+            cwd,
+            "acme",
+            "status",
+            "${env:EUDIPLO_ACME__KEY_STATUS_D}",
+        );
+        await writeKeyChain(
+            cwd,
+            "acme",
+            "own",
+            "${vault:kv/eudiplo/acme/keys/signing#d}",
+        );
+        await writeKeyChain(
+            cwd,
+            "acme",
+            "plain",
+            "${vault:kv/eudiplo/acme/keys/signing#d}",
+        );
+        output.stdout = "";
+        expect(
+            await runCli(["config", "secret-policy", "suggest", cwd], context),
+        ).toBe(0);
+    });
+
+    it("reports another field that names the tenant's keys, with no rename", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
+        await writeTenant(cwd, "acme");
+        await writeWebhook(cwd, "acme", "${EUDIPLO_ACME__KEY_ROOT}");
+        await writeClient(cwd, "acme", "${vault:kv/eudiplo/acme/keys/root#d}");
+        // d of another tenant's Vault secrets: no move.
+        await writeKeyChain(
+            cwd,
+            "acme",
+            "root",
+            "${vault:kv/eudiplo/beta/keys/root#d}",
+        );
+
+        const code = await runCli(
+            ["config", "secret-policy", "suggest", cwd, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const report = JSON.parse(output.stdout);
+        expect(report.renames).toEqual([]);
+        expect(report.moves).toEqual([]);
+        expect(report.problems).toEqual([
+            {
+                file: "acme/clients/shop.json",
+                path: "secret",
+                message:
+                    "${vault:kv/eudiplo/acme/keys/root#d} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not Client:secret",
+            },
+            {
+                file: "acme/key-chains/root.json",
+                path: "keySource.jwk.d",
+                message:
+                    "${vault:kv/eudiplo/beta/keys/root#d} is refused: a key chain's private key is kept among the tenant's keys: name a secret below kv/eudiplo/acme/keys/",
+            },
+            {
+                file: "acme/webhook-endpoints/shop.json",
+                path: "auth.config.value",
+                message:
+                    "${env:EUDIPLO_ACME__KEY_ROOT} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not WebhookEndpoint:auth.config.value",
+            },
+        ]);
+    });
+
+    it("reports a placeholder that names the tenant's keys, with no rename", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "acme", "webhook-endpoints", "shop.json"),
+            document("WebhookEndpoint", {
+                id: "shop",
+                name: "Shop",
+                url: "https://shop.example/hook?key=${EUDIPLO_ACME__KEY_ROOT}",
+                auth: { type: "none" },
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "secret-policy", "suggest", cwd, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const report = JSON.parse(output.stdout);
+        expect(report.renames).toEqual([]);
+        expect(report.problems).toEqual([
+            {
+                file: "acme/webhook-endpoints/shop.json",
+                message:
+                    "${EUDIPLO_ACME__KEY_ROOT} is a private key of tenant 'acme': only a key chain's keySource.jwk.d or keySource.activeJwk.d may name it, as a secret reference, since a placeholder in another field would copy the key into its value",
+            },
+        ]);
+    });
+
+    it("reports a default in a secret field", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeTenantKms(cwd, "acme", "${EUDIPLO_ACME__TOKEN:fallback}");
+
+        const code = await runCli(
+            ["config", "secret-policy", "suggest", cwd, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(JSON.parse(output.stdout).problems).toEqual([
+            {
+                file: "acme/kms.json",
+                path: "providers[0].vaultToken",
+                message: expect.stringContaining(
+                    "${EUDIPLO_ACME__TOKEN} in a secret field is read when it is used and has no default",
+                ),
+            },
+        ]);
+        expect(output.stdout).not.toContain("fallback");
     });
 
     it("checks only the references of the global kms.json, not its placeholders", async () => {
@@ -652,8 +893,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         );
 
         expect(code).toBe(1);
-        // The tenant's own variable needs no grant.
-        expect(output.stdout).not.toContain("+ tenants.acme");
+        expect(output.stdout).not.toContain("->");
         expect(output.stdout).toContain(
             "acme/webhook-endpoints/shop.json auth.config.value: ${env:EUDIPLO_ACME__KMS_TOKEN} is refused: tenant 'acme' keeps it to the fields of KmsConfig",
         );
@@ -684,54 +924,52 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         await writeWebhook(cwd, "Not_A_Tenant", "${env:SHOP_KEY}");
 
         const code = await runCli(
-            ["config", "secret-policy", "suggest", cwd, "--write"],
+            ["config", "secret-policy", "suggest", cwd],
             context,
         );
 
         expect(code).toBe(0);
-        expect(output.stdout).toContain("The policy already grants");
-        expect(existsSync(join(cwd, "secret-policy.json"))).toBe(false);
+        expect(output.stdout).toContain("Every secret reference");
     });
 
-    it.each([[{ templates: [] }], [{ templates: { tenant: ["SHOP_*"] } }]])(
+    it.each([
+        [
+            { templates: [] },
+            "(root): templates.tenant was removed: the files of a tenant folder may name PUBLIC_URL and the variables starting with EUDIPLO_<TENANT>__",
+        ],
+        [{ instance: { env: ["OPERATOR_*"] } }, "(root): instance was removed"],
+        [
+            { sources: { vault: {} } },
+            "(root): sources was removed: configure Vault with the SECRET_VAULT_* environment variables",
+        ],
+        [
+            { tenants: { acme: { env: ["ACME_*"] } } },
+            "tenants.acme: env grants were removed",
+        ],
+        [
+            { tenants: { acme: { vault: ["kv/acme/"] } } },
+            "tenants.acme: vault grants were removed",
+        ],
+    ])(
         "stops on an existing policy the backend refuses, without changing it: %j",
-        async (policy) => {
+        async (policy, message) => {
             const { context, output, cwd } = await createContext();
             await writeTenant(cwd, "acme");
             await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
             await writePolicy(cwd, policy);
 
             const code = await runCli(
-                ["config", "secret-policy", "suggest", cwd, "--write"],
+                ["config", "secret-policy", "suggest", cwd],
                 context,
             );
 
             expect(code).not.toBe(0);
             expect(output.stderr).toContain(
-                `Secret policy file ${join(cwd, "secret-policy.json")}: templates: templates.tenant was removed: the files of a tenant folder may name PUBLIC_URL and the variables starting with EUDIPLO_<TENANT>__ without a grant; rename the variables and remove templates`,
+                `Secret policy file ${join(cwd, "secret-policy.json")}: ${message}`,
             );
             expect(await readPolicy(cwd)).toEqual(policy);
         },
     );
-
-    it("stops on an existing env grant to a tenant, without changing it", async () => {
-        const { context, output, cwd } = await createContext();
-        await writeTenant(cwd, "acme");
-        await writeWebhook(cwd, "acme", "${env:ACME_SHOP_KEY}");
-        const policy = { tenants: { acme: { env: ["ACME_*"] } } };
-        await writePolicy(cwd, policy);
-
-        const code = await runCli(
-            ["config", "secret-policy", "suggest", cwd, "--write"],
-            context,
-        );
-
-        expect(code).not.toBe(0);
-        expect(output.stderr).toContain(
-            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant",
-        );
-        expect(await readPolicy(cwd)).toEqual(policy);
-    });
 
     it("reports a folder file that is no JSON without its text", async () => {
         const { context, output, cwd } = await createContext();
@@ -811,6 +1049,33 @@ async function writeClient(
             clientId: "shop",
             secret,
             roles: ["issuance:manage"],
+        }),
+    );
+}
+
+/** A key chain whose private key `d` is `d`. */
+async function writeKeyChain(
+    root: string,
+    tenantId: string,
+    id: string,
+    d: string,
+): Promise<void> {
+    await writeJson(
+        join(root, tenantId, "key-chains", `${id}.json`),
+        document("KeyChain", {
+            id,
+            usageType: "statusList",
+            keySource: {
+                type: "private-jwk",
+                jwk: {
+                    crv: "P-256",
+                    kty: "EC",
+                    x: "sSdNHYiCOK0E8lNE9rUQLUN3MbVeDnxjRwVwRiI9BqY",
+                    y: "xRP83r38x_MYGsteGhUW25Q0XVXA-ZRXlP38a8URPDg",
+                    alg: "ES256",
+                    d,
+                },
+            },
         }),
     );
 }

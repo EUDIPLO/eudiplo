@@ -15,7 +15,6 @@ import { validateConfigDocument } from "@eudiplo/config-format/config-validator.
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
     kmsNamedSecrets,
-    secretFieldReferences,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
 import type { SecretPolicy } from "@eudiplo/config-format/secret-policy.js";
@@ -29,11 +28,11 @@ import {
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
+import { readSecretFieldPlaceholders, specOf } from "../secret-fields.js";
 import { CLI_VALIDATED_REGISTRY, kindForSchemaFile } from "./registry.js";
 import {
     type FileSecretField,
     secretReferenceIssues,
-    specOf,
 } from "./secret-policy.js";
 import type {
     DirectoryResourceDefinition,
@@ -337,20 +336,20 @@ async function validateResourceFile(
     }
 
     const errorsBefore = errors.length;
-    // As the backend: a whole ${NAME} in a secret field is ${env:NAME}.
-    if (isConfigDocument(payload)) {
-        const read = secretFieldReferences(kind, payload.spec, {
-            type: "tenant",
-            tenantId: state.tenantId,
+    // As the backend: a whole ${NAME} in a secret field is ${env:NAME}, a
+    // reference checked against the secret policy, not a placeholder.
+    const read = readSecretFieldPlaceholders(kind, payload, {
+        type: "tenant",
+        tenantId: state.tenantId,
+    });
+    const specPath = isConfigDocument(payload) ? "spec." : "";
+    for (const issue of read.issues)
+        errors.push({
+            file: relativeFile,
+            path: `${specPath}${issue.path}`,
+            message: issue.message,
         });
-        for (const issue of read.issues)
-            errors.push({
-                file: relativeFile,
-                path: `spec.${issue.path}`,
-                message: issue.message,
-            });
-        payload = { ...payload, spec: read.spec };
-    }
+    payload = read.payload;
     let resolved = resolvePlaceholders(payload, relativeFile, kind, state);
     if (errors.length > errorsBefore) {
         return false;
@@ -495,10 +494,12 @@ function resolvePlaceholders(
 
 /**
  * Checks the secret references of the global `kms.json` of a configuration
- * folder (`<CONFIG_FOLDER>/kms.json`) against the `instance` grants of the
- * secret policy. Its `${VAR}` placeholders are resolved from `env`, as the
- * global file may name any variable; the file itself is not validated
- * further.
+ * folder (`<CONFIG_FOLDER>/kms.json`) as the backend does for the instance:
+ * it may name any variable and any key of a listed Vault mount
+ * (SECRET_VAULT_MOUNTS), so what remains are malformed references, Vault
+ * references without a listed mount, and credentials with a default. Its
+ * other `${VAR}` placeholders are resolved from `env`; the file itself is
+ * not validated further.
  *
  * @returns undefined when the folder has no global kms.json
  */
@@ -526,10 +527,23 @@ export async function validateInstanceKms(
         errors.push({ file, message: "Invalid JSON" });
     }
     if (errors.length === 0) {
+        // As the backend: a whole ${NAME} in a credential is ${env:NAME},
+        // which the instance may name for any variable but EUDIPLO's own
+        // settings.
+        const read = readSecretFieldPlaceholders("KmsConfig", payload, {
+            type: "instance",
+        });
+        const specPath = isConfigDocument(payload) ? "spec." : "";
+        for (const issue of read.issues)
+            errors.push({
+                file,
+                path: `${specPath}${issue.path}`,
+                message: issue.message,
+            });
         // Only the references matter here: a placeholder without a value
         // stays text, which is no reference, and the file is not validated
         // further.
-        const resolved = resolveConfigVariables(payload, env, "none");
+        const resolved = resolveConfigVariables(read.payload, env, "none");
         const fields = secretFieldValues("KmsConfig", specOf(resolved.value), {
             type: "instance",
         }).map((field) => ({ file, field }));

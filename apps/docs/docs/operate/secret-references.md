@@ -4,19 +4,24 @@ title: Secret References
 
 # Secret References
 
-Keep the API keys of webhook endpoints and attribute providers, the
-upstream client secrets of chained authorization servers and the credentials
-of KMS providers in a secret store
-instead of in EUDIPLO's database. The value is then a reference such as
-`${vault:kv/eudiplo/acme/shop#token}`, which EUDIPLO reads when it sends a
-request and keeps only in memory.
+Keep the API keys of webhook endpoints and attribute providers, the upstream
+client secrets of chained authorization servers, the credentials of KMS
+providers, client secrets and the private keys of imported key chains in a
+secret store instead of in configuration files or EUDIPLO's database. The
+value is then a reference such as `${vault:kv/eudiplo/acme/shop#token}`,
+which EUDIPLO reads when it needs the value and keeps only in memory.
 
-Every tenant may name the environment variables that start with its own
-prefix, `EUDIPLO_<TENANT>__` ([a tenant's variables](#a-tenants-variables)),
-without any configuration. A secret policy, `secret-policy.json` in
-`CONFIG_FOLDER` ([the policy file](#the-policy-file)), adds what a name
-cannot say: a Vault source, Vault paths per tenant, operator secrets bound to
-one field and address, and the grants of the global `kms.json`.
+Two rules cover the model:
+
+1. In a secret field, `${NAME}` is read each time the value is used, as a
+   secret reference; in any other field of a configuration file it is a
+   template, read once when the file is imported.
+2. A tenant may name the environment variables `EUDIPLO_<TENANT>__*`
+   ([a tenant's variables](#a-tenants-variables)) and the Vault secrets below
+   `<mount>/eudiplo/<tenant>/` ([Vault](#vault)), without any configuration.
+
+Anything else a tenant may use is an operator secret that the
+[policy file](#the-policy-file) binds to one field and address.
 
 To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key as a secret reference](../cookbooks/secret-references.md).
 
@@ -28,8 +33,9 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Attribute provider | `auth.config.value` | Each time claims are fetched           |
 | Issuance configuration | `authorizationServers[].upstream.clientSecret` of a `chained` server | Each time an upstream code is exchanged at the token endpoint |
 | Tenant (`info.json`, `PUT /api/status-list-config/publication`) | `statusListPublication.secretAccessKey` ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | Each time status list tokens are pushed; the destination is the target's `endpoint` |
-| Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider |
+| Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider. An unset variable fails the key operation, not the loading of the file |
 | Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach |
+| Key chain (tenant folder or bundle) | `d` of `keySource.jwk` and `keySource.activeJwk` (`private-jwk` key source) | Once, when the document is imported; the key is then stored as a key written into the document is, and the reference is not kept. Only a reference to the tenant's [keys](#a-tenants-keys) is accepted |
 
 The reference must be the whole value. A webhook defined in a session request
 (an offer's `credentialClaims.<id>.webhook`, a presentation request's `webhook`)
@@ -51,15 +57,13 @@ value of these fields that has the form `${<source>:…}` is read as a
 reference, also when a configuration file wrote it as `$${…}`; it cannot be
 stored as a literal API key.
 
-In a file of a tenant folder or a configuration bundle, a secret field that
-holds a whole `${NAME}` placeholder is read as the reference `${env:NAME}`, so
-a file writes one syntax: `"secret": "${EUDIPLO_ACME__SHOP_SECRET}"` is read
-when it is used and never stored, while `${NAME}` in any other field is read
-once at import. A secret field has no default: `${NAME:default}` there fails
-the file. A tenant `kms.json` keeps its placeholders and reads them when the
-file is loaded ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). The
-secret access key of a status list publication target in `info.json` takes
-only the explicit form `${env:NAME}`.
+In a configuration file (a file of a tenant folder, `info.json` and the
+tenant's and the global `kms.json` included, or a document of a bundle), a
+secret field that holds a whole `${NAME}` is read as the reference
+`${env:NAME}`, so a file writes one syntax:
+`"secret": "${EUDIPLO_ACME__SHOP_SECRET}"` is read when it is used and never
+stored, while `${NAME}` in any other field is read once at import. A secret
+field has no default: `${NAME:default}` there fails the file.
 
 ## A tenant's variables
 
@@ -72,9 +76,10 @@ underscores:
 | `acme`      | `EUDIPLO_ACME__`       | `EUDIPLO_ACME__SHOP_TOKEN`               |
 | `acme-shop` | `EUDIPLO_ACME_SHOP__`  | `EUDIPLO_ACME_SHOP__CRM_URL`             |
 
-The files of a tenant folder may name them as `${VAR}` placeholders, and its
-secret fields as references, without a grant. Nothing else is available to a
-tenant but `PUBLIC_URL`:
+The files of a tenant folder may name them as `${VAR}` placeholders, except
+the tenant's keys `EUDIPLO_<TENANT>__KEY_…` ([a tenant's keys](#a-tenants-keys)),
+and its secret fields as references. Of the other variables, a tenant may
+name only `PUBLIC_URL`, as a placeholder:
 
 - EUDIPLO reads only variables under the `EUDIPLO_` prefix for tenants, so
   its own settings, the cloud credentials of the instance and the variables of
@@ -95,35 +100,92 @@ tenant but `PUBLIC_URL`:
 - A value two tenants need is set once per tenant, for example
   `EUDIPLO_ACME__CRM_URL` and `EUDIPLO_BETA__CRM_URL`.
 
+### A tenant's keys
+
+The variables `EUDIPLO_<TENANT>__KEY_…` and the Vault secrets below
+`<mount>/eudiplo/<tenant>/keys/` are kept to the private keys of key chains.
+Only `d` of `keySource.jwk` and `keySource.activeJwk` may name them, such as
+`${EUDIPLO_ACME__KEY_ROOT}` or `${vault:kv/eudiplo/acme/keys/signing#d}`, and
+that `d` may name nothing else. A client that may write a webhook endpoint
+therefore cannot send a private key to its own server.
+
+- Any other field that names one is refused with
+  `tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not <field>`.
+- A `d` that names another reference, a bound grant included, is refused with
+  `a key chain's private key is kept among the tenant's keys: name a variable starting with EUDIPLO_ACME__KEY_`
+  or, for Vault, `…: name a secret below kv/eudiplo/acme/keys/`.
+- A `${VAR}` placeholder that names one, in any field of any file of the
+  tenant folder, is refused with
+  `${EUDIPLO_ACME__KEY_ROOT} is a private key of tenant 'acme': only a key chain's keySource.jwk.d or keySource.activeJwk.d may name it, as a secret reference, since a placeholder in another field would copy the key into its value`.
+  A whole `${EUDIPLO_ACME__KEY_ROOT}` in `d` is a reference, not a
+  placeholder, and is accepted.
+- A [bound grant](#grants) of a key chain's private key is refused: `d` names
+  only the tenant's keys.
+
+## Vault
+
+`${vault:…}` references read from one HashiCorp Vault server, configured with
+environment variables
+([secret references settings](../reference/environment-variables.md#secret-references)):
+
+```bash
+SECRET_VAULT_ADDRESS=https://vault.example:8200
+SECRET_VAULT_MOUNTS=kv:2,legacy:1      # KV mounts with their version, 1 or 2
+SECRET_VAULT_AUTH=approle              # token (default) or approle
+SECRET_VAULT_ROLE_ID=...               # with approle; SECRET_VAULT_TOKEN with token
+SECRET_VAULT_SECRET_ID=...
+```
+
+`SECRET_VAULT_APPROLE_MOUNT` names another AppRole mount than `approle`,
+`SECRET_VAULT_NAMESPACE` a Vault Enterprise namespace, and
+`SECRET_VAULT_ALLOW_HTTP=true` allows an `http:` address for a host that is
+not a loopback address. With `SECRET_VAULT_ADDRESS` set, a missing mount list
+or credential stops the startup with the setting to set. Without it, every
+`${vault:…}` reference is refused.
+
+- **A tenant's Vault secrets** are those below `<mount>/eudiplo/<tenant>/`
+  of every listed mount, such as `${vault:kv/eudiplo/acme/shop#token}` for
+  `acme`. The tenant needs no grant for them. A tenant ID that is no single
+  path segment, from before the tenant ID pattern of 10.0, has none. Those
+  below `<mount>/eudiplo/<tenant>/keys/` are kept to private keys of key
+  chains ([a tenant's keys](#a-tenants-keys)).
+- **The instance's global files**, the global `kms.json`, may name every key
+  of the listed mounts, and every variable that is no setting of EUDIPLO or
+  is one of the few settings a global file may name
+  ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
+  It needs no grant. It may not name a reference in the space of a tenant,
+  below `<mount>/eudiplo/<tenant>/` or `EUDIPLO_<TENANT>__…`, even of a
+  tenant that does not exist yet: a secret at `kv/eudiplo/global/…` would be
+  handed to a tenant created with the ID `global`. Such a reference is
+  refused with `lies among the references of a tenant (kv/eudiplo/<tenant>/), which a tenant created with that ID could name; keep the instance's secrets outside them`.
+- **Other mounts** are never asked.
+- **Operator secrets** that a tenant may use but not read belong outside
+  `<mount>/eudiplo/`; a [bound grant](#grants) below it is refused.
+
+Give EUDIPLO's token or AppRole read access to `<mount>/eudiplo/*` (for a
+KV v2 mount `kv/data/eudiplo/*`) and to the operator secrets that the global
+`kms.json` and the bound grants name, and nothing else.
+
 ## The policy file
 
-The policy file says which sources exist besides `env`, which Vault paths
-each tenant may name, and which operator secrets a tenant may use in a bound
-field. An `instance` key next to `tenants` holds the grants of the global
-`kms.json` ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). EUDIPLO
-reads it once at startup and does not start when it is invalid. It is not
-part of any tenant configuration and cannot be changed through the API.
+The policy file lists the operator secrets a tenant may use in a bound field:
+`tenants.<id>.bound`. EUDIPLO reads it once at startup and does not start
+when it is invalid. It is not part of any tenant configuration and cannot be
+changed through the API.
 
 EUDIPLO reads `secret-policy.json` in `CONFIG_FOLDER`, next to the global
 `kms.json`, if that file exists; there is no other location. Without the file,
-each tenant may name its own variables and nothing else. Whoever can write the policy can grant secrets,
-so the root of `CONFIG_FOLDER` belongs to the operator, as the global
-`kms.json` does: when others can change the tenant folders, for example
-through a [Git repository](tenant-folders-in-git.md), keep them from writing
+each tenant may name its own variables and Vault secrets and nothing else.
+Whoever can write the policy can grant secrets, so the root of
+`CONFIG_FOLDER` belongs to the operator, as the global `kms.json` does: when
+others can change the tenant folders, for example through a
+[Git repository](tenant-folders-in-git.md), keep them from writing
 `secret-policy.json`, for example by mounting the file read-only into the
 folder.
 
 ```json
 {
-    "sources": {
-        "vault": {
-            "address": "https://vault.example:8200",
-            "auth": { "method": "approle" },
-            "mounts": { "kv": { "version": 2 } }
-        }
-    },
     "tenants": {
-        "*": { "vault": ["kv/eudiplo/{tenant}/"] },
         "acme": {
             "bound": [
                 {
@@ -137,9 +199,22 @@ folder.
 }
 ```
 
+The file has no other keys than `$schema` and `tenants`, and a tenant has no
+other key than `bound`. Keys of earlier 11.0 previews stop the startup with
+a message that names what replaced them:
+
+| Key | Replaced by |
+| --- | --- |
+| `sources` | The `SECRET_VAULT_*` environment variables ([Vault](#vault)) |
+| `instance` | Nothing: the global `kms.json` may name every variable that is no setting of EUDIPLO and every key of a listed Vault mount, outside the tenants' references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/`) |
+| `env` | Nothing: a tenant's variables are those of its prefix |
+| `vault` | Nothing: a tenant's Vault secrets are those below `<mount>/eudiplo/<tenant>/` |
+| `templates` | Nothing: the files of a tenant folder may name `PUBLIC_URL` and the tenant's own variables |
+| `tenants.*` | Nothing: each tenant's own references need no grant; give bound grants per tenant |
+
 ### Grants
 
-A tenant's own variables and its `vault` grants are namespaces: everything
+A tenant's own variables and Vault secrets are its namespace: everything
 inside is the tenant's, and it may send those values to any URL the
 [outbound URL policy](../reference/webhooks.md#redirect-and-limits) allows. Put
 only the tenant's own secrets there.
@@ -148,7 +223,9 @@ Inside a tenant, every client that may write a secret field can name any
 reference of the namespace there, whatever role guards the field that names
 it now. A client with `presentation:manage` can set a webhook endpoint's API
 key to the reference of an upstream client secret and send its value to its
-own server. One exception is built in: a secret that the tenant's `kms.json`
+own server. Two exceptions are built in. The tenant's
+[keys](#a-tenants-keys) are kept to the private keys of key chains, so no
+other field can name them. A secret that the tenant's `kms.json`
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
 credentials, which only `keys:export` may set. Writing a webhook endpoint,
 attribute provider or other field that names it from the tenant's own
@@ -161,14 +238,7 @@ namespace, because EUDIPLO cannot tell which secrets the file names. For any
 other secret that only some clients of a tenant may use, use a `bound` grant
 instead of the namespace.
 
-- `tenants.<id>` grants one tenant. `tenants.*` grants every tenant, and each
-  of its `vault` grants must contain `{tenant}`, which stands for the tenant ID
-  and must be a whole path segment.
-- `vault` grants are a path prefix ending in `/`, a secret
-  (`kv/eudiplo/acme/shop`) or one key (`kv/eudiplo/acme/shop#token`).
-- A tenant has no `env` grants: its variables are those of its prefix, and
-  `tenants.<id>.env` is refused. `instance.env` grants are a variable name or
-  a prefix ending in `*`, and no grant covers EUDIPLO's own settings.
+- `tenants.<id>` names one tenant; there is no entry for every tenant.
 - Exports name a tenant's secrets `${env:EUDIPLO_<TENANT>__…}`, its own
   variables, which need no grant
   ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
@@ -191,23 +261,13 @@ instead of the namespace.
   for the token endpoint that the issuer's discovery document names: list the
   origins of both when they differ.
 
-EUDIPLO refuses a policy in which two tenants' `vault` namespaces overlap, a
-tenant's namespace reaches into the instance's, or a `bound` secret or an
-`instance.env` grant lies inside a tenant's own namespace or variables, such
-as `EUDIPLO_ACME__TOKEN` (the tenant could read it).
-
-### Vault source
-
-| Field             | Description                                                                 |
-| ----------------- | --------------------------------------------------------------------------- |
-| `address`         | The Vault server. Must use `https:` unless it is a loopback address or `allowHttp` is `true`. |
-| `auth.method`     | `token` (reads `SECRET_VAULT_TOKEN`) or `approle` (reads `SECRET_VAULT_ROLE_ID` and `SECRET_VAULT_SECRET_ID`; optional `mount`, default `approle`) |
-| `mounts`          | The KV mounts references may name, each with `version` `1` or `2`. Other mounts are never asked. |
-| `namespace`       | Vault Enterprise namespace                                                  |
-| `allowHttp`       | Allow `http:` for a host that is not a loopback address                     |
-
-The credentials are environment variables, so the file holds no secret. Give
-EUDIPLO's Vault token or AppRole read access to the granted paths only.
+EUDIPLO refuses a policy whose `bound` secret is a tenant's own, which that
+tenant could send anywhere: a variable inside `EUDIPLO_<TENANT>__` of any
+tenant, such as `EUDIPLO_ACME__TOKEN`, or a Vault secret below
+`<mount>/eudiplo/`. It refuses a `bound` grant whose `fields` name a key
+chain's private key, such as `KeyChain:keySource.*.d`
+([a tenant's keys](#a-tenants-keys)). It also refuses a `bound` reference to a source the
+instance does not have, such as `${vault:…}` without `SECRET_VAULT_ADDRESS`.
 
 ### Placeholders in tenant folders
 
@@ -219,8 +279,8 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
   refused placeholder does; other tenants continue. The log names the
   variable and the name to rename it to, such as
   `EUDIPLO_ACME__SHOP_URL` for `${SHOP_URL}` in a file of `acme`. A tenant
-  `kms.json` stored through the API that names one is not loaded, and the
-  tenant's key operations fail until it is replaced.
+  `kms.json` stored through the API that names one outside a credential is
+  not loaded, and the tenant's key operations fail until it is replaced.
 - Settings of EUDIPLO keep their own rules: `PUBLIC_URL` is always available,
   the others never.
 - The global `kms.json` keeps its own rules, and the CLI resolves placeholders
@@ -229,70 +289,49 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
   [reference](#reference-syntax), read when it is used and never stored.
 
 `eudiplo config validate tenants ./config` checks the placeholders and
-secret references of every tenant folder against its variables, and with a
-`secret-policy.json` in the folder (or `--secret-policy <file>`) every Vault
-and bound reference against the grants of its tenant, and the global
-`kms.json` against the `instance` grants
-([validate in CI](configuration-as-code.md#validate-in-ci)).
+secret references of every tenant folder against the tenant's own variables
+and Vault secrets and, with a `secret-policy.json` in the folder (or
+`--secret-policy <file>`), against its bound grants
+([validate in CI](configuration-as-code.md#validate-in-ci)). It takes the
+Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment; without it,
+every Vault reference is refused, as on a backend without Vault.
 `eudiplo config secret-policy suggest ./config` prints the variables to
-rename and the grants the folder needs, and `--write` merges the grants into
-its `secret-policy.json`
-([suggest a policy from the folder](#suggest-a-policy-from-the-folder)).
+rename and the Vault secrets to move
+([suggest renames and moves](#suggest-renames-and-moves)).
 
-### Suggest a policy from the folder
+### Suggest renames and moves
 
 `eudiplo config secret-policy suggest` lists what the files of a
-configuration folder need in its `secret-policy.json`, as a diff against the
-file:
+configuration folder name outside each tenant's own references, and where to
+move it:
 
 ```bash
-eudiplo config secret-policy suggest ./config           # print the additions
-eudiplo config secret-policy suggest ./config --write   # merge them into ./config/secret-policy.json
-```
-
-With a policy that sets `sources.vault`, the output looks like this:
-
-```text
-Secret policy: /srv/repo/config/secret-policy.json
-
-Rename these variables to the tenant's own, which need no grant (in the files and in the backend's environment):
-  SHOP_NAME -> EUDIPLO_ACME__SHOP_NAME  (acme/info.json)
-  ACME_CLIENT_SECRET -> EUDIPLO_ACME__ACME_CLIENT_SECRET  (acme/clients/shop.json)
-
-Grants the folder needs:
-+ tenants.beta.vault: "kv/tenants/beta/shop#key"  (beta/webhook-endpoints/shop.json)
-
-Run with --write to add them to /srv/repo/config/secret-policy.json; existing entries are kept.
+eudiplo config secret-policy suggest ./config
 ```
 
 - Every variable a tenant's files name outside its own, as a placeholder or
-  as an `env` reference, is listed with the name to rename it to. Rename it in
-  the files and in the backend's environment yourself; the command changes no
-  tenant file and no environment.
-- It suggests the narrowest `vault` grants: the exact key of each reference
-  no grant covers yet, under `tenants.<id>`, and under `instance` for the
-  global `kms.json`. Replace them with a namespace, such as
-  `kv/tenants/{tenant}/`, when you prefer one. Folders whose names are no
-  tenant IDs are skipped, and two folders whose IDs map to the same prefix are
-  reported as a problem.
-- It never suggests giving a tenant a secret of the instance: a secret the
-  `instance` grants cover, or one the global `kms.json` names. A tenant grant
-  would let the tenant send the value to any address, so it lists these as
-  problems; grant one yourself as a [bound grant](#grants), only if the
-  tenant may use it.
-- `--write` adds the grants to the file, or creates it, and never removes or
-  reorders an existing entry. It writes nothing when there is nothing to add,
-  or when the backend would refuse the policy with the additions, such as
-  when two tenants name the same secret and their grants would overlap.
-- It then checks the secret references of the folder against the policy with
-  the additions. What a grant cannot fix is listed under
-  `Still refused with these grants`, and the command exits `1`, as it does
-  while a variable is left to rename: a vault reference without a
-  `sources.vault`, a secret of the instance, a reference that a `bound` grant
-  or the tenant's `kms.json` keeps to other fields, a default in a secret
-  field, or a placeholder in an identifier of a tenant `kms.json`.
-- `--format json` prints the additions (`add.grants`), `renames`, `problems`
-  and whether the file was `written`.
+  as an `env` reference, is listed with the name to rename it to, such as
+  `SHOP_NAME -> EUDIPLO_ACME__SHOP_NAME`. Rename it in the files and in the
+  backend's environment.
+- Every Vault reference outside the tenant's own secrets is listed with the
+  path to move the secret to, below `<mount>/eudiplo/<tenant>/`. Move the
+  secret in Vault and change the reference.
+- A key chain's `d` that names something outside the
+  [tenant's keys](#a-tenants-keys) is listed with a name among them:
+  a variable is renamed to `EUDIPLO_<TENANT>__KEY_…`, such as
+  `ROOT_D -> EUDIPLO_ACME__KEY_ROOT_D` or
+  `EUDIPLO_ACME__ROOT_D -> EUDIPLO_ACME__KEY_ROOT_D`, and a Vault secret is
+  moved below `<mount>/eudiplo/<tenant>/keys/`, such as
+  `kv/eudiplo/acme/root -> kv/eudiplo/acme/keys/root`.
+- What neither fixes is listed as a problem, such as a secret of the
+  instance, a reference that a `bound` grant or the tenant's `kms.json`
+  keeps to other fields, another field or a placeholder that names the
+  tenant's keys, a default in a secret field, or two folders whose IDs
+  map to the same prefix. Folders whose names are no tenant IDs are skipped.
+- The command changes no file, no environment and no Vault secret. It exits
+  `1` while anything is left to rename, move or fix.
+- `--format json` prints `policy` (the path of the policy file), `exists`,
+  `renames`, `moves` and `problems`.
 
 ## When a value is read
 
@@ -301,18 +340,24 @@ Run with --write to add them to /srv/repo/config/secret-policy.json; existing en
   `kms.json`, through the API, a bundle or a configuration folder, checks the
   reference against the policy without reading it. A bundle plan already
   reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`), a
-  client secret whose reference is refused or has no value
-  (`SECRET_REFERENCE_REFUSED`, the one reference a plan reads), and a default
-  in a secret field (`SECRET_FIELD_DEFAULT`). Through the API, a refused or
-  malformed reference is answered with `400`; a bundle with one is refused when
-  it is imported, not yet when it is planned; a configuration folder file with
-  one is skipped and logged at startup, like any file that does not import,
-  and the stored resource it would replace is kept. A `kms.json` of a folder
-  is the operator's file and is not checked at startup: a refused reference in
-  it fails when a key operation uses it
+  client secret or private key of a key chain whose reference is refused or
+  has no value (`SECRET_REFERENCE_REFUSED`, the references a plan reads), and
+  a default in a secret field (`SECRET_FIELD_DEFAULT`). Through the API, a
+  refused or malformed reference is answered with `400`; a bundle with one is
+  refused when it is imported, not yet when it is planned; a configuration
+  folder file with one is skipped and logged at startup, like any file that
+  does not import, and the stored resource it would replace is kept. A
+  `kms.json` of a folder is the operator's file and is not checked at
+  startup: a refused reference in it, or one whose variable is unset, fails
+  when a key operation uses it
   ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)).
   Changing only the `url` (or `upstream.issuer`) checks it again, so a bound
   reference cannot follow the resource to a new address.
+- **Importing a key chain.** A reference in `d` is read once, when the
+  `KeyChain` document is applied, and the key is stored as if the document
+  had held it. A plan blocks the document while the reference is refused or
+  has no value (`SECRET_REFERENCE_REFUSED`), unless it leaves the key chain
+  unchanged, and an import answers `400`.
 - **Sending.** EUDIPLO checks the policy again and reads the value. Values are
   cached in memory for 5 minutes, so a rotated secret is used at the latest
   5 minutes later. While the source does not answer, the last value is used for

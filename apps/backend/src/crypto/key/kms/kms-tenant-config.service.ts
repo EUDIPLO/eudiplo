@@ -21,7 +21,11 @@ import {
     parseRawKmsConfig,
 } from "../schemas/kms-config.schema.js";
 import { KmsConfigService, mergeConfigs } from "./kms-config.service.js";
-import { kmsConfigFilePath, parseKmsConfigFile } from "./kms-config-file.js";
+import {
+    kmsConfigFilePath,
+    kmsCredentialReferences,
+    parseKmsConfigFile,
+} from "./kms-config-file.js";
 import {
     assertNoNewKmsInstanceCredentials,
     assertNoNewKmsPlaceholders,
@@ -138,7 +142,10 @@ export class KmsTenantConfigService {
         }
         const source = `tenant '${tenantId}' kms.json`;
         return parseRawKmsConfig(
-            parseKmsConfigFile(readFileSync(path, "utf8"), source),
+            parseKmsConfigFile(readFileSync(path, "utf8"), source, {
+                type: "tenant",
+                tenantId,
+            }),
             source,
         );
     }
@@ -359,7 +366,13 @@ export class KmsTenantConfigService {
             throw new NotFoundException("CONFIG_FOLDER is not configured");
         }
 
-        const validatedConfig = this.validateConfig(config);
+        // A whole ${NAME} in a credential is the reference ${env:NAME},
+        // checked below against the tenant's own references.
+        const validatedConfig = kmsCredentialReferences(
+            this.validateConfig(config),
+            "tenant KMS configuration",
+            { type: "tenant", tenantId },
+        ) as KmsConfig;
         try {
             const stored = this.keptTenantConfig(tenantId);
             assertNoNewKmsPlaceholders(validatedConfig, stored);

@@ -8,60 +8,72 @@ import {
 import {
     parseSecretReference,
     resolveConfigVariables,
+    type SecretReference,
 } from "@eudiplo/config-format/config-values.js";
 import {
     kmsNamedSecrets,
+    kmsReservedFor,
     type SecretFieldValue,
-    secretFieldReferences,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
 import {
+    isPrivateKeyField,
     type SecretPolicy,
     type SecretScope,
-    secretIdentity,
-    type TenantVariableNamespaces,
+    TENANT_KEY_VAULT_PATH,
+    TENANT_VAULT_ROOT,
+    tenantVaultPath,
 } from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
-    CLOUD_CREDENTIAL_VARIABLES,
+    isTenantKeyVariable,
+    TENANT_KEY_VARIABLE,
     TenantVariableNamespaceRegistry,
     tenantVariableAllowed,
     tenantVariablePrefix,
+    tenantVariableRefusal,
 } from "@eudiplo/config-format/tenant-placeholders.js";
+import {
+    isObject,
+    readSecretFieldPlaceholders,
+    specOf,
+} from "../secret-fields.js";
 import {
     CLI_VALIDATED_REGISTRY,
     kindForSchemaFile,
 } from "../validate/registry.js";
-import {
-    type FileSecretField,
-    isObject,
-    readSecretPolicy,
-    secretReferenceIssues,
-    specOf,
-} from "../validate/secret-policy.js";
-
-/** A grant the files need: `<scope>.<source>` gets `pattern`. */
-interface SuggestedGrant {
-    /** `instance` or `tenants.<id>`. */
-    scope: string;
-    source: "env" | "vault";
-    pattern: string;
-    /** The files that name it, relative to the configuration folder. */
-    files: string[];
-}
+import { readSecretPolicy } from "../validate/secret-policy.js";
 
 /**
  * A variable a tenant's files name outside the tenant's own variables, with
- * the name inside them (`EUDIPLO_<TENANT>__…`) that needs no grant.
+ * the name inside them (`EUDIPLO_<TENANT>__…`); for a key chain's private
+ * key, a variable outside the tenant's keys, with the name among them
+ * (`EUDIPLO_<TENANT>__KEY_…`).
  */
 interface SuggestedRename {
     tenant: string;
     variable: string;
     rename: string;
+    /** The files that name it, relative to the configuration folder. */
     files: string[];
 }
 
-/** Something a grant cannot fix. */
+/**
+ * A Vault secret a tenant's files name outside the tenant's own,
+ * `<mount>/eudiplo/<tenant>/`, with the path to move it to; for a key
+ * chain's private key, a secret outside the tenant's keys,
+ * `<mount>/eudiplo/<tenant>/keys/`.
+ */
+interface SuggestedMove {
+    tenant: string;
+    /** The secret as `<mount>/<path>`, with every key of it. */
+    secret: string;
+    /** `<mount>/eudiplo/<tenant>/<path>` or `<mount>/eudiplo/<tenant>/keys/<path>`. */
+    move: string;
+    files: string[];
+}
+
+/** Something the backend would refuse that no rename or move fixes. */
 interface SecretPolicyProblem {
     file: string;
     path?: string;
@@ -69,14 +81,9 @@ interface SecretPolicyProblem {
 }
 
 export interface SecretPolicySuggestion {
-    grants: SuggestedGrant[];
     renames: SuggestedRename[];
-    /** What the backend would still refuse with the suggested policy. */
+    moves: SuggestedMove[];
     problems: SecretPolicyProblem[];
-    /** The policy file with the suggestions merged in. */
-    merged: Record<string, unknown>;
-    /** Whether the backend would accept {@link merged}. */
-    mergedValid: boolean;
 }
 
 /** A file of the configuration folder, as far as the suggestion needs it. */
@@ -156,30 +163,25 @@ async function scanFile(
         });
         return undefined;
     }
-    const spec = specOf(payload);
     const kms = kind === "KmsConfig";
-    // A whole ${VAR} in a secret field of a tenant file is the reference
-    // ${env:VAR}, as the backend reads it (secretFieldReferences, which
-    // leaves a kms.json alone). The global kms.json may name any variable.
-    const read =
-        scope.type === "tenant"
-            ? secretFieldReferences(kind, spec, scope)
-            : { spec, issues: [] };
+    // A whole ${VAR} in a secret field is the reference ${env:VAR}, as the
+    // backend reads it, in a kms.json too.
+    const read = readSecretFieldPlaceholders(kind, payload, scope);
     for (const issue of read.issues)
         problems.push({ file, path: issue.path, message: issue.message });
-    const fields = secretFieldValues(kind, read.spec, scope);
-    // The rewritten fields and those with a default name no template.
-    const rewritten = new Set([
+    const spec = specOf(read.payload);
+    const fields = secretFieldValues(kind, spec, scope);
+    // Secret fields hold references, not templates; those with a default
+    // are reported above.
+    const secretPaths = new Set([
         ...read.issues.map((issue) => issue.path),
-        ...secretFieldValues(kind, spec, scope)
-            .filter((field, index) => field.value !== fields[index]?.value)
-            .map((field) => field.path),
+        ...fields.map((field) => field.path),
     ]);
     const variables = new Set<string>();
     // The global kms.json may name any variable.
     if (scope.type === "tenant")
         for (const { path, value } of strings(spec)) {
-            if (rewritten.has(path)) continue;
+            if (secretPaths.has(path)) continue;
             const named = placeholderVariables(value, kms);
             // No variable name makes these work; the backend refuses them.
             if (kms && named.length > 0 && KMS_IDENTIFIER.test(path)) {
@@ -236,40 +238,151 @@ async function scanTenant(
     return scanned;
 }
 
-/** The grant pattern that covers exactly `reference`. */
-function exactPattern(value: string): SuggestedGrant["pattern"] | undefined {
-    const parsed = parseSecretReference(value);
-    if (!parsed?.ok) return undefined;
-    const reference = parsed.reference;
-    if (reference.source === "env") return reference.variable;
-    if (reference.source === "vault")
-        return `${reference.mount}/${reference.path}#${reference.field}`;
-    return undefined;
+/**
+ * The references the bound grants of `text`, a secret policy file
+ * `SecretPolicy.create` accepted, give each tenant. Only `ref` is read,
+ * parsed and compared as `SecretPolicy` compares a bound grant's reference
+ * (`parseSecretReference(ref).reference`); the policy checked everything
+ * else. `SecretPolicy` does not expose its bound grants.
+ */
+function boundReferences(text: string | undefined): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    if (!text) return result;
+    const json = JSON.parse(text) as { tenants?: unknown };
+    if (!isObject(json.tenants)) return result;
+    for (const [tenant, grants] of Object.entries(json.tenants)) {
+        const bound =
+            isObject(grants) && Array.isArray(grants.bound) ? grants.bound : [];
+        const references = new Set<string>();
+        for (const grant of bound) {
+            const parsed =
+                isObject(grant) && typeof grant.ref === "string"
+                    ? parseSecretReference(grant.ref)
+                    : undefined;
+            if (parsed?.ok) references.add(parsed.reference.reference);
+        }
+        result.set(tenant, references);
+    }
+    return result;
 }
 
-const scopeKey = (scope: SecretScope) =>
-    scope.type === "instance" ? "instance" : `tenants.${scope.tenantId}`;
+type Fix =
+    | { type: "rename"; variable: string; rename: string }
+    | { type: "move"; secret: string; move: string };
 
 /**
- * What the files of a configuration folder need beyond what `existing` (the
- * text of its secret-policy.json, if any) grants: per tenant the exact
- * `vault` keys its secret fields name, `instance` grants for the global
- * kms.json, and the renames of the variables a tenant's files name outside
- * its own, `EUDIPLO_<TENANT>__…`, which need no grant. A whole `${VAR}` in a
- * secret field is a secret reference, as the backend reads it.
+ * Where a key chain's private key `d` that names `reference` outside the
+ * tenant's keys finds one: the variable `EUDIPLO_<TENANT>__KEY_<NAME>`, with
+ * the tenant's prefix taken off NAME, or the secret
+ * `<mount>/eudiplo/<tenant>/keys/<path>`, with the tenant's path taken off.
+ * A bound grant does not help here, since `d` may name only the tenant's
+ * keys. Undefined when nothing does: the tenant has no prefix or Vault path,
+ * the source refuses the reference itself, or it lies among another
+ * tenant's Vault secrets.
+ */
+function privateKeyFixFor(
+    reference: SecretReference,
+    tenantId: string,
+    policy: SecretPolicy,
+    prefix: string | undefined,
+): Fix | undefined {
+    if (reference.source === "env") {
+        if (prefix === undefined) return undefined;
+        const name = reference.variable.startsWith(prefix)
+            ? reference.variable.slice(prefix.length)
+            : reference.variable;
+        return {
+            type: "rename",
+            variable: reference.variable,
+            rename: `${prefix}${TENANT_KEY_VARIABLE}${name}`,
+        };
+    }
+    if (reference.source !== "vault") return undefined;
+    const source = policy.source("vault");
+    if (!source || source.refusal(reference, "tenant")) return undefined;
+    const own = tenantVaultPath(tenantId);
+    if (own === undefined) return undefined;
+    let path = reference.path;
+    if (`${path}/`.startsWith(own)) path = path.slice(own.length);
+    else if (`${path}/`.startsWith(TENANT_VAULT_ROOT)) return undefined;
+    return {
+        type: "move",
+        secret: `${reference.mount}/${reference.path}`,
+        move: `${reference.mount}/${own}${TENANT_KEY_VAULT_PATH}${path}`,
+    };
+}
+
+/**
+ * What makes a refused reference of a tenant its own: a variable outside its
+ * prefix to rename into it, or a Vault secret outside
+ * `<mount>/eudiplo/<tenant>/` to move below it. Undefined when neither
+ * helps: the tenant has no prefix, the source refuses the reference itself
+ * (no listed mount), a bound grant names it (and keeps it to other fields or
+ * origins), it lies among the Vault secrets of the tenants, or it already is
+ * the tenant's own (and its kms.json keeps it to its credentials, or it lies
+ * among the tenant's keys, which only a key chain's private key may name).
+ */
+function fixFor(
+    reference: SecretReference,
+    tenantId: string,
+    policy: SecretPolicy,
+    prefix: string | undefined,
+    bound: ReadonlySet<string>,
+): Fix | undefined {
+    if (bound.has(reference.reference)) return undefined;
+    if (reference.source === "env") {
+        if (prefix === undefined || reference.variable.startsWith(prefix))
+            return undefined;
+        return {
+            type: "rename",
+            variable: reference.variable,
+            rename: `${prefix}${reference.variable}`,
+        };
+    }
+    if (reference.source !== "vault") return undefined;
+    const source = policy.source("vault");
+    if (!source || source.refusal(reference, "tenant")) return undefined;
+    const own = tenantVaultPath(tenantId);
+    if (own === undefined || `${reference.path}/`.startsWith(TENANT_VAULT_ROOT))
+        return undefined;
+    return {
+        type: "move",
+        secret: `${reference.mount}/${reference.path}`,
+        move: `${reference.mount}/${own}${reference.path}`,
+    };
+}
+
+/**
+ * What the files of a configuration folder need so that the backend accepts
+ * every secret reference and placeholder of its tenants, now that a tenant
+ * names its own secrets without a grant:
  *
- * Existing entries are never removed. The merged policy is checked as the
- * backend checks it, and every reference it would still refuse is listed
- * in `problems`, such as one a source refuses. When the backend would
- * refuse the merged policy itself, such as for a secret two tenants name,
- * `problems` holds that refusal and not the references, which cannot be
- * checked against a refused policy.
+ * - `renames`: variables a tenant's files name outside its own,
+ *   `EUDIPLO_<TENANT>__…`, with the name inside them; for a key chain's
+ *   private key `d`, variables outside the tenant's keys,
+ *   `EUDIPLO_<TENANT>__KEY_…`, with the name among them;
+ * - `moves`: Vault secrets a tenant's files name outside its own,
+ *   `<mount>/eudiplo/<tenant>/`, with the path below it; for `d`, secrets
+ *   outside `<mount>/eudiplo/<tenant>/keys/`, with the path below that;
+ * - `problems`: what the backend would still refuse, such as a malformed
+ *   reference, a Vault reference without a mount in SECRET_VAULT_MOUNTS of
+ *   `env`, a reference a bound grant keeps to other fields or origins, a
+ *   default in a secret field, tenant folders whose IDs map to one prefix,
+ *   a field other than `d` that names the tenant's keys, a placeholder that
+ *   names one of the tenant's keys, or a placeholder in an identifier of a
+ *   tenant kms.json.
  *
- * @throws Error when `existing` is no valid secret policy
+ * The bound grants come from `existing`, the text of the folder's
+ * secret-policy.json. A whole `${VAR}` in a secret field is a secret
+ * reference, as the backend reads it. Nothing is written.
+ *
+ * @throws Error when `existing` is no secret policy the backend accepts, or
+ * SECRET_VAULT_MOUNTS of `env` no list of mounts
  */
 export async function suggestSecretPolicy(
     root: string,
     existing: string | undefined,
+    env: Readonly<Record<string, string | undefined>> = {},
 ): Promise<SecretPolicySuggestion> {
     // As the backend, only folders named like a tenant ID are tenants.
     const tenants = (await readdir(root, { withFileTypes: true }))
@@ -281,11 +394,8 @@ export async function suggestSecretPolicy(
         .sort(compareCodePoints);
     // As the backend, two tenants whose IDs map to one prefix get none.
     const namespaces = new TenantVariableNamespaceRegistry().load(tenants);
-    const current = existing
-        ? readSecretPolicy(existing, namespaces)
-        : undefined;
-    // Without a file the instance has only the env source and no grants.
-    const policy = (current ?? readSecretPolicy("{}", namespaces)).policy;
+    const { policy } = readSecretPolicy(existing ?? "{}", namespaces, env);
+    const bound = boundReferences(existing);
     const problems: SecretPolicyProblem[] = [];
     const scanned: ScannedFile[] = [];
     for (const tenantId of tenants)
@@ -298,23 +408,6 @@ export async function suggestSecretPolicy(
                 message: `the tenant IDs ${tenantId} and ${other} map to the same variable prefix ${tenantVariablePrefix(tenantId)}, so neither can name environment variables; rename a tenant folder`,
             });
     }
-    const prefixOf = (tenantId: string) => namespaces.prefix(tenantId);
-    const renames = new Map<string, SuggestedRename>();
-    const rename = (file: ScannedFile, variable: string) => {
-        if (file.scope.type !== "tenant") return;
-        const prefix = prefixOf(file.scope.tenantId);
-        if (prefix === undefined || tenantVariableAllowed(variable, prefix))
-            return;
-        const key = `${file.scope.tenantId}\u0000${variable}`;
-        const entry = renames.get(key) ?? {
-            tenant: file.scope.tenantId,
-            variable,
-            rename: `${prefix}${variable}`,
-            files: [],
-        };
-        if (!entry.files.includes(file.file)) entry.files.push(file.file);
-        renames.set(key, entry);
-    };
     if (existsSync(join(root, "kms.json"))) {
         const instance = await scanFile(
             root,
@@ -326,205 +419,136 @@ export async function suggestSecretPolicy(
         if (instance) scanned.push(instance);
     }
 
-    const kmsSecrets = kmsSecretsByTenant(scanned);
-    const instanceSecrets = kmsSecrets.get("instance") ?? new Set<string>();
-    const grants = new Map<string, SuggestedGrant>();
-    /** Fields left to the operator, not reported again as refused. */
-    const decided = new Set<string>();
+    const renames = new Map<string, SuggestedRename>();
+    const moves = new Map<string, SuggestedMove>();
+    const rename = (
+        tenant: string,
+        file: string,
+        fix: { variable: string; rename: string },
+    ) => {
+        // One variable may need two names: one among the keys, one not.
+        const key = `${tenant}\u0000${fix.variable}\u0000${fix.rename}`;
+        const entry = renames.get(key) ?? {
+            tenant,
+            variable: fix.variable,
+            rename: fix.rename,
+            files: [],
+        };
+        if (!entry.files.includes(file)) entry.files.push(file);
+        renames.set(key, entry);
+    };
+    const move = (
+        tenant: string,
+        file: string,
+        fix: { secret: string; move: string },
+    ) => {
+        const key = `${tenant}\u0000${fix.secret}\u0000${fix.move}`;
+        const entry = moves.get(key) ?? {
+            tenant,
+            secret: fix.secret,
+            move: fix.move,
+            files: [],
+        };
+        if (!entry.files.includes(file)) entry.files.push(file);
+        moves.set(key, entry);
+    };
+    const kmsSecrets = new Map<string, Set<string>>();
     for (const file of scanned)
+        if (file.kmsSecrets && file.scope.type === "tenant")
+            kmsSecrets.set(file.scope.tenantId, file.kmsSecrets);
+
+    for (const file of scanned) {
+        const tenant =
+            file.scope.type === "tenant" ? file.scope.tenantId : undefined;
+        const reservations = {
+            reservedFor: kmsReservedFor.bind(
+                undefined,
+                (tenant !== undefined && kmsSecrets.get(tenant)) ||
+                    new Set<string>(),
+            ),
+        };
         for (const field of file.fields) {
             const parsed = parseSecretReference(field.value);
-            if (
-                file.scope.type === "tenant" &&
-                parsed?.ok &&
-                parsed.reference.source === "env" &&
-                !parsed.reference.variable.startsWith(
-                    prefixOf(file.scope.tenantId) ?? "\u0000",
-                )
-            ) {
-                rename(file, parsed.reference.variable);
-                decided.add(`${file.file}\u0000${field.path}`);
-                continue;
-            }
-            const needed = neededGrant(field, policy, instanceSecrets);
-            if (!needed) continue;
-            if ("decision" in needed) {
-                decided.add(`${file.file}\u0000${field.path}`);
+            if (!parsed) continue;
+            if (!parsed.ok) {
+                // The value is not repeated: it may be a secret.
                 problems.push({
                     file: file.file,
                     path: field.path,
-                    message: needed.decision,
+                    message: `a malformed ${parsed.source} reference: ${parsed.message}`,
                 });
                 continue;
             }
-            const key = `${scopeKey(file.scope)}\u0000${needed.source}\u0000${needed.pattern}`;
-            const grant = grants.get(key) ?? {
-                scope: scopeKey(file.scope),
-                ...needed,
-                files: [],
-            };
-            if (!grant.files.includes(file.file)) grant.files.push(file.file);
-            grants.set(key, grant);
+            const reference = parsed.reference;
+            const reason = policy.refusal(reference, field.use, reservations);
+            if (!reason) continue;
+            let fix: Fix | undefined;
+            if (tenant === undefined) fix = undefined;
+            else if (isPrivateKeyField(field.use.field))
+                fix = privateKeyFixFor(
+                    reference,
+                    tenant,
+                    policy,
+                    namespaces.prefix(tenant),
+                );
+            else
+                fix = fixFor(
+                    reference,
+                    tenant,
+                    policy,
+                    namespaces.prefix(tenant),
+                    bound.get(tenant) ?? new Set(),
+                );
+            if (tenant !== undefined && fix?.type === "rename")
+                rename(tenant, file.file, fix);
+            else if (tenant !== undefined && fix?.type === "move")
+                move(tenant, file.file, fix);
+            else
+                problems.push({
+                    file: file.file,
+                    path: field.path,
+                    message: `${reference.reference} is refused: ${reason}`,
+                });
         }
+        if (tenant !== undefined) {
+            // A placeholder may also name PUBLIC_URL.
+            const prefix = namespaces.prefix(tenant);
+            if (prefix !== undefined)
+                for (const variable of file.variables) {
+                    if (tenantVariableAllowed(variable, prefix)) continue;
+                    // One of the tenant's keys: no rename makes a
+                    // placeholder that copies it into a value acceptable.
+                    if (isTenantKeyVariable(variable, prefix))
+                        problems.push({
+                            file: file.file,
+                            message: tenantVariableRefusal(
+                                variable,
+                                tenant,
+                                prefix,
+                            ),
+                        });
+                    else
+                        rename(tenant, file.file, {
+                            variable,
+                            rename: `${prefix}${variable}`,
+                        });
+                }
+        }
+    }
 
-    for (const file of scanned)
-        for (const variable of file.variables) rename(file, variable);
-
-    const suggestion = {
-        grants: [...grants.values()],
+    return {
         renames: [...renames.values()].sort(
             (left, right) =>
                 compareCodePoints(left.tenant, right.tenant) ||
-                compareCodePoints(left.variable, right.variable),
+                compareCodePoints(left.variable, right.variable) ||
+                compareCodePoints(left.rename, right.rename),
         ),
-    };
-    const merged = mergePolicy(
-        existing ? (JSON.parse(existing) as Record<string, unknown>) : {},
-        suggestion.grants,
-    );
-    const remaining = remainingProblems(
-        merged,
-        scanned,
-        kmsSecrets,
-        namespaces,
-    );
-    problems.push(
-        ...remaining.problems.filter(
-            (problem) => !decided.has(`${problem.file}\u0000${problem.path}`),
+        moves: [...moves.values()].sort(
+            (left, right) =>
+                compareCodePoints(left.tenant, right.tenant) ||
+                compareCodePoints(left.secret, right.secret) ||
+                compareCodePoints(left.move, right.move),
         ),
-    );
-    return { ...suggestion, problems, merged, mergedValid: remaining.valid };
-}
-
-/** The secrets each kms.json names, by scope key (`instance` for the global one). */
-function kmsSecretsByTenant(scanned: ScannedFile[]): Map<string, Set<string>> {
-    const result = new Map<string, Set<string>>();
-    for (const file of scanned)
-        if (file.kmsSecrets) result.set(scopeKey(file.scope), file.kmsSecrets);
-    return result;
-}
-
-/**
- * The own-namespace grant `field` needs: only when no grant of its scope
- * names its reference ({@link SecretPolicy.lacksGrant}). Undefined when the
- * field holds no well-formed `env` or `vault` reference, or when a grant
- * would not help, such as for a source the instance lacks or a bound grant
- * that limits where the secret may go; the check of the merged policy
- * reports those.
- *
- * A tenant gets no suggestion for a secret of the instance: a cloud
- * credential, a secret the instance's grants cover, or one the global
- * kms.json names. An own-namespace grant would let the tenant send it to
- * any address, so that is the operator's decision (`decision`).
- */
-function neededGrant(
-    field: SecretFieldValue,
-    policy: SecretPolicy,
-    instanceSecrets: ReadonlySet<string>,
-):
-    | Pick<SuggestedGrant, "source" | "pattern">
-    | { decision: string }
-    | undefined {
-    const parsed = parseSecretReference(field.value);
-    if (!parsed?.ok) return undefined;
-    const reference = parsed.reference;
-    if (reference.source === "required") return undefined;
-    if (!policy.lacksGrant(reference, field.use)) return undefined;
-    const pattern = exactPattern(field.value);
-    if (!pattern) return undefined;
-    if (field.use.scope.type === "tenant") {
-        const instanceOwns =
-            (reference.source === "env" &&
-                CLOUD_CREDENTIAL_VARIABLES.has(reference.variable)) ||
-            instanceSecrets.has(secretIdentity(reference)) ||
-            policy.refusal(reference, {
-                ...field.use,
-                scope: { type: "instance" },
-            }) === undefined;
-        if (instanceOwns)
-            return {
-                decision: `${reference.reference} is a secret of the instance; no grant is suggested, as a tenant grant would let the tenant send it to any address. Grant it yourself, by its exact name or as a bound grant, only if the tenant may use it`,
-            };
-    }
-    return { source: reference.source, pattern };
-}
-
-/** `existing` with the grants added, nothing removed. */
-function mergePolicy(
-    existing: Record<string, unknown>,
-    grants: SuggestedGrant[],
-): Record<string, unknown> {
-    const merged = structuredClone(existing);
-    const objectAt = (
-        parent: Record<string, unknown>,
-        key: string,
-    ): Record<string, unknown> => {
-        if (!Object.hasOwn(parent, key) || !isObject(parent[key]))
-            Object.defineProperty(parent, key, {
-                value: {},
-                enumerable: true,
-                writable: true,
-                configurable: true,
-            });
-        return parent[key] as Record<string, unknown>;
+        problems,
     };
-    const append = (
-        parent: Record<string, unknown>,
-        key: string,
-        value: string,
-    ) => {
-        const list =
-            Object.hasOwn(parent, key) && Array.isArray(parent[key])
-                ? (parent[key] as unknown[])
-                : [];
-        if (!list.includes(value)) list.push(value);
-        parent[key] = list;
-    };
-    for (const grant of grants) {
-        const scope =
-            grant.scope === "instance"
-                ? objectAt(merged, "instance")
-                : objectAt(
-                      objectAt(merged, "tenants"),
-                      grant.scope.slice("tenants.".length),
-                  );
-        append(scope, grant.source, grant.pattern);
-    }
-    return merged;
-}
-
-/**
- * What the backend would still refuse with the `merged` policy, and whether
- * it would accept the policy at all.
- */
-function remainingProblems(
-    merged: Record<string, unknown>,
-    scanned: ScannedFile[],
-    kmsSecrets: Map<string, Set<string>>,
-    namespaces: TenantVariableNamespaces,
-): { valid: boolean; problems: SecretPolicyProblem[] } {
-    let policy: SecretPolicy;
-    try {
-        policy = readSecretPolicy(JSON.stringify(merged)).policy;
-    } catch (error) {
-        return {
-            valid: false,
-            problems: [
-                {
-                    file: "secret-policy.json",
-                    message: `the backend would refuse the policy with these grants: ${(error as Error).message}`,
-                },
-            ],
-        };
-    }
-    const problems = scanned.flatMap((file) =>
-        secretReferenceIssues(
-            file.fields.map(
-                (field): FileSecretField => ({ file: file.file, field }),
-            ),
-            policy,
-            kmsSecrets.get(scopeKey(file.scope)) ?? new Set(),
-        ),
-    );
-    return { valid: true, problems };
 }

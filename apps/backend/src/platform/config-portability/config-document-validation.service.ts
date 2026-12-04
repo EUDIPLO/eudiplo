@@ -180,7 +180,10 @@ export class ConfigDocumentValidationService {
             );
         }
         if (isInternalChainWithPrivateKeys(spec)) {
-            for (const problem of internalChainProblems(spec))
+            for (const problem of internalChainProblems(
+                spec,
+                wholePlaceholders,
+            ))
                 issue(problem.code, problem.path, problem.message);
         } else {
             for (const problem of importedKeyProblems(spec, wholePlaceholders))

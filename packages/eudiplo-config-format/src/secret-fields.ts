@@ -63,6 +63,20 @@ export const KMS_CREDENTIAL_DESTINATIONS: Record<
 /** The field of a client secret in grants of the secret policy. */
 export const CLIENT_SECRET_FIELD = "Client:secret";
 
+/** The field of the secret access key of a status list publication target. */
+export const STATUS_LIST_PUBLICATION_SECRET_FIELD =
+    "Tenant:statusListPublication.secretAccessKey";
+
+/**
+ * The fields of the private key of an imported key chain: the root (or only)
+ * key, and the active key of an internal chain. Read once when the key chain
+ * is imported; the key is then stored as before.
+ */
+export const KEY_CHAIN_PRIVATE_KEY_FIELDS = {
+    jwk: "KeyChain:keySource.jwk.d",
+    activeJwk: "KeyChain:keySource.activeJwk.d",
+} as const;
+
 /** The field of the upstream client secret of a chained authorization server. */
 export const UPSTREAM_CLIENT_SECRET_FIELD =
     "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
@@ -201,6 +215,10 @@ const pathText = (path: (string | number)[]) =>
  *   server, sent to its `issuer`.
  * - `WebhookEndpoint`, `AttributeProvider`: the API key, sent to `url`.
  * - `Client`: the client secret, which is never sent.
+ * - `Tenant`: the secret access key of the status list publication target,
+ *   sent to its `endpoint`.
+ * - `KeyChain`: the private key `d` of `keySource.jwk` and, for an internal
+ *   chain, of `keySource.activeJwk`, read once at import.
  */
 export function secretFieldValues(
     kind: ConfigResourceKind | undefined,
@@ -286,6 +304,40 @@ export function secretFieldValues(
                 },
             ];
         }
+        case "Tenant": {
+            const target = spec.statusListPublication;
+            if (!isObject(target) || typeof target.secretAccessKey !== "string")
+                return [];
+            return [
+                {
+                    path: "statusListPublication.secretAccessKey",
+                    at: ["statusListPublication", "secretAccessKey"],
+                    value: target.secretAccessKey,
+                    use: {
+                        scope,
+                        field: STATUS_LIST_PUBLICATION_SECRET_FIELD,
+                        ...(typeof target.endpoint === "string"
+                            ? { destination: target.endpoint }
+                            : {}),
+                    },
+                },
+            ];
+        }
+        case "KeyChain": {
+            const source = isObject(spec.keySource) ? spec.keySource : {};
+            return (["jwk", "activeJwk"] as const).flatMap((key) => {
+                const jwk = source[key];
+                if (!isObject(jwk) || typeof jwk.d !== "string") return [];
+                return [
+                    {
+                        path: `keySource.${key}.d`,
+                        at: ["keySource", key, "d"],
+                        value: jwk.d,
+                        use: { scope, field: KEY_CHAIN_PRIVATE_KEY_FIELDS[key] },
+                    },
+                ];
+            });
+        }
         case "Client":
             return typeof spec.secret === "string"
                 ? [
@@ -322,8 +374,8 @@ export interface SecretFieldPlaceholderIssue {
  * secret field has no default: `${NAME:default}` there is an issue and stays
  * as it is. A value that only contains a placeholder is text, as before.
  *
- * A tenant `kms.json` is left out: its placeholders are read when the file
- * is loaded and never stored, as a reference is.
+ * The same holds for the credentials of a `kms.json`, the instance's
+ * global one included (`scope`).
  *
  * @returns a copy of `spec` with the placeholders rewritten, or `spec`
  * itself when none was.
@@ -333,7 +385,6 @@ export function secretFieldReferences(
     spec: unknown,
     scope: SecretScope,
 ): { spec: unknown; issues: SecretFieldPlaceholderIssue[] } {
-    if (kind === KMS_CONFIG_KIND) return { spec, issues: [] };
     const issues: SecretFieldPlaceholderIssue[] = [];
     let copy: unknown;
     for (const field of secretFieldValues(kind, spec, scope)) {

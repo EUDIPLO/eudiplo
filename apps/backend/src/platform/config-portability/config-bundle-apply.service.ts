@@ -80,6 +80,7 @@ import {
     isInternalChainWithPrivateKeys,
     keyChainSettingsColumns,
 } from "./key-chain-document.js";
+import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -891,9 +892,24 @@ export class ConfigBundleApplyService {
      */
     private async applyKeyChain(
         tenantId: string,
-        document: ConfigDocument,
+        written: ConfigDocument,
         fromRequest: boolean,
     ): Promise<void> {
+        // A private key that is a reference is read once more and imported
+        // as a written key; the plan has checked that it can be read.
+        const keys = await keyChainPrivateKeys(
+            this.secrets,
+            tenantId,
+            written.kind,
+            written.spec,
+        );
+        if (keys?.refused.length)
+            throw new BadRequestException(
+                keys.refused.map((refusal) => refusal.message).join("; "),
+            );
+        const document = keys
+            ? { ...written, spec: keys.spec as ConfigDocument["spec"] }
+            : written;
         const spec = document.spec as any;
         if (spec.keySource?.type === "regenerate") {
             await this.keyChainService.regenerate(

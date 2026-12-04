@@ -38,30 +38,8 @@ describe("SecretPolicy", () => {
     const policy = SecretPolicy.create(
         {
             $schema: "https://eudiplo.dev/schemas/SecretPolicyFile.schema.json",
-            instance: {
-                env: ["*", "VAULT_TOKEN"],
-                vault: ["kv/eudiplo/instance/"],
-                bound: [
-                    {
-                        ref: "${env:VAULT_TOKEN}",
-                        fields: ["KmsConfig:providers.*.vaultToken"],
-                        destinations: ["https://vault.example"],
-                    },
-                ],
-            },
             tenants: {
-                "*": {
-                    vault: ["kv/eudiplo/tenants/{tenant}/"],
-                    bound: [
-                        {
-                            ref: SHARED_HUB,
-                            fields: ["WebhookEndpoint:auth.config.value"],
-                            destinations: ["https://hub.example"],
-                        },
-                    ],
-                },
                 acme: {
-                    vault: ["kv/eudiplo/tenants/acme/"],
                     bound: [
                         {
                             ref: CSC,
@@ -72,6 +50,20 @@ describe("SecretPolicy", () => {
                             ref: CSC,
                             fields: ["KmsConfig:providers.*.sad"],
                             destinations: ["https://sad.example.eu"],
+                        },
+                        {
+                            ref: SHARED_HUB,
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://hub.example"],
+                        },
+                    ],
+                },
+                "acme-2": {
+                    bound: [
+                        {
+                            ref: SHARED_HUB,
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://hub.example"],
                         },
                     ],
                 },
@@ -84,8 +76,11 @@ describe("SecretPolicy", () => {
         for (const text of [
             "${env:EUDIPLO_ACME__SHOP_TOKEN}",
             "${env:EUDIPLO_ACME__KMS}",
-            "${vault:kv/eudiplo/tenants/acme/shop#token}",
-            "${vault:kv/eudiplo/tenants/acme/deep/path#token@2}",
+            "${vault:kv/eudiplo/acme/shop#token}",
+            "${vault:kv/eudiplo/acme/deep/path#token@2}",
+            "${vault:other/eudiplo/acme/shop#token}",
+            // The secret named like the tenant's folder is the tenant's too.
+            "${vault:kv/eudiplo/acme#token}",
         ])
             expect(policy.refusal(reference(text), tenant("acme")), text).toBe(
                 undefined,
@@ -93,11 +88,10 @@ describe("SecretPolicy", () => {
     });
 
     it("keeps a reference a kind reserves to that kind's fields", () => {
-        const kms = "${vault:kv/eudiplo/tenants/acme/kms#token}";
+        const kms = "${vault:kv/eudiplo/acme/kms#token}";
         const reservations = {
             reservedFor: (ref: ReturnType<typeof reference>) =>
-                ref.source === "vault" &&
-                ref.path === "eudiplo/tenants/acme/kms"
+                ref.source === "vault" && ref.path === "eudiplo/acme/kms"
                     ? "KmsConfig"
                     : undefined,
         };
@@ -120,7 +114,7 @@ describe("SecretPolicy", () => {
         ).toBeUndefined();
         expect(
             policy.refusal(
-                reference("${vault:kv/eudiplo/tenants/acme/shop#token}"),
+                reference("${vault:kv/eudiplo/acme/shop#token}"),
                 tenant("acme"),
                 reservations,
             ),
@@ -149,11 +143,11 @@ describe("SecretPolicy", () => {
             // Without the two underscores no variable is the tenant's.
             ["${env:EUDIPLO_ACME_TOKEN}", "acme"],
             ["${env:ACME_TOKEN}", "acme"],
-            ["${vault:kv/eudiplo/tenants/acme-2/shop#token}", "acme"],
-            ["${vault:kv/eudiplo/tenants/acme/shop#token}", "acme-2"],
+            ["${vault:kv/eudiplo/acme-2/shop#token}", "acme"],
+            ["${vault:kv/eudiplo/acme/shop#token}", "acme-2"],
             // A prefix of another ID is no namespace of its own.
-            ["${vault:kv/eudiplo/tenants/acme-2x/shop#token}", "acme-2"],
-            ["${vault:kv/eudiplo/instance/db#password}", "acme"],
+            ["${vault:kv/eudiplo/acme-2x/shop#token}", "acme-2"],
+            ["${vault:kv/instance/db#password}", "acme"],
             ["${env:OPERATOR_TOKEN}", "acme"],
             ["${env:ACME_TOKEN}", "other"],
         ];
@@ -167,13 +161,14 @@ describe("SecretPolicy", () => {
         ).toBe(
             "no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
         );
-        // The hint is for env references only.
         expect(
             policy.refusal(
-                reference("${vault:kv/eudiplo/instance/db#password}"),
+                reference("${vault:kv/instance/db#password}"),
                 tenant("acme"),
             ),
-        ).toBe("no grant of tenant 'acme' covers it");
+        ).toBe(
+            "no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own",
+        );
     });
 
     it("gives a tenant the variables of the prefix its namespaces give it", () => {
@@ -189,12 +184,13 @@ describe("SecretPolicy", () => {
                 tenant("acme-shop"),
             ),
         ).toBe("no grant of tenant 'acme-shop' covers it");
+        // Its Vault path does not depend on the prefix.
         expect(
-            withheld.lacksGrant(
-                reference("${env:EUDIPLO_ACME_SHOP__TOKEN}"),
+            withheld.refusal(
+                reference("${vault:kv/eudiplo/acme-shop/x#t}"),
                 tenant("acme-shop"),
             ),
-        ).toBe(false);
+        ).toBeUndefined();
         expect(
             withheld.refusal(
                 reference("${env:EUDIPLO_X__TOKEN}"),
@@ -210,50 +206,42 @@ describe("SecretPolicy", () => {
         ).toBeUndefined();
     });
 
-    it("gives {tenant} namespaces only to tenant IDs of one path segment", () => {
+    it("gives a Vault path only to tenant IDs of one path segment", () => {
         // Tenants from before 10.0 may have any ID. One that is no ID of
-        // letters, digits, _ and - gets no grant of tenants["*"] at all.
+        // letters, digits, _ and - has no Vault secrets of its own.
         for (const tenantId of ["Upper", "a.b"])
             expect(
                 policy.refusal(
-                    reference(`\${vault:kv/eudiplo/tenants/${tenantId}/x#t}`),
+                    reference(`\${vault:kv/eudiplo/${tenantId}/x#t}`),
                     tenant(tenantId),
                 ),
                 tenantId,
-            ).toMatch(/no grant/);
+            ).toBe(`no grant of tenant '${tenantId}' covers it`);
         expect(
             policy.refusal(
-                reference("${vault:kv/eudiplo/tenants/x/x#t}"),
-                tenant("*"),
-            ),
-        ).toMatch(/no grant/);
-        expect(
-            policy.refusal(
-                reference(SHARED_HUB),
-                tenant("Upper", undefined, "https://hub.example"),
-            ),
-        ).toMatch(/no grant/);
-        expect(
-            policy.refusal(
-                reference("${vault:kv/eudiplo/tenants/a_b-1/x#t}"),
+                reference("${vault:kv/eudiplo/a_b-1/x#t}"),
                 tenant("a_b-1"),
             ),
         ).toBeUndefined();
     });
 
-    it("lets the instance name its namespaces but no setting of EUDIPLO", () => {
+    it("lets the instance name every reference but a setting of EUDIPLO or a tenant's", () => {
         const refusal = (text: string) =>
             policy.refusal(reference(text), instance());
         expect(refusal("${env:OPERATOR_TOKEN}")).toBeUndefined();
-        // A prefix never covers a setting of EUDIPLO: it is named.
+        // A tenant created with the ID global could name these.
+        expect(refusal("${env:EUDIPLO_GLOBAL__TOKEN}")).toBe(
+            "lies among the references of a tenant (EUDIPLO_<TENANT>__…), which a tenant created with that ID could name; keep the instance's secrets outside them",
+        );
+        // Settings the global files may name, and those no file may.
         expect(refusal("${env:VAULT_TOKEN}")).toBeUndefined();
-        expect(refusal("${env:PUBLIC_URL}")).toMatch(/no grant/);
         expect(refusal("${env:MASTER_SECRET}")).toMatch(/setting of EUDIPLO/);
-        expect(
-            refusal("${vault:kv/eudiplo/instance/kms#token}"),
-        ).toBeUndefined();
-        expect(refusal("${vault:kv/eudiplo/tenants/acme/x#t}")).toMatch(
-            /no grant of the instance/,
+        expect(refusal("${env:SECRET_VAULT_TOKEN}")).toMatch(
+            /setting of EUDIPLO/,
+        );
+        expect(refusal("${vault:kv/instance/kms#token}")).toBeUndefined();
+        expect(refusal("${vault:kv/eudiplo/global/x#t}")).toBe(
+            "lies among the references of a tenant (kv/eudiplo/<tenant>/), which a tenant created with that ID could name; keep the instance's secrets outside them",
         );
     });
 
@@ -308,9 +296,9 @@ describe("SecretPolicy", () => {
         ).toMatch(/no grant of tenant 'acme-2'/);
     });
 
-    it('applies bound grants of tenants["*"] and of the instance', () => {
+    it("applies the bound grants of each listed tenant only", () => {
         const hub = reference(SHARED_HUB);
-        for (const tenantId of ["acme", "acme-2", "other"])
+        for (const tenantId of ["acme", "acme-2"])
             expect(
                 policy.refusal(
                     hub,
@@ -319,31 +307,47 @@ describe("SecretPolicy", () => {
                 tenantId,
             ).toBeUndefined();
         expect(
+            policy.refusal(
+                hub,
+                tenant("other", undefined, "https://hub.example"),
+            ),
+        ).toMatch(/no grant of tenant 'other'/);
+        expect(
             policy.refusal(hub, tenant("acme", undefined, "https://x.example")),
         ).toMatch(/only to https:\/\/hub\.example/);
-        expect(
-            policy.refusal(reference("${env:VAULT_TOKEN}"), {
-                ...instance(),
-                destination: "https://vault.example",
-            }),
-        ).toBeUndefined();
-        expect(
-            issuesOf({
-                tenants: {
-                    acme: {
-                        bound: [
-                            {
-                                ref: "${env:VAULT_TOKEN}",
-                                fields: ["KmsConfig:providers.*.vaultToken"],
-                                destinations: ["https://vault.example"],
-                            },
-                        ],
-                    },
+    });
+
+    it("refuses a bound grant of a setting of EUDIPLO", () => {
+        const bound = (ref: string) => ({
+            tenants: {
+                acme: {
+                    bound: [
+                        {
+                            ref,
+                            fields: ["KmsConfig:providers.*.vaultToken"],
+                            destinations: ["https://vault.example"],
+                        },
+                    ],
                 },
-            }),
-        ).toEqual([
+            },
+        });
+        expect(issuesOf(bound("${env:VAULT_TOKEN}"))).toEqual([
             "tenants.acme.bound.0.ref: VAULT_TOKEN is a setting of EUDIPLO itself, which only the instance can name",
         ]);
+        expect(issuesOf(bound("${env:MASTER_SECRET}"))).toEqual([
+            "tenants.acme.bound.0.ref: MASTER_SECRET is a setting of EUDIPLO itself, which no reference can name",
+        ]);
+        // Nor can a tenant name it without a grant.
+        expect(
+            policy.refusal(
+                reference("${env:VAULT_TOKEN}"),
+                tenant(
+                    "acme",
+                    "KmsConfig:providers.*.vaultToken",
+                    "https://vault.example",
+                ),
+            ),
+        ).toMatch(/only the instance/);
     });
 
     it("refuses a grant field that names a position in a list", () => {
@@ -373,32 +377,6 @@ describe("SecretPolicy", () => {
         ).toEqual([]);
     });
 
-    it("keeps the instance's bound grants from tenants", () => {
-        expect(
-            policy.refusal(
-                reference("${env:VAULT_TOKEN}"),
-                tenant(
-                    "acme",
-                    "KmsConfig:providers.*.vaultToken",
-                    "https://vault.example",
-                ),
-            ),
-        ).toMatch(/only the instance/);
-    });
-
-    it("refuses a tenant ID that gets no {tenant} namespace inside the template's region", () => {
-        expect(
-            issuesOf({
-                tenants: {
-                    "*": { vault: ["kv/eudiplo/tenants/{tenant}/"] },
-                    Upper: { vault: ["kv/eudiplo/tenants/Upper/"] },
-                },
-            }),
-        ).toEqual([
-            "tenants.Upper.vault 'kv/eudiplo/tenants/Upper/' reaches into the namespaces of other tenants of tenants.*.vault 'kv/eudiplo/tenants/{tenant}/'",
-        ]);
-    });
-
     it("refuses ${required:…} and sources that are not configured", () => {
         expect(
             policy.refusal(
@@ -414,11 +392,14 @@ describe("SecretPolicy", () => {
         ).toMatch(/not configured/);
     });
 
-    it("lets nothing but the tenant's own variables be named without grants", () => {
+    it("lets a tenant name nothing but its own references without grants", () => {
         const empty = SecretPolicy.empty(sources);
         expect(empty.refusal(reference("${env:ANY}"), tenant("acme"))).toMatch(
             /no grant/,
         );
+        expect(
+            empty.refusal(reference("${vault:kv/any#key}"), tenant("acme")),
+        ).toMatch(/no grant/);
         expect(
             empty.refusal(
                 reference("${env:EUDIPLO_ACME__ANY}"),
@@ -426,87 +407,81 @@ describe("SecretPolicy", () => {
             ),
         ).toBeUndefined();
         expect(
-            empty.refusal(reference("${env:EUDIPLO_ACME__ANY}"), instance()),
-        ).toMatch(/no grant/);
-        expect(empty.refusal(reference("${env:ANY}"), instance())).toMatch(
-            /no grant/,
-        );
+            empty.refusal(
+                reference("${vault:kv/eudiplo/acme/any#key}"),
+                tenant("acme"),
+            ),
+        ).toBeUndefined();
     });
 
-    it("refuses tenant namespaces that reach into another scope's secrets", () => {
+    it("refuses bound secrets that lie among a tenant's own references", () => {
+        const grant = (ref: string) => ({
+            ref,
+            fields: ["KmsConfig:providers.*.clientSecret"],
+            destinations: ["https://csc.example.eu"],
+        });
         expect(
             issuesOf({
-                instance: {
-                    env: ["OPERATOR_*", "EUDIPLO_ACME__*"],
-                    vault: ["kv/eudiplo/instance/"],
-                    bound: [
-                        {
-                            ref: "${env:EUDIPLO_BOB__VAULT_TOKEN}",
-                            fields: ["KmsConfig:providers.*.vaultToken"],
-                            destinations: ["https://vault.example"],
-                        },
-                    ],
-                },
                 tenants: {
-                    "*": { vault: ["kv/eudiplo/tenants/{tenant}/"] },
-                    acme: {
-                        vault: [
-                            "kv/eudiplo/tenants/",
-                            "kv/eudiplo/tenants/acme/own/",
-                            "kv/eudiplo/",
-                        ],
-                    },
                     bob: {
                         bound: [
-                            {
-                                ref: "${env:EUDIPLO_ACME__CSC_SECRET}",
-                                fields: ["KmsConfig:providers.*.clientSecret"],
-                                destinations: ["https://csc.example.eu"],
-                            },
-                            {
-                                ref: "${vault:kv/eudiplo/tenants/x/y#z}",
-                                fields: ["KmsConfig:providers.*.clientSecret"],
-                                destinations: ["https://csc.example.eu"],
-                            },
+                            grant("${env:EUDIPLO_ACME__CSC_SECRET}"),
+                            grant("${vault:kv/eudiplo/acme/y#z}"),
+                            grant("${vault:kv/eudiplo/x#z}"),
+                            // Outside every tenant's own space.
+                            grant("${env:EUDIPLO_CSC_SECRET}"),
+                            grant("${vault:kv/operator/eudiplo/y#z}"),
                         ],
                     },
-                    "UPPER-OLD": { vault: ["kv/other/"] },
                 },
             }),
         ).toEqual([
-            "instance.env: 'EUDIPLO_ACME__*': lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
-            "instance.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
             "tenants.bob.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
-            "tenants.acme.vault 'kv/eudiplo/tenants/' reaches into the namespaces of other tenants of tenants.*.vault 'kv/eudiplo/tenants/{tenant}/'",
-            "tenants.acme.vault 'kv/eudiplo/' reaches into the namespaces of other tenants of tenants.*.vault 'kv/eudiplo/tenants/{tenant}/'",
-            "tenants.bob.bound: ${vault:kv/eudiplo/tenants/x/y#z} lies inside tenants.acme.vault 'kv/eudiplo/tenants/', where it could be sent anywhere; keep bound secrets out of tenant namespaces",
-            "tenants.acme.vault 'kv/eudiplo/' reaches into instance.vault 'kv/eudiplo/instance/', so a tenant could name secrets of the instance",
-            "tenants.bob.bound: ${vault:kv/eudiplo/tenants/x/y#z} lies inside tenants.acme.vault 'kv/eudiplo/', where it could be sent anywhere; keep bound secrets out of tenant namespaces",
-            "tenants.bob.bound: ${vault:kv/eudiplo/tenants/x/y#z} lies inside tenants.*.vault 'kv/eudiplo/tenants/{tenant}/', where it could be sent anywhere; keep bound secrets out of tenant namespaces",
+            "tenants.bob.bound.1.ref: lies below kv/eudiplo/, where the tenants' own Vault secrets are; keep operator secrets outside it",
+            "tenants.bob.bound.2.ref: lies below kv/eudiplo/, where the tenants' own Vault secrets are; keep operator secrets outside it",
         ]);
     });
 
-    it("lets the source validate {tenant} grants as written", () => {
-        const vault = new StubVaultSource();
+    it("lets the source refuse a bound reference", () => {
+        const vaultSource = new StubVaultSource();
+        vaultSource.refusal = () => "the stub refuses it";
         expect(() =>
             SecretPolicy.create(
                 {
                     tenants: {
-                        "*": {
-                            vault: ["kv/t/{tenant}/", "kv/refused/{tenant}/"],
+                        acme: {
+                            bound: [
+                                {
+                                    ref: "${vault:kv/refused#x}",
+                                    fields: ["Client:secret"],
+                                    destinations: ["https://a.example"],
+                                },
+                            ],
                         },
                     },
                 },
-                [vault],
+                [vaultSource],
             ),
         ).toThrow(
             new SecretPolicyError([
-                "tenants.*.vault: 'kv/refused/{tenant}/': the stub refuses it",
+                "tenants.acme.bound.0.ref: the stub refuses it",
             ]),
         );
-        expect(vault.validated).toEqual([
-            "kv/t/{tenant}/",
-            "kv/refused/{tenant}/",
+    });
+
+    it("names the keys of earlier previews with what replaced them", () => {
+        expect(
+            issuesOf({
+                instance: { env: ["*"] },
+                sources: { vault: {} },
+                templates: { tenant: ["A_*"] },
+                tenants: {
+                    acme: { env: ["ACME_*"], vault: ["kv/a/"] },
+                },
+            }),
+        ).toEqual([
+            "tenants.acme: env grants were removed: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; vault grants were removed: a tenant's Vault secrets are those below <mount>/eudiplo/<tenant>/ and need no grant",
+            "(root): instance was removed: the operator's global files may name every variable that is no setting of EUDIPLO, and every key of a listed Vault mount, outside the tenants' references; sources was removed: configure Vault with the SECRET_VAULT_* environment variables; templates.tenant was removed: the files of a tenant folder may name PUBLIC_URL and the variables starting with EUDIPLO_<TENANT>__",
         ]);
     });
 
@@ -516,18 +491,8 @@ describe("SecretPolicy", () => {
             expect.stringMatching(/Unrecognized key/),
         ]);
         const issues = issuesOf({
-            instance: {
-                aws: ["x"],
-                env: ["lower", "MASTER_SECRET", "VAULT_TOKEN", "*"],
-            },
             tenants: {
-                "*": {
-                    env: ["SHARED_*", "T_{tenant}_*"],
-                    vault: ["kv/shared/", "kv/t-{tenant}", "kv/{tenant}x/"],
-                },
                 acme: {
-                    env: ["ACME_*"],
-                    vault: ["kv/t/{tenant}/", "kv/a/"],
                     bound: [
                         {
                             ref: "hunter2-pasted-secret",
@@ -551,26 +516,15 @@ describe("SecretPolicy", () => {
                         },
                     ],
                 },
-                "acme-x": { vault: ["kv/a/x/"] },
             },
         });
         expect(issues).toEqual([
-            "instance.aws: unknown source; use one of env, vault or bound",
-            "instance.env: 'lower': an env grant is a variable name of A-Z, 0-9 and _, or a prefix of one ending in *",
-            "instance.env: 'MASTER_SECRET': MASTER_SECRET is a setting of EUDIPLO itself, which no reference can name",
-            "tenants.*.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
-            "tenants.*.vault: 'kv/shared/': would give every tenant the same secrets; name {tenant} in it, or make it a bound grant",
-            "tenants.*.vault: 'kv/t-{tenant}': needs a separator after {tenant}, such as /, that no tenant ID contains",
-            "tenants.*.vault: 'kv/{tenant}x/': needs a separator after {tenant}, such as /, that no tenant ID contains",
-            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
-            "tenants.acme.vault: 'kv/t/{tenant}/': names {tenant}, which only grants in tenants[\"*\"] can",
             "tenants.acme.bound.0.ref: is no secret reference",
             "tenants.acme.bound.1.ref: the source 'required' cannot be granted",
             "tenants.acme.bound.2.fields: 'no field' is no field; write <Kind>:<path>, for example KmsConfig:providers.*.clientSecret",
             "tenants.acme.bound.2.destinations: 'https://a.example/path' is no origin; write scheme, host and port only, for example https://csc.example.eu",
             "tenants.acme.bound.2.destinations: 'ftp://a.example' is no origin; write scheme, host and port only, for example https://csc.example.eu",
             "tenants.acme.bound.2.destinations: 'not a url' is no origin; write scheme, host and port only, for example https://csc.example.eu",
-            "tenants.acme.vault 'kv/a/' and tenants.acme-x.vault 'kv/a/x/' overlap, so each tenant could name the other's secrets",
         ]);
         expect(issues.join()).not.toContain("hunter2");
     });

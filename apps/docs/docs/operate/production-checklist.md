@@ -31,14 +31,23 @@ again after major upgrades. Each item links to the guide that explains it.
       `--template demo`) are deployed.
 - [ ] Secrets in tenant config files are not literal values: credentials of
       webhooks, attribute providers, chained authorization servers, KMS
-      providers and clients are [secret references](secret-references.md) in
-      the tenant's own namespace, other values `${VAR}` placeholders of the
-      tenant's own variables, `EUDIPLO_<TENANT>__…`
+      providers and clients and private keys of key chains are
+      [secret references](secret-references.md) in the tenant's own
+      namespace (`EUDIPLO_<TENANT>__…` or Vault below
+      `<mount>/eudiplo/<tenant>/`; private keys as `EUDIPLO_<TENANT>__KEY_…`
+      or below `<mount>/eudiplo/<tenant>/keys/`), other values `${VAR}`
+      placeholders of the tenant's own variables
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
-- [ ] A variable `EUDIPLO_<TENANT>__…` holds only values that tenant may
-      read: whoever can write its folder or its `kms.json` can send them to
-      any URL; an operator secret a tenant may only use is a `bound` grant
-      ([a tenant's variables](secret-references.md#a-tenants-variables)).
+- [ ] A variable `EUDIPLO_<TENANT>__…` and a Vault secret below
+      `<mount>/eudiplo/<tenant>/` hold only values that tenant may read:
+      whoever can write its folder or its `kms.json` can send them to any
+      URL; an operator secret a tenant may only use lies outside
+      `<mount>/eudiplo/` and is a `bound` grant
+      ([a tenant's variables](secret-references.md#a-tenants-variables),
+      [Vault](secret-references.md#vault)).
+- [ ] With Vault references, EUDIPLO's Vault token or AppRole reads only
+      `<mount>/eudiplo/` and the operator secrets the global `kms.json` and
+      the bound grants name.
 
 ## Network and TLS
 

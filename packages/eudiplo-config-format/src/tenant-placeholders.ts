@@ -95,7 +95,31 @@ export function tenantVariableAllowed(
 ): boolean {
     return (
         BUILT_IN_TENANT_VARIABLES.includes(name) ||
-        (prefix !== undefined && name.startsWith(prefix))
+        (prefix !== undefined &&
+            name.startsWith(prefix) &&
+            !isTenantKeyVariable(name, prefix))
+    );
+}
+
+/**
+ * The part of a tenant's variables kept to the private keys of its key
+ * chains, `EUDIPLO_<TENANT>__KEY_…`: only a key chain's `d` may name them, as
+ * a secret reference, never a `${VAR}` placeholder that would copy the key
+ * into another value.
+ */
+export const TENANT_KEY_VARIABLE = "KEY_";
+
+/**
+ * Whether `name` is one of the tenant's variables kept to private keys
+ * ({@link TENANT_KEY_VARIABLE}). `prefix` is the tenant's prefix as the
+ * instance grants it, undefined when it grants none.
+ */
+export function isTenantKeyVariable(
+    name: string,
+    prefix: string | undefined,
+): boolean {
+    return (
+        prefix !== undefined && name.startsWith(`${prefix}${TENANT_KEY_VARIABLE}`)
     );
 }
 
@@ -108,6 +132,8 @@ export function tenantVariableRefusal(
     prefix: string | undefined,
 ): string {
     const builtIn = BUILT_IN_TENANT_VARIABLES.join(", ");
+    if (isTenantKeyVariable(name, prefix))
+        return `\${${name}} is a private key of tenant '${tenantId}': only a key chain's keySource.jwk.d or keySource.activeJwk.d may name it, as a secret reference, since a placeholder in another field would copy the key into its value`;
     if (prefix === undefined)
         return `\${${name}} is not available to tenant '${tenantId}', which has no variables of its own (another tenant's ID maps to the same prefix, or its ID has no letter or digit); its files may name only ${builtIn}`;
     return `\${${name}} is not available to tenant '${tenantId}': its files may name only ${builtIn} and the variables starting with ${prefix}. Rename the variable, for example to ${prefix}${name}`;

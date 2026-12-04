@@ -132,7 +132,8 @@ test('corrects and resets a stored tenant KMS configuration the backend refuses'
     'keys:manage',
   ]);
   // A file an operator or an earlier release wrote: a tenant kms.json may not name a setting of
-  // EUDIPLO, so the backend does not load it.
+  // EUDIPLO, so the backend does not load it. The placeholder is in the description: in a
+  // credential a whole ${VAR} is a secret reference, refused only when the provider is used.
   const tenantFile = resolve(buildConfigFolder, tenant.id, 'kms.json');
   const storeRefusedFile = () => {
     mkdirSync(resolve(buildConfigFolder, tenant.id), { recursive: true });
@@ -143,8 +144,9 @@ test('corrects and resets a stored tenant KMS configuration the backend refuses'
           {
             id: 'tenant-vault',
             type: 'vault',
+            description: '${MASTER_SECRET}',
             vaultUrl: 'https://vault.example.com',
-            vaultToken: '${MASTER_SECRET}',
+            vaultToken: 'e2e-vault-token',
           },
         ],
       })

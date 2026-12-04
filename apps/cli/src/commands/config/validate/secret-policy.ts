@@ -11,19 +11,10 @@ import {
 import { parseSecretPolicyFile } from "@eudiplo/config-format/secret-policy-file.js";
 import {
     EnvSecretRules,
+    parseVaultMounts,
     VaultSecretRules,
 } from "@eudiplo/config-format/secret-sources.js";
-import { CLOUD_CREDENTIAL_VARIABLES } from "@eudiplo/config-format/tenant-placeholders.js";
 import type { ValidationIssue } from "./types.js";
-
-export const isObject = (value: unknown): value is Record<string, unknown> =>
-    !!value && typeof value === "object" && !Array.isArray(value);
-
-/** The spec of a document, or a bare file as it is. */
-export const specOf = (value: unknown): unknown =>
-    isObject(value) && "$schema" in value && "spec" in value
-        ? value.spec
-        : value;
 
 /** A secret policy file as the CLI checks tenant folders against it. */
 export interface CliSecretPolicy {
@@ -32,27 +23,40 @@ export interface CliSecretPolicy {
 }
 
 /**
- * Reads a secret policy file as the backend does at startup: its structure,
- * its sources and its grants, with the rules the backend applies
+ * Reads a secret policy file as the backend does at startup: its bound
+ * grants over the instance's sources, with the rules the backend applies
  * (`@eudiplo/config-format/secret-policy.js`). The CLI does not know the
- * settings of EUDIPLO itself, so it cannot refuse an `env` grant or
- * reference that names one; the backend does. It also needs no Vault
- * credentials.
+ * settings of EUDIPLO itself, so it cannot refuse a reference that names
+ * one; the backend does. It needs no Vault credentials: the KV mounts come
+ * from SECRET_VAULT_MOUNTS of `env`, as the backend's do, and without them
+ * every Vault reference is refused, as on a backend without Vault.
  *
  * @param namespaces the prefix of each tenant's variables; the CLI knows
  * the tenant folders it checks (TenantVariableNamespaceRegistry), so that two
  * folders whose IDs map to one prefix get none, as on the backend
- * @throws Error naming every problem of the file, never its text
+ * @throws Error naming every problem of the file or of SECRET_VAULT_MOUNTS,
+ * never the file's text
  */
 export function readSecretPolicy(
     text: string,
     namespaces?: TenantVariableNamespaces,
+    env: Readonly<Record<string, string | undefined>> = {},
 ): CliSecretPolicy {
     try {
-        const { vault, grants } = parseSecretPolicyFile(text);
+        const { grants } = parseSecretPolicyFile(text);
+        let mounts: ReturnType<typeof parseVaultMounts> | undefined;
+        if (env.SECRET_VAULT_MOUNTS) {
+            try {
+                mounts = parseVaultMounts(env.SECRET_VAULT_MOUNTS);
+            } catch (error) {
+                throw new Error(
+                    `SECRET_VAULT_MOUNTS: ${(error as Error).message}`,
+                );
+            }
+        }
         const sources = [
-            new EnvSecretRules(new Map(), CLOUD_CREDENTIAL_VARIABLES),
-            ...(vault ? [new VaultSecretRules(vault.mounts)] : []),
+            new EnvSecretRules(new Map()),
+            ...(mounts ? [new VaultSecretRules(mounts)] : []),
         ];
         return { policy: SecretPolicy.create(grants, sources, namespaces) };
     } catch (error) {

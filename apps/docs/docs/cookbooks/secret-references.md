@@ -125,13 +125,13 @@ An export keeps a stored reference as written and names a literal API key as a r
 
 ## Use Vault instead
 
-With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership-demo/webhook#key}`, and a policy file, `config/secret-policy.json`, gets a `sources.vault` entry and a `vault` grant for the tenant; the [Secret references](../operate/secret-references.md) guide has both. The operator decides in the policy file which tenant may name which Vault path; a tenant can only use what it was granted. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
+With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership-demo/webhook#key}`, and the backend gets the `SECRET_VAULT_*` variables with the server, its KV mounts and its credentials ([Vault](../operate/secret-references.md#vault)). Each tenant may name the secrets below `<mount>/eudiplo/<tenant>/`, so store this tenant's secrets under `kv/eudiplo/membership-demo/` and give EUDIPLO's Vault token read access to `eudiplo/` only. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| The backend does not start after step 1 | A `config/secret-policy.json` is invalid, for example one with `env` grants for a tenant or with `templates` | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, take out the entries it names (or the whole file, if it holds nothing else) and run `eudiplo restart --instance cookbook --service eudiplo`. |
+| The backend does not start after step 1 | A `config/secret-policy.json` is invalid, for example one with `sources`, `vault` or `env` grants or `templates` from an earlier 11.0 preview | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, take out the entries it names (or the whole file, if it holds nothing else) and run `eudiplo restart --instance cookbook --service eudiplo`. |
 | Step 2 returns `400` naming `auth.config.value` | The variable does not start with the tenant's prefix `EUDIPLO_MEMBERSHIP_DEMO__`, or the token belongs to another tenant | Rename the variable in `.eudiplo.env` and in the request, then run `eudiplo up --instance cookbook`. |
 | Creating the endpoint fails for its `url` | The outbound URL policy refuses it, or the host does not resolve in the container | Check the two `OUTBOUND_URL_*` lines and the host name. |
 | The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` is empty or missing in the container | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`. |

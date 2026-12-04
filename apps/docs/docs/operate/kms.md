@@ -107,9 +107,13 @@ the image, `config/kms.json` in CLI projects). It is read at startup:
 ```
 
 Without the file, only the `db` provider exists. `defaultProvider` (default
-`db`) must match a provider `id`; provider IDs must be unique. Write secrets as
-`${VAR}` placeholders and set the variables in the backend's environment; an
-unset variable stops the startup, and so does a variable the file may not use
+`db`) must match a provider `id`; provider IDs must be unique. Write values
+as `${VAR}` placeholders and set the variables in the backend's environment.
+A whole `${VAR}` in a credential, such as `vaultToken` above, is the
+[secret reference](secret-references.md#reference-syntax) `${env:VAR}`: it is
+read when the provider is used, so an unset variable fails the key operation.
+In any other setting, such as `vaultUrl`, an unset variable stops the
+startup, and so does a variable the file may not use
 ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
 The schema is strict, so unknown fields are rejected.
 
@@ -251,7 +255,7 @@ or no valid KMS configuration, the tenant's key operations,
 configuration bundle, which an import needs, answer `400` with the reason.
 `PUT /api/key-chain/providers/config` replaces such a file and `DELETE`
 removes it; `PUT` keeps nothing of it, so it answers `400` for `<redacted>`,
-a placeholder or a file of the backend's host. For a file
+a placeholder outside a credential or a file of the backend's host. For a file
 that is not JSON, the reason gives the line and column where reading stopped
 when the parser reports them, never text of the file, and the startup log
 names the file only when the backend sees it for the first time. A file you
@@ -279,9 +283,10 @@ credentials):
 The API never returns credentials (`vaultToken`, `secretAccessKey`, `pin`,
 `auth.token`, `auth.clientSecret`, `clientSecret`, `sad` and
 `authorizeAuthData[].value`); it returns `<redacted>` instead. In
-`tenantConfig`, a credential stored as a `${ENV_VAR}` placeholder is returned as
-the placeholder, and one stored as a
-[secret reference](#secret-references-in-a-tenant-kmsjson) as the reference. In `effectiveConfig`, the tenant's providers appear as in
+`tenantConfig`, a credential stored as a
+[secret reference](#secret-references-in-a-tenant-kmsjson) is returned as the
+reference, a whole `${VAR}` as `${env:VAR}`, and a placeholder in another
+setting as written. In `effectiveConfig`, the tenant's providers appear as in
 `tenantConfig`, so a placeholder of the tenant file is never returned as the
 variable's value; providers of the global file appear with their non-secret
 settings only.
@@ -291,7 +296,7 @@ A `PUT` replaces the whole tenant file. To keep a stored credential, send
 with the same `id` and `type`. Any other value replaces the credential.
 `<redacted>` for a credential the tenant file does not store, for example of a
 global provider copied from `effectiveConfig`, is rejected with `400`. So are a
-`${VAR}` placeholder ([below](#placeholders-in-a-tenant-kmsjson)), a PKCS#11
+new `${VAR}` placeholder outside a credential ([below](#placeholders-in-a-tenant-kmsjson)), a PKCS#11
 `library` or mTLS file, and an `aws-kms` provider without credentials
 ([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), and a server the
 outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)).
@@ -306,16 +311,19 @@ who may edit the configuration can redirect a credential they cannot read. The
 AWS secret access key only signs requests and is kept when `region` changes.
 
 The API needs `CONFIG_FOLDER` to be writable. The tenant `kms.json` is also part
-of [configuration bundles](configuration-as-code.md), with secrets exported as
-placeholders; replace them with the values before you import the bundle.
+of [configuration bundles](configuration-as-code.md). An export writes each
+credential as a reference to one of the tenant's own variables, such as
+`${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}`; set the variables
+before the provider is used
+([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 
 ### A tenant file that is not loaded
 
 The backend does not load a stored tenant file that is not JSON, is no valid
 KMS configuration (also a document of another kind or format version), or
 holds what a tenant file may not hold: a placeholder in an identifier, a
-variable that is unset or not listed
-([below](#placeholders-in-a-tenant-kmsjson)), a host file that is not listed
+variable outside a credential that is unset or not the tenant's
+([below](#placeholders-in-a-tenant-kmsjson)), a default in a credential, a host file that is not listed
 or an `aws-kms` provider without credentials
 ([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
 outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), or a path
@@ -355,20 +363,23 @@ instance's environment:
   and the [tenant's own variables](secret-references.md#a-tenants-variables),
   such as `EUDIPLO_ACME__VAULT_URL` for `acme`, and nothing else
   ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
-  Variables of EUDIPLO itself are refused. For a credential, write a
-  [secret reference](#secret-references-in-a-tenant-kmsjson) such as
-  `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:…}` instead. This applies to
+  Variables of EUDIPLO itself are refused. In a credential, a whole
+  `${VAR}` is no placeholder but the
+  [secret reference](#secret-references-in-a-tenant-kmsjson) `${env:VAR}`,
+  read when the provider is used. This applies to
   every tenant `kms.json`, whoever wrote it. A file that names
-  another variable is not loaded: the tenant's key operations and
+  another variable outside a credential is not loaded: the tenant's key operations and
   `GET /api/key-chain/providers/config` answer `400` with the variable's name,
   the startup import of that tenant's folder and a reattach of its KMS
   configuration fail, and the backend logs the file at startup. The tenant can still read the
   file and the reason, and replace it with `PUT` or remove it with `DELETE`
   ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
 - **The API accepts no new placeholders.** `PUT /api/key-chain/providers/config`
-  and the import of a configuration bundle reject a value that contains
-  `${VAR}` with `400` (plan issue `KMS_PLACEHOLDER_REFUSED`), also for one of
-  the tenant's own variables. Secret references are accepted. Write
+  and the import of a configuration bundle reject a setting other than a
+  credential that contains `${VAR}` with `400` (plan issue
+  `KMS_PLACEHOLDER_REFUSED`), also for one of the tenant's own variables.
+  Secret references are accepted, and a whole `${VAR}` in a credential is
+  stored as the reference `${env:VAR}`. Write
   placeholders to `<CONFIG_FOLDER>/<tenant-id>/kms.json` yourself, or have
   the tenant send the value. A value that the stored file
   already holds in the same field of the provider with the same `id` and
@@ -392,9 +403,11 @@ A credential of a provider
 `sad` and `authorizeAuthData[].value` of `csc`; `secretAccessKey` of
 `aws-kms`; `pin` of `pkcs11`) can be a secret reference such
 as `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:kv/eudiplo/acme/kms#token}`
-([secret references](secret-references.md)). Unlike a `${VAR}` placeholder,
-the tenant may write one through the API, because the tenant's variables and
-the secret policy, not the tenant, decide what it may name:
+([secret references](secret-references.md)); a whole `${VAR}` there is the
+reference `${env:VAR}`. Unlike a `${VAR}` placeholder in another setting,
+the tenant may write one through the API, because the tenant's own
+references and the bound grants of the secret policy, not the tenant, decide
+what it may name:
 
 - The tenant chooses both the reference and the server the credential goes to,
   so only references in its own namespace are accepted. Its own secrets may go
@@ -433,18 +446,28 @@ the secret policy, not the tenant, decide what it may name:
   names the reason"; a provider of the global `kms.json` shows the same text
   as for its credentials. For these failures the health names neither the
   reference nor the policy's reason. Both are in the backend's log.
-- The value is read when the provider is used and cached for 5 minutes. When it
+- The value is read when the provider is used and cached for 5 minutes, so a
+  reference whose variable is unset or whose Vault secret is missing fails
+  the key operation, not the loading of the file. When it
   changes, EUDIPLO builds the provider anew with the new value; the old one is
   closed 60 seconds later, so running operations can finish.
 - `GET /api/key-chain/providers/config` shows a reference of the tenant file
-  as written; a literal credential, and every credential of the global file,
-  stays `<redacted>`.
-- The rules on placeholders, `KMS_TENANT_FILES`, the AWS default credentials and
-  the outbound URL policy keep their rules: a reference is no `${VAR}`
-  placeholder, no file of the host and no server address.
+  as written, and a whole `${VAR}` in a credential as the reference
+  `${env:VAR}` it is read as; a literal credential, and every credential of
+  the global file, stays `<redacted>`.
+- The rules on placeholders in other settings, `KMS_TENANT_FILES`, the AWS
+  default credentials and the outbound URL policy still apply: a reference is
+  no file of the host and no server address.
 
-The global `kms.json` can use references too, under the policy's `instance`
-grants.
+The credentials of the global `kms.json` are references too, read when the
+provider is used. It may name every variable that is no setting of EUDIPLO,
+the settings a global file may name
+([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)),
+and every key of a listed Vault mount
+([Vault](secret-references.md#vault)), and needs no grant. It may not name a
+reference of a tenant's, a variable `EUDIPLO_<TENANT>__…` or a secret below
+`<mount>/eudiplo/<tenant>/`, not even of a tenant that does not exist yet: a
+tenant created with that ID could name it.
 
 ### Files and AWS credentials in a tenant `kms.json`
 
