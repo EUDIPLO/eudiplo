@@ -110,6 +110,31 @@ describe("OpenAPI contract", () => {
         ]);
     });
 
+    test("documents the one-time client secret only in the create response", () => {
+        const createOperation = getOperation(document, "/api/client", "post");
+        expect(
+            createOperation.responses["201"].content?.["application/json"]
+                .schema,
+        ).toMatchObject({
+            $ref: "#/components/schemas/CreatedClientResponseDto",
+        });
+
+        const created = document.components?.schemas
+            ?.CreatedClientResponseDto as any;
+        expect(Object.keys(created.properties).sort()).toEqual([
+            "allowedIssuanceConfigs",
+            "allowedPresentationConfigs",
+            "clientId",
+            "clientSecret",
+            "description",
+            "roles",
+            "tenantId",
+        ]);
+        expect(created.properties.clientSecret.type).toBe("string");
+        // Absent when an existing Keycloak client is taken over.
+        expect(created.required ?? []).not.toContain("clientSecret");
+    });
+
     test("documents tenant description clearing without create-only PATCH fields", () => {
         const createTenantSchema = document.components?.schemas
             ?.CreateTenantDto as any;

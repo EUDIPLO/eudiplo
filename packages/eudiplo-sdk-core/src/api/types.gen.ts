@@ -769,6 +769,37 @@ export type CreateClientDto = {
     allowedIssuanceConfigs?: Array<string> | null;
 };
 
+export type CreatedClientResponseDto = {
+    /**
+     * Unique client identifier
+     */
+    clientId: string;
+    /**
+     * Tenant identifier the client belongs to
+     */
+    tenantId?: string | null;
+    /**
+     * Client description
+     */
+    description?: string | null;
+    /**
+     * Roles assigned to the client
+     */
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    /**
+     * List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.
+     */
+    allowedPresentationConfigs?: Array<string> | null;
+    /**
+     * List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.
+     */
+    allowedIssuanceConfigs?: Array<string> | null;
+    /**
+     * The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret.
+     */
+    clientSecret?: string;
+};
+
 export type ManagedUserDto = {
     id: string;
     username: string;
@@ -8828,7 +8859,7 @@ export type ClientControllerCreateClientErrors = {
 };
 
 export type ClientControllerCreateClientResponses = {
-    201: ClientEntity;
+    201: CreatedClientResponseDto;
 };
 
 export type ClientControllerCreateClientResponse = ClientControllerCreateClientResponses[keyof ClientControllerCreateClientResponses];

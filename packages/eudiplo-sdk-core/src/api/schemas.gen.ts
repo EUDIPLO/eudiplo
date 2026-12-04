@@ -1691,6 +1691,84 @@ export const CreateClientDtoSchema = {
     additionalProperties: false
 } as const;
 
+export const CreatedClientResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        clientId: {
+            type: 'string',
+            description: 'Unique client identifier'
+        },
+        tenantId: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Tenant identifier the client belongs to'
+        },
+        description: {
+            type: [
+                'string',
+                'null'
+            ],
+            description: 'Client description'
+        },
+        roles: {
+            type: 'array',
+            items: {
+                type: 'string',
+                enum: [
+                    'presentation:manage',
+                    'presentation:request',
+                    'presentation:read',
+                    'issuance:manage',
+                    'issuance:offer',
+                    'issuance:approve',
+                    'issuance:read',
+                    'clients:manage',
+                    'users:manage',
+                    'tenants:manage',
+                    'tenant:admin',
+                    'registrar:manage',
+                    'audit:read',
+                    'sessions:read',
+                    'credentials:status',
+                    'keys:manage',
+                    'keys:export'
+                ]
+            },
+            description: 'Roles assigned to the client'
+        },
+        allowedPresentationConfigs: {
+            description: 'List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
+        },
+        allowedIssuanceConfigs: {
+            description: 'List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                type: 'string'
+            }
+        },
+        clientSecret: {
+            type: 'string',
+            description: 'The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret.'
+        }
+    },
+    required: [
+        'clientId',
+        'roles'
+    ]
+} as const;
+
 export const ManagedUserDtoSchema = {
     type: 'object',
     properties: {
