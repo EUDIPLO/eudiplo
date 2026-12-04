@@ -49,7 +49,7 @@ describeWithContainers("Secret references — Vault source (e2e)", () => {
     let roleId: string;
     let secretId: string;
 
-    const vault = async (
+    const vaultRequest = async (
         method: string,
         path: string,
         body?: unknown,
@@ -94,36 +94,38 @@ describeWithContainers("Secret references — Vault source (e2e)", () => {
         ({ container, address } = await startVault());
 
         // `old` is a KV v1 mount, which no tenant owns a path of.
-        await vault("POST", "sys/mounts/old", {
+        await vaultRequest("POST", "sys/mounts/old", {
             type: "kv",
             options: { version: "1" },
         });
-        await vault("POST", "kv/data/eudiplo/acme/shop", {
+        await vaultRequest("POST", "kv/data/eudiplo/acme/shop", {
             data: { token: "first" },
         });
-        await vault("POST", "kv/data/eudiplo/acme/shop", {
+        await vaultRequest("POST", "kv/data/eudiplo/acme/shop", {
             data: { token: "second" },
         });
-        await vault("POST", "kv/data/eudiplo/bob/shop", {
+        await vaultRequest("POST", "kv/data/eudiplo/bob/shop", {
             data: { token: "bobs" },
         });
-        await vault("POST", "old/legacy/app", { password: "legacy" });
+        await vaultRequest("POST", "old/legacy/app", { password: "legacy" });
 
-        await vault("PUT", "sys/policies/acl/eudiplo-read", {
+        await vaultRequest("PUT", "sys/policies/acl/eudiplo-read", {
             policy: [
                 'path "kv/data/eudiplo/acme/*" { capabilities = ["read"] }',
                 'path "old/legacy/*" { capabilities = ["read"] }',
             ].join("\n"),
         });
-        await vault("POST", "sys/auth/approle", { type: "approle" });
-        await vault("POST", "auth/approle/role/eudiplo", {
+        await vaultRequest("POST", "sys/auth/approle", { type: "approle" });
+        await vaultRequest("POST", "auth/approle/role/eudiplo", {
             token_policies: ["eudiplo-read"],
             token_ttl: "1h",
         });
-        roleId = (await vault("GET", "auth/approle/role/eudiplo/role-id")).data
-            .role_id;
-        secretId = (await vault("POST", "auth/approle/role/eudiplo/secret-id"))
-            .data.secret_id;
+        roleId = (
+            await vaultRequest("GET", "auth/approle/role/eudiplo/role-id")
+        ).data.role_id;
+        secretId = (
+            await vaultRequest("POST", "auth/approle/role/eudiplo/secret-id")
+        ).data.secret_id;
     }, 120_000);
 
     afterAll(async () => {
@@ -183,7 +185,7 @@ describeWithContainers("Secret references — Vault source (e2e)", () => {
     });
 
     test("is unavailable when Vault refuses its token", async () => {
-        const created = await vault("POST", "auth/token/create", {
+        const created = await vaultRequest("POST", "auth/token/create", {
             policies: ["eudiplo-read"],
             ttl: "1h",
         });
@@ -196,7 +198,7 @@ describeWithContainers("Secret references — Vault source (e2e)", () => {
         expect(
             await read(source, "${vault:kv/eudiplo/bob/shop#token}"),
         ).toBeUndefined();
-        await vault("POST", "auth/token/revoke", { token });
+        await vaultRequest("POST", "auth/token/revoke", { token });
         await expect(
             read(source, "${vault:kv/eudiplo/acme/shop#token}"),
         ).rejects.toThrow("Vault refuses the token of this instance");
