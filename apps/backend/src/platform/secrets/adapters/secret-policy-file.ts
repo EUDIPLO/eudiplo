@@ -1,8 +1,8 @@
+import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
 import {
     parseSecretPolicyFile,
     type VaultSourceSettings,
 } from "@eudiplo/config-format/secret-policy-file.js";
-import type { ConfigTemplatePolicy } from "../../config/config-template-policy.js";
 import { SecretPolicy } from "../application/secret-policy.js";
 import { SecretPolicyError } from "../domain/secret-errors.js";
 import type { SecretSource } from "../ports/secret-source.js";
@@ -20,6 +20,8 @@ export interface SecretPolicyFileInput {
     env: Readonly<Record<string, string | undefined>>;
     /** The `env` source, which reads `env` but refuses EUDIPLO's settings. */
     envSource: (env: SecretPolicyFileInput["env"]) => EnvSecretSource;
+    /** The prefix of each tenant's own variables. */
+    namespaces?: TenantVariableNamespaces;
 }
 
 function vaultAuth(
@@ -46,9 +48,8 @@ function vaultAuth(
 
 /**
  * The operator's secret policy file: the sources (`env` always, `vault`
- * when `sources.vault` is set), the grants of the instance and the
- * tenants, and the variables `${VAR}` placeholders of tenant folders may
- * name (`templates`).
+ * when `sources.vault` is set) and the grants of the instance and the
+ * tenants.
  *
  * @throws SecretPolicyError naming every problem. Messages never quote the
  * file's text.
@@ -56,11 +57,8 @@ function vaultAuth(
 export function readSecretPolicyFile(input: SecretPolicyFileInput): {
     policy: SecretPolicy<SecretSource>;
     sources: SecretSource[];
-    templates: ConfigTemplatePolicy;
 } {
-    const { vault, tenantTemplates, grants } = parseSecretPolicyFile(
-        input.text,
-    );
+    const { vault, grants } = parseSecretPolicyFile(input.text);
     const sources: SecretSource[] = [input.envSource(input.env)];
     if (vault) {
         try {
@@ -83,8 +81,7 @@ export function readSecretPolicyFile(input: SecretPolicyFileInput): {
         }
     }
     return {
-        policy: SecretPolicy.create(grants, sources),
+        policy: SecretPolicy.create(grants, sources, input.namespaces),
         sources,
-        templates: tenantTemplates ? { tenant: tenantTemplates } : {},
     };
 }

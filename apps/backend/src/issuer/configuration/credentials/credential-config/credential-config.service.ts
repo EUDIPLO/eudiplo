@@ -126,12 +126,17 @@ export class CredentialConfigService {
                     this.credentialConfigRepository
                         .deleteForTenant(tid, data.id)
                         .then(() => undefined),
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(
                         filePath,
                         CredentialConfigCreateSchema,
                         (value) =>
-                            this.configImportService.replacePlaceholders(value),
+                            this.configImportService.replacePlaceholders(
+                                value,
+                                "tenant",
+                                "resolve",
+                                tenantId,
+                            ),
                     ),
                 processItem: async (tid, config) => {
                     await this.processCredentialConfig(tid, config);

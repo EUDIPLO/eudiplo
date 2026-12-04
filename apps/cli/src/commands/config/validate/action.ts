@@ -1,5 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
+import { TenantVariableNamespaceRegistry } from "@eudiplo/config-format/tenant-placeholders.js";
 import { readStringFlag } from "../../../options.js";
 import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
@@ -59,6 +61,15 @@ export async function validateTenantConfig(
     }
 
     const rootPath = isAbsolute(pathArg) ? pathArg : join(context.cwd, pathArg);
+    // The tenant folders checked: two whose IDs map to one prefix get none,
+    // also for their secret references, as on the backend.
+    const namespaces = new TenantVariableNamespaceRegistry().load(
+        scope === "tenants"
+            ? (await readdir(rootPath, { withFileTypes: true }).catch(() => []))
+                  .filter((entry) => entry.isDirectory())
+                  .map((entry) => entry.name)
+            : [basename(rootPath)],
+    );
     const policyArg = readStringFlag(parsed.flags, "secret-policy");
     // --no-secret-policy matches a backend without secret-policy.json in its
     // CONFIG_FOLDER; no flag reads secret-policy.json of the configuration
@@ -71,24 +82,22 @@ export async function validateTenantConfig(
                     isAbsolute(policyArg)
                         ? policyArg
                         : join(context.cwd, policyArg),
+                    namespaces,
                 )
               : await readPolicyFile(
                     join(
                         scope === "tenants" ? rootPath : dirname(rootPath),
                         "secret-policy.json",
                     ),
+                    namespaces,
                     context,
                 );
-    // Without a policy file the backend allows only the built-in variables
-    // (--no-secret-policy), or the CLI cannot tell (no file found).
+    // Without a policy file each tenant may still name the variables of its
+    // own prefix, EUDIPLO_<TENANT>__, as the backend allows them.
     const options = {
         // As the backend loads the folder from CONFIG_FOLDER.
         folderVariablePolicy: true,
-        tenantTemplates:
-            parsed.flags["no-secret-policy"] === true
-                ? []
-                : policy?.tenantTemplates,
-        secretPolicy: policy?.policy,
+        secretPolicy: (policy ?? readSecretPolicy("{}", namespaces)).policy,
     };
     const schemas = await loadTenantConfigSchemas();
     const results =
@@ -128,13 +137,18 @@ export async function validateTenantConfig(
  * and the command says which file it used, because the check then depends
  * on a file in the checked tree.
  */
-async function readPolicyFile(path: string): Promise<CliSecretPolicy>;
 async function readPolicyFile(
     path: string,
+    namespaces: TenantVariableNamespaces,
+): Promise<CliSecretPolicy>;
+async function readPolicyFile(
+    path: string,
+    namespaces: TenantVariableNamespaces,
     defaultFor: CommandContext,
 ): Promise<CliSecretPolicy | undefined>;
 async function readPolicyFile(
     path: string,
+    namespaces: TenantVariableNamespaces,
     defaultFor?: CommandContext,
 ): Promise<CliSecretPolicy | undefined> {
     const label = defaultFor ? "Secret policy file" : "--secret-policy";
@@ -152,7 +166,7 @@ async function readPolicyFile(
         `Checking placeholders and secret references against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
     );
     try {
-        return readSecretPolicy(text);
+        return readSecretPolicy(text, namespaces);
     } catch (error) {
         throw new Error(`${label} ${path}: ${(error as Error).message}`);
     }

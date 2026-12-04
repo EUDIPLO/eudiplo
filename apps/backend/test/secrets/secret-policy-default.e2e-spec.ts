@@ -8,8 +8,8 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
- * EUDIPLO reads secret-policy.json in CONFIG_FOLDER as the secret policy,
- * so its templates.tenant decide what the startup import resolves.
+ * EUDIPLO reads secret-policy.json in CONFIG_FOLDER as the secret policy, so
+ * its bound grants decide which operator secrets the startup import accepts.
  */
 describe("Secret policy in CONFIG_FOLDER", () => {
     let app: INestApplication;
@@ -29,7 +29,17 @@ describe("Secret policy in CONFIG_FOLDER", () => {
         runtimeFolder = mkdtempSync(join(tmpdir(), "eudiplo-policy-default-"));
         const configFolder = join(runtimeFolder, "config");
         write(join(configFolder, "secret-policy.json"), {
-            templates: { tenant: ["E2E_X"] },
+            tenants: {
+                [tenant]: {
+                    bound: [
+                        {
+                            ref: "${env:E2E_X}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://hooks.example.com"],
+                        },
+                    ],
+                },
+            },
         });
         const folder = join(configFolder, tenant);
         write(join(folder, "info.json"), {
@@ -52,12 +62,15 @@ describe("Secret policy in CONFIG_FOLDER", () => {
             spec: {
                 id: "hook",
                 name: "hook",
-                url: "${E2E_X}",
-                auth: { type: "none" },
+                url: "https://hooks.example.com/operator",
+                auth: {
+                    type: "apiKey",
+                    config: { headerName: "x-api-key", value: "${env:E2E_X}" },
+                },
             },
         });
 
-        process.env.E2E_X = "https://hooks.example.com/operator";
+        process.env.E2E_X = "operator-api-key";
         Object.assign(process.env, {
             CONFIG_FOLDER: configFolder,
             CONFIG_IMPORT_MODE: "create",
@@ -81,7 +94,7 @@ describe("Secret policy in CONFIG_FOLDER", () => {
         }
     });
 
-    it("resolves a placeholder that templates.tenant of the policy lists", async () => {
+    it("accepts an operator secret that a bound grant of the policy names", async () => {
         const issued = await request(app.getHttpServer())
             .post("/api/oauth2/token")
             .send({
@@ -94,6 +107,7 @@ describe("Secret policy in CONFIG_FOLDER", () => {
             .get("/issuer/webhook-endpoints/hook")
             .set("Authorization", `Bearer ${issued.body.access_token}`)
             .expect(200);
-        expect(response.body.url).toBe("https://hooks.example.com/operator");
+        // A reference is shown as written, never its value.
+        expect(response.body.auth.config.value).toBe("${env:E2E_X}");
     });
 });

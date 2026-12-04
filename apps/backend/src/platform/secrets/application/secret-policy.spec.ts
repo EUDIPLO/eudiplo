@@ -61,7 +61,6 @@ describe("SecretPolicy", () => {
                     ],
                 },
                 acme: {
-                    env: ["ACME_*", "SHARED_KMS_TOKEN"],
                     vault: ["kv/eudiplo/tenants/acme/"],
                     bound: [
                         {
@@ -76,7 +75,6 @@ describe("SecretPolicy", () => {
                         },
                     ],
                 },
-                "acme-2": { env: ["ACME2_*"] },
             },
         },
         sources,
@@ -84,8 +82,8 @@ describe("SecretPolicy", () => {
 
     it("lets a tenant name what its own namespaces hold", () => {
         for (const text of [
-            "${env:ACME_SHOP_TOKEN}",
-            "${env:SHARED_KMS_TOKEN}",
+            "${env:EUDIPLO_ACME__SHOP_TOKEN}",
+            "${env:EUDIPLO_ACME__KMS}",
             "${vault:kv/eudiplo/tenants/acme/shop#token}",
             "${vault:kv/eudiplo/tenants/acme/deep/path#token@2}",
         ])
@@ -146,8 +144,11 @@ describe("SecretPolicy", () => {
 
     it("keeps tenants out of each other's namespaces", () => {
         const refused: Array<[string, string]> = [
-            ["${env:ACME2_TOKEN}", "acme"],
-            ["${env:ACME_TOKEN}", "acme-2"],
+            ["${env:EUDIPLO_ACME_2__TOKEN}", "acme"],
+            ["${env:EUDIPLO_ACME__TOKEN}", "acme-2"],
+            // Without the two underscores no variable is the tenant's.
+            ["${env:EUDIPLO_ACME_TOKEN}", "acme"],
+            ["${env:ACME_TOKEN}", "acme"],
             ["${vault:kv/eudiplo/tenants/acme-2/shop#token}", "acme"],
             ["${vault:kv/eudiplo/tenants/acme/shop#token}", "acme-2"],
             // A prefix of another ID is no namespace of its own.
@@ -161,6 +162,52 @@ describe("SecretPolicy", () => {
                 policy.refusal(reference(text), tenant(tenantId)),
                 `${text} for ${tenantId}`,
             ).toMatch(/no grant of tenant/);
+        expect(
+            policy.refusal(reference("${env:OPERATOR_TOKEN}"), tenant("acme")),
+        ).toBe(
+            "no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
+        );
+        // The hint is for env references only.
+        expect(
+            policy.refusal(
+                reference("${vault:kv/eudiplo/instance/db#password}"),
+                tenant("acme"),
+            ),
+        ).toBe("no grant of tenant 'acme' covers it");
+    });
+
+    it("gives a tenant the variables of the prefix its namespaces give it", () => {
+        // A tenant whose prefix is withheld, such as one of two tenants whose
+        // IDs map to the same prefix, names no variable of it.
+        const withheld = SecretPolicy.create({}, sources, {
+            prefix: (tenantId) =>
+                tenantId === "acme-shop" ? undefined : "EUDIPLO_X__",
+        });
+        expect(
+            withheld.refusal(
+                reference("${env:EUDIPLO_ACME_SHOP__TOKEN}"),
+                tenant("acme-shop"),
+            ),
+        ).toBe("no grant of tenant 'acme-shop' covers it");
+        expect(
+            withheld.lacksGrant(
+                reference("${env:EUDIPLO_ACME_SHOP__TOKEN}"),
+                tenant("acme-shop"),
+            ),
+        ).toBe(false);
+        expect(
+            withheld.refusal(
+                reference("${env:EUDIPLO_X__TOKEN}"),
+                tenant("other"),
+            ),
+        ).toBeUndefined();
+        // Also for an ID from before the tenant ID pattern of 10.0.
+        expect(
+            SecretPolicy.empty(sources).refusal(
+                reference("${env:EUDIPLO_A_B__TOKEN}"),
+                tenant("a.b"),
+            ),
+        ).toBeUndefined();
     });
 
     it("gives {tenant} namespaces only to tenant IDs of one path segment", () => {
@@ -367,11 +414,20 @@ describe("SecretPolicy", () => {
         ).toMatch(/not configured/);
     });
 
-    it("lets nothing be named without grants", () => {
+    it("lets nothing but the tenant's own variables be named without grants", () => {
         const empty = SecretPolicy.empty(sources);
         expect(empty.refusal(reference("${env:ANY}"), tenant("acme"))).toMatch(
             /no grant/,
         );
+        expect(
+            empty.refusal(
+                reference("${env:EUDIPLO_ACME__ANY}"),
+                tenant("acme"),
+            ),
+        ).toBeUndefined();
+        expect(
+            empty.refusal(reference("${env:EUDIPLO_ACME__ANY}"), instance()),
+        ).toMatch(/no grant/);
         expect(empty.refusal(reference("${env:ANY}"), instance())).toMatch(
             /no grant/,
         );
@@ -381,13 +437,19 @@ describe("SecretPolicy", () => {
         expect(
             issuesOf({
                 instance: {
-                    env: ["OPERATOR_*"],
+                    env: ["OPERATOR_*", "EUDIPLO_ACME__*"],
                     vault: ["kv/eudiplo/instance/"],
+                    bound: [
+                        {
+                            ref: "${env:EUDIPLO_BOB__VAULT_TOKEN}",
+                            fields: ["KmsConfig:providers.*.vaultToken"],
+                            destinations: ["https://vault.example"],
+                        },
+                    ],
                 },
                 tenants: {
                     "*": { vault: ["kv/eudiplo/tenants/{tenant}/"] },
                     acme: {
-                        env: ["OP*", "CSC_*"],
                         vault: [
                             "kv/eudiplo/tenants/",
                             "kv/eudiplo/tenants/acme/own/",
@@ -397,7 +459,7 @@ describe("SecretPolicy", () => {
                     bob: {
                         bound: [
                             {
-                                ref: "${env:CSC_SECRET}",
+                                ref: "${env:EUDIPLO_ACME__CSC_SECRET}",
                                 fields: ["KmsConfig:providers.*.clientSecret"],
                                 destinations: ["https://csc.example.eu"],
                             },
@@ -412,8 +474,9 @@ describe("SecretPolicy", () => {
                 },
             }),
         ).toEqual([
-            "tenants.acme.env 'OP*' reaches into instance.env 'OPERATOR_*', so a tenant could name secrets of the instance",
-            "tenants.bob.bound: ${env:CSC_SECRET} lies inside tenants.acme.env 'CSC_*', where it could be sent anywhere; keep bound secrets out of tenant namespaces",
+            "instance.env: 'EUDIPLO_ACME__*': lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
+            "instance.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
+            "tenants.bob.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
             "tenants.acme.vault 'kv/eudiplo/tenants/' reaches into the namespaces of other tenants of tenants.*.vault 'kv/eudiplo/tenants/{tenant}/'",
             "tenants.acme.vault 'kv/eudiplo/' reaches into the namespaces of other tenants of tenants.*.vault 'kv/eudiplo/tenants/{tenant}/'",
             "tenants.bob.bound: ${vault:kv/eudiplo/tenants/x/y#z} lies inside tenants.acme.vault 'kv/eudiplo/tenants/', where it could be sent anywhere; keep bound secrets out of tenant namespaces",
@@ -453,21 +516,18 @@ describe("SecretPolicy", () => {
             expect.stringMatching(/Unrecognized key/),
         ]);
         const issues = issuesOf({
-            instance: { aws: ["x"] },
+            instance: {
+                aws: ["x"],
+                env: ["lower", "MASTER_SECRET", "VAULT_TOKEN", "*"],
+            },
             tenants: {
                 "*": {
                     env: ["SHARED_*", "T_{tenant}_*"],
                     vault: ["kv/shared/", "kv/t-{tenant}", "kv/{tenant}x/"],
                 },
                 acme: {
-                    env: [
-                        "ACME_*",
-                        "lower",
-                        "MASTER_SECRET",
-                        "VAULT_TOKEN",
-                        "*",
-                    ],
-                    vault: ["kv/t/{tenant}/"],
+                    env: ["ACME_*"],
+                    vault: ["kv/t/{tenant}/", "kv/a/"],
                     bound: [
                         {
                             ref: "hunter2-pasted-secret",
@@ -491,20 +551,18 @@ describe("SecretPolicy", () => {
                         },
                     ],
                 },
-                "acme-x": { env: ["ACME_X_*"] },
+                "acme-x": { vault: ["kv/a/x/"] },
             },
         });
         expect(issues).toEqual([
             "instance.aws: unknown source; use one of env, vault or bound",
-            "tenants.*.env: 'SHARED_*': would give every tenant the same secrets, and env has no {tenant} namespaces; grant it per tenant, or make it a bound grant",
-            "tenants.*.env: 'T_{tenant}_*': names {tenant}, which only grants in tenants[\"*\"] of a source other than env can",
+            "instance.env: 'lower': an env grant is a variable name of A-Z, 0-9 and _, or a prefix of one ending in *",
+            "instance.env: 'MASTER_SECRET': MASTER_SECRET is a setting of EUDIPLO itself, which no reference can name",
+            "tenants.*.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
             "tenants.*.vault: 'kv/shared/': would give every tenant the same secrets; name {tenant} in it, or make it a bound grant",
             "tenants.*.vault: 'kv/t-{tenant}': needs a separator after {tenant}, such as /, that no tenant ID contains",
             "tenants.*.vault: 'kv/{tenant}x/': needs a separator after {tenant}, such as /, that no tenant ID contains",
-            "tenants.acme.env: 'lower': an env grant is a variable name of A-Z, 0-9 and _, or a prefix of one ending in *",
-            "tenants.acme.env: 'MASTER_SECRET': MASTER_SECRET is a setting of EUDIPLO itself, which no reference can name",
-            "tenants.acme.env: 'VAULT_TOKEN': VAULT_TOKEN is a setting of EUDIPLO itself, which only the instance can name",
-            "tenants.acme.env: '*': a tenant cannot be granted every variable; name a prefix",
+            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
             "tenants.acme.vault: 'kv/t/{tenant}/': names {tenant}, which only grants in tenants[\"*\"] can",
             "tenants.acme.bound.0.ref: is no secret reference",
             "tenants.acme.bound.1.ref: the source 'required' cannot be granted",
@@ -512,7 +570,7 @@ describe("SecretPolicy", () => {
             "tenants.acme.bound.2.destinations: 'https://a.example/path' is no origin; write scheme, host and port only, for example https://csc.example.eu",
             "tenants.acme.bound.2.destinations: 'ftp://a.example' is no origin; write scheme, host and port only, for example https://csc.example.eu",
             "tenants.acme.bound.2.destinations: 'not a url' is no origin; write scheme, host and port only, for example https://csc.example.eu",
-            "tenants.acme.env 'ACME_*' and tenants.acme-x.env 'ACME_X_*' overlap, so each tenant could name the other's secrets",
+            "tenants.acme.vault 'kv/a/' and tenants.acme-x.vault 'kv/a/x/' overlap, so each tenant could name the other's secrets",
         ]);
         expect(issues.join()).not.toContain("hunter2");
     });

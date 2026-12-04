@@ -38,11 +38,11 @@ export function shownReference(value: string): string | undefined {
 
 /**
  * Why a value of a secret field that is a secret reference cannot be used
- * while no secret policy is set, or undefined: without a policy no
- * reference is read, and its text would be stored as the secret, for a
- * client even as the secret it signs in with. Without a policy the text
- * is not known to be a reference at all, so the reason names its source
- * and `path`, never the text, which may be a literal secret.
+ * by `secrets` that read no references, or undefined. The backend's
+ * SecretReferences always read them (SecretsModule), so this guards only a
+ * SecretReferences built without a resolver, as in tests: its text would
+ * otherwise be stored as the secret. The reason names the source and
+ * `path`, never the text, which may be a literal secret.
  */
 export function referenceWithoutPolicy(
     secrets: SecretReferences,
@@ -56,7 +56,7 @@ export function referenceWithoutPolicy(
 
 /**
  * The secret a client document gives: the text itself, or, for a secret
- * reference such as `${env:ACME__CLIENT_SHOP_SECRET}`, its value read under
+ * reference such as `${env:EUDIPLO_ACME__CLIENT_SHOP_SECRET}`, its value read under
  * the secret policy for the tenant. The value is only hashed: the client
  * stores neither it nor the reference.
  *

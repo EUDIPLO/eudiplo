@@ -261,7 +261,13 @@ describe("ConfigFolderBundleService", () => {
             "clients/shop.json": JSON.stringify({
                 $schema: schemaUrl("Client"),
                 metadata: { generation: 1 },
-                spec: { clientId: "shop", secret: "${SHOP_SECRET}", roles: [] },
+                spec: {
+                    clientId: "shop",
+                    // A secret field reads its variable when it is used, so
+                    // it has no default.
+                    secret: "${SHOP_SECRET:fallback}",
+                    roles: ["presentation:manage"],
+                },
             }),
             "presentation/age-check.json": JSON.stringify({
                 id: "age-check",
@@ -294,7 +300,7 @@ describe("ConfigFolderBundleService", () => {
                 response.files.map(({ message }) => message).join(" | "),
             );
             expect(response.message).toMatch(
-                /^clients\/broken\.json: is not valid JSON \| clients\/shop\.json: \/spec\/secret: Unresolved placeholder \$\{SHOP_SECRET\} \| presentation\/age-check\.json: The file holds only/,
+                /^clients\/broken\.json: is not valid JSON \| clients\/shop\.json: spec\.secret: \$\{SHOP_SECRET\} in a secret field is read when it is used and has no default; .* \| presentation\/age-check\.json: The file holds only/,
             );
             expect((thrown as Error).message).toBe(response.message);
             // The cause is the error of the first file.
@@ -356,6 +362,44 @@ describe("ConfigFolderBundleService", () => {
                     spec: expect.objectContaining({ defaultProvider: "db" }),
                 }),
             ]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("reads a whole ${NAME} in a secret field as ${env:NAME} and hands the tenant to the placeholders", () => {
+        const replacePlaceholders = vi.fn(<T>(value: T): T => value);
+        const { service } = createService(vi.fn(), replacePlaceholders as any);
+        const root = tenantFolder({
+            "clients/shop.json": JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "shop",
+                    description: "${EUDIPLO_DEMO__SHOP_NAME}",
+                    secret: "${EUDIPLO_DEMO__SHOP_SECRET}",
+                    roles: ["presentation:manage"],
+                },
+            }),
+        });
+        try {
+            const bundle = service.buildBundle("demo", root);
+            expect(bundle.documents[0].spec).toMatchObject({
+                // A secret field reads its variable when it is used.
+                secret: "${env:EUDIPLO_DEMO__SHOP_SECRET}",
+                // Any other field keeps its placeholder, read at import.
+                description: "${EUDIPLO_DEMO__SHOP_NAME}",
+            });
+            expect(replacePlaceholders).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    spec: expect.objectContaining({
+                        secret: "${env:EUDIPLO_DEMO__SHOP_SECRET}",
+                    }),
+                }),
+                "tenant",
+                "keep",
+                "demo",
+            );
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

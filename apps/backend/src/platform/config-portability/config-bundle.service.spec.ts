@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AuthSettings } from "../../auth/auth-settings.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
+import { ConfigMigrationService } from "./config-migration.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
 import type {
     ConfigBundleRequirement,
@@ -75,19 +76,21 @@ describe("ConfigBundleService secret handling", () => {
         ).toBe(true);
         const provider = (output as any).providers[0];
         expect(provider.vaultToken).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}",
         );
         expect(provider.authorizeAuthData[0].value).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTHORIZEAUTHDATA_0_VALUE}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTHORIZEAUTHDATA_0_VALUE}",
         );
         expect(provider.auth.clientSecret).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTH_CLIENTSECRET}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTH_CLIENTSECRET}",
         );
         for (const requirement of requirements) {
             expect(requirement.reference).toBe(
                 `\${env:${requirement.placeholder}}`,
             );
-            expect(requirement.placeholder).toMatch(/^ACME__KMSCONFIG_KMS_/);
+            expect(requirement.placeholder).toMatch(
+                /^EUDIPLO_ACME__KMSCONFIG_KMS_/,
+            );
         }
     });
 
@@ -127,19 +130,18 @@ describe("ConfigBundleService secret handling", () => {
             issuer: "https://idp.example",
             clientId: "c",
             clientSecret:
-                "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                "${env:EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
         });
         expect(requirements).toMatchObject([
             {
                 code: "SECRET_REQUIRED",
                 path: "/spec/authorizationServers/1/upstream/clientSecret",
                 placeholder:
-                    "ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET",
+                    "EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET",
                 reference:
-                    "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
-                message: expect.stringContaining(
-                    "grant ACME__* to the tenant in the secret policy",
-                ),
+                    "${env:EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                message:
+                    "Set EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET in the backend's environment, or replace the reference with the value.",
             },
         ]);
     });
@@ -155,13 +157,13 @@ describe("ConfigBundleService secret handling", () => {
             "without a secret policy, where its text is the secret",
             false,
             "${vault:kv/eudiplo/acme/crm#token}",
-            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
         ],
         [
             "with a policy, for a malformed reference, which may be a literal",
             true,
             "${vault:kv/eudiplo/acme/crm}",
-            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
         ],
     ])(
         "exports a stored reference %s as expected",
@@ -453,19 +455,21 @@ describe("ConfigBundleService client export", () => {
 
     it("asks for the secret of a Keycloak client, whose secret EUDIPLO does not hold", () => {
         const { spec, requirements } = clientSpec("keycloak");
-        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({
                 code: "CLIENT_SECRET_REQUIRED",
                 resource: { kind: "Client", id: "app" },
                 path: "/spec/secret",
+                message:
+                    "Client secrets are one-way hashed. Set EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET in the backend's environment, replace the reference with a secret, or set secret to !generate during import.",
             }),
         ]);
     });
 
     it("asks for the secret of a built-in client, which is stored as a hash", () => {
         const { spec, requirements } = clientSpec("builtin", "$2b$04$hash");
-        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({ code: "CLIENT_SECRET_REQUIRED" }),
         ]);
@@ -475,5 +479,105 @@ describe("ConfigBundleService client export", () => {
         const { spec, requirements } = clientSpec("builtin");
         expect(spec).not.toHaveProperty("secret");
         expect(requirements).toEqual([]);
+    });
+});
+
+describe("ConfigBundleService plan of secret fields", () => {
+    /**
+     * A plan of one new WebhookEndpoint, with the steps that read the
+     * database replaced: the tenant has no resources yet.
+     */
+    const plan = async (value: string) => {
+        const registry = new ConfigResourceRegistry();
+        const validated: ConfigDocument[] = [];
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        const members: Record<string, unknown> = {
+            registry,
+            migrationService: new ConfigMigrationService(registry),
+            secrets: new SecretReferences({ check: () => undefined } as any),
+            authSettings: { mode: "builtin" },
+            documentValidationService: {
+                validate: (document: ConfigDocument) => {
+                    validated.push(document);
+                    return [];
+                },
+                validateRegistrationCertificate: () => [],
+            },
+            ownershipService: {
+                get: async () => ({ ownership: "file-managed", generation: 0 }),
+            },
+            assertBundle: () => undefined,
+            configurationRevision: async () => "revision",
+            planAssets: async () => [],
+            systemOwnedKeyChainIds: async () => new Set(),
+            exists: async () => false,
+            keyChainAlgorithmIssue: () => undefined,
+            storedAccessCertificate: async () => undefined,
+            validateReferences: async () => [],
+            blockKmsProviderInUse: async () => [],
+            blockTrustListProfileChangesInUse: async () => [],
+            trustAnchorEntityIdsAfter: async () => ({ registered: [] }),
+            blockUnregisteredTrustAnchors: async () => [],
+            blockChangingTrustAnchorsInUse: async () => [],
+            blockIssuancePolicyConflicts: async () => [],
+        };
+        for (const [name, member] of Object.entries(members))
+            Reflect.set(service, name, member);
+        const document = {
+            $schema: schemaUrl("WebhookEndpoint"),
+            metadata: { generation: 1 },
+            spec: {
+                id: "crm",
+                name: "crm",
+                url: "https://crm.example.com/hook",
+                auth: {
+                    type: "apiKey",
+                    config: { headerName: "x-api-key", value },
+                },
+            },
+        };
+        const result = await service.plan(
+            "acme",
+            {
+                manifest: {
+                    tenant: "acme",
+                    resources: [{ kind: "WebhookEndpoint", id: "crm" }],
+                },
+                documents: [document],
+                assets: [],
+            } as any,
+            "create",
+        );
+        return { item: result.items[0], document: validated[0] };
+    };
+
+    it("reads a whole ${NAME} in a secret field as the reference ${env:NAME}", async () => {
+        const { item, document } = await plan("${EUDIPLO_ACME__CRM_KEY}");
+        expect(document.spec).toMatchObject({
+            auth: { config: { value: "${env:EUDIPLO_ACME__CRM_KEY}" } },
+        });
+        // A reference is read when it is used: no input is required now.
+        expect(item.issues).toEqual([]);
+        expect(item.action).toBe("create");
+    });
+
+    it("refuses ${NAME:default} in a secret field, which has no default", async () => {
+        const { item, document } = await plan(
+            "${EUDIPLO_ACME__CRM_KEY:fallback}",
+        );
+        expect(document.spec).toMatchObject({
+            auth: { config: { value: "${EUDIPLO_ACME__CRM_KEY:fallback}" } },
+        });
+        expect(item.action).toBe("blocked");
+        expect(item.issues).toContainEqual({
+            severity: "error",
+            code: "SECRET_FIELD_DEFAULT",
+            path: "/spec/auth/config/value",
+            message:
+                "${EUDIPLO_ACME__CRM_KEY} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__CRM_KEY instead of a default, or write the value",
+            resource: { kind: "WebhookEndpoint", id: "crm" },
+        });
     });
 });

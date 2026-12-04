@@ -170,6 +170,8 @@ export function kmsCredentialUse(
 export interface SecretFieldValue {
     /** Where it is in the spec, such as `providers[0].clientSecret`. */
     path: string;
+    /** The same, as keys and indexes. */
+    at: (string | number)[];
     value: string;
     /** How the backend checks a reference in it before storing it. */
     use: SecretUse;
@@ -219,6 +221,7 @@ export function secretFieldValues(
                               index,
                               ...credential.path,
                           ]),
+                          at: ["providers", index, ...credential.path],
                           value: credential.value,
                           use: kmsCredentialUse(
                               scope,
@@ -243,6 +246,12 @@ export function secretFieldValues(
                 return [
                     {
                         path: `authorizationServers[${index}].upstream.clientSecret`,
+                        at: [
+                            "authorizationServers",
+                            index,
+                            "upstream",
+                            "clientSecret",
+                        ],
                         value: secret,
                         use: {
                             scope,
@@ -265,6 +274,7 @@ export function secretFieldValues(
             return [
                 {
                     path: "auth.config.value",
+                    at: ["auth", "config", "value"],
                     value,
                     use: {
                         scope,
@@ -281,6 +291,7 @@ export function secretFieldValues(
                 ? [
                       {
                           path: "secret",
+                          at: ["secret"],
                           value: spec.secret,
                           use: { scope, field: CLIENT_SECRET_FIELD },
                       },
@@ -289,6 +300,61 @@ export function secretFieldValues(
         default:
             return [];
     }
+}
+
+/** A whole value that is one `${NAME}` placeholder, with or without default. */
+const WHOLE_PLACEHOLDER = /^\$\{([A-Z0-9_]+)(:[^}]*)?\}$/;
+
+/** A placeholder in a secret field that cannot become a reference. */
+export interface SecretFieldPlaceholderIssue {
+    /** Where it is in the spec, such as `auth.config.value`. */
+    path: string;
+    /** The same, as keys and indexes. */
+    at: (string | number)[];
+    message: string;
+}
+
+/**
+ * Reads the `${NAME}` placeholders of secret fields as secret references, so
+ * that a file writes one syntax: a whole value `${NAME}` in a secret field
+ * becomes `${env:NAME}`, read when it is used and never stored, while
+ * `${NAME}` in any other field stays a placeholder, read once at import. A
+ * secret field has no default: `${NAME:default}` there is an issue and stays
+ * as it is. A value that only contains a placeholder is text, as before.
+ *
+ * A tenant `kms.json` is left out: its placeholders are read when the file
+ * is loaded and never stored, as a reference is.
+ *
+ * @returns a copy of `spec` with the placeholders rewritten, or `spec`
+ * itself when none was.
+ */
+export function secretFieldReferences(
+    kind: ConfigResourceKind | undefined,
+    spec: unknown,
+    scope: SecretScope,
+): { spec: unknown; issues: SecretFieldPlaceholderIssue[] } {
+    if (kind === KMS_CONFIG_KIND) return { spec, issues: [] };
+    const issues: SecretFieldPlaceholderIssue[] = [];
+    let copy: unknown;
+    for (const field of secretFieldValues(kind, spec, scope)) {
+        const match = WHOLE_PLACEHOLDER.exec(field.value);
+        if (!match) continue;
+        if (match[2] !== undefined) {
+            issues.push({
+                path: field.path,
+                at: field.at,
+                message: `\${${match[1]}} in a secret field is read when it is used and has no default; set ${match[1]} instead of a default, or write the value`,
+            });
+            continue;
+        }
+        copy ??= structuredClone(spec);
+        const parent = valueAt(copy, field.at.slice(0, -1)) as Record<
+            string | number,
+            unknown
+        >;
+        parent[field.at.at(-1) as string | number] = `\${env:${match[1]}}`;
+    }
+    return { spec: copy ?? spec, issues };
 }
 
 /** The variables `value` names, in both placeholder forms. */

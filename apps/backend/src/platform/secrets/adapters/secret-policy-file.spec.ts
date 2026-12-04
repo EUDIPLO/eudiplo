@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { envSource } from "../../../../test/secrets/secret-test-sources.js";
+import {
+    envSource,
+    reference,
+} from "../../../../test/secrets/secret-test-sources.js";
 import { SecretPolicyError } from "../domain/secret-errors.js";
 import { readSecretPolicyFile } from "./secret-policy-file.js";
 import { VaultSecretSource } from "./vault-secret-source.js";
@@ -34,7 +37,7 @@ const vault = {
 describe("readSecretPolicyFile", () => {
     it("always has the env source, and the vault source when it is set", () => {
         expect(
-            read({ tenants: { acme: { env: ["ACME_*"] } } }).sources.map(
+            read({ instance: { env: ["SHOP_*"] } }).sources.map(
                 (source) => source.type,
             ),
         ).toEqual(["env"]);
@@ -101,24 +104,32 @@ describe("readSecretPolicyFile", () => {
         expect(found[0]).not.toContain("root");
     });
 
-    it("reads the allow-list for placeholders of tenant folders", () => {
-        expect(read({}).templates).toEqual({});
+    it("refuses templates, which tenant prefixes replaced", () => {
         expect(
-            read({ templates: { tenant: ["PUBLIC_URL", "SHOP_*"] } }).templates,
-        ).toEqual({ tenant: ["PUBLIC_URL", "SHOP_*"] });
-        expect(
-            issues(() => read({ templates: { tenant: ["shop_url"] } })).join(),
-        ).toMatch(/^templates\.tenant\.0: a template grant/);
-        expect(
-            issues(() => read({ templates: { global: [] } })).join(),
-        ).toMatch(/^templates/);
-        expect(read({ templates: { tenant: ["*"] } }).templates).toEqual({
-            tenant: ["*"],
-        });
-        // `templates` without `tenant` is a mistake, not "no list".
+            issues(() => read({ templates: { tenant: ["SHOP_*"] } })).join(),
+        ).toMatch(/^templates: templates\.tenant was removed/);
         expect(issues(() => read({ templates: {} })).join()).toMatch(
-            /^templates\.tenant/,
+            /^templates/,
         );
+    });
+
+    it("refuses env grants of a tenant, whose variables need none", () => {
+        expect(
+            issues(() => read({ tenants: { acme: { env: ["ACME_*"] } } })),
+        ).toContain(
+            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
+        );
+    });
+
+    it("hands the tenant prefixes on to the policy", () => {
+        const scope = { type: "tenant" as const, tenantId: "acme" };
+        const use = { scope, field: "WebhookEndpoint:auth.config.value" };
+        expect(
+            read({}).policy.refusal(
+                reference("${env:EUDIPLO_ACME__TOKEN}"),
+                use,
+            ),
+        ).toBeUndefined();
     });
 
     it("names invalid JSON and unknown fields", () => {

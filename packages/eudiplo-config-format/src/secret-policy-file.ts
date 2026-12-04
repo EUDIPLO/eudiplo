@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { SecretPolicyError } from "./secret-policy.js";
 import { vaultAddressProblem } from "./secret-sources.js";
-import { TEMPLATE_PATTERN } from "./tenant-placeholders.js";
 
 /**
  * The Vault server of the instance. Its credentials are environment
@@ -41,17 +40,9 @@ const policyFileSchema = z
             .strict()
             .optional(),
         templates: z
-            .object({
-                tenant: z.array(
-                    z
-                        .string()
-                        .regex(
-                            TEMPLATE_PATTERN,
-                            "a template grant is a variable name of A-Z, 0-9 and _, or a prefix of one ending in *",
-                        ),
-                ),
+            .never({
+                error: "templates.tenant was removed: the files of a tenant folder may name PUBLIC_URL and the variables starting with EUDIPLO_<TENANT>__ without a grant; rename the variables and remove templates",
             })
-            .strict()
             .optional(),
     })
     .passthrough();
@@ -63,8 +54,6 @@ export type VaultSourceSettings = z.infer<typeof vaultSourceSchema>;
 export interface SecretPolicyFileContent {
     /** `sources.vault`, when the instance reads references from Vault. */
     vault?: VaultSourceSettings;
-    /** `templates.tenant`, when the file sets it. */
-    tenantTemplates?: string[];
     /**
      * The grants (`instance`, `tenants`, `$schema`), for
      * `SecretPolicy.create`, which checks them.
@@ -74,7 +63,7 @@ export interface SecretPolicyFileContent {
 
 /**
  * Reads the text of a secret policy file (`secret-policy.json` in
- * CONFIG_FOLDER): its sources, templates and grants. The grants are checked
+ * CONFIG_FOLDER): its sources and grants. The grants are checked
  * by `SecretPolicy.create`, which needs the sources.
  *
  * @throws SecretPolicyError naming every problem of the file's structure.
@@ -96,7 +85,7 @@ export function parseSecretPolicyFile(text: string): SecretPolicyFileContent {
             ),
         );
     }
-    const { sources, templates, ...grants } = parsed.data;
+    const { sources, templates: _removed, ...grants } = parsed.data;
     const vault = sources?.vault;
     if (vault) {
         const problem = vaultAddressProblem(vault.address, vault.allowHttp);
@@ -105,7 +94,6 @@ export function parseSecretPolicyFile(text: string): SecretPolicyFileContent {
     }
     return {
         ...(vault ? { vault } : {}),
-        ...(templates ? { tenantTemplates: templates.tenant } : {}),
         grants,
     };
 }

@@ -137,9 +137,14 @@ export class IssuanceService {
                     );
                     await this.issuanceConfigRepo.deleteForTenant(tid);
                 },
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(filePath, IssuanceConfigSchema, (value) =>
-                        this.configImportService.replacePlaceholders(value),
+                        this.configImportService.replacePlaceholders(
+                            value,
+                            "tenant",
+                            "resolve",
+                            tenantId,
+                        ),
                     ),
                 processItem: async (tid, issuanceDto) => {
                     // Replace relative URIs with public URLs

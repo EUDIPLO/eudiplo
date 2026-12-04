@@ -306,6 +306,7 @@ export class KmsTenantConfigService {
             this.kmsConfigService.resolveTenantConfig(
                 config,
                 "tenant KMS configuration",
+                tenantId,
             );
         } catch (error) {
             const response = (
@@ -381,6 +382,7 @@ export class KmsTenantConfigService {
         this.kmsConfigService.resolveTenantConfig(
             validatedConfig,
             "tenant KMS configuration",
+            tenantId,
         );
 
         mkdirSync(dirname(path), { recursive: true });

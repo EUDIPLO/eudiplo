@@ -69,8 +69,9 @@
                 @if (isEditMode) {
                   Tenant ID cannot be changed
                 } @else {
-                  Unique; lowercase letters, digits, "-" and "_", starting with a letter or digit,
-                  at most 63 characters
+                  Unique, also with "-" and "_" swapped (acme-shop and acme_shop count as the same
+                  ID); lowercase letters, digits, "-" and "_", starting with a letter or digit, at
+                  most 63 characters
                 }
               </mat-hint>
               @if (tenantForm.get('id')?.hasError('required')) {

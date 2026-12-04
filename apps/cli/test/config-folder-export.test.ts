@@ -118,7 +118,7 @@ describe("config export --output <dir>/", () => {
                     spec: {
                         clientId: "portal",
                         roles: ["issuance:manage"],
-                        secret: "${CLIENT_PORTAL_SECRET}",
+                        secret: "${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET}",
                     },
                 },
                 null,
@@ -148,7 +148,7 @@ describe("config export --output <dir>/", () => {
             "2 value(s) to supply before this folder can be imported:",
         );
         expect(output.stdout).toContain(
-            "  clients/portal.json /spec/secret: ${CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)",
+            "  clients/portal.json /spec/secret: ${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)",
         );
         expect(output.stdout).toContain(
             "  key-chains/signing.json /spec/keySource: private key (PRIVATE_KEY_REQUIRED)",
@@ -343,15 +343,16 @@ describe("config export --output <dir>/", () => {
             code: "SECRET_REQUIRED",
             resource: { kind: "WebhookEndpoint", id: "crm" },
             path: "/spec/auth/config/value",
-            placeholder: "ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE",
-            reference: "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
-            message: "Set ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE.",
+            placeholder: "EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE",
+            reference:
+                "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            message: "Set EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE.",
         });
 
         await exportTo("acme/");
 
         expect(output.stdout).toContain(
-            "  WebhookEndpoint/crm /spec/auth/config/value: ${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE} (SECRET_REQUIRED)",
+            "  WebhookEndpoint/crm /spec/auth/config/value: ${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE} (SECRET_REQUIRED)",
         );
     });
 });
@@ -377,7 +378,7 @@ function exportedBundle(
         document(
             "Client",
             {
-                secret: "${CLIENT_PORTAL_SECRET}",
+                secret: "${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET}",
                 roles: ["issuance:manage"],
                 clientId: "portal",
             },
@@ -446,7 +447,8 @@ function exportedBundle(
                     code: "CLIENT_SECRET_REQUIRED",
                     resource: { kind: "Client", id: "portal" },
                     path: "/spec/secret",
-                    placeholder: "CLIENT_PORTAL_SECRET",
+                    placeholder: "EUDIPLO_ACME__CLIENT_PORTAL_SECRET",
+                    reference: "${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET}",
                     message: "Client secrets are one-way hashed.",
                 },
                 {

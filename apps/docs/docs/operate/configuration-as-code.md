@@ -150,13 +150,17 @@ A folder of a tenant that does not exist yet is imported only if it contains
 `info.json`. String values can reference environment variables as `${VAR}` or
 `${VAR:default}`; with the default `CONFIG_VARIABLE_STRICT=skip`, an unresolved
 placeholder fails the import of that tenant while other tenants continue. A
-placeholder of a tenant folder can name only `PUBLIC_URL` and the variables
-you list in `templates.tenant` of the
-[secret policy](secret-references.md#placeholders-in-tenant-folders), never a
-variable that configures EUDIPLO itself, such as `MASTER_SECRET`
-([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use));
-any other variable fails the import of that tenant too. Write a tenant's
-credentials as [secret references](secret-references.md) instead. One start
+whole `${VAR}` in a secret field is a secret reference instead, read when the
+value is used ([when a value is read](secret-references.md#when-a-value-is-read)). A
+placeholder of a tenant folder can name only `PUBLIC_URL` and the
+[tenant's own variables](secret-references.md#a-tenants-variables), those
+that start with `EUDIPLO_<TENANT>__`, such as `${EUDIPLO_ACME__SHOP_URL}` in a
+file of `acme`, never a variable that configures EUDIPLO itself, such as
+`MASTER_SECRET`
+([placeholders in tenant folders](secret-references.md#placeholders-in-tenant-folders));
+any other variable fails the import of that tenant too. In a secret field, a
+whole `${EUDIPLO_ACME__…}` is a [secret reference](secret-references.md),
+read when it is used and never stored. One start
 names every file that cannot be read this way
 ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
 Restart the backend to apply changed files. The folder layout is listed in the
@@ -187,9 +191,8 @@ is shown once in the result. Later startups keep the secret while the content of
 file does not change; a newer `$schema` alone, as `eudiplo config upgrade`
 writes it, keeps it too. To skip this step, give the secret as a
 [secret reference](secret-references.md), for example
-`"secret": "${env:ACME__SHOP_BACKEND_SECRET}"`, and grant `ACME__*` to the
-tenant in the secret policy (`"tenants": { "acme": { "env": ["ACME__*"] } }`).
-EUDIPLO reads the value when the file is applied and stores only its hash. A
+`"secret": "${env:EUDIPLO_ACME__SHOP_BACKEND_SECRET}"`, one of the tenant's
+own variables, which needs no grant. EUDIPLO reads the value when the file is applied and stores only its hash. A
 restart does not apply an unchanged client file again, so after you rotate the
 variable apply the client from its file (**Apply from file** under
 **Settings > Config Portability**, or a reattach).
@@ -213,22 +216,19 @@ backend, the validator resolves `${VAR}` placeholders from its environment and
 fails on one without a value or default, so give the CI job a dummy value for
 each; the real secrets stay on the instance. Of the rules on
 [which variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use),
-the validator checks those it can know. Given the instance's
-[secret policy](secret-references.md#placeholders-in-tenant-folders) with
-`--secret-policy <file>`, it fails on every variable other than `PUBLIC_URL`
-that `templates.tenant` does not list, with the backend's reason. Without it,
-without `--no-secret-policy` and without a `secret-policy.json` in the configuration folder, it fails on the AWS and Azure credential variables of the instance (although
-the backend resolves one the policy lists by its exact name) and warns for
-every other variable but `PUBLIC_URL`, because the backend resolves it only
-if the policy lists it. It does not know the variables that configure
-EUDIPLO itself; the backend refuses those on import, listed or not.
+the validator checks those it can know: it fails on every variable other
+than `PUBLIC_URL` and the
+[tenant's own variables](secret-references.md#a-tenants-variables), with the
+backend's reason and the name to rename it to, and on two tenant folders whose
+IDs map to the same prefix. It does not know the variables that configure
+EUDIPLO itself; the backend refuses those on import.
 
-With a policy, the validator also checks every
-[secret reference](secret-references.md) (`${env:…}`, `${vault:…}`) in a
-secret field against the policy's [grants](secret-references.md#grants) for
-its tenant, with the rules of the backend, and reports each reference the
-backend would refuse with its reason, such as
-`auth.config.value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it`.
+The validator also checks every [secret reference](secret-references.md)
+(`${env:…}`, `${vault:…}`, and a whole `${VAR}` in a secret field) against
+the tenant's own variables and the [grants](secret-references.md#grants) of
+the instance's secret policy, with the rules of the backend, and reports
+each reference the backend would refuse with its reason, such as
+`auth.config.value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it`.
 For a tenant or global `kms.json`, the backend refuses such a reference when
 a key operation uses it rather than at startup; the validator reports it
 all the same. `validate tenants` checks the references of the global
@@ -241,8 +241,8 @@ rules and stops on a file the backend would refuse. It cannot see two
 things the backend checks at startup: a grant or reference that names a
 setting of EUDIPLO itself, and whether the Vault credentials
 (`SECRET_VAULT_TOKEN`, or `SECRET_VAULT_ROLE_ID` and `SECRET_VAULT_SECRET_ID`)
-are set. To write the grants and `templates.tenant` entries a folder needs,
-see [suggest a policy from the folder](secret-references.md#suggest-a-policy-from-the-folder). A file the backend skips does not
+are set. To list the variables to rename and write the grants a folder
+needs, see [suggest a policy from the folder](secret-references.md#suggest-a-policy-from-the-folder). A file the backend skips does not
 fail validation: a `registrar.json` left from the removed sandbox registrar
 integration prints `warning registrar.json: …` under its tenant, and the JSON
 report lists it in the tenant's `warnings[]` (`file`, `message`).
@@ -255,7 +255,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     env:
-      SHOP_URL: https://shop.example   # one per ${VAR} placeholder
+      EUDIPLO_ACME__SHOP_URL: https://shop.example   # one per ${VAR} placeholder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -271,12 +271,12 @@ jobs:
 (the folder given to `validate tenants`, the parent of the one given to
 `validate tenant`) if it exists, and says so. When the repository does not
 hold the instance's policy, pass a copy with `--secret-policy`, so that the
-job refuses the variables the backend refuses; the file holds no secret. For
-an instance without a secret policy, pass `--no-secret-policy`: the CLI then
-reads no policy file and fails on every `${VAR}` placeholder other than
-`PUBLIC_URL`, as that backend does. It does not check secret references: such a backend refuses every
-`${env:…}` or `${vault:…}` reference in a secret field on import. Given both flags, the last one
-wins. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
+job refuses the references the backend refuses; the file holds no secret.
+Without a policy file the CLI checks the folder as an instance without one:
+each tenant may name `PUBLIC_URL` and its own variables, and no Vault
+reference. For such an instance, pass `--no-secret-policy`, so that a
+`secret-policy.json` in the configuration folder is not read. Given both
+flags, the last one wins. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
 in `config plan` and `config import` differently
 ([Escaped placeholder text](../upgrade/10.x-to-11.0.md#operators-and-integrators-exports-write-placeholder-text-in-an-escaped-form)). For completion and inline
 validation in VS Code, run `eudiplo config editor setup` in the repository; it
@@ -300,7 +300,7 @@ eudiplo config export --instance production --output acme.zip
 ```
 
 The export never contains secrets or database-held private keys. It replaces
-secrets with secret references such as `${env:ACME__CLIENT_SHOP_BACKEND_SECRET}`
+secrets with secret references such as `${env:EUDIPLO_ACME__CLIENT_SHOP_BACKEND_SECRET}`
 in the tenant's own namespace
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)) and private keys with
 `keySource: { "type": "required" }`, and lists both as requirements in
@@ -321,13 +321,11 @@ for the config folder. The API is
 ([single resources](../reference/config-bundle-format.md#single-resources)).
 Secrets are secret references to environment variables in the tenant's
 namespace, as in a bundle export; the Web Client names the variables after the
-download. Set them in the backend's environment and grant `<TENANT>__*` to the
-tenant in the [secret policy](secret-references.md#grants); `templates.tenant`
-is not needed
+download. Set them in the backend's environment; they are the tenant's own
+variables and need no grant
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 **Choose bundle or document** under **Settings > Config Portability** also
-takes the file and plans it like a bundle with that one resource; without a
-secret policy, replace each reference with its value first. A key chain document
+takes the file and plans it like a bundle with that one resource. A key chain document
 contains the private keys of a `db` key chain and needs `keys:export`, which
 `tenant:admin` includes.
 

@@ -3,6 +3,7 @@ import {
     kmsReservedFor,
     type SecretFieldValue,
 } from "@eudiplo/config-format/secret-fields.js";
+import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
 import {
     SecretPolicy,
     SecretPolicyError,
@@ -26,8 +27,6 @@ export const specOf = (value: unknown): unknown =>
 
 /** A secret policy file as the CLI checks tenant folders against it. */
 export interface CliSecretPolicy {
-    /** `templates.tenant`; none when the file sets none. */
-    tenantTemplates: string[];
     /** The grants, with the rules of the sources the file configures. */
     policy: SecretPolicy;
 }
@@ -40,19 +39,22 @@ export interface CliSecretPolicy {
  * reference that names one; the backend does. It also needs no Vault
  * credentials.
  *
+ * @param namespaces the prefix of each tenant's variables; the CLI knows
+ * the tenant folders it checks (TenantVariableNamespaceRegistry), so that two
+ * folders whose IDs map to one prefix get none, as on the backend
  * @throws Error naming every problem of the file, never its text
  */
-export function readSecretPolicy(text: string): CliSecretPolicy {
+export function readSecretPolicy(
+    text: string,
+    namespaces?: TenantVariableNamespaces,
+): CliSecretPolicy {
     try {
-        const { vault, tenantTemplates, grants } = parseSecretPolicyFile(text);
+        const { vault, grants } = parseSecretPolicyFile(text);
         const sources = [
             new EnvSecretRules(new Map(), CLOUD_CREDENTIAL_VARIABLES),
             ...(vault ? [new VaultSecretRules(vault.mounts)] : []),
         ];
-        return {
-            tenantTemplates: tenantTemplates ?? [],
-            policy: SecretPolicy.create(grants, sources),
-        };
+        return { policy: SecretPolicy.create(grants, sources, namespaces) };
     } catch (error) {
         if (error instanceof SecretPolicyError)
             throw new Error(error.issues.join("; "));

@@ -4,6 +4,7 @@ import {
     normalizeDocument,
     resourceId,
 } from "@eudiplo/config-format/config-format.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     BadRequestException,
     ConflictException,
@@ -34,8 +35,8 @@ import { CredentialConfigService } from "../../issuer/configuration/credentials/
 import { IssuanceService } from "../../issuer/configuration/issuance/issuance.service.js";
 import { IssuancePolicyService } from "../../issuer/configuration/issuance-policy/issuance-policy.service.js";
 import { WebhookEndpointService } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.service.js";
-import { StatusListPublicationService } from "../../issuer/status-list/status-list-publication.service.js";
 import { StatusListService } from "../../issuer/status-list/status-list.service.js";
+import { StatusListPublicationService } from "../../issuer/status-list/status-list-publication.service.js";
 import { TrustListService } from "../../issuer/trust-list/trustlist.service.js";
 import { FilesService } from "../../storage/files.service.js";
 import { FederationTrustAnchorService } from "../../trust/federation-trust-anchor/federation-trust-anchor.service.js";
@@ -350,6 +351,14 @@ export class ConfigBundleApplyService {
             );
         for (const input of ordered) {
             const { document } = this.migrationService.upgradeFile(input);
+            // As in the plan: a whole ${NAME} in a secret field is the
+            // reference ${env:NAME}, never its text. The plan blocked a
+            // default there.
+            document.spec = secretFieldReferences(
+                document.kind,
+                document.spec,
+                { type: "tenant", tenantId },
+            ).spec as typeof document.spec;
             // The values the plan compared.
             readDocumentFile(document);
             const item = items.get(`${document.kind}/${resourceId(document)}`);

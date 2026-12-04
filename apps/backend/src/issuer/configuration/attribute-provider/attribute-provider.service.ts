@@ -79,12 +79,17 @@ export class AttributeProviderService {
                     );
                     await this.repo.deleteForTenant(tid, data.id);
                 },
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(
                         filePath,
                         CreateAttributeProviderDto,
                         (value) =>
-                            this.configImportService.replacePlaceholders(value),
+                            this.configImportService.replacePlaceholders(
+                                value,
+                                "tenant",
+                                "resolve",
+                                tenantId,
+                            ),
                     ),
                 processItem: async (tid, dto) => {
                     await this.create(tid, dto);

@@ -10,14 +10,16 @@ export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
  * The values of secret fields, which may be secret references such as
  * `${vault:kv/eudiplo/acme/shop#token}`.
  *
- * References are only read while the operator sets a secret policy
- * (`secret-policy.json` in `CONFIG_FOLDER`). Without one, every value is a literal, as before,
+ * The backend always reads them under a policy (SecretsModule): the
+ * operator's `secret-policy.json` in `CONFIG_FOLDER`, or without one the
+ * policy that lets each tenant name its own variables, `EUDIPLO_<TENANT>__…`.
+ * Constructed without a resolver, as in tests, every value is a literal,
  * also text that looks like a reference.
  */
 export class SecretReferences {
     constructor(private readonly resolver?: SecretResolver) {}
 
-    /** Whether a secret policy is set. */
+    /** Whether references are read, which is the case with a resolver. */
     get enabled(): boolean {
         return this.resolver !== undefined;
     }

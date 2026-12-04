@@ -352,14 +352,13 @@ instance's environment:
 
 - **Only the variables of every tenant file resolve.** A tenant `kms.json`
   follows the rule of every file of a tenant folder: it resolves `PUBLIC_URL`
-  and the variables `templates.tenant` of the
-  [secret policy](secret-references.md#placeholders-in-tenant-folders) lists,
-  and nothing else ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
-  Variables of EUDIPLO itself are refused, listed or not. For a credential,
-  write a [secret reference](#secret-references-in-a-tenant-kmsjson) such as
-  `${env:TENANT_A_VAULT_TOKEN}` or `${vault:…}` instead, which the grants of
-  the tenant cover; every tenant may use every variable `templates.tenant`
-  lists. This applies to every tenant `kms.json`, whoever wrote it. A file that names
+  and the [tenant's own variables](secret-references.md#a-tenants-variables),
+  such as `EUDIPLO_ACME__VAULT_URL` for `acme`, and nothing else
+  ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
+  Variables of EUDIPLO itself are refused. For a credential, write a
+  [secret reference](#secret-references-in-a-tenant-kmsjson) such as
+  `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:…}` instead. This applies to
+  every tenant `kms.json`, whoever wrote it. A file that names
   another variable is not loaded: the tenant's key operations and
   `GET /api/key-chain/providers/config` answer `400` with the variable's name,
   the startup import of that tenant's folder and a reattach of its KMS
@@ -368,9 +367,8 @@ instance's environment:
   ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
 - **The API accepts no new placeholders.** `PUT /api/key-chain/providers/config`
   and the import of a configuration bundle reject a value that contains
-  `${VAR}` with `400` (plan issue `KMS_PLACEHOLDER_REFUSED`), also for a listed
-  variable: every tenant could otherwise use every variable on the list.
-  Secret references are accepted, under the secret policy. Write
+  `${VAR}` with `400` (plan issue `KMS_PLACEHOLDER_REFUSED`), also for one of
+  the tenant's own variables. Secret references are accepted. Write
   placeholders to `<CONFIG_FOLDER>/<tenant-id>/kms.json` yourself, or have
   the tenant send the value. A value that the stored file
   already holds in the same field of the provider with the same `id` and
@@ -379,24 +377,24 @@ instance's environment:
   variable is allowed and set. This does not hold for an identifier (next
   rule).
 - **No placeholder in an identifier.** `defaultProvider` and the `id` of a
-  provider cannot contain a placeholder, also not for a listed variable and
-  not in a file you wrote: the API returns identifiers as they are. Such a
-  file is not loaded, with the same effects as for a variable that is not
-  listed.
+  provider cannot contain a placeholder, also not for one of the tenant's own
+  variables and not in a file you wrote: the API returns identifiers as they
+  are. Such a file is not loaded, with the same effects as for a refused
+  variable.
 
-The list is not per tenant: whoever can write a tenant's `kms.json` on disk,
-for example through a Git repository of tenant folders, can use every listed
-variable.
+Whoever can write a tenant's `kms.json` on disk, for example through a Git
+repository of tenant folders, can use every variable of that tenant.
 
 ### Secret references in a tenant `kms.json`
 
-With a [secret policy](secret-references.md), a credential of a provider
+A credential of a provider
 (`vaultToken`; `auth.token` and `auth.clientSecret` of `http`; `clientSecret`,
 `sad` and `authorizeAuthData[].value` of `csc`; `secretAccessKey` of
 `aws-kms`; `pin` of `pkcs11`) can be a secret reference such
-as `${vault:kv/eudiplo/acme/kms#token}`. Unlike a `${VAR}` placeholder, the
-tenant may write one through the API, because the policy, not the tenant,
-decides what it may name:
+as `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:kv/eudiplo/acme/kms#token}`
+([secret references](secret-references.md)). Unlike a `${VAR}` placeholder,
+the tenant may write one through the API, because the tenant's variables and
+the secret policy, not the tenant, decide what it may name:
 
 - The tenant chooses both the reference and the server the credential goes to,
   so only references in its own namespace are accepted. Its own secrets may go
@@ -413,8 +411,7 @@ decides what it may name:
   for the granted server. A PKCS#11 `pin` goes to a library of the host, no
   server, so it can only be a reference of the tenant's own namespace.
 - A provider with a reference counts as shared, like one with a `${VAR}`
-  placeholder, also without a secret policy (then the text is a literal
-  credential): EUDIPLO keeps the tenant to its own keys on it
+  placeholder: EUDIPLO keeps the tenant to its own keys on it
   ([shared providers](#keys-of-a-provider-that-tenants-share)).
 - The reference is checked again each time the credential is used, so one in a
   file you wrote, or one the policy no longer grants, fails the key operation
@@ -442,7 +439,7 @@ decides what it may name:
 - `GET /api/key-chain/providers/config` shows a reference of the tenant file
   as written; a literal credential, and every credential of the global file,
   stays `<redacted>`.
-- `templates.tenant`, `KMS_TENANT_FILES`, the AWS default credentials and
+- The rules on placeholders, `KMS_TENANT_FILES`, the AWS default credentials and
   the outbound URL policy keep their rules: a reference is no `${VAR}`
   placeholder, no file of the host and no server address.
 

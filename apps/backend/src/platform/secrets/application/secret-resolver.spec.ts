@@ -34,13 +34,15 @@ describe("SecretResolver", () => {
     const create = (
         options: { maxEntries?: number; timeoutMs?: number } = {},
     ) => {
-        const sources = [envSource({ ACME_TOKEN: "env-value" }), vault];
+        const sources = [
+            envSource({ EUDIPLO_ACME__TOKEN: "env-value" }),
+            vault,
+        ];
         resolver = new SecretResolver(
             SecretPolicy.create(
                 {
                     tenants: {
                         "*": { vault: ["kv/t/{tenant}/"] },
-                        acme: { env: ["ACME_*"] },
                     },
                 },
                 sources,
@@ -70,7 +72,9 @@ describe("SecretResolver", () => {
 
     it("resolves env and vault references", async () => {
         expect(
-            (await resolver.resolve("${env:ACME_TOKEN}", use)).reveal(),
+            (
+                await resolver.resolve("${env:EUDIPLO_ACME__TOKEN}", use)
+            ).reveal(),
         ).toBe("env-value");
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
     });
@@ -125,10 +129,12 @@ describe("SecretResolver", () => {
         await expect(
             resolver.resolve("${required:x}", use),
         ).rejects.toBeInstanceOf(SecretReferenceRefusedError);
-        expect(resolver.check("${env:ACME_TOKEN}", use)).toMatchObject({
-            source: "env",
-            variable: "ACME_TOKEN",
-        });
+        expect(resolver.check("${env:EUDIPLO_ACME__TOKEN}", use)).toMatchObject(
+            {
+                source: "env",
+                variable: "EUDIPLO_ACME__TOKEN",
+            },
+        );
     });
 
     it("reads again after the TTL and picks up a rotated value", async () => {

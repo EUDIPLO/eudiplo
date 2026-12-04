@@ -16,10 +16,10 @@ import { getToken } from "../utils.js";
 
 /**
  * A tenant that writes its own kms.json through the API chooses both the
- * secret reference of a credential and the server it is sent to. The
- * policy decides which references it may name: only those in its own
- * namespace (here env variables starting with E2E_KMS_), so it cannot send
- * a secret of the instance or of another tenant to a server of its choice.
+ * secret reference of a credential and the server it is sent to. It may
+ * name only the variables of its own namespace, those starting with
+ * EUDIPLO_KMSREFS__, so it cannot send a secret of the instance or of
+ * another tenant to a server of its choice.
  */
 describe("Secret references in a tenant kms.json", () => {
     const tenantId = "kmsrefs";
@@ -29,7 +29,7 @@ describe("Secret references in a tenant kms.json", () => {
     let configFolder: string;
     let authorization: string;
     const variables = {
-        E2E_KMS_TOKEN: "kms-bearer-from-env",
+        EUDIPLO_KMSREFS__KMS_TOKEN: "kms-bearer-from-env",
         OTHER_KMS_TOKEN: "not-granted-do-not-send",
     };
     const before = Object.fromEntries(
@@ -64,11 +64,8 @@ describe("Secret references in a tenant kms.json", () => {
 
     beforeAll(async () => {
         ({ server: kmsServer, baseUrl } = await startKmsServer());
+        // Holds the tenant's kms.json of the last test; no secret policy.
         configFolder = mkdtempSync(join(tmpdir(), "eudiplo-kms-refs-"));
-        writeFileSync(
-            join(configFolder, "secret-policy.json"),
-            JSON.stringify({ tenants: { [tenantId]: { env: ["E2E_KMS_*"] } } }),
-        );
         Object.assign(process.env, variables);
 
         const moduleFixture = await Test.createTestingModule({
@@ -116,8 +113,8 @@ describe("Secret references in a tenant kms.json", () => {
         }
     });
 
-    it("sends the value of a granted reference to the tenant's KMS, and shows the reference", async () => {
-        const reference = "${env:E2E_KMS_TOKEN}";
+    it("sends the value of a reference to the tenant's own variable to its KMS, and shows the reference", async () => {
+        const reference = "${env:EUDIPLO_KMSREFS__KMS_TOKEN}";
         const stored = await putConfig(reference).expect(200);
         expect(stored.body.tenantConfig.providers[1].auth.token).toBe(
             reference,
@@ -126,7 +123,7 @@ describe("Secret references in a tenant kms.json", () => {
         mockKms.lastAuthorization = undefined;
         await createKeyChain().expect(201);
         expect(mockKms.lastAuthorization).toBe(
-            `Bearer ${variables.E2E_KMS_TOKEN}`,
+            `Bearer ${variables.EUDIPLO_KMSREFS__KMS_TOKEN}`,
         );
     });
 
@@ -134,7 +131,7 @@ describe("Secret references in a tenant kms.json", () => {
         // A client that may only manage presentations must not get the
         // KMS credential, which only keys:export may set, by sending it to
         // a server of its own as a webhook's API key.
-        await putConfig("${env:E2E_KMS_TOKEN}").expect(200);
+        await putConfig("${env:EUDIPLO_KMSREFS__KMS_TOKEN}").expect(200);
         const config = app.get(ConfigService);
         const presentationsOnly = `Bearer ${await getToken(
             app,
@@ -156,7 +153,7 @@ describe("Secret references in a tenant kms.json", () => {
                         type: "apiKey",
                         config: {
                             headerName: "x-api-key",
-                            value: "${env:E2E_KMS_TOKEN}",
+                            value: "${env:EUDIPLO_KMSREFS__KMS_TOKEN}",
                         },
                     },
                 })
@@ -167,7 +164,7 @@ describe("Secret references in a tenant kms.json", () => {
             );
             expect(JSON.stringify(response.body)).toContain("KmsConfig");
             expect(JSON.stringify(response.body)).not.toContain(
-                variables.E2E_KMS_TOKEN,
+                variables.EUDIPLO_KMSREFS__KMS_TOKEN,
             );
         } finally {
             // A token with other roles for the tenant ends the earlier ones.

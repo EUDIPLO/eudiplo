@@ -20,10 +20,8 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
-import {
-    exportedSecretPrefix,
-    exportedSecretVariable,
-} from "@eudiplo/config-format/tenant-placeholders.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
     ConflictException,
@@ -300,22 +298,17 @@ function exportedValues(kind: ConfigResourceKind, spec: unknown): unknown {
 /**
  * The secret reference an export of `tenantId` writes for the secret at
  * `path` of a resource, and the environment variable it names. The name lies
- * in the tenant's own namespace `<TENANT>__*`, which a per-tenant `env` grant
- * of the secret policy covers without covering another tenant's
- * (exportedSecretVariable).
+ * among the tenant's own variables, `EUDIPLO_<TENANT>__*`, which the tenant
+ * names without a grant (exportedSecretVariable).
  */
 function exportedSecret(
     tenantId: string,
     kind: ConfigResourceKind,
     id: string,
     path: string,
-): { variable: string; reference: string; grant: string } {
+): { variable: string; reference: string } {
     const variable = exportedSecretVariable(tenantId, kind, id, path);
-    return {
-        variable,
-        reference: `\${env:${variable}}`,
-        grant: `${exportedSecretPrefix(tenantId)}*`,
-    };
+    return { variable, reference: `\${env:${variable}}` };
 }
 
 @Injectable()
@@ -725,6 +718,15 @@ export class ConfigBundleService {
             const input = this.migrationService.normalize(file);
             const sourceVersion = input.$schema!;
             const result = this.migrationService.upgradeFile(input);
+            // A whole ${NAME} in a secret field is the reference ${env:NAME},
+            // as in a folder file: read when it is used, never stored.
+            const secretFields = secretFieldReferences(
+                result.document.kind,
+                result.document.spec,
+                { type: "tenant", tenantId },
+            );
+            result.document.spec =
+                secretFields.spec as typeof result.document.spec;
             // A document is a file: its values are read here, and no variable
             // of the backend with them. In a folder bundle the loader has
             // filled in the placeholders it could.
@@ -755,6 +757,13 @@ export class ConfigBundleService {
                 systemOwnedKeyChains.has(reference.id);
             const itemIssues = [...result.issues];
             itemIssues.push(
+                ...secretFields.issues.map((issue) => ({
+                    severity: "error" as const,
+                    code: "SECRET_FIELD_DEFAULT",
+                    path: `/spec/${issue.at.join("/")}`,
+                    message: issue.message,
+                    resource: reference,
+                })),
                 ...this.documentValidationService.validate(
                     result.document,
                     wholePlaceholders,
@@ -2846,7 +2855,7 @@ export class ConfigBundleService {
                 path: "/spec/secret",
                 placeholder: secret.variable,
                 reference: secret.reference,
-                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), replace the reference with a secret, or set secret to !generate during import.`,
+                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment, replace the reference with a secret, or set secret to !generate during import.`,
             });
         }
         return spec;
@@ -3001,7 +3010,7 @@ export class ConfigBundleService {
                     path: `/spec/${path.join("/")}`,
                     placeholder: secret.variable,
                     reference: secret.reference,
-                    message: `Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), or replace the reference with the value.`,
+                    message: `Set ${secret.variable} in the backend's environment, or replace the reference with the value.`,
                 });
                 return secret.reference;
             },

@@ -26,12 +26,20 @@ const webhook = (tenantId: string): SecretUse => ({
     destination: "https://shop.example/hook",
 });
 
+const issuesOf = (input: unknown): string[] => {
+    try {
+        SecretPolicy.create(input, sources);
+        return [];
+    } catch (error) {
+        return (error as { issues: string[] }).issues;
+    }
+};
+
 describe("SecretPolicy with the CLI's source rules", () => {
     const policy = SecretPolicy.create(
         {
             instance: { env: ["OPERATOR_*"] },
             tenants: {
-                acme: { env: ["ACME_*"] },
                 "*": { vault: ["kv/tenants/{tenant}/"] },
                 beta: {
                     bound: [
@@ -47,9 +55,18 @@ describe("SecretPolicy with the CLI's source rules", () => {
         sources,
     );
 
-    it("allows references inside the tenant's own namespaces", () => {
+    it("allows the variables of the tenant's prefix without a grant", () => {
         expect(
-            policy.refusal(reference("${env:ACME_SHOP}"), webhook("acme")),
+            policy.refusal(
+                reference("${env:EUDIPLO_ACME__SHOP}"),
+                webhook("acme"),
+            ),
+        ).toBeUndefined();
+        expect(
+            SecretPolicy.empty(sources).refusal(
+                reference("${env:EUDIPLO_ACME_SHOP__KEY}"),
+                webhook("acme-shop"),
+            ),
         ).toBeUndefined();
         expect(
             policy.refusal(
@@ -59,13 +76,44 @@ describe("SecretPolicy with the CLI's source rules", () => {
         ).toBeUndefined();
     });
 
+    it("refuses other variables and points to the tenant's prefix", () => {
+        expect(
+            policy.refusal(reference("${env:ACME_SHOP}"), webhook("acme")),
+        ).toBe(
+            "no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
+        );
+        // Another tenant's prefix, also one that starts with this one's ID.
+        expect(
+            policy.refusal(
+                reference("${env:EUDIPLO_ACME_SHOP__KEY}"),
+                webhook("acme"),
+            ),
+        ).toContain("no grant of tenant 'acme' covers it");
+        expect(
+            policy.refusal(
+                reference("${env:EUDIPLO_ACME__KEY}"),
+                webhook("acme-shop"),
+            ),
+        ).toContain("no grant of tenant 'acme-shop' covers it");
+    });
+
+    it("gives no prefix to a tenant whose namespaces withhold it", () => {
+        const shared = SecretPolicy.empty(sources, { prefix: () => undefined });
+        expect(
+            shared.refusal(
+                reference("${env:EUDIPLO_ACME__SHOP}"),
+                webhook("acme"),
+            ),
+        ).toBe("no grant of tenant 'acme' covers it");
+    });
+
     it("refuses another tenant's namespace and versions of a KV v1 mount", () => {
         expect(
             policy.refusal(
                 reference("${vault:kv/tenants/beta/shop#key}"),
                 webhook("acme"),
             ),
-        ).toBe("no grant of tenant 'acme' covers it");
+        ).toContain("no grant of tenant 'acme' covers it");
         expect(
             policy.refusal(reference("${vault:old/a/b#c@2}"), webhook("acme")),
         ).toBe("'old' is a KV version 1 mount, which keeps no versions");
@@ -73,11 +121,14 @@ describe("SecretPolicy with the CLI's source rules", () => {
 
     it("tells a missing grant apart from refusals a grant cannot fix", () => {
         expect(
-            policy.lacksGrant(reference("${env:SHOP_KEY}"), webhook("acme")),
+            policy.lacksGrant(
+                reference("${vault:kv/other/shop#key}"),
+                webhook("acme"),
+            ),
         ).toBe(true);
-        // Granted already.
+        // A tenant has no env grants: a rename fixes it, not a grant.
         expect(
-            policy.lacksGrant(reference("${env:ACME_SHOP}"), webhook("acme")),
+            policy.lacksGrant(reference("${env:SHOP_KEY}"), webhook("acme")),
         ).toBe(false);
         // A bound grant limits it to other fields.
         expect(
@@ -92,16 +143,41 @@ describe("SecretPolicy with the CLI's source rules", () => {
         ).toBe(false);
     });
 
-    it("grants a cloud credential to a tenant only by its exact name", () => {
-        const byPrefix = SecretPolicy.create(
-            { tenants: { acme: { env: ["AWS_*"] } } },
-            sources,
+    it("refuses env grants of a tenant", () => {
+        expect(issuesOf({ tenants: { acme: { env: ["ACME_*"] } } })).toEqual([
+            "tenants.acme.env: a tenant's variables are those starting with EUDIPLO_<TENANT>__ and need no grant; rename the variables and remove this list",
+        ]);
+    });
+
+    it("keeps operator grants out of the tenants' variables", () => {
+        const inside =
+            "lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them";
+        expect(issuesOf({ instance: { env: ["EUDIPLO_ACME__TOKEN"] } })).toEqual(
+            [`instance.env: 'EUDIPLO_ACME__TOKEN': ${inside}`],
         );
+        expect(issuesOf({ instance: { env: ["EUDIPLO_ACME__*"] } })).toEqual([
+            `instance.env: 'EUDIPLO_ACME__*': ${inside}`,
+        ]);
         expect(
-            byPrefix.refusal(
-                reference("${env:AWS_SECRET_ACCESS_KEY}"),
-                webhook("acme"),
-            ),
-        ).toBe("no grant of tenant 'acme' covers it");
+            issuesOf({
+                tenants: {
+                    beta: {
+                        bound: [
+                            {
+                                ref: "${env:EUDIPLO_ACME__CSC}",
+                                fields: ["KmsConfig:providers.*.clientSecret"],
+                                destinations: ["https://csc.example"],
+                            },
+                        ],
+                    },
+                },
+            }),
+        ).toEqual([
+            "tenants.beta.bound.0.ref: lies inside the variables of a tenant (EUDIPLO_<TENANT>__), which that tenant can name; use a name outside them",
+        ]);
+        // Prefixes that hold whole tenant namespaces, or none, stay allowed.
+        expect(issuesOf({ instance: { env: ["*"] } })).toEqual([]);
+        expect(issuesOf({ instance: { env: ["EUDIPLO_*"] } })).toEqual([]);
+        expect(issuesOf({ instance: { env: ["EUDIPLO_URL"] } })).toEqual([]);
     });
 });

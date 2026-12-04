@@ -32,12 +32,13 @@ again after major upgrades. Each item links to the guide that explains it.
 - [ ] Secrets in tenant config files are not literal values: credentials of
       webhooks, attribute providers, chained authorization servers, KMS
       providers and clients are [secret references](secret-references.md) in
-      the tenant's own namespace, other values `${VAR}` placeholders of
-      variables that `templates.tenant` of the secret policy lists
+      the tenant's own namespace, other values `${VAR}` placeholders of the
+      tenant's own variables, `EUDIPLO_<TENANT>__…`
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
-- [ ] `templates.tenant` lists only variables every tenant may read: it
-      applies to all tenant folders, their `kms.json` included
-      ([secret policy](secret-references.md#placeholders-in-tenant-folders)).
+- [ ] A variable `EUDIPLO_<TENANT>__…` holds only values that tenant may
+      read: whoever can write its folder or its `kms.json` can send them to
+      any URL; an operator secret a tenant may only use is a `bound` grant
+      ([a tenant's variables](secret-references.md#a-tenants-variables)).
 
 ## Network and TLS
 
