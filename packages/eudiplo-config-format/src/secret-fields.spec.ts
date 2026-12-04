@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+    KEY_CHAIN_PRIVATE_KEY_FIELDS,
     kmsNamedSecrets,
     kmsReservedFor,
     secretFieldReferences,
+    STATUS_LIST_PUBLICATION_SECRET_FIELD,
     secretFieldValues,
 } from "./secret-fields.js";
 import { parseSecretPolicyFile } from "./secret-policy-file.js";
@@ -108,6 +110,123 @@ describe("secret fields", () => {
         ).toEqual([]);
     });
 
+    it("lists the secret access key of a tenant's status list publication", () => {
+        expect(
+            secretFieldValues(
+                "Tenant",
+                {
+                    statusListPublication: {
+                        endpoint: "https://s3.example",
+                        accessKeyId: "AKIA",
+                        secretAccessKey: "${env:EUDIPLO_ACME__S3}",
+                    },
+                },
+                tenant,
+            ),
+        ).toEqual([
+            {
+                path: "statusListPublication.secretAccessKey",
+                at: ["statusListPublication", "secretAccessKey"],
+                value: "${env:EUDIPLO_ACME__S3}",
+                use: {
+                    scope: tenant,
+                    field: STATUS_LIST_PUBLICATION_SECRET_FIELD,
+                    destination: "https://s3.example",
+                },
+            },
+        ]);
+        expect(STATUS_LIST_PUBLICATION_SECRET_FIELD).toBe(
+            "Tenant:statusListPublication.secretAccessKey",
+        );
+        // Without an endpoint there is no destination.
+        expect(
+            secretFieldValues(
+                "Tenant",
+                { statusListPublication: { secretAccessKey: "s" } },
+                tenant,
+            ).map(({ use }) => use),
+        ).toEqual([
+            { scope: tenant, field: STATUS_LIST_PUBLICATION_SECRET_FIELD },
+        ]);
+        expect(secretFieldValues("Tenant", { name: "acme" }, tenant)).toEqual(
+            [],
+        );
+    });
+
+    it("lists the private keys d of a key chain without a destination", () => {
+        expect(
+            secretFieldValues(
+                "KeyChain",
+                {
+                    keySource: {
+                        type: "internal",
+                        jwk: { kty: "EC", d: "${env:EUDIPLO_ACME__ROOT_D}" },
+                        activeJwk: { kty: "EC", d: "literal" },
+                    },
+                },
+                tenant,
+            ),
+        ).toEqual([
+            {
+                path: "keySource.jwk.d",
+                at: ["keySource", "jwk", "d"],
+                value: "${env:EUDIPLO_ACME__ROOT_D}",
+                use: { scope: tenant, field: KEY_CHAIN_PRIVATE_KEY_FIELDS.jwk },
+            },
+            {
+                path: "keySource.activeJwk.d",
+                at: ["keySource", "activeJwk", "d"],
+                value: "literal",
+                use: {
+                    scope: tenant,
+                    field: KEY_CHAIN_PRIVATE_KEY_FIELDS.activeJwk,
+                },
+            },
+        ]);
+        expect(KEY_CHAIN_PRIVATE_KEY_FIELDS).toEqual({
+            jwk: "KeyChain:keySource.jwk.d",
+            activeJwk: "KeyChain:keySource.activeJwk.d",
+        });
+        // A public key, or no key source, has no secret field.
+        expect(
+            secretFieldValues(
+                "KeyChain",
+                { keySource: { jwk: { kty: "EC", x: "x" } } },
+                tenant,
+            ),
+        ).toEqual([]);
+        expect(secretFieldValues("KeyChain", {}, tenant)).toEqual([]);
+    });
+
+    it("rewrites a whole ${NAME} in the Tenant and KeyChain fields", () => {
+        expect(
+            secretFieldReferences(
+                "Tenant",
+                {
+                    statusListPublication: {
+                        endpoint: "https://s3.example",
+                        secretAccessKey: "${EUDIPLO_ACME__S3}",
+                    },
+                },
+                tenant,
+            ).spec,
+        ).toEqual({
+            statusListPublication: {
+                endpoint: "https://s3.example",
+                secretAccessKey: "${env:EUDIPLO_ACME__S3}",
+            },
+        });
+        expect(
+            secretFieldReferences(
+                "KeyChain",
+                { keySource: { jwk: { kty: "EC", d: "${EUDIPLO_ACME__D}" } } },
+                tenant,
+            ).spec,
+        ).toEqual({
+            keySource: { jwk: { kty: "EC", d: "${env:EUDIPLO_ACME__D}" } },
+        });
+    });
+
     it("reserves the secrets kms.json names to KMS credentials of the tenant", () => {
         const named = kmsNamedSecrets({
             providers: [
@@ -207,81 +326,83 @@ describe("placeholders in secret fields", () => {
                 spec,
             );
         }
-        // A tenant kms.json reads its placeholders when it is loaded.
+    });
+
+    it("reads a whole ${NAME} in a KMS credential as a reference", () => {
         const kms = {
             providers: [
-                { id: "v", type: "vault", vaultToken: "${EUDIPLO_ACME__V}" },
+                {
+                    id: "v",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: "${EUDIPLO_ACME__V}",
+                },
+                {
+                    id: "csc",
+                    type: "csc",
+                    tokenUrl: "https://csc.example/token",
+                    baseUrl: "https://csc.example",
+                    clientSecret: "x-${EUDIPLO_ACME__CSC}",
+                },
             ],
         };
-        expect(secretFieldReferences("KmsConfig", kms, tenant).spec).toBe(kms);
+        const { spec, issues } = secretFieldReferences("KmsConfig", kms, tenant);
+        expect(issues).toEqual([]);
+        expect(spec).toEqual({
+            providers: [
+                { ...kms.providers[0], vaultToken: "${env:EUDIPLO_ACME__V}" },
+                kms.providers[1],
+            ],
+        });
+        expect(kms.providers[0].vaultToken).toBe("${EUDIPLO_ACME__V}");
+        // The instance's global kms.json is read the same way.
+        expect(
+            secretFieldReferences("KmsConfig", kms, { type: "instance" }).spec,
+        ).toEqual(spec);
+        expect(
+            secretFieldReferences(
+                "KmsConfig",
+                {
+                    providers: [
+                        { id: "v", type: "vault", vaultToken: "${V:token}" },
+                    ],
+                },
+                { type: "instance" },
+            ).issues.map(({ path }) => path),
+        ).toEqual(["providers[0].vaultToken"]);
     });
 });
 
 describe("secret policy file", () => {
-    it("splits the file into sources and grants", () => {
-        expect(
-            parseSecretPolicyFile(
-                JSON.stringify({
-                    sources: {
-                        vault: {
-                            address: "https://vault.example",
-                            auth: { method: "token" },
-                            mounts: { kv: { version: 2 } },
+    it("hands the whole object to SecretPolicy.create", () => {
+        const file = {
+            tenants: {
+                acme: {
+                    bound: [
+                        {
+                            ref: "${env:SHARED}",
+                            fields: ["Client:secret"],
+                            destinations: ["https://a.example"],
                         },
-                    },
-                    tenants: { acme: { vault: ["kv/acme/"] } },
-                }),
-            ),
-        ).toEqual({
-            vault: {
-                address: "https://vault.example",
-                auth: { method: "token" },
-                mounts: { kv: { version: 2 } },
+                    ],
+                },
             },
-            grants: { tenants: { acme: { vault: ["kv/acme/"] } } },
+        };
+        expect(parseSecretPolicyFile(JSON.stringify(file))).toEqual({
+            grants: file,
         });
-    });
-
-    it("refuses templates, which the tenant prefix replaced", () => {
-        expect(() =>
-            parseSecretPolicyFile(
-                JSON.stringify({ templates: { tenant: ["SHOP_*"] } }),
-            ),
-        ).toThrow("templates.tenant was removed");
+        // Removed keys are named by SecretPolicy.create, not here.
+        expect(
+            parseSecretPolicyFile(JSON.stringify({ sources: {} })).grants,
+        ).toEqual({ sources: {} });
     });
 
     it.each([
-        ["vault", "The Vault address is no URL"],
-        ["ftp://vault.example", "The Vault address is no http(s) URL"],
-    ])("refuses the Vault address %s", (address, message) => {
-        expect(() =>
-            parseSecretPolicyFile(
-                JSON.stringify({
-                    sources: {
-                        vault: {
-                            address,
-                            auth: { method: "token" },
-                            mounts: { kv: { version: 2 } },
-                        },
-                    },
-                }),
-            ),
-        ).toThrow(`sources.vault.address: ${message}`);
-    });
-
-    it("refuses a Vault address that would send the token unencrypted", () => {
-        expect(() =>
-            parseSecretPolicyFile(
-                JSON.stringify({
-                    sources: {
-                        vault: {
-                            address: "http://vault.example",
-                            auth: { method: "token" },
-                            mounts: { kv: { version: 2 } },
-                        },
-                    },
-                }),
-            ),
-        ).toThrow("sources.vault.address: The Vault address uses http:");
+        ["{", "the file is no valid JSON"],
+        ["[]", "the file is no JSON object"],
+        ["null", "the file is no JSON object"],
+        ['"text"', "the file is no JSON object"],
+    ])("refuses %s", (text, message) => {
+        expect(() => parseSecretPolicyFile(text)).toThrow(message);
     });
 });

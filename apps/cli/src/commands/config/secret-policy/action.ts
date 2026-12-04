@@ -1,22 +1,24 @@
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { CommandContext } from "../../../types.js";
 import { type SecretPolicySuggestion, suggestSecretPolicy } from "./suggest.js";
 
 export interface SuggestOptions {
-    write?: boolean;
     format?: "text" | "json";
 }
 
 /**
- * `eudiplo config secret-policy suggest <CONFIG_FOLDER>`: prints the grants
- * the folder's files need beyond its secret-policy.json, and the variables
- * to rename into each tenant's own, `EUDIPLO_<TENANT>__…`; with `--write` it
- * merges the grants into the file.
+ * `eudiplo config secret-policy suggest <CONFIG_FOLDER>`: prints the
+ * variables to rename into each tenant's own, `EUDIPLO_<TENANT>__…`, the
+ * Vault secrets to move below each tenant's own, `<mount>/eudiplo/<tenant>/`
+ * (for a key chain's private key: `EUDIPLO_<TENANT>__KEY_…` and
+ * `<mount>/eudiplo/<tenant>/keys/`), and what the backend would still refuse. The bound grants come from the
+ * folder's secret-policy.json, the Vault mounts from SECRET_VAULT_MOUNTS of
+ * the CLI's environment. Nothing is written.
  *
- * @returns 1 when the backend would still refuse a reference or placeholder
- * of the folder with the suggested policy, otherwise 0
+ * @returns 1 when a variable is left to rename, a secret to move or a
+ * problem to fix, otherwise 0
  */
 export async function runSecretPolicySuggest(
     folder: string,
@@ -32,67 +34,44 @@ export async function runSecretPolicySuggest(
         : undefined;
     let suggestion: SecretPolicySuggestion;
     try {
-        suggestion = await suggestSecretPolicy(root, existing);
+        suggestion = await suggestSecretPolicy(root, existing, context.env);
     } catch (error) {
         throw new Error(
-            `Secret policy file ${path}: ${(error as Error).message}`,
+            `${existing === undefined ? "Secret policy" : `Secret policy file ${path}`}: ${(error as Error).message}`,
         );
     }
-    const additions = suggestion.grants.length > 0;
-    // Never write a file the CLI can tell the backend would refuse at
-    // startup; it cannot see grants of EUDIPLO's own settings.
-    const written =
-        options.write === true && additions && suggestion.mergedValid;
-    if (written)
-        await writeFile(
-            path,
-            `${JSON.stringify(suggestion.merged, null, indentOf(existing))}\n`,
-            "utf8",
-        );
     context.stdout.write(
         options.format === "json"
             ? `${JSON.stringify(
                   {
                       policy: path,
                       exists: existing !== undefined,
-                      add: { grants: suggestion.grants },
                       renames: suggestion.renames,
+                      moves: suggestion.moves,
                       problems: suggestion.problems,
-                      written,
                   },
                   null,
                   2,
               )}\n`
-            : formatSuggestion(path, existing !== undefined, suggestion, {
-                  write: options.write === true,
-                  written,
-              }),
+            : formatSuggestion(path, existing !== undefined, suggestion),
     );
-    return suggestion.problems.length + suggestion.renames.length > 0 ? 1 : 0;
+    return suggestion.renames.length +
+        suggestion.moves.length +
+        suggestion.problems.length >
+        0
+        ? 1
+        : 0;
 }
-
-/** The indentation of `text`, so that a rewritten file keeps its style. */
-function indentOf(text: string | undefined): string | number {
-    const match = text ? /^[ \t]+(?=")/m.exec(text) : null;
-    return match ? match[0] : 2;
-}
-
-const quoted = (value: string) => JSON.stringify(value);
 
 function formatSuggestion(
     path: string,
     exists: boolean,
     suggestion: SecretPolicySuggestion,
-    { write, written }: { write: boolean; written: boolean },
 ): string {
     const lines = [
-        `Secret policy: ${path}${exists ? "" : " (does not exist yet)"}`,
+        `Secret policy: ${path}${exists ? "" : " (none; no bound grants)"}`,
         "",
     ];
-    const additions = suggestion.grants.map(
-        (grant) =>
-            `+ ${grant.scope}.${grant.source}: ${quoted(grant.pattern)}  (${grant.files.join(", ")})`,
-    );
     if (suggestion.renames.length > 0)
         lines.push(
             "Rename these variables to the tenant's own, which need no grant (in the files and in the backend's environment):",
@@ -102,29 +81,32 @@ function formatSuggestion(
             ),
             "",
         );
-    if (additions.length > 0)
-        lines.push("Grants the folder needs:", ...additions, "");
-    else if (suggestion.renames.length === 0)
+    if (suggestion.moves.length > 0)
         lines.push(
-            "The policy already grants every secret reference of the folder, and every variable is the tenant's own.",
+            "Move these Vault secrets below the tenant's own path, which needs no grant (in Vault and in the files):",
+            ...suggestion.moves.map(
+                (move) =>
+                    `  ${move.secret} -> ${move.move}  (${move.files.join(", ")})`,
+            ),
             "",
         );
     if (suggestion.problems.length > 0)
         lines.push(
-            "Still refused with these grants:",
+            "The backend would still refuse:",
             ...suggestion.problems.map(
                 (problem) =>
                     `  ${problem.file}${problem.path ? ` ${problem.path}` : ""}: ${problem.message}`,
             ),
             "",
         );
-    if (additions.length > 0)
+    if (
+        suggestion.renames.length +
+            suggestion.moves.length +
+            suggestion.problems.length ===
+        0
+    )
         lines.push(
-            written
-                ? `Added ${additions.length} entr${additions.length === 1 ? "y" : "ies"} to ${path}.`
-                : !suggestion.mergedValid
-                  ? `${write ? "Not written" : "Do not add them yet"}: the backend would refuse ${path} with these grants; resolve the problems above first.`
-                  : `Run with --write to add them to ${path}; existing entries are kept.`,
+            "Every secret reference and variable of the folder is the tenant's own or covered by a bound grant.",
         );
     return `${lines.join("\n").trimEnd()}\n`;
 }

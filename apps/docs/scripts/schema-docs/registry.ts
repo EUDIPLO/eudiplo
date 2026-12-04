@@ -34,9 +34,9 @@ export interface SchemaDoc {
 
 /** For credential fields published before secret references existed. */
 const REFERENCE_OR_PLACEHOLDER =
-    "Supports ${ENV_VAR} placeholders and, with a secret policy, secret references such as ${vault:…} (see Secret references).";
+    "A secret reference such as ${env:EUDIPLO_ACME__…} or ${vault:…}, read when it is used; a whole ${VAR} is read as ${env:VAR} (see Secret references).";
 const REFERENCE_ONLY =
-    "With a secret policy, it can be a secret reference such as ${vault:…} (see Secret references).";
+    "Can be a secret reference such as ${env:EUDIPLO_ACME__…} or ${vault:…}, read when it is used (see Secret references).";
 
 // The published KmsConfig v2 text says the list limits new key chains only; imports are limited too.
 // It also predates the limits of a tenant kms.json: listed files and AWS credentials of its own.

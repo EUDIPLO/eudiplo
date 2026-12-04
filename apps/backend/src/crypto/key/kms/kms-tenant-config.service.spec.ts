@@ -1,6 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
-import type { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
+import {
+    envSource,
+    stubSecretReferences,
+} from "../../../../test/secrets/secret-test-sources.js";
+import { SecretPolicy } from "../../../platform/secrets/application/secret-policy.js";
+import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
+import {
+    DEFAULT_SECRET_RESOLVER_OPTIONS,
+    SecretResolver,
+} from "../../../platform/secrets/application/secret-resolver.js";
+
+/** References to the variables of `env`, under the policy without a file. */
+const envSecrets = (env: Record<string, string>) =>
+    new SecretReferences(
+        new SecretResolver(
+            SecretPolicy.empty([envSource(env)]),
+            DEFAULT_SECRET_RESOLVER_OPTIONS,
+        ),
+    );
 
 vi.mock("node:fs", () => ({
     existsSync: vi.fn(() => true),
@@ -103,6 +120,7 @@ describe("KmsTenantConfigService", () => {
             } as any,
             { getConfig, invalidateTenantCache: vi.fn() } as any,
             { invalidateTenant: vi.fn() } as any,
+            envSecrets({}),
         );
         return { service, getConfig };
     }
@@ -146,9 +164,11 @@ describe("KmsTenantConfigService", () => {
                 "shared",
                 "own",
             ]);
+            // A whole placeholder in a credential is a secret reference,
+            // shown in its reference form.
             expect(view.providers[2]).toMatchObject({
                 vaultUrl: "${TENANT_VAULT_URL}",
-                vaultToken: "${TENANT_TOKEN}",
+                vaultToken: "${env:TENANT_TOKEN}",
             });
         });
 
@@ -173,7 +193,7 @@ describe("KmsTenantConfigService", () => {
             ).toEqual([
                 expect.objectContaining({
                     vaultUrl: "https://tenant-vault.example.com",
-                    vaultToken: "${TENANT_TOKEN}",
+                    vaultToken: "${env:TENANT_TOKEN}",
                 }),
             ]);
             expect(JSON.stringify(view)).not.toContain("global-token");
@@ -372,7 +392,7 @@ describe("KmsTenantConfigService", () => {
                     service.updateTenantConfig("tenant-a", vault("<redacted>")),
                 ).toThrow(/stores no value/);
                 expect(() =>
-                    service.updateTenantConfig("tenant-a", vault("${TOKEN}")),
+                    service.updateTenantConfig("tenant-a", vault("x${TOKEN}")),
                 ).toThrow(/does not accept placeholders/);
                 expect(() =>
                     service.updateTenantConfig("tenant-a", {
@@ -579,7 +599,7 @@ describe("KmsTenantConfigService", () => {
             ],
         });
 
-        it.each(["${MASTER_SECRET}", "prefix-${MASTER_SECRET}"])(
+        it.each(["prefix-${MASTER_SECRET}", "${MASTER_SECRET}x"])(
             "does not store the new placeholder %s",
             (vaultToken) => {
                 const service = createService();
@@ -604,10 +624,74 @@ describe("KmsTenantConfigService", () => {
             },
         );
 
+        it("reads a whole placeholder in a credential as a reference under the policy", () => {
+            const service = createService(
+                envSecrets({
+                    MASTER_SECRET: "m",
+                    EUDIPLO_TENANT_A__TOKEN: "t",
+                }),
+            );
+            for (const [vaultToken, refusal] of [
+                ["${MASTER_SECRET}", /setting of EUDIPLO itself/],
+                [
+                    "${TENANT_TOKEN}",
+                    /no grant of tenant 'tenant-a' covers it; name a variable starting with EUDIPLO_TENANT_A__/,
+                ],
+            ] as const) {
+                const update = vault("https://vault.example.com", vaultToken);
+                expect(() =>
+                    service.saveTenantConfig("tenant-a", update),
+                ).toThrow(refusal);
+                // Plans get the spec with the reference, as a bundle reads it.
+                expect(
+                    service.refusedSetting(
+                        "tenant-a",
+                        vault(
+                            "https://vault.example.com",
+                            vaultToken.replace("${", "${env:"),
+                        ),
+                    ),
+                ).toEqual({
+                    code: "KMS_SETTING_REFUSED",
+                    message: expect.stringMatching(refusal),
+                });
+            }
+            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+
+            // The tenant's own variable is stored as the reference.
+            service.saveTenantConfig(
+                "tenant-a",
+                vault(
+                    "https://vault.example.com",
+                    "${EUDIPLO_TENANT_A__TOKEN}",
+                ),
+            );
+            expect(
+                JSON.parse(vi.mocked(atomicWriteFileSync).mock.calls[0][1])
+                    .providers[0].vaultToken,
+            ).toBe("${env:EUDIPLO_TENANT_A__TOKEN}");
+        });
+
+        it("refuses a default in a credential, which a reference does not have", () => {
+            const service = createService();
+            expect(() =>
+                service.saveTenantConfig(
+                    "tenant-a",
+                    vault(
+                        "https://vault.example.com",
+                        "${EUDIPLO_TENANT_A__TOKEN:changeme}",
+                    ),
+                ),
+            ).toThrow(
+                /tenant KMS configuration: providers\[0\]\.vaultToken: \$\{EUDIPLO_TENANT_A__TOKEN\} in a secret field is read when it is used and has no default/,
+            );
+            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+        });
+
         it("keeps a placeholder the operator stored, but not for a new address", () => {
             const stored = vault(
                 "https://vault.example.com",
-                "${TENANT_TOKEN}",
+                "t-${TENANT_TOKEN}",
             );
             vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
             const service = createService();
@@ -619,14 +703,14 @@ describe("KmsTenantConfigService", () => {
             expect(() =>
                 service.saveTenantConfig(
                     "tenant-a",
-                    vault("https://attacker.example.com", "${TENANT_TOKEN}"),
+                    vault("https://attacker.example.com", "t-${TENANT_TOKEN}"),
                 ),
             ).toThrow(/vaultUrl changes/);
             expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
         });
 
         it("reports a kept placeholder the tenant could not load, and nothing for other faults", () => {
-            const stored = vault("https://vault.example.com", "${UNLISTED}");
+            const stored = vault("https://vault.example.com", "x${UNLISTED}");
             vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
             const service = createService();
             resolveTenantConfig.mockImplementationOnce(() => {
@@ -650,7 +734,7 @@ describe("KmsTenantConfigService", () => {
         });
 
         it("writes nothing the tenant could not load", () => {
-            const stored = vault("https://vault.example.com", "${UNLISTED}");
+            const stored = vault("https://vault.example.com", "x${UNLISTED}");
             vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
             resolveTenantConfig.mockImplementationOnce(() => {
                 throw new Error("${UNLISTED} is not listed");

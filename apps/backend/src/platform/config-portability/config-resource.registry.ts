@@ -58,7 +58,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         importPhase: 20,
         dependsOn: ["Tenant", "KmsConfig"],
         directory: "key-chains",
-        sensitivePaths: ["keySource.jwk"],
+        sensitivePaths: ["keySource.jwk", "keySource.activeJwk"],
     },
     {
         kind: "KeyChainDefaults",

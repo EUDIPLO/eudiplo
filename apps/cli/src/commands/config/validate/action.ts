@@ -83,6 +83,7 @@ export async function validateTenantConfig(
                         ? policyArg
                         : join(context.cwd, policyArg),
                     namespaces,
+                    context.env,
                 )
               : await readPolicyFile(
                     join(
@@ -90,6 +91,7 @@ export async function validateTenantConfig(
                         "secret-policy.json",
                     ),
                     namespaces,
+                    context.env,
                     context,
                 );
     // Without a policy file each tenant may still name the variables of its
@@ -97,7 +99,9 @@ export async function validateTenantConfig(
     const options = {
         // As the backend loads the folder from CONFIG_FOLDER.
         folderVariablePolicy: true,
-        secretPolicy: (policy ?? readSecretPolicy("{}", namespaces)).policy,
+        secretPolicy: (
+            policy ?? readSecretPolicy("{}", namespaces, context.env)
+        ).policy,
     };
     const schemas = await loadTenantConfigSchemas();
     const results =
@@ -117,9 +121,14 @@ export async function validateTenantConfig(
                   context.env,
                   options,
               );
+    // The backend reads the global kms.json with or without a policy file.
     const instance =
-        scope === "tenants" && policy
-            ? await validateInstanceKms(rootPath, context.env, policy.policy)
+        scope === "tenants"
+            ? await validateInstanceKms(
+                  rootPath,
+                  context.env,
+                  options.secretPolicy,
+              )
             : undefined;
     if (instance) results.push(instance);
 
@@ -140,15 +149,18 @@ export async function validateTenantConfig(
 async function readPolicyFile(
     path: string,
     namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
 ): Promise<CliSecretPolicy>;
 async function readPolicyFile(
     path: string,
     namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
     defaultFor: CommandContext,
 ): Promise<CliSecretPolicy | undefined>;
 async function readPolicyFile(
     path: string,
     namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
     defaultFor?: CommandContext,
 ): Promise<CliSecretPolicy | undefined> {
     const label = defaultFor ? "Secret policy file" : "--secret-policy";
@@ -166,7 +178,7 @@ async function readPolicyFile(
         `Checking placeholders and secret references against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
     );
     try {
-        return readSecretPolicy(text, namespaces);
+        return readSecretPolicy(text, namespaces, env);
     } catch (error) {
         throw new Error(`${label} ${path}: ${(error as Error).message}`);
     }

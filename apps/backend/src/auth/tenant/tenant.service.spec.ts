@@ -1,5 +1,8 @@
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ConfigMigrationService } from "../../platform/config-portability/config-migration.service.js";
+import { ConfigResourceRegistry } from "../../platform/config-portability/config-resource.registry.js";
 import { TenantVariableNamespaceRegistry } from "../../platform/secrets/application/tenant-variable-namespaces.js";
 import { TenantVariablePrefixTaken } from "./domain/tenant-data.js";
 import { TenantEntity } from "./entities/tenant.entity.js";
@@ -352,5 +355,90 @@ describe("TenantService variable prefixes", () => {
         expect(stored.has("delta_x")).toBe(false);
         expect(stored.has("delta-x")).toBe(true);
         expect(namespaces.prefix("delta_x")).toBe("EUDIPLO_DELTA_X__");
+    });
+});
+
+describe("TenantService info.json secret fields", () => {
+    const service = new TenantService(
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { getUpDownCounter: vi.fn(() => ({ add: vi.fn() })) } as never,
+        {} as never,
+        { registerTenantSetup: vi.fn() } as never,
+        {} as never,
+        {} as never,
+        new ConfigMigrationService(new ConfigResourceRegistry()),
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        new TenantVariableNamespaceRegistry(),
+    );
+    const upgrade = (spec: Record<string, unknown>) =>
+        (
+            Reflect.get(service, "upgradeTenantConfig") as (
+                tenantId: string,
+                raw: string,
+            ) => { spec: Record<string, any> }
+        ).call(
+            service,
+            "acme",
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec,
+            }),
+        ).spec;
+    const publication = (secretAccessKey: string) => ({
+        type: "s3",
+        endpoint: "https://s3.example.com",
+        region: "eu-central-1",
+        bucket: "status-lists",
+        accessKeyId: "AKIA",
+        secretAccessKey,
+    });
+
+    test("reads a whole ${NAME} secret access key as the reference ${env:NAME}", () => {
+        expect(
+            upgrade({
+                name: "Acme ${EUDIPLO_ACME__NAME}",
+                statusListPublication: publication("${EUDIPLO_X__S3}"),
+            }),
+        ).toMatchObject({
+            // Only the secret field: info.json resolves no other variable.
+            name: "Acme ${EUDIPLO_ACME__NAME}",
+            statusListPublication: { secretAccessKey: "${env:EUDIPLO_X__S3}" },
+        });
+    });
+
+    test("keeps the escaped form $${NAME} as text", () => {
+        expect(
+            upgrade({
+                name: "Acme $${EUDIPLO_ACME__NAME}",
+                statusListPublication: publication("$${EUDIPLO_X__S3}"),
+            }),
+        ).toMatchObject({
+            name: "Acme ${EUDIPLO_ACME__NAME}",
+            statusListPublication: { secretAccessKey: "${EUDIPLO_X__S3}" },
+        });
+    });
+
+    test("refuses a default in the secret access key, without the default", () => {
+        let message = "";
+        try {
+            upgrade({
+                name: "Acme",
+                statusListPublication: publication(
+                    "${EUDIPLO_ACME__S3:s3-default-secret}",
+                ),
+            });
+        } catch (error) {
+            message = (error as Error).message;
+        }
+        expect(message).toBe(
+            "spec.statusListPublication.secretAccessKey: ${EUDIPLO_ACME__S3} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__S3 instead of a default, or write the value",
+        );
     });
 });

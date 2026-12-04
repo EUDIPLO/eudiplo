@@ -17,8 +17,8 @@ import {
     SecretResolver,
 } from "./secret-resolver.js";
 
-const SHOP = "${vault:kv/t/acme/shop#token}";
-const ref = (name: string) => `\${vault:kv/t/acme/${name}#token}`;
+const SHOP = "${vault:kv/eudiplo/acme/shop#token}";
+const ref = (name: string) => `\${vault:kv/eudiplo/acme/${name}#token}`;
 const use: SecretUse = {
     scope: { type: "tenant", tenantId: "acme" },
     field: "WebhookEndpoint:auth.config.value",
@@ -39,14 +39,8 @@ describe("SecretResolver", () => {
             vault,
         ];
         resolver = new SecretResolver(
-            SecretPolicy.create(
-                {
-                    tenants: {
-                        "*": { vault: ["kv/t/{tenant}/"] },
-                    },
-                },
-                sources,
-            ),
+            // Each tenant owns kv/eudiplo/<tenant>/ without a policy file.
+            SecretPolicy.empty(sources),
             {
                 ...DEFAULT_SECRET_RESOLVER_OPTIONS,
                 ttlMs: 1_000,
@@ -62,9 +56,9 @@ describe("SecretResolver", () => {
 
     beforeEach(() => {
         vault = new StubVaultSource();
-        vault.values.set("kv/t/acme/shop#token", "v1");
+        vault.values.set("kv/eudiplo/acme/shop#token", "v1");
         for (const name of ["a", "b", "c"])
-            vault.values.set(`kv/t/acme/${name}#token`, name);
+            vault.values.set(`kv/eudiplo/acme/${name}#token`, name);
         now = 0;
         stale = [];
         create();
@@ -89,7 +83,7 @@ describe("SecretResolver", () => {
             SecretReferenceRefusedError,
         );
         await expect(resolver.resolve(SHOP, other)).rejects.toThrow(
-            /^\$\{vault:kv\/t\/acme\/shop#token\} is refused: no grant of tenant 'other'/,
+            /^\$\{vault:kv\/eudiplo\/acme\/shop#token\} is refused: no grant of tenant 'other'/,
         );
         expect(vault.reads).toBe(1);
     });
@@ -139,7 +133,7 @@ describe("SecretResolver", () => {
 
     it("reads again after the TTL and picks up a rotated value", async () => {
         await resolver.resolve(SHOP, use);
-        vault.values.set("kv/t/acme/shop#token", "v2");
+        vault.values.set("kv/eudiplo/acme/shop#token", "v2");
         now = 999;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
         now = 1_000;
@@ -171,15 +165,15 @@ describe("SecretResolver", () => {
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
         expect(vault.reads).toBe(2);
         expect(stale).toEqual([
-            "${vault:kv/t/acme/shop#token}: Error: vault is down",
-            "${vault:kv/t/acme/shop#token}: undefined",
+            "${vault:kv/eudiplo/acme/shop#token}: Error: vault is down",
+            "${vault:kv/eudiplo/acme/shop#token}: undefined",
         ]);
         // After TTL and stale window the use fails.
         now = 11_000;
         const failure = resolver.resolve(SHOP, use);
         await expect(failure).rejects.toBeInstanceOf(SecretUnavailableError);
         await expect(failure).rejects.toThrow(
-            "${vault:kv/t/acme/shop#token} cannot be read: its source is unavailable",
+            "${vault:kv/eudiplo/acme/shop#token} cannot be read: its source is unavailable",
         );
     });
 
@@ -200,7 +194,7 @@ describe("SecretResolver", () => {
 
     it("holds back only the reference whose read failed", async () => {
         await resolver.resolve(ref("b"), use);
-        vault.failing = new Set(["kv/t/acme/a#token"]);
+        vault.failing = new Set(["kv/eudiplo/acme/a#token"]);
         await expect(resolver.resolve(ref("a"), use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
         );
@@ -220,7 +214,7 @@ describe("SecretResolver", () => {
         // Within the stale window: the last value, reported as stale.
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
         expect(stale).toEqual([
-            "${vault:kv/t/acme/shop#token}: ReadTimeoutError: the source did not answer within 20 ms",
+            "${vault:kv/eudiplo/acme/shop#token}: ReadTimeoutError: the source did not answer within 20 ms",
         ]);
         // The read was told to stop.
         expect(vault.lastSignal?.aborted).toBe(true);
@@ -250,7 +244,7 @@ describe("SecretResolver", () => {
 
     it("does not serve a value the source no longer holds", async () => {
         await resolver.resolve(SHOP, use);
-        vault.values.delete("kv/t/acme/shop#token");
+        vault.values.delete("kv/eudiplo/acme/shop#token");
         now = 1_000;
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
             SecretMissingError,

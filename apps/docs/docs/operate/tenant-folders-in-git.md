@@ -75,8 +75,15 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    `SECRET_REQUIRED` until the variable is set and named. One inside a
    longer value is stored as text, and the plan warns with
    `PLACEHOLDER_STORED_AS_TEXT`. In the folder's
-   `kms.json`, fill in every placeholder: the API accepts none there
+   `kms.json`, fill in every placeholder outside a credential: the API
+   accepts none there
    ([placeholders in a tenant `kms.json`](kms.md#placeholders-in-a-tenant-kmsjson)).
+   A credential, like every secret field (such as `secretAccessKey` in
+   `info.json` or a key chain's `d`), is sent as the reference
+   `${env:VAR}`, even when `--allow-env` names the variable: name a variable
+   of the tenant, `EUDIPLO_<TENANT>__…` (`EUDIPLO_<TENANT>__KEY_…` for a key
+   chain's `d`, see [a tenant's keys](secret-references.md#a-tenants-keys)),
+   and set it on the backend.
    It also refuses a new `pkcs11` provider, new mTLS files and a new `aws-kms`
    provider without credentials there
    ([files and AWS credentials in a tenant `kms.json`](kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)),
@@ -119,6 +126,10 @@ for example a CI runner:
   ([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)),
   except in a secret field, where a whole `${VAR}` is the secret reference
   `${env:VAR}`, which the CLI leaves to the backend.
+- Secret fields are excluded from `--allow-env`: the CLI never fills in a
+  whole `${VAR}` there, even when the option names the variable. The backend
+  reads the reference from its own environment or from Vault
+  ([secret references](secret-references.md)).
 - `EUDIPLO_TOKEN`, `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET` hold the
   CLI's own credentials and are refused in `--allow-env`.
 - The plan or result that `config plan` and `config import` print or save,

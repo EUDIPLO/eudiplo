@@ -3,6 +3,7 @@ import {
     exportedSecretPrefix,
     exportedSecretVariable,
     inTenantVariableSpace,
+    isTenantKeyVariable,
     tenantVariableAllowed,
     tenantVariablePrefix,
     tenantVariableRefusal,
@@ -64,6 +65,36 @@ describe("tenant variables", () => {
             "EUDIPLO__X",
         ])
             expect(inTenantVariableSpace(name)).toBe(false);
+    });
+
+    it("keeps the tenant's key variables out of placeholders", () => {
+        const prefix = tenantVariablePrefix("acme");
+        expect(tenantVariableAllowed("EUDIPLO_ACME__KEY_ROOT", prefix)).toBe(
+            false,
+        );
+        expect(tenantVariableAllowed("EUDIPLO_ACME__KEYRING_URL", prefix)).toBe(
+            true,
+        );
+        expect(
+            tenantVariableRefusal("EUDIPLO_ACME__KEY_ROOT", "acme", prefix),
+        ).toBe(
+            "${EUDIPLO_ACME__KEY_ROOT} is a private key of tenant 'acme': only a key chain's keySource.jwk.d or keySource.activeJwk.d may name it, as a secret reference, since a placeholder in another field would copy the key into its value",
+        );
+    });
+
+    it("tells the tenant's key variables apart", () => {
+        const prefix = tenantVariablePrefix("acme");
+        expect(isTenantKeyVariable("EUDIPLO_ACME__KEY_ROOT", prefix)).toBe(true);
+        expect(isTenantKeyVariable("EUDIPLO_ACME__KEYRING_URL", prefix)).toBe(
+            false,
+        );
+        expect(isTenantKeyVariable("EUDIPLO_BETA__KEY_ROOT", prefix)).toBe(
+            false,
+        );
+        // Without a prefix the tenant has no variables, keys neither.
+        expect(isTenantKeyVariable("EUDIPLO_ACME__KEY_ROOT", undefined)).toBe(
+            false,
+        );
     });
 
     it("names the rename in a refusal", () => {

@@ -15,7 +15,7 @@ export class KmsStoredTenantConfigResponseDto {
 
     @ApiProperty({
         description:
-            "The stored tenant configuration as `GET /api/key-chain/providers/config` returns `tenantConfig`: credentials are `<redacted>`, `${ENV_VAR}` placeholders and secret references are returned as stored, never resolved. Null when the tenant has no `kms.json`, or when the file is not JSON or no valid KMS configuration.",
+            "The stored tenant configuration as `GET /api/key-chain/providers/config` returns `tenantConfig`: credentials are `<redacted>` or the secret reference they hold (a whole `${ENV_VAR}` as `${env:ENV_VAR}`), other `${ENV_VAR}` placeholders are returned as stored, never resolved. Null when the tenant has no `kms.json`, or when the file is not JSON or no valid KMS configuration.",
         type: KmsConfigDto,
         nullable: true,
     })

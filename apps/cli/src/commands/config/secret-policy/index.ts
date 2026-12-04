@@ -15,11 +15,7 @@ export function createSecretPolicyCommand(
     secretPolicy
         .command("suggest <config-folder>")
         .description(
-            "Print the variables a tenant's files name outside its own, with the name to rename each to (EUDIPLO_<TENANT>__…, which needs no grant), and the grants (per tenant vault entries, instance entries for the global kms.json) the files of a configuration folder need beyond its secret-policy.json. Exits with 1 while a variable is left to rename or the backend would still refuse a reference with the suggested policy",
-        )
-        .option(
-            "--write",
-            "merge the suggested grants into secret-policy.json of the folder (created if missing); existing entries are never removed, and no tenant file is changed",
+            "Print what makes the secrets of a configuration folder's tenants their own, which need no grant: the variables to rename to EUDIPLO_<TENANT>__…, the Vault secrets to move below <mount>/eudiplo/<tenant>/ (for a key chain's private key: EUDIPLO_<TENANT>__KEY_… and <mount>/eudiplo/<tenant>/keys/), and what the backend would still refuse (malformed references, Vault references without a mount in SECRET_VAULT_MOUNTS of this environment, references a bound grant of secret-policy.json keeps to other fields or origins, defaults in secret fields, tenant folders that share a prefix, other fields that name the tenant's keys). Writes nothing; exits with 1 while anything is left",
         )
         .addOption(
             new Option("--format <text|json>", "output format")

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readConfigFileValues } from "@eudiplo/config-format/config-values.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     Inject,
     Injectable,
@@ -313,12 +314,27 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         spec: Record<string, unknown>;
         document: import("../../platform/config-portability/config-resource.types.js").ConfigDocument;
     } {
-        // info.json resolves no variable, but it is a configuration file: an
-        // export writes the text `${` of a tenant's name or description in
-        // its escaped form `$${`, which is read back here.
-        const payload = readConfigFileValues(
-            JSON.parse(raw) as Record<string, unknown>,
-        ).value;
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        // A whole ${NAME} in a secret field is the reference ${env:NAME},
+        // as in every file of a tenant folder; read before the escaped
+        // form, so that `$${NAME}` stays text.
+        if (parsed && typeof parsed === "object" && "spec" in parsed) {
+            const read = secretFieldReferences("Tenant", parsed.spec, {
+                type: "tenant",
+                tenantId,
+            });
+            if (read.issues.length > 0)
+                throw new Error(
+                    read.issues
+                        .map((issue) => `spec.${issue.path}: ${issue.message}`)
+                        .join("; "),
+                );
+            parsed.spec = read.spec;
+        }
+        // info.json resolves no other variable, but it is a configuration
+        // file: an export writes the text `${` of a tenant's name or
+        // description in its escaped form `$${`, which is read back here.
+        const payload = readConfigFileValues(parsed).value;
         const document = this.configMigrationService.documentOfFile(
             "Tenant",
             payload,

@@ -89,10 +89,29 @@ export function externalKeyIds(source: {
     );
 }
 
-/** What applying an internal chain with private keys would reject or drop. */
-export function internalChainProblems(spec: Spec): InternalChainProblem[] {
-    const rootKey = privateKey(spec.keySource?.jwk);
-    const activeKey = privateKey(spec.keySource?.activeJwk);
+/**
+ * What applying an internal chain with private keys would reject or drop. A
+ * key that is still an unresolved placeholder or a reference that cannot be
+ * read (`wholePlaceholders`) is reported by its own issue, not as an invalid
+ * key, and only the check that its certificate belongs to it is skipped.
+ */
+export function internalChainProblems(
+    spec: Spec,
+    wholePlaceholders?: ReadonlySet<string>,
+): InternalChainProblem[] {
+    const pending = (key: "jwk" | "activeJwk") =>
+        wholePlaceholders !== undefined &&
+        holdsUnresolvedPlaceholderAt(
+            wholePlaceholders,
+            `/keySource/${key}`,
+            spec.keySource?.[key],
+        );
+    const rootPending = pending("jwk");
+    const activePending = pending("activeJwk");
+    const rootKey = rootPending ? undefined : privateKey(spec.keySource?.jwk);
+    const activeKey = activePending
+        ? undefined
+        : privateKey(spec.keySource?.activeJwk);
     const problems: Array<InternalChainProblem | undefined> = [
         spec.kmsProvider === undefined || spec.kmsProvider === "db"
             ? undefined
@@ -102,11 +121,16 @@ export function internalChainProblems(spec: Spec): InternalChainProblem[] {
                   message:
                       "An internal chain with private keys is stored in the database. Omit kmsProvider or set it to db.",
               },
-        privateKeyProblem(spec.keySource?.jwk, "/spec/keySource/jwk"),
-        privateKeyProblem(
-            spec.keySource?.activeJwk,
-            "/spec/keySource/activeJwk",
-        ),
+        rootPending
+            ? undefined
+            : privateKeyProblem(spec.keySource?.jwk, "/spec/keySource/jwk"),
+        activePending
+            ? undefined
+            : privateKeyProblem(
+                  spec.keySource?.activeJwk,
+                  "/spec/keySource/activeJwk",
+              ),
+        // A pending key is undefined here: only its key match is skipped.
         rootCertificateProblem(spec.crt, rootKey),
         activeCertificateProblem(spec.activeCertificate, activeKey),
     ];

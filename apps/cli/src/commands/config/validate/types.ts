@@ -34,8 +34,8 @@ export interface ValidationIssue {
 export interface TenantValidationResult {
     id: string;
     /**
-     * The global kms.json of a configuration folder, checked against the
-     * `instance` grants of the secret policy, instead of a tenant folder.
+     * The global kms.json of a configuration folder, checked with the
+     * rules of the instance instead of a tenant folder's.
      */
     instance?: boolean;
     valid: boolean;

@@ -15,9 +15,8 @@ export class EnvSecretSource extends EnvSecretRules implements SecretSource {
     constructor(
         private readonly env: Readonly<Record<string, string | undefined>>,
         declared: ReadonlyMap<string, PlaceholderScope>,
-        cloudCredentials: ReadonlyMap<string, string>,
     ) {
-        super(declared, cloudCredentials);
+        super(declared);
     }
 
     read(reference: SecretReference): Promise<SecretValue | undefined> {

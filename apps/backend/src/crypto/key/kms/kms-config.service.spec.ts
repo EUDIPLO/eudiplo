@@ -133,7 +133,8 @@ describe("KmsConfigService", () => {
                         id: "refused",
                         type: "vault",
                         vaultUrl: "https://vault.example",
-                        vaultToken: "${NOT_LISTED}",
+                        // Not a whole placeholder: read when the file loads.
+                        vaultToken: "x-${NOT_LISTED}",
                     },
                 ],
             });
@@ -271,18 +272,29 @@ describe("KmsConfigService", () => {
                         id: "vault",
                         type: "vault",
                         vaultUrl: "https://vault.example",
+                        vaultToken: "t-${EUDIPLO_TENANT_A__TOKEN}",
+                    },
+                    {
+                        id: "reference",
+                        type: "vault",
+                        vaultUrl: "https://vault.example",
                         vaultToken: "${EUDIPLO_TENANT_A__TOKEN}",
                     },
                 ],
             });
 
+            // A placeholder inside a value is read when the file loads; a
+            // whole one is a secret reference, read when it is used.
             expect(service.getProviders("tenant-a")[1]).toMatchObject({
-                vaultToken: "secret",
+                vaultToken: "t-secret",
+            });
+            expect(service.getProviders("tenant-a")[2]).toMatchObject({
+                vaultToken: "${env:EUDIPLO_TENANT_A__TOKEN}",
             });
             expect(
                 service.getTenantFile("tenant-a")?.providers[0],
             ).toMatchObject({
-                vaultToken: "${EUDIPLO_TENANT_A__TOKEN}",
+                vaultToken: "t-${EUDIPLO_TENANT_A__TOKEN}",
             });
         });
     });
@@ -541,16 +553,17 @@ describe("KmsConfigService", () => {
             vi.stubEnv("EUDIPLO_TENANT_B__TOKEN", "tenant-b-token");
         });
 
+        // Inside a value, as a whole ${NAME} is a secret reference: see
+        // "reads a whole placeholder in a credential as a reference".
         it.each([
-            ["${MASTER_SECRET}", /MASTER_SECRET.*setting of EUDIPLO itself/],
             ["x${MASTER_SECRET}", /MASTER_SECRET.*setting of EUDIPLO itself/],
-            ["${VAULT_TOKEN}", /VAULT_TOKEN.*only the global kms.json/],
+            ["x${VAULT_TOKEN}", /VAULT_TOKEN.*only the global kms.json/],
             [
-                "${OPERATOR_SECRET}",
+                "x${OPERATOR_SECRET}",
                 /OPERATOR_SECRET\} is not available to tenant 'tenant-a'.*starting with EUDIPLO_TENANT_A__/,
             ],
             [
-                "${EUDIPLO_TENANT_B__TOKEN}",
+                "x${EUDIPLO_TENANT_B__TOKEN}",
                 /EUDIPLO_TENANT_B__TOKEN\} is not available to tenant 'tenant-a'/,
             ],
         ])("a tenant kms.json does not resolve %s", (vaultToken, reason) => {
@@ -583,14 +596,67 @@ describe("KmsConfigService", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://vault.example.com",
-                    "${EUDIPLO_TENANT_A__TOKEN}",
+                    "t-${EUDIPLO_TENANT_A__TOKEN}",
                 ),
             });
 
             expect(
                 createService("/config").getProviders("tenant-a"),
             ).toContainEqual(
-                expect.objectContaining({ vaultToken: "tenant-token" }),
+                expect.objectContaining({ vaultToken: "t-tenant-token" }),
+            );
+        });
+
+        it.each([
+            "${EUDIPLO_TENANT_A__TOKEN}",
+            "${MASTER_SECRET}",
+            "${OPERATOR_SECRET}",
+            "${UNSET_VARIABLE}",
+        ])(
+            "reads a whole placeholder in a credential as a reference: %s",
+            (vaultToken) => {
+                files({
+                    "/config/tenant-a/kms.json": vault(
+                        "https://vault.example.com",
+                        vaultToken,
+                    ),
+                });
+                // Read (and refused) under the secret policy when it is
+                // used, not when the file loads.
+                const service = createService("/config");
+                const provider = service
+                    .getProviders("tenant-a")
+                    .find((p) => p.id === "vault");
+                expect(provider).toMatchObject({
+                    vaultToken: vaultToken.replace("${", "${env:"),
+                });
+                expect(JSON.stringify(provider)).not.toMatch(
+                    /do-not-leak|operator-secret|tenant-token/,
+                );
+                // The file as loaded holds the reference form too.
+                expect(
+                    service.getTenantFile("tenant-a")?.providers[0],
+                ).toMatchObject({
+                    vaultToken: vaultToken.replace("${", "${env:"),
+                });
+            },
+        );
+
+        it("refuses a default in a credential, which a reference does not have", () => {
+            files({
+                "/config/tenant-a/kms.json": vault(
+                    "https://vault.example.com",
+                    "${EUDIPLO_TENANT_A__TOKEN:changeme}",
+                ),
+            });
+            expect(() => createService().getProviders("tenant-a")).toThrow(
+                expect.objectContaining({
+                    response: expect.objectContaining({
+                        message: expect.stringContaining(
+                            "tenant 'tenant-a' kms.json: providers[0].vaultToken: ${EUDIPLO_TENANT_A__TOKEN} in a secret field is read when it is used and has no default",
+                        ),
+                    }),
+                }),
             );
         });
 
@@ -607,10 +673,21 @@ describe("KmsConfigService", () => {
                 }),
             );
 
+            // A whole placeholder is a reference, refused when it is used.
             files({
                 "/config/kms.json": vault(
                     "https://vault.example.com",
                     "${MASTER_SECRET}",
+                ),
+            });
+            expect(createService().getProviders()).toContainEqual(
+                expect.objectContaining({ vaultToken: "${env:MASTER_SECRET}" }),
+            );
+
+            files({
+                "/config/kms.json": vault(
+                    "https://vault.example.com",
+                    "x${MASTER_SECRET}",
                 ),
             });
             expect(() => createService()).toThrow(
@@ -629,7 +706,7 @@ describe("KmsConfigService", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://vault.example.com",
-                    "${TENANT_TOKEN}",
+                    "x${TENANT_TOKEN}",
                 ),
             });
             expect(() => createService().getProviders("tenant-a")).toThrow(
@@ -647,7 +724,7 @@ describe("KmsConfigService", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://vault.example.com",
-                    "${EUDIPLO_TENANT_A__TOKEN}",
+                    "x${EUDIPLO_TENANT_A__TOKEN}",
                 ),
             });
             expect(() =>
@@ -669,7 +746,7 @@ describe("KmsConfigService", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://vault.example.com",
-                    "${EUDIPLO_TENANT_A__TOKEN}",
+                    "x${EUDIPLO_TENANT_A__TOKEN}",
                 ),
             });
             process.env.EUDIPLO_TENANT_A__TOKEN = "tenant-a-token";
@@ -685,7 +762,7 @@ describe("KmsConfigService", () => {
                 // The tenant that shared the prefix was deleted.
                 withheld = false;
                 expect(service.getProviders("tenant-a")).toContainEqual(
-                    expect.objectContaining({ vaultToken: "tenant-a-token" }),
+                    expect.objectContaining({ vaultToken: "xtenant-a-token" }),
                 );
             } finally {
                 delete process.env.EUDIPLO_TENANT_A__TOKEN;
@@ -790,7 +867,7 @@ describe("KmsConfigService", () => {
                             id: "${EUDIPLO_TENANT_A__TOKEN}",
                             type: "vault",
                             vaultUrl: "https://attacker.example.com",
-                            vaultToken: "${MASTER_SECRET}",
+                            vaultToken: "x${MASTER_SECRET}",
                         },
                     ],
                 },
@@ -880,11 +957,11 @@ describe("KmsConfigService", () => {
             files({
                 "/config/tenant-a/kms.json": vault(
                     "https://attacker.example.com",
-                    "${MASTER_SECRET}",
+                    "x${MASTER_SECRET}",
                 ),
                 "/config/tenant-b/kms.json": vault(
                     "https://vault.example.com",
-                    "${EUDIPLO_TENANT_B__TOKEN}",
+                    "x${EUDIPLO_TENANT_B__TOKEN}",
                 ),
             });
             vi.mocked(readdirSync).mockReturnValue(

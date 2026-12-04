@@ -2,12 +2,10 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Logger, Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import {
-    CLOUD_CREDENTIAL_VARIABLES,
-    declaredScopes,
-} from "../config/config-variable-scope.js";
+import { declaredScopes } from "../config/config-variable-scope.js";
 import { EnvSecretSource } from "./adapters/env-secret-source.js";
 import { readSecretPolicyFile } from "./adapters/secret-policy-file.js";
+import { vaultSourceFromEnv } from "./adapters/vault-settings.js";
 import { SecretPolicy } from "./application/secret-policy.js";
 import {
     SECRET_REFERENCES,
@@ -24,17 +22,48 @@ import {
 import { SecretPolicyError } from "./domain/secret-errors.js";
 import type { SecretSource } from "./ports/secret-source.js";
 
+/** The settings of the Vault source (secrets-validation.schema.ts). */
+const VAULT_SETTINGS = [
+    "SECRET_VAULT_ADDRESS",
+    "SECRET_VAULT_MOUNTS",
+    "SECRET_VAULT_AUTH",
+    "SECRET_VAULT_APPROLE_MOUNT",
+    "SECRET_VAULT_NAMESPACE",
+    "SECRET_VAULT_ALLOW_HTTP",
+    "SECRET_VAULT_TOKEN",
+    "SECRET_VAULT_ROLE_ID",
+    "SECRET_VAULT_SECRET_ID",
+] as const;
+
+/**
+ * The Vault settings as the validated configuration holds them (defaults,
+ * booleans), never the raw environment.
+ */
+function vaultSettings(
+    config: Pick<ConfigService, "get">,
+): Record<string, string | undefined> {
+    return Object.fromEntries(
+        VAULT_SETTINGS.map((name) => {
+            const value = config.get<unknown>(name);
+            return [name, value === undefined ? undefined : String(value)];
+        }),
+    );
+}
+
 /** Name of the secret policy file in CONFIG_FOLDER. */
 const SECRET_POLICY_FILE_NAME = "secret-policy.json";
 
 /**
- * Secret references in secret fields, read under the operator's secret
- * policy. Every tenant may name the variables of its own prefix,
- * `EUDIPLO_<TENANT>__` (namespaces), with or without a policy file. The file
+ * Secret references in secret fields. Every tenant may name its own
+ * references, the variables of its prefix `EUDIPLO_<TENANT>__` (namespaces)
+ * and, with a Vault source (SECRET_VAULT_*), the secrets below
+ * `<mount>/eudiplo/<tenant>/`; the instance's global files may name every
+ * reference that is no setting of EUDIPLO. The optional file
  * `<CONFIG_FOLDER>/secret-policy.json`, next to the global `kms.json`, adds
- * what a name cannot say: the Vault source, Vault paths per tenant, bound
- * operator secrets and the instance's grants. A file that exists but cannot
- * be read, or is invalid, stops the startup.
+ * bound grants of operator secrets. A file that exists but cannot be read,
+ * or is invalid (SecretPolicyError), and invalid Vault settings
+ * (VaultSettingsError) stop the startup. `env` holds the variables
+ * references read; the Vault settings come from `config`.
  */
 export function loadSecretReferences(
     config: Pick<ConfigService, "get">,
@@ -43,12 +72,15 @@ export function loadSecretReferences(
     readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
 ): SecretReferences {
     const logger = new Logger("SecretReferences");
-    const envSource = (variables: typeof env) =>
-        new EnvSecretSource(
-            variables,
-            declaredScopes(),
-            CLOUD_CREDENTIAL_VARIABLES,
-        );
+    const sources: SecretSource[] = [
+        new EnvSecretSource(env, declaredScopes()),
+    ];
+    // Invalid settings throw VaultSettingsError, which stops the startup.
+    const vault = vaultSourceFromEnv(vaultSettings(config));
+    if (vault) {
+        sources.push(vault);
+        logger.log("Vault references are read from SECRET_VAULT_ADDRESS");
+    }
     const configFolder = config.get<string>("CONFIG_FOLDER");
     const path = configFolder
         ? join(resolve(configFolder), SECRET_POLICY_FILE_NAME)
@@ -67,15 +99,10 @@ export function loadSecretReferences(
     }
     let policy: SecretPolicy<SecretSource>;
     if (text === undefined) {
-        policy = SecretPolicy.empty<SecretSource>([envSource(env)], namespaces);
+        policy = SecretPolicy.empty<SecretSource>(sources, namespaces);
     } else {
         try {
-            policy = readSecretPolicyFile({
-                text,
-                env,
-                envSource,
-                namespaces,
-            }).policy;
+            policy = readSecretPolicyFile({ text, sources, namespaces });
         } catch (error) {
             // Name the file: the operator may not know that one was read.
             if (error instanceof SecretPolicyError)

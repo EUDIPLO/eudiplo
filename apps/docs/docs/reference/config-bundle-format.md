@@ -469,7 +469,7 @@ exception ([single resources](#single-resources)).
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
 | Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:EUDIPLO_<TENANT>__CLIENT_<ID>_SECRET}`  | `CLIENT_SECRET_REQUIRED` | Set the variable, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
-| Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
+| Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material. Its `d` can be a [secret reference](../operate/secret-references.md#where-references-are-read) to one of the [tenant's keys](../operate/secret-references.md#a-tenants-keys) (`${EUDIPLO_ACME__KEY_ROOT}`, `${vault:kv/eudiplo/acme/keys/signing#d}`), read once when the document is applied; the key is stored as if the document had held it |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
 | Sessions, status values, caches                                       | not exported                                                 | -                        | -                                                                     |
 | Retired keys of a key chain: public keys and certificates of the signing keys a rotation replaced ([Certificate validity covers the credentials](../trust/keys-and-certificates.md#certificate-validity-covers-the-credentials)) | not exported, in bundles, single key chain documents and `GET /api/key-chain/{id}/export` | - | An instance that gets the key chain from an export publishes only its active key, so what earlier keys signed no longer verifies against its OpenID Federation entity configuration or, for a standalone key chain, its trust lists |
@@ -493,7 +493,8 @@ variable (`placeholder`) and the reference (`reference`); a private key is
 asked for with `keySource: { "type": "required" }` and has neither. Such a reference
 works in a tenant folder, in a bundle sent to the API and with
 `eudiplo config import`, which leaves it to the backend: `--allow-env` fills
-`${VAR}` placeholders only. A plan blocks a client secret whose reference
+`${VAR}` placeholders only. A plan blocks a client secret or a key chain's
+private key `d` whose reference
 is refused or whose variable has no value (`SECRET_REFERENCE_REFUSED`); the
 other fields are checked when the resource is stored. Another tenant cannot
 use a reference of this tenant: it is refused, and the import fails with the
@@ -562,16 +563,30 @@ tenant files at all, so that a file cannot hand a secret such as
 | ------------------------------------------ | --------------------------------------------- | ----------------- |
 | `PUBLIC_URL`                               | resolved                                      | resolved          |
 | The tenant's own variables, such as `EUDIPLO_ACME__SHOP_URL` in a file of `acme` | resolved          | resolved          |
+| The tenant's keys, `EUDIPLO_<TENANT>__KEY_…`, such as `EUDIPLO_ACME__KEY_ROOT` in a file of `acme` | refused in every file; only a key chain's `d` names them, as a reference | resolved |
 | `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_REGION`  | refused                                       | resolved          |
 | Every other variable of EUDIPLO            | refused                                       | refused           |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PASSWORD`, `AZURE_PASSWORD` | refused | resolved |
 | Other variables, such as `SHOP_BACKEND_SECRET` or another tenant's `EUDIPLO_BETA__SHOP_URL` | refused | resolved |
+
+The tenant's keys are refused as placeholders in every field and every
+file, since a placeholder would copy the key into the value; a whole
+`${EUDIPLO_ACME__KEY_ROOT}` in a key chain's `keySource.jwk.d` or
+`keySource.activeJwk.d` is a secret reference and the only way to name them
+([a tenant's keys](../operate/secret-references.md#a-tenants-keys)). The
+credentials of the global `kms.json` are references, which may name no
+variable of a tenant, `EUDIPLO_<TENANT>__…`
+([Vault](../operate/secret-references.md#vault)).
 
 A file that names a refused variable is rejected, with every value of
 `CONFIG_VARIABLE_STRICT` and also for `${VAR:default}`: the import of its
 tenant fails, also when the file is the tenant's `kms.json`, which in addition
 is not loaded for key operations
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
+This holds for placeholders outside a secret field: a whole `${VAR}` in a
+secret field, a credential of a `kms.json` included, is a secret reference,
+refused when it is used
+([KMS secret references](../operate/kms.md#secret-references-in-a-tenant-kmsjson)).
 Other tenants continue. The log names, in one start, every file of the tenant
 folder that cannot be read: a refused or unset variable, a placeholder in an
 identifier of a tenant `kms.json`
@@ -593,17 +608,19 @@ Rename the variable into the tenant's prefix, in the file and in the
 backend's environment: `${SHOP_URL}` becomes `${EUDIPLO_ACME__SHOP_URL}`. A
 value several tenants need is set once per tenant.
 `eudiplo config secret-policy suggest` lists every variable to rename
-([suggest a policy from the folder](../operate/secret-references.md#suggest-a-policy-from-the-folder)).
+([suggest renames and moves](../operate/secret-references.md#suggest-renames-and-moves)).
 A secret belongs in a field that takes [secret references](../operate/secret-references.md#where-references-are-read)
 (the API key of a webhook endpoint or attribute provider, the upstream client
-secret of a chained authorization server, a client secret): there a whole
-`${EUDIPLO_ACME__SHOP_TOKEN}` is read as the reference
+secret of a chained authorization server, a client secret, the secret access
+key of a status list publication target in `info.json`, the credentials of a
+KMS provider in `kms.json`, the private key `d` of a key chain): there a
+whole `${EUDIPLO_ACME__SHOP_TOKEN}` is read as the reference
 `${env:EUDIPLO_ACME__SHOP_TOKEN}` when it is used and never stored (a client
-secret when its document is applied, and only its hash is stored), and
-`${VAR:default}` fails the file (in a bundle plan with `SECRET_FIELD_DEFAULT`);
-`${vault:…}` reads a Vault path the secret policy grants. The credentials of
-a KMS provider in a tenant `kms.json` keep their placeholders, which the file
-reads when it is loaded ([KMS](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
+secret when its document is applied, and only its hash is stored; a private
+key once at import, and the key is stored), and `${VAR:default}` fails the
+file (in a bundle plan with `SECRET_FIELD_DEFAULT`); `${vault:…}` reads one
+of the tenant's Vault secrets below `<mount>/eudiplo/<tenant>/`
+([Vault](../operate/secret-references.md#vault)).
 
 A tenant `kms.json` with `${VAR:default}` fails the import in the same way:
 `kms.json` has no default form. So does one with a placeholder in

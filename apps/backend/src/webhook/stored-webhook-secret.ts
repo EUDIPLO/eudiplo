@@ -31,7 +31,7 @@ export function assertStoredWebhookSecret(
 
 /**
  * Refuses a secret reference as the API key of a webhook in a session
- * request, while a secret policy is set. Such a webhook is written by an
+ * request. Such a webhook is written by an
  * API client, which also picks its URL, so its key is always sent as
  * written; a stored webhook endpoint or attribute provider is the place for
  * a reference.

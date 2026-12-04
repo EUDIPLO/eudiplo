@@ -225,24 +225,26 @@ EUDIPLO itself; the backend refuses those on import.
 
 The validator also checks every [secret reference](secret-references.md)
 (`${env:…}`, `${vault:…}`, and a whole `${VAR}` in a secret field) against
-the tenant's own variables and the [grants](secret-references.md#grants) of
-the instance's secret policy, with the rules of the backend, and reports
-each reference the backend would refuse with its reason, such as
-`auth.config.value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it`.
+the tenant's own variables and Vault secrets and the
+[bound grants](secret-references.md#grants) of the instance's secret policy,
+with the rules of the backend, and reports each reference the backend would
+refuse with its reason, such as
+`auth.config.value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own`.
+It takes the Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment,
+as the backend does; without it, every `${vault:…}` reference is refused.
 For a tenant or global `kms.json`, the backend refuses such a reference when
 a key operation uses it rather than at startup; the validator reports it
 all the same. `validate tenants` checks the references of the global
-`kms.json` in the configuration folder against the `instance` grants and
+`kms.json` in the configuration folder with the rules of the instance and
 reports them as `instance (global kms.json)`; it does not validate that
 file further. The JSON report holds the result in `instance` (`valid`,
 `errors[]`), and `valid` and `summary.errors` count it. The CLI
-checks the policy file's structure, sources and grants with the backend's
-rules and stops on a file the backend would refuse. It cannot see two
-things the backend checks at startup: a grant or reference that names a
-setting of EUDIPLO itself, and whether the Vault credentials
-(`SECRET_VAULT_TOKEN`, or `SECRET_VAULT_ROLE_ID` and `SECRET_VAULT_SECRET_ID`)
-are set. To list the variables to rename and write the grants a folder
-needs, see [suggest a policy from the folder](secret-references.md#suggest-a-policy-from-the-folder). A file the backend skips does not
+checks the policy file with the backend's rules and stops on a file the
+backend would refuse. It cannot see two things the backend checks at
+startup: a grant or reference that names a setting of EUDIPLO itself, and
+whether the Vault address and credentials are set. To list the variables to
+rename and the Vault secrets to move, see
+[suggest renames and moves](secret-references.md#suggest-renames-and-moves). A file the backend skips does not
 fail validation: a `registrar.json` left from the removed sandbox registrar
 integration prints `warning registrar.json: …` under its tenant, and the JSON
 report lists it in the tenant's `warnings[]` (`file`, `message`).
@@ -256,6 +258,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       EUDIPLO_ACME__SHOP_URL: https://shop.example   # one per ${VAR} placeholder
+      SECRET_VAULT_MOUNTS: kv:2                      # as on the instance, for ${vault:…} references
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -273,8 +276,8 @@ jobs:
 hold the instance's policy, pass a copy with `--secret-policy`, so that the
 job refuses the references the backend refuses; the file holds no secret.
 Without a policy file the CLI checks the folder as an instance without one:
-each tenant may name `PUBLIC_URL` and its own variables, and no Vault
-reference. For such an instance, pass `--no-secret-policy`, so that a
+each tenant may name `PUBLIC_URL`, its own variables and, with
+`SECRET_VAULT_MOUNTS` set, its own Vault secrets. For such an instance, pass `--no-secret-policy`, so that a
 `secret-policy.json` in the configuration folder is not read. Given both
 flags, the last one wins. Use the CLI major version that matches your backend: 10.x and 11.0 read `$${`
 in `config plan` and `config import` differently

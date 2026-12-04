@@ -435,47 +435,20 @@ describe("VaultSecretSource", () => {
         expect(inspect(error, { depth: 10 })).not.toContain("wrong-secret-id");
     });
 
-    it("validates grant patterns", () => {
+    it("refuses no reference of a listed mount to any scope", () => {
+        // Whose a path is (a tenant's below eudiplo/<tenant>/), the policy
+        // decides; the source refuses only what no scope can name.
         const from = source();
-        for (const pattern of [
-            "kv/",
-            "kv/eudiplo/tenants/",
-            "kv/eudiplo/tenants/{tenant}/",
-            "kv/operator/csc",
-            "kv/operator/csc#clientSecret",
-            "kv/t/{tenant}#token",
-            "old/legacy/",
+        for (const text of [
+            "${vault:kv/eudiplo/acme/shop#token}",
+            "${vault:kv/operator/csc#clientSecret@2}",
+            "${vault:old/legacy/app#password}",
         ])
-            expect(from.validatePattern(pattern), pattern).toBeUndefined();
-        const refused: Array<[string, RegExp]> = [
-            ["kv", /names a mount and a path/],
-            ["kv/a/#x", /path ending in \/, a secret, or a secret#key/],
-            ["kv/a#b/c", /key after #/],
-            ["kv/../x/", /no empty, \. or \.\. segment/],
-            ["kv//x/", /no empty/],
-            ["kv/t-{tenant}/", /whole path segment/],
-            ["{tenant}/x/", /cannot be the mount/],
-            ["sys/", /no KV mount/],
-            ["kv/a b/", /segments of/],
-        ];
-        for (const [pattern, message] of refused)
-            expect(from.validatePattern(pattern), pattern).toMatch(message);
-    });
-
-    it("matches references against prefixes, secrets and keys", () => {
-        const from = source();
-        const ref = reference("${vault:kv/eudiplo/tenants/acme/shop#token@2}");
-        expect(from.within(ref, "kv/eudiplo/tenants/")).toBe(true);
-        expect(from.within(ref, "kv/eudiplo/tenants/acme/shop")).toBe(true);
-        expect(from.within(ref, "kv/eudiplo/tenants/acme/shop#token")).toBe(
-            true,
-        );
-        expect(from.within(ref, "kv/eudiplo/tenants/acme/shop#other")).toBe(
-            false,
-        );
-        expect(from.within(ref, "kv/eudiplo/tenants/acme/sh")).toBe(false);
-        expect(from.within(ref, "kv/eudiplo/tenants/acme-2/")).toBe(false);
-        expect(from.within(ref, "kv/eudiplo/tenants/acme/shop/")).toBe(false);
+            for (const scope of ["tenant", "instance"] as const)
+                expect(
+                    from.refusal(reference(text), scope),
+                    `${text} ${scope}`,
+                ).toBeUndefined();
     });
 });
 
@@ -495,23 +468,9 @@ secretSourceContract("VaultSecretSource", () => {
             value: "v2-token",
         },
         missing: "${vault:kv/eudiplo/tenants/acme/none#token}",
-        patterns: [
-            "kv/",
-            "kv/eudiplo/",
-            "kv/eudiplo/tenants/",
-            "kv/eudiplo/tenants/acme/",
-            "kv/eudiplo/tenants/acme-2/",
-            "kv/eudiplo/tenants/acme/shop",
-            "kv/eudiplo/tenants/acme/shop#token",
-            "kv/eudiplo/tenants/acme/shop#other",
-            "kv/eudiplo/tenants/acme/sh",
-            "old/legacy/",
-        ],
-        references: [
+        accepted: [
             "${vault:kv/eudiplo/tenants/acme/shop#token}",
             "${vault:kv/eudiplo/tenants/acme/shop#other@3}",
-            "${vault:kv/eudiplo/tenants/acme-2/shop#token}",
-            "${vault:kv/eudiplo/tenants/acme/sh#token}",
             "${vault:kv/eudiplo/instance/db#password}",
             "${vault:old/legacy/app#password}",
         ],

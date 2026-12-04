@@ -245,7 +245,10 @@ export class KmsConfigService {
         let spec: unknown;
         let file: KmsConfig;
         try {
-            spec = parseKmsConfigFile(text, source);
+            spec = parseKmsConfigFile(text, source, {
+                type: "tenant",
+                tenantId,
+            });
             file = parseRawKmsConfig(spec, source);
         } catch (err) {
             this.warnTenantFile(tenantId, err);
@@ -304,7 +307,7 @@ export class KmsConfigService {
             const raw = readFileSync(globalPath, "utf8");
             const source = "global kms.json";
             return parseResolvedKmsConfig(
-                parseKmsConfigFile(raw, source),
+                parseKmsConfigFile(raw, source, { type: "instance" }),
                 source,
                 (name) => refusedConfigVariable(name, "global"),
             );
@@ -347,6 +350,7 @@ export class KmsConfigService {
                 const spec = parseKmsConfigFile(
                     readFileSync(path, "utf8"),
                     source,
+                    { type: "tenant", tenantId },
                 );
                 // Before the schema, as when the file is loaded: it may not
                 // accept an identifier with a placeholder.

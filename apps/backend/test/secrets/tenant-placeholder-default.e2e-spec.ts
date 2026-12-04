@@ -125,8 +125,11 @@ describe("Tenant folder placeholders without a secret policy", () => {
                     {
                         id: "vault",
                         type: "vault",
-                        vaultUrl: "https://vault.example.com",
-                        vaultToken: "${E2E_X}",
+                        // A setting that is no credential: a template,
+                        // read when the file loads. A whole ${NAME} in the
+                        // credential would be a reference instead.
+                        vaultUrl: "${E2E_X}",
+                        vaultToken: "a-token",
                     },
                 ],
             }),
