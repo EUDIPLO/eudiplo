@@ -36,9 +36,11 @@ export async function runSecretPolicySuggest(
     try {
         suggestion = await suggestSecretPolicy(root, existing, context.env);
     } catch (error) {
-        throw new Error(
-            `${existing === undefined ? "Secret policy" : `Secret policy file ${path}`}: ${(error as Error).message}`,
-        );
+        const subject =
+            existing === undefined
+                ? "Secret policy"
+                : `Secret policy file ${path}`;
+        throw new Error(`${subject}: ${(error as Error).message}`);
     }
     context.stdout.write(
         options.format === "json"

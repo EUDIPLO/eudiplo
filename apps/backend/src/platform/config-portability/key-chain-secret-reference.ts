@@ -33,21 +33,31 @@ export async function keyChainPrivateKeys(
     if (fields.length === 0) return undefined;
     const copy = structuredClone(spec) as Record<string, any>;
     const refused: KeyChainKeyRefusal[] = [];
-    for (const field of fields) {
-        const path = `/${field.at.join("/")}`;
-        try {
-            const value = await secretFieldValue(
-                secrets,
-                field.value,
-                field.use,
-                `KeyChain ${path}`,
-            );
-            const [, key] = field.at as [string, "jwk" | "activeJwk", string];
-            copy.keySource[key].d = value;
-        } catch (error) {
-            if (!(error instanceof SecretFieldReferenceError)) throw error;
+    // At most two keys (jwk, activeJwk), read at once.
+    const read = await Promise.all(
+        fields.map(async (field) => {
+            const path = `/${field.at.join("/")}`;
+            try {
+                const value = await secretFieldValue(
+                    secrets,
+                    field.value,
+                    field.use,
+                    `KeyChain ${path}`,
+                );
+                return { field, path, value };
+            } catch (error) {
+                if (!(error instanceof SecretFieldReferenceError)) throw error;
+                return { field, path, error };
+            }
+        }),
+    );
+    for (const { field, path, value, error } of read) {
+        if (error) {
             refused.push({ path, message: error.message });
+            continue;
         }
+        const [, key] = field.at as [string, "jwk" | "activeJwk", string];
+        copy.keySource[key].d = value;
     }
     return { spec: copy, refused };
 }

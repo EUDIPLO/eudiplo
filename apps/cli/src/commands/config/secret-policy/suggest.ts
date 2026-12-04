@@ -482,23 +482,23 @@ export async function suggestSecretPolicy(
             const reference = parsed.reference;
             const reason = policy.refusal(reference, field.use, reservations);
             if (!reason) continue;
-            const fix =
-                tenant === undefined
-                    ? undefined
-                    : isPrivateKeyField(field.use.field)
-                      ? privateKeyFixFor(
-                            reference,
-                            tenant,
-                            policy,
-                            namespaces.prefix(tenant),
-                        )
-                      : fixFor(
-                            reference,
-                            tenant,
-                            policy,
-                            namespaces.prefix(tenant),
-                            bound.get(tenant) ?? new Set(),
-                        );
+            let fix: Fix | undefined;
+            if (tenant === undefined) fix = undefined;
+            else if (isPrivateKeyField(field.use.field))
+                fix = privateKeyFixFor(
+                    reference,
+                    tenant,
+                    policy,
+                    namespaces.prefix(tenant),
+                );
+            else
+                fix = fixFor(
+                    reference,
+                    tenant,
+                    policy,
+                    namespaces.prefix(tenant),
+                    bound.get(tenant) ?? new Set(),
+                );
             if (tenant !== undefined && fix?.type === "rename")
                 rename(tenant, file.file, fix);
             else if (tenant !== undefined && fix?.type === "move")
