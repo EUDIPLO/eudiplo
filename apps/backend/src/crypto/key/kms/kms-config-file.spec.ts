@@ -140,7 +140,7 @@ describe("parseKmsConfigFile", () => {
     );
 });
 
-const vault = (vaultToken: string) => ({
+const vaultProvider = (vaultToken: string) => ({
     providers: [
         {
             id: "vault",
@@ -156,11 +156,11 @@ describe("kmsCredentialReferences", () => {
         for (const scope of [INSTANCE, TENANT])
             expect(
                 kmsCredentialReferences(
-                    vault("${EUDIPLO_TENANT_A__TOKEN}"),
+                    vaultProvider("${EUDIPLO_TENANT_A__TOKEN}"),
                     SOURCE,
                     scope,
                 ),
-            ).toEqual(vault("${env:EUDIPLO_TENANT_A__TOKEN}"));
+            ).toEqual(vaultProvider("${env:EUDIPLO_TENANT_A__TOKEN}"));
     });
 
     it("leaves literals, references, escapes and placeholders inside a value", () => {
@@ -171,7 +171,7 @@ describe("kmsCredentialReferences", () => {
             "$${EUDIPLO_TENANT_A__TOKEN}",
             "Bearer ${EUDIPLO_TENANT_A__TOKEN}",
         ]) {
-            const spec = vault(token);
+            const spec = vaultProvider(token);
             expect(kmsCredentialReferences(spec, SOURCE, TENANT)).toBe(spec);
         }
         // A placeholder outside a credential stays a template.
@@ -192,7 +192,7 @@ describe("kmsCredentialReferences", () => {
         let error: unknown;
         try {
             kmsCredentialReferences(
-                vault("${EUDIPLO_TENANT_A__TOKEN:hvs.default-secret}"),
+                vaultProvider("${EUDIPLO_TENANT_A__TOKEN:hvs.default-secret}"),
                 "tenant 'tenant-a' kms.json",
                 TENANT,
             );
@@ -210,27 +210,29 @@ describe("kmsCredentialReferences", () => {
 
 describe("parseKmsConfigFile with credentials", () => {
     it("rewrites a whole ${NAME} credential of the global and a tenant file", () => {
-        const text = JSON.stringify(vault("${OPERATOR_TOKEN}"));
+        const text = JSON.stringify(vaultProvider("${OPERATOR_TOKEN}"));
         expect(parseKmsConfigFile(text, SOURCE, INSTANCE)).toEqual(
-            vault("${env:OPERATOR_TOKEN}"),
+            vaultProvider("${env:OPERATOR_TOKEN}"),
         );
         // Whether the tenant may name it, the policy decides when it is used.
         expect(parseKmsConfigFile(text, "tenant kms.json", TENANT)).toEqual(
-            vault("${env:OPERATOR_TOKEN}"),
+            vaultProvider("${env:OPERATOR_TOKEN}"),
         );
         expect(
             parseKmsConfigFile(
-                JSON.stringify(kmsDocument(2, vault("${OPERATOR_TOKEN}"))),
+                JSON.stringify(
+                    kmsDocument(2, vaultProvider("${OPERATOR_TOKEN}")),
+                ),
                 SOURCE,
                 INSTANCE,
             ),
-        ).toEqual(vault("${env:OPERATOR_TOKEN}"));
+        ).toEqual(vaultProvider("${env:OPERATOR_TOKEN}"));
     });
 
     it("refuses a file with a default in a credential", () => {
         expect(() =>
             parseKmsConfigFile(
-                JSON.stringify(vault("${OPERATOR_TOKEN:x}")),
+                JSON.stringify(vaultProvider("${OPERATOR_TOKEN:x}")),
                 SOURCE,
                 INSTANCE,
             ),

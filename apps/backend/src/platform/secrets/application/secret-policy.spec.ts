@@ -443,8 +443,8 @@ describe("SecretPolicy", () => {
     });
 
     it("lets the source refuse a bound reference", () => {
-        const vault = new StubVaultSource();
-        vault.refusal = () => "the stub refuses it";
+        const vaultSource = new StubVaultSource();
+        vaultSource.refusal = () => "the stub refuses it";
         expect(() =>
             SecretPolicy.create(
                 {
@@ -460,7 +460,7 @@ describe("SecretPolicy", () => {
                         },
                     },
                 },
-                [vault],
+                [vaultSource],
             ),
         ).toThrow(
             new SecretPolicyError([

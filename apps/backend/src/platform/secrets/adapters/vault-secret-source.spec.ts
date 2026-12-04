@@ -91,20 +91,20 @@ const MOUNTS: VaultSecretSourceSettings["mounts"] = {
 };
 
 describe("VaultSecretSource", () => {
-    let vault: FakeVault;
+    let fakeVault: FakeVault;
     let now: number;
     const signal = () => new AbortController().signal;
     const source = (auth: VaultAuth = { method: "token", token: "root" }) =>
         new VaultSecretSource(
             { address: "https://vault.example/", auth, mounts: MOUNTS },
-            vault.fetch,
+            fakeVault.fetch,
             () => now,
         );
     const read = (text: string, from = source()) =>
         from.read(reference(text), signal()).then((value) => value?.reveal());
 
     beforeEach(() => {
-        vault = new FakeVault();
+        fakeVault = new FakeVault();
         now = 0;
     });
 
@@ -116,7 +116,7 @@ describe("VaultSecretSource", () => {
             await read("${vault:kv/eudiplo/tenants/acme/shop#token@1}"),
         ).toBe("v1-token");
         expect(await read("${vault:kv/a:b/c#key}")).toBe("colon-path");
-        expect(vault.requests.map((request) => request.url)).toEqual([
+        expect(fakeVault.requests.map((request) => request.url)).toEqual([
             "https://vault.example/v1/kv/data/eudiplo/tenants/acme/shop",
             "https://vault.example/v1/kv/data/eudiplo/tenants/acme/shop?version=1",
             "https://vault.example/v1/kv/data/a%3Ab/c",
@@ -127,7 +127,7 @@ describe("VaultSecretSource", () => {
         expect(await read("${vault:old/legacy/app#password}")).toBe(
             "legacy-pass",
         );
-        expect(vault.requests[0].url).toBe(
+        expect(fakeVault.requests[0].url).toBe(
             "https://vault.example/v1/old/legacy/app",
         );
     });
@@ -165,17 +165,17 @@ describe("VaultSecretSource", () => {
                 "tenant",
             ),
         ).toMatch(/keeps no versions/);
-        expect(vault.requests).toEqual([]);
+        expect(fakeVault.requests).toEqual([]);
     });
 
     it("sends its token only to Vault, without following redirects", async () => {
         await read("${vault:kv/eudiplo/tenants/acme/shop#token}");
-        expect(vault.requests[0].init).toMatchObject({
+        expect(fakeVault.requests[0].init).toMatchObject({
             method: "GET",
             redirect: "error",
             headers: { "X-Vault-Token": "root" },
         });
-        expect(vault.requests[0].init.signal).toBeInstanceOf(AbortSignal);
+        expect(fakeVault.requests[0].init.signal).toBeInstanceOf(AbortSignal);
     });
 
     it("sends the namespace of Vault Enterprise", async () => {
@@ -186,20 +186,20 @@ describe("VaultSecretSource", () => {
                 mounts: MOUNTS,
                 namespace: "eudiplo",
             },
-            vault.fetch,
+            fakeVault.fetch,
         ).read(reference("${vault:kv/a:b/c#key}"), signal());
-        expect(vault.requests[0].init.headers).toMatchObject({
+        expect(fakeVault.requests[0].init.headers).toMatchObject({
             "X-Vault-Namespace": "eudiplo",
         });
     });
 
     it("is unavailable when Vault cannot be reached or refuses its token", async () => {
-        vault.down = true;
+        fakeVault.down = true;
         await expect(read("${vault:kv/a:b/c#key}")).rejects.toThrow(
             "Vault cannot be reached",
         );
-        vault.down = false;
-        vault.tokens.delete("root");
+        fakeVault.down = false;
+        fakeVault.tokens.delete("root");
         await expect(read("${vault:kv/a:b/c#key}")).rejects.toThrow(
             "Vault refuses the token of this instance",
         );
@@ -216,11 +216,11 @@ describe("VaultSecretSource", () => {
             read("${vault:kv/a:b/c#key}", from),
             read("${vault:kv/a:b/c#key}", from),
         ]);
-        expect(vault.logins).toBe(1);
+        expect(fakeVault.logins).toBe(1);
         now = 3_600_000 - 30_000;
         expect(await read("${vault:kv/a:b/c#key}", from)).toBe("colon-path");
-        expect(vault.logins).toBe(2);
-        const login = vault.requests.find((request) =>
+        expect(fakeVault.logins).toBe(2);
+        const login = fakeVault.requests.find((request) =>
             request.url.endsWith("/v1/auth/approle/login"),
         );
         expect(login?.init).toMatchObject({
@@ -236,14 +236,14 @@ describe("VaultSecretSource", () => {
             secretId: "secret",
         });
         await read("${vault:kv/a:b/c#key}", from);
-        vault.tokens.delete("approle-1");
+        fakeVault.tokens.delete("approle-1");
         // Right after a login, a refused token is not replaced yet.
         await expect(read("${vault:kv/a:b/c#key}", from)).rejects.toThrow(
             "Vault refuses the token of this instance",
         );
         now = 30_000;
         expect(await read("${vault:kv/a:b/c#key}", from)).toBe("colon-path");
-        expect(vault.logins).toBe(2);
+        expect(fakeVault.logins).toBe(2);
     });
 
     it("does not log in again for a path the AppRole token may not read", async () => {
@@ -256,11 +256,11 @@ describe("VaultSecretSource", () => {
             expect(
                 await read("${vault:kv/eudiplo/forbidden#token}", from),
             ).toBeUndefined();
-        expect(vault.logins).toBe(1);
+        expect(fakeVault.logins).toBe(1);
     });
 
     it("logs in again at most once per interval, also when tokens may not look themselves up", async () => {
-        vault.lookupAllowed = false;
+        fakeVault.lookupAllowed = false;
         const from = source({
             method: "approle",
             roleId: "role",
@@ -272,11 +272,11 @@ describe("VaultSecretSource", () => {
         );
         now = 30_000;
         for (let i = 0; i < 5; i++) await read(forbidden, from).catch(() => {});
-        expect(vault.logins).toBe(2);
+        expect(fakeVault.logins).toBe(2);
     });
 
     it("logs in at a custom AppRole mount, and keeps a token without lease", async () => {
-        vault.leaseSeconds = 0;
+        fakeVault.leaseSeconds = 0;
         const from = source({
             method: "approle",
             roleId: "role",
@@ -286,8 +286,8 @@ describe("VaultSecretSource", () => {
         await read("${vault:kv/a:b/c#key}", from);
         now = 10 * 365 * 24 * 3_600_000;
         await read("${vault:kv/a:b/c#key}", from);
-        expect(vault.logins).toBe(1);
-        expect(vault.requests[0].url).toBe(
+        expect(fakeVault.logins).toBe(1);
+        expect(fakeVault.requests[0].url).toBe(
             "https://vault.example/v1/auth/eudiplo-ar/login",
         );
     });
@@ -320,7 +320,7 @@ describe("VaultSecretSource", () => {
                 "Vault answered with more than 262144 bytes",
             ],
         ] as const) {
-            vault.answers.set(path, response);
+            fakeVault.answers.set(path, response);
             const failure = read("${vault:kv/a:b/c#key}");
             await expect(failure, message).rejects.toThrow(message);
             await expect(failure).rejects.toBeInstanceOf(VaultUnavailableError);
@@ -328,7 +328,7 @@ describe("VaultSecretSource", () => {
     });
 
     it("takes a lookup answered with 401 for a refused token", async () => {
-        vault.answers.set(
+        fakeVault.answers.set(
             "/v1/auth/token/lookup-self",
             new Response("", { status: 401 }),
         );
@@ -344,7 +344,7 @@ describe("VaultSecretSource", () => {
             secretId: "secret",
         });
         await read("${vault:kv/a:b/c#key}", from);
-        vault.tokens.delete("approle-1");
+        fakeVault.tokens.delete("approle-1");
         now = 30_000;
         expect(
             await Promise.all([
@@ -352,7 +352,7 @@ describe("VaultSecretSource", () => {
                 read("${vault:kv/a:b/c#key}", from),
             ]),
         ).toEqual(["colon-path", "colon-path"]);
-        expect(vault.logins).toBe(2);
+        expect(fakeVault.logins).toBe(2);
     });
 
     it("is unavailable when the AppRole login cannot be done", async () => {
@@ -361,30 +361,30 @@ describe("VaultSecretSource", () => {
             roleId: "role",
             secretId: "secret",
         };
-        vault.down = true;
+        fakeVault.down = true;
         await expect(
             read("${vault:kv/a:b/c#key}", source(approle)),
         ).rejects.toThrow("Vault cannot be reached");
-        vault.down = false;
-        vault.answers.set(
+        fakeVault.down = false;
+        fakeVault.answers.set(
             "/v1/auth/approle/login",
             new Response("<html/>", { status: 200 }),
         );
         await expect(
             read("${vault:kv/a:b/c#key}", source(approle)),
         ).rejects.toThrow(/refuses the AppRole login of this instance \(200\)/);
-        vault.answers.set(
+        fakeVault.answers.set(
             "/v1/auth/approle/login",
             new Response("{}", { status: 200 }),
         );
         await expect(
             read("${vault:kv/a:b/c#key}", source(approle)),
         ).rejects.toThrow(/\(200\)/);
-        expect(vault.logins).toBe(0);
+        expect(fakeVault.logins).toBe(0);
     });
 
     it("is unavailable when a token lookup fails after a 403", async () => {
-        vault.answers.set(
+        fakeVault.answers.set(
             "/v1/auth/token/lookup-self",
             new Response("", { status: 503 }),
         );
@@ -394,9 +394,9 @@ describe("VaultSecretSource", () => {
     });
 
     it("answers undefined for a 400 and an empty value", async () => {
-        vault.kv2.set("empty", [{ key: "" }]);
+        fakeVault.kv2.set("empty", [{ key: "" }]);
         expect(await read("${vault:kv/empty#key}")).toBeUndefined();
-        vault.answers.set(
+        fakeVault.answers.set(
             "/v1/kv/data/a%3Ab/c",
             new Response("{}", { status: 400 }),
         );
@@ -453,7 +453,7 @@ describe("VaultSecretSource", () => {
 });
 
 secretSourceContract("VaultSecretSource", () => {
-    const vault = new FakeVault();
+    const fakeVault = new FakeVault();
     return {
         source: new VaultSecretSource(
             {
@@ -461,7 +461,7 @@ secretSourceContract("VaultSecretSource", () => {
                 auth: { method: "token", token: "root" },
                 mounts: MOUNTS,
             },
-            vault.fetch,
+            fakeVault.fetch,
         ),
         present: {
             reference: "${vault:kv/eudiplo/tenants/acme/shop#token}",

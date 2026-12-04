@@ -5,7 +5,7 @@ import {
     reference,
 } from "../../../../test/secrets/secret-test-sources.js";
 
-const env = (name: string) => reference(`\${env:${name}}`);
+const envReference = (name: string) => reference(`\${env:${name}}`);
 
 const source = envSource({
     SHOP_TOKEN: "token",
@@ -16,25 +16,33 @@ const signal = new AbortController().signal;
 
 describe("EnvSecretSource", () => {
     it("reads a variable and treats an empty one as unset", async () => {
-        expect((await source.read(env("SHOP_TOKEN"), signal))?.reveal()).toBe(
-            "token",
-        );
-        expect(await source.read(env("EMPTY"), signal)).toBeUndefined();
-        expect(await source.read(env("UNSET"), signal)).toBeUndefined();
+        expect(
+            (await source.read(envReference("SHOP_TOKEN"), signal))?.reveal(),
+        ).toBe("token");
+        expect(
+            await source.read(envReference("EMPTY"), signal),
+        ).toBeUndefined();
+        expect(
+            await source.read(envReference("UNSET"), signal),
+        ).toBeUndefined();
     });
 
     it("refuses settings of EUDIPLO by name, for tenants and the instance", () => {
-        expect(source.refusal(env("MASTER_SECRET"), "instance")).toMatch(
+        expect(
+            source.refusal(envReference("MASTER_SECRET"), "instance"),
+        ).toMatch(/no reference can name/);
+        expect(source.refusal(envReference("MASTER_SECRET"), "tenant")).toMatch(
             /no reference can name/,
         );
-        expect(source.refusal(env("MASTER_SECRET"), "tenant")).toMatch(
-            /no reference can name/,
-        );
-        expect(source.refusal(env("VAULT_TOKEN"), "tenant")).toMatch(
+        expect(source.refusal(envReference("VAULT_TOKEN"), "tenant")).toMatch(
             /only the instance/,
         );
-        expect(source.refusal(env("VAULT_TOKEN"), "instance")).toBeUndefined();
-        expect(source.refusal(env("SHOP_TOKEN"), "tenant")).toBeUndefined();
+        expect(
+            source.refusal(envReference("VAULT_TOKEN"), "instance"),
+        ).toBeUndefined();
+        expect(
+            source.refusal(envReference("SHOP_TOKEN"), "tenant"),
+        ).toBeUndefined();
     });
 
     it("refuses the settings of the Vault source to every scope", () => {
@@ -44,7 +52,7 @@ describe("EnvSecretSource", () => {
             "SECRET_VAULT_ADDRESS",
         ])
             for (const scope of ["tenant", "instance"] as const)
-                expect(source.refusal(env(name), scope), name).toMatch(
+                expect(source.refusal(envReference(name), scope), name).toMatch(
                     /setting of EUDIPLO itself/,
                 );
     });
@@ -54,7 +62,7 @@ describe("EnvSecretSource", () => {
         // the source refuses only settings of EUDIPLO.
         for (const scope of ["tenant", "instance"] as const)
             expect(
-                source.refusal(env("AWS_SECRET_ACCESS_KEY"), scope),
+                source.refusal(envReference("AWS_SECRET_ACCESS_KEY"), scope),
             ).toBeUndefined();
     });
 });

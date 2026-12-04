@@ -26,7 +26,7 @@ const use: SecretUse = {
 };
 
 describe("SecretResolver", () => {
-    let vault: StubVaultSource;
+    let vaultSource: StubVaultSource;
     let now: number;
     let stale: string[];
     let resolver: SecretResolver;
@@ -36,7 +36,7 @@ describe("SecretResolver", () => {
     ) => {
         const sources = [
             envSource({ EUDIPLO_ACME__TOKEN: "env-value" }),
-            vault,
+            vaultSource,
         ];
         resolver = new SecretResolver(
             // Each tenant owns kv/eudiplo/<tenant>/ without a policy file.
@@ -55,10 +55,10 @@ describe("SecretResolver", () => {
     };
 
     beforeEach(() => {
-        vault = new StubVaultSource();
-        vault.values.set("kv/eudiplo/acme/shop#token", "v1");
+        vaultSource = new StubVaultSource();
+        vaultSource.values.set("kv/eudiplo/acme/shop#token", "v1");
         for (const name of ["a", "b", "c"])
-            vault.values.set(`kv/eudiplo/acme/${name}#token`, name);
+            vaultSource.values.set(`kv/eudiplo/acme/${name}#token`, name);
         now = 0;
         stale = [];
         create();
@@ -85,7 +85,7 @@ describe("SecretResolver", () => {
         await expect(resolver.resolve(SHOP, other)).rejects.toThrow(
             /^\$\{vault:kv\/eudiplo\/acme\/shop#token\} is refused: no grant of tenant 'other'/,
         );
-        expect(vault.reads).toBe(1);
+        expect(vaultSource.reads).toBe(1);
     });
 
     it("refuses a reserved reference, also once its value is cached", async () => {
@@ -110,7 +110,7 @@ describe("SecretResolver", () => {
             ).reveal(),
         ).toBe("v1");
         expect((await resolver.resolve(ref("a"), use)).reveal()).toBe("a");
-        expect(vault.reads).toBe(2);
+        expect(vaultSource.reads).toBe(2);
     });
 
     it("refuses values that are no valid reference", async () => {
@@ -133,12 +133,12 @@ describe("SecretResolver", () => {
 
     it("reads again after the TTL and picks up a rotated value", async () => {
         await resolver.resolve(SHOP, use);
-        vault.values.set("kv/eudiplo/acme/shop#token", "v2");
+        vaultSource.values.set("kv/eudiplo/acme/shop#token", "v2");
         now = 999;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
         now = 1_000;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v2");
-        expect(vault.reads).toBe(2);
+        expect(vaultSource.reads).toBe(2);
     });
 
     it("asks the source once for concurrent uses", async () => {
@@ -152,18 +152,18 @@ describe("SecretResolver", () => {
             "v1",
             "v1",
         ]);
-        expect(vault.reads).toBe(1);
+        expect(vaultSource.reads).toBe(1);
     });
 
     it("serves the last value while the source is down, within the stale window", async () => {
         await resolver.resolve(SHOP, use);
-        vault.failing = "all";
+        vaultSource.failing = "all";
         now = 1_500;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
         // During the cooldown the source is not asked; the value still serves.
         now = 1_800;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
-        expect(vault.reads).toBe(2);
+        expect(vaultSource.reads).toBe(2);
         expect(stale).toEqual([
             "${vault:kv/eudiplo/acme/shop#token}: Error: vault is down",
             "${vault:kv/eudiplo/acme/shop#token}: undefined",
@@ -178,7 +178,7 @@ describe("SecretResolver", () => {
     });
 
     it("fails without a cached value while the source is down", async () => {
-        vault.failing = "all";
+        vaultSource.failing = "all";
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
         );
@@ -186,15 +186,15 @@ describe("SecretResolver", () => {
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
         );
-        expect(vault.reads).toBe(1);
-        vault.failing = false;
+        expect(vaultSource.reads).toBe(1);
+        vaultSource.failing = false;
         now = 500;
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
     });
 
     it("holds back only the reference whose read failed", async () => {
         await resolver.resolve(ref("b"), use);
-        vault.failing = new Set(["kv/eudiplo/acme/a#token"]);
+        vaultSource.failing = new Set(["kv/eudiplo/acme/a#token"]);
         await expect(resolver.resolve(ref("a"), use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
         );
@@ -202,14 +202,14 @@ describe("SecretResolver", () => {
         now = 1_000;
         expect((await resolver.resolve(ref("b"), use)).reveal()).toBe("b");
         expect((await resolver.resolve(ref("c"), use)).reveal()).toBe("c");
-        expect(vault.reads).toBe(4);
+        expect(vaultSource.reads).toBe(4);
         expect(stale).toEqual([]);
     });
 
     it("gives up a read after the timeout, also when the source ignores it", async () => {
         create({ timeoutMs: 20 });
         await resolver.resolve(SHOP, use);
-        vault.hanging = true;
+        vaultSource.hanging = true;
         now = 1_000;
         // Within the stale window: the last value, reported as stale.
         expect((await resolver.resolve(SHOP, use)).reveal()).toBe("v1");
@@ -217,8 +217,10 @@ describe("SecretResolver", () => {
             "${vault:kv/eudiplo/acme/shop#token}: ReadTimeoutError: the source did not answer within 20 ms",
         ]);
         // The read was told to stop.
-        expect(vault.lastSignal?.aborted).toBe(true);
-        expect(String(vault.lastSignal?.reason)).toMatch(/ReadTimeoutError/);
+        expect(vaultSource.lastSignal?.aborted).toBe(true);
+        expect(String(vaultSource.lastSignal?.reason)).toMatch(
+            /ReadTimeoutError/,
+        );
         // Nothing cached: the use fails instead of waiting.
         await expect(resolver.resolve(ref("a"), use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
@@ -227,12 +229,12 @@ describe("SecretResolver", () => {
         await expect(resolver.resolve(ref("a"), use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
         );
-        expect(vault.reads).toBe(3);
+        expect(vaultSource.reads).toBe(3);
     });
 
     it("treats a read that throws instead of rejecting as a failed read", async () => {
         create({ timeoutMs: 20 });
-        vault.read = () => {
+        vaultSource.read = () => {
             throw new Error("thrown, not rejected");
         };
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
@@ -244,12 +246,12 @@ describe("SecretResolver", () => {
 
     it("does not serve a value the source no longer holds", async () => {
         await resolver.resolve(SHOP, use);
-        vault.values.delete("kv/eudiplo/acme/shop#token");
+        vaultSource.values.delete("kv/eudiplo/acme/shop#token");
         now = 1_000;
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
             SecretMissingError,
         );
-        vault.failing = "all";
+        vaultSource.failing = "all";
         now = 2_000;
         await expect(resolver.resolve(SHOP, use)).rejects.toBeInstanceOf(
             SecretUnavailableError,
@@ -262,16 +264,16 @@ describe("SecretResolver", () => {
         await resolver.resolve(ref("b"), use);
         await resolver.resolve(ref("a"), use);
         await resolver.resolve(ref("c"), use);
-        expect(vault.reads).toBe(3);
+        expect(vaultSource.reads).toBe(3);
         await resolver.resolve(ref("a"), use);
-        expect(vault.reads).toBe(3);
+        expect(vaultSource.reads).toBe(3);
         await resolver.resolve(ref("b"), use);
-        expect(vault.reads).toBe(4);
+        expect(vaultSource.reads).toBe(4);
     });
 
     it("never puts a value into an error or the stale report", async () => {
         await resolver.resolve(SHOP, use);
-        vault.failing = "all";
+        vaultSource.failing = "all";
         now = 1_500;
         await resolver.resolve(SHOP, use);
         now = 20_000;
