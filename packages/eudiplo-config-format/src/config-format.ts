@@ -1111,8 +1111,9 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         kind: "Client",
         from: 3,
         to: 4,
-        // v4 only accepts the role issuance:approve (approval of deferred
-        // issuance): a v3 spec is a valid v4 spec.
+        // v4 only accepts two more roles, issuance:approve (approval of
+        // deferred issuance) and secrets:manage: a v3 spec is a valid v4
+        // spec.
         migrate: (spec) => ({ spec }),
     },
     {

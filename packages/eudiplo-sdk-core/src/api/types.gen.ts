@@ -173,7 +173,7 @@ export type RoleDto = {
     /**
      * OAuth2 roles
      */
-    role: 'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export';
+    role: 'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage';
 };
 
 export type ClientCredentialsDto = {
@@ -377,7 +377,7 @@ export type ClientEntity = {
     /**
      * Roles assigned to the client
      */
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     /**
      * List of presentation config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every presentation request of the client answers 403.
      */
@@ -442,7 +442,7 @@ export type CreateTenantDto = {
     /**
      * Roles of the tenant's admin client `<id>-admin`, which also gets clients:manage. They are all that client can grant, unless they include tenant:admin. Without roles, or with an empty list, no admin client is created.
      */
-    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     /**
      * Optional tenant-specific session storage configuration.
      */
@@ -629,7 +629,7 @@ export type UpdateDefaultAccessKeyChainDto = {
 export type AuditLogResponseDto = {
     id: string;
     tenantId: string;
-    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded';
+    actionType: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'secret_created' | 'secret_updated' | 'secret_deleted' | 'cache_cleared' | 'file_uploaded';
     actorType: 'user' | 'client' | 'system';
     actorId?: string;
     actorDisplay?: string;
@@ -690,7 +690,7 @@ export type UpdateClientDto = {
     /**
      * Optional replacement roles for the client.
      */
-    roles?: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     /**
      * Optional replacement allow-list of presentation config ids. Null: all of them; an empty list: none. Absent keeps the current list.
      */
@@ -717,7 +717,7 @@ export type CreateClientDto = {
     /**
      * Roles assigned to the client. At least one role is required.
      */
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     /**
      * Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.
      */
@@ -733,7 +733,7 @@ export type ManagedUserDto = {
     username: string;
     email?: string;
     enabled: boolean;
-    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'presentation:manage' | 'presentation:request' | 'presentation:read' | 'issuance:manage' | 'issuance:offer' | 'issuance:approve' | 'issuance:read' | 'clients:manage' | 'users:manage' | 'tenants:manage' | 'tenant:admin' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     tenantId?: string;
     /**
      * One-time temporary password returned only on user creation.
@@ -744,14 +744,14 @@ export type ManagedUserDto = {
 export type CreateUserDto = {
     username: string;
     email?: string;
-    roles: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     enabled?: boolean;
 };
 
 export type UpdateUserDto = {
     username?: string;
     email?: string;
-    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export'>;
+    roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     enabled?: boolean;
     password?: string;
 };
@@ -7924,6 +7924,178 @@ export type ConfigDocumentDto = {
     };
 };
 
+/**
+ * A secret of the tenant, without its value.
+ */
+export type SecretResponseDto = {
+    /**
+     * ID of the secret in the tenant.
+     */
+    id: string;
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * Where the value comes from. A stored value is never returned.
+     */
+    source: {
+        type: 'stored';
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
+    /**
+     * The fields the secret is meant for.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins the value is meant to be sent to; null when the secret names none.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * When the stored value was last written; null for a secret that is read from a source.
+     */
+    valueUpdatedAt?: string | null;
+    /**
+     * When the secret was created.
+     */
+    createdAt?: string;
+    /**
+     * When the secret was last replaced.
+     */
+    updatedAt?: string;
+};
+
+/**
+ * Payload for creating a secret.
+ */
+export type CreateSecretDto = {
+    /**
+     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.
+     */
+    id: string;
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * The fields the secret is meant for, as `<Kind>:<path>`.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * Where the value of the secret comes from.
+     */
+    source: {
+        type: 'stored';
+        /**
+         * The value, at most 16,384 characters. It is stored encrypted and never returned; send it again to replace it.
+         */
+        value: string;
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
+};
+
+/**
+ * Payload for replacing a secret. Fields that are left out are removed.
+ */
+export type UpdateSecretDto = {
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * The fields the secret is meant for, as `<Kind>:<path>`.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * Where the value of the secret comes from.
+     */
+    source: {
+        type: 'stored';
+        /**
+         * The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin to a secret that lists `destinations` or removes all of them.
+         */
+        value?: string;
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
+};
+
 export type AppControllerGetVersionData = {
     body?: never;
     path?: never;
@@ -8227,11 +8399,11 @@ export type AuditLogControllerGetAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'secret_created' | 'secret_updated' | 'secret_deleted' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'secret_created' | 'secret_updated' | 'secret_deleted' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'secret' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -8281,11 +8453,11 @@ export type AuditLogControllerSearchAuditLogsData = {
         /**
          * Filter by action. Repeat the parameter to match any of several actions.
          */
-        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'cache_cleared' | 'file_uploaded'>;
+        actionType?: 'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'secret_created' | 'secret_updated' | 'secret_deleted' | 'cache_cleared' | 'file_uploaded' | Array<'tenant_created' | 'tenant_updated' | 'tenant_deleted' | 'presentation_config_created' | 'presentation_config_updated' | 'presentation_config_deleted' | 'issuance_config_updated' | 'credential_config_created' | 'credential_config_updated' | 'credential_config_deleted' | 'status_list_config_updated' | 'status_list_config_reset' | 'credential_status_changed' | 'bulk_revocation_created' | 'webhook_endpoint_created' | 'webhook_endpoint_updated' | 'webhook_endpoint_deleted' | 'webhook_endpoint_signing_secret_generated' | 'webhook_endpoint_resumed' | 'webhook_event_redelivered' | 'oidc_client_created' | 'oidc_client_updated' | 'oidc_client_deleted' | 'oidc_client_secret_added' | 'oidc_client_secret_updated' | 'oidc_client_secret_deleted' | 'attribute_provider_created' | 'attribute_provider_updated' | 'attribute_provider_deleted' | 'federation_trust_anchor_created' | 'federation_trust_anchor_updated' | 'federation_trust_anchor_deleted' | 'issuance_policy_created' | 'issuance_policy_updated' | 'issuance_policy_deleted' | 'config_bundle_exported' | 'config_bundle_imported' | 'config_client_secret_generated' | 'config_resource_detached' | 'config_resource_reattached' | 'config_resource_exported' | 'session_cancelled' | 'deferred_transaction_approved' | 'deferred_transaction_rejected' | 'legal_hold_set' | 'legal_hold_lifted' | 'audit_log_pruned' | 'session_listed' | 'session_read' | 'session_logs_read' | 'session_events_read' | 'session_credential_status_read' | 'access_denied' | 'client_authentication_failed' | 'key_chain_created' | 'key_chain_imported' | 'key_chain_updated' | 'key_chain_deleted' | 'key_chain_rotated' | 'key_chain_retired_key_withdrawn' | 'trust_list_created' | 'trust_list_updated' | 'trust_list_deleted' | 'client_created' | 'client_updated' | 'client_deleted' | 'client_secret_rotated' | 'user_created' | 'user_updated' | 'user_deleted' | 'session_config_updated' | 'session_config_reset' | 'session_deleted' | 'status_list_created' | 'status_list_updated' | 'status_list_deleted' | 'kms_config_updated' | 'kms_config_reset' | 'secret_created' | 'secret_updated' | 'secret_deleted' | 'cache_cleared' | 'file_uploaded'>;
         /**
          * Filter by the kind of object an action is about, e.g. `oidc_client` for the actions on OpenID Connect clients but not on their secrets. Combined with `actionType`, both must match.
          */
-        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'cache' | 'file';
+        objectType?: 'tenant' | 'presentation_config' | 'issuance_config' | 'credential_config' | 'status_list_config' | 'credential_status' | 'bulk_revocation' | 'webhook_endpoint' | 'webhook_endpoint_signing_secret' | 'webhook_event' | 'oidc_client' | 'oidc_client_secret' | 'attribute_provider' | 'federation_trust_anchor' | 'issuance_policy' | 'config_bundle' | 'config_client_secret' | 'config_resource' | 'session' | 'deferred_transaction' | 'legal_hold' | 'audit_log' | 'session_logs' | 'session_events' | 'session_credential_status' | 'access' | 'client_authentication' | 'key_chain' | 'key_chain_retired_key' | 'trust_list' | 'client' | 'client_secret' | 'user' | 'session_config' | 'status_list' | 'kms_config' | 'secret' | 'cache' | 'file';
         /**
          * Filter by the kind of actor
          */
@@ -11829,3 +12001,117 @@ export type ConfigPortabilityControllerReattachResponses = {
 };
 
 export type ConfigPortabilityControllerReattachResponse = ConfigPortabilityControllerReattachResponses[keyof ConfigPortabilityControllerReattachResponses];
+
+export type TenantSecretControllerGetAllData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/secrets';
+};
+
+export type TenantSecretControllerGetAllResponses = {
+    200: Array<SecretResponseDto>;
+};
+
+export type TenantSecretControllerGetAllResponse = TenantSecretControllerGetAllResponses[keyof TenantSecretControllerGetAllResponses];
+
+export type TenantSecretControllerCreateData = {
+    body: CreateSecretDto;
+    path?: never;
+    query?: never;
+    url: '/api/secrets';
+};
+
+export type TenantSecretControllerCreateErrors = {
+    /**
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
+     */
+    400: unknown;
+    /**
+     * The tenant already has a secret with this ID. Replace it with PUT.
+     */
+    409: unknown;
+};
+
+export type TenantSecretControllerCreateResponses = {
+    201: SecretResponseDto;
+};
+
+export type TenantSecretControllerCreateResponse = TenantSecretControllerCreateResponses[keyof TenantSecretControllerCreateResponses];
+
+export type TenantSecretControllerDeleteData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerDeleteErrors = {
+    /**
+     * Secret not found
+     */
+    404: unknown;
+};
+
+export type TenantSecretControllerDeleteResponses = {
+    /**
+     * Secret deleted
+     */
+    204: void;
+};
+
+export type TenantSecretControllerDeleteResponse = TenantSecretControllerDeleteResponses[keyof TenantSecretControllerDeleteResponses];
+
+export type TenantSecretControllerGetByIdData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerGetByIdErrors = {
+    /**
+     * Secret not found
+     */
+    404: unknown;
+};
+
+export type TenantSecretControllerGetByIdResponses = {
+    200: SecretResponseDto;
+};
+
+export type TenantSecretControllerGetByIdResponse = TenantSecretControllerGetByIdResponses[keyof TenantSecretControllerGetByIdResponses];
+
+export type TenantSecretControllerReplaceData = {
+    body: UpdateSecretDto;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerReplaceErrors = {
+    /**
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
+     */
+    400: unknown;
+    /**
+     * Secret not found
+     */
+    404: unknown;
+    /**
+     * Another request changed the secret at the same time. Read it again and repeat the change.
+     */
+    409: unknown;
+};
+
+export type TenantSecretControllerReplaceResponses = {
+    200: SecretResponseDto;
+};
+
+export type TenantSecretControllerReplaceResponse = TenantSecretControllerReplaceResponses[keyof TenantSecretControllerReplaceResponses];

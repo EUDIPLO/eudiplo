@@ -1,5 +1,6 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
-import type { SecretUse } from "../domain/secret-use.js";
+import { SecretReferenceRefusedError } from "../domain/secret-errors.js";
+import type { SecretScope, SecretUse } from "../domain/secret-use.js";
 import { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretResolver } from "./secret-resolver.js";
@@ -59,6 +60,28 @@ export class SecretReferences {
     assertAllowed(value: string, use: SecretUse): void {
         if (this.resolver && this.isReference(value))
             this.resolver.check(value, use);
+    }
+
+    /**
+     * Checks, without reading it, that `scope` may define a secret of its
+     * own that reads the reference `text` and may be used in `fields`.
+     *
+     * @throws SecretReferenceInvalidError when `text` is no valid reference
+     * @throws SecretReferenceRefusedError when no policy is set, the
+     * reference lies outside the scope's own namespaces, or a kind keeps it
+     * from one of the fields
+     */
+    assertOwn(
+        text: string,
+        scope: SecretScope,
+        fields: readonly string[],
+    ): void {
+        if (!this.resolver)
+            throw new SecretReferenceRefusedError(
+                text,
+                "this instance has no secret policy, so no secret can be read from a source",
+            );
+        this.resolver.checkOwn(text, scope, fields);
     }
 
     /**

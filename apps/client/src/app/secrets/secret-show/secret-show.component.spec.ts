@@ -1,0 +1,155 @@
+import { TestBed } from '@angular/core/testing';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import type { SecretResponseDto } from '@eudiplo/sdk-core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { grantEveryRole } from '../../common/role-lock.testing';
+import { SecretService } from '../secret.service';
+import { SecretShowComponent } from './secret-show.component';
+
+// The tests are about what the actions do; role locks have their own tests.
+beforeEach(() => grantEveryRole());
+
+const crm: SecretResponseDto = {
+  id: 'crm-key',
+  description: 'API key of the CRM',
+  source: { type: 'stored' },
+  uses: ['WebhookEndpoint:auth.config.value'],
+  destinations: ['https://crm.example'],
+  valueUpdatedAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+};
+
+async function render(service: Partial<SecretService>) {
+  const snackBar = { open: vi.fn() };
+  const navigate = vi.fn().mockResolvedValue(true);
+  await TestBed.configureTestingModule({
+    imports: [SecretShowComponent],
+    providers: [
+      provideRouter([]),
+      { provide: SecretService, useValue: service },
+      {
+        provide: ActivatedRoute,
+        useValue: { snapshot: { paramMap: convertToParamMap({ id: 'crm-key' }) } },
+      },
+      { provide: MatSnackBar, useValue: snackBar },
+    ],
+  }).compileComponents();
+  TestBed.inject(Router).navigate = navigate;
+  const fixture = TestBed.createComponent(SecretShowComponent);
+  fixture.detectChanges();
+  await vi.waitFor(() =>
+    expect(fixture.componentInstance.secret ?? fixture.componentInstance.loadError).toBeTruthy()
+  );
+  fixture.detectChanges();
+  const page = fixture.nativeElement as HTMLElement;
+  return { fixture, page, component: fixture.componentInstance, snackBar, navigate };
+}
+
+describe('SecretShowComponent', () => {
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+  });
+
+  it('shows a stored secret with its fields and origins, and says the value is never shown', async () => {
+    const { page } = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    const text = page.textContent ?? '';
+
+    expect(page.querySelector('h1')?.textContent?.trim()).toBe('Secret: crm-key');
+    expect(text).toContain('API key of the CRM');
+    expect(text).toContain('Stored value');
+    expect(text).toContain('Stored encrypted. It is never shown');
+    expect(text).toContain('Webhook endpoint: API key');
+    expect(text).toContain('WebhookEndpoint:auth.config.value');
+    expect(text).toContain('https://crm.example');
+    expect(page.querySelector('input')).toBeNull();
+    expect(page.querySelector('.info-box[role="note"]')?.textContent).toContain(
+      'No field reads a secret yet.'
+    );
+  });
+
+  it('shows where an environment or Vault secret is read, and any origin without a limit', async () => {
+    const env = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        source: { type: 'env', name: 'CRM_API_KEY' },
+        destinations: null,
+        valueUpdatedAt: null,
+      }),
+    });
+    expect(env.page.textContent).toContain('CRM_API_KEY');
+    expect(env.page.textContent).toContain('No limit: no origin is named.');
+    TestBed.resetTestingModule();
+
+    const vault = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        source: { type: 'vault', mount: 'kv', path: 'eudiplo/crm', key: 'api_key' },
+      }),
+    });
+    const text = vault.page.textContent ?? '';
+    expect(text).toContain('eudiplo/crm');
+    expect(text).toContain('api_key');
+    expect(text).toContain('Latest');
+  });
+
+  it('shows why the secret could not be loaded and loads it again on Retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const getById = vi
+      .fn()
+      .mockRejectedValueOnce({ statusCode: 404, message: "Secret 'crm-key' not found" })
+      .mockResolvedValue(crm);
+    const { fixture, page } = await render({ getById });
+
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain(
+      "Failed to load secret: Secret 'crm-key' not found"
+    );
+    const retry = [...page.querySelectorAll<HTMLButtonElement>('app-load-error button')].find(
+      (button) => button.textContent?.includes('Retry')
+    )!;
+    retry.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(page.querySelector('h1')?.textContent).toContain('crm-key');
+    });
+  });
+
+  it('deletes the secret after confirmation and returns to the list', async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: remove,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await component.deleteSecret();
+
+    expect(confirm).toHaveBeenCalledWith(
+      'Delete secret "crm-key"? Its stored value is deleted with it. This cannot be undone.'
+    );
+    expect(remove).toHaveBeenCalledWith('crm-key');
+    expect(snackBar.open).toHaveBeenCalledWith('Secret deleted', 'Close', { duration: 3000 });
+    expect(navigate).toHaveBeenCalledWith(['../'], expect.anything());
+  });
+
+  it('stays on the page and says why when the delete fails or is declined', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const remove = vi.fn().mockRejectedValue({ statusCode: 500, message: 'x' });
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: remove,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    await component.deleteSecret();
+    expect(remove).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await component.deleteSecret();
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe('Failed to delete secret: x');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.deleting).toBe(false);
+  });
+});

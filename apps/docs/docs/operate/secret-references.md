@@ -241,6 +241,9 @@ folders against the list
   chain API ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). The log
   names the reference and the reason, never the value.
 
+A tenant can also define secrets as resources of their own:
+[Secrets of a tenant](secrets.md).
+
 ## What EUDIPLO shows
 
 A reference is no secret. Responses of the webhook endpoint, attribute

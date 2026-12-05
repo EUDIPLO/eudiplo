@@ -14663,7 +14663,8 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                 "sessions:read",
                 "credentials:status",
                 "keys:manage",
-                "keys:export"
+                "keys:export",
+                "secrets:manage"
               ]
             },
             "description": "Roles assigned to the client. At least one role is required."

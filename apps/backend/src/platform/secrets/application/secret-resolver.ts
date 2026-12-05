@@ -8,7 +8,7 @@ import {
     SecretReferenceRefusedError,
     SecretUnavailableError,
 } from "../domain/secret-errors.js";
-import type { SecretUse } from "../domain/secret-use.js";
+import type { SecretScope, SecretUse } from "../domain/secret-use.js";
 import type { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource } from "../ports/secret-source.js";
@@ -61,6 +61,17 @@ class ReadTimeoutError extends Error {
         super(`the source did not answer within ${timeoutMs} ms`);
         this.name = "ReadTimeoutError";
     }
+}
+
+/** @throws SecretReferenceInvalidError when `text` is no valid reference */
+function parse(text: string): SecretReference {
+    const parsed = parseSecretReference(text);
+    if (!parsed)
+        throw new SecretReferenceInvalidError(
+            "the value is no secret reference",
+        );
+    if (!parsed.ok) throw new SecretReferenceInvalidError(parsed.message);
+    return parsed.reference;
 }
 
 /** Keeps at most `max` entries, dropping the least recently used. */
@@ -125,19 +136,32 @@ export class SecretResolver {
      * @throws SecretReferenceRefusedError when the policy refuses it
      */
     check(text: string, use: SecretUse): SecretReference {
-        const parsed = parseSecretReference(text);
-        if (!parsed)
-            throw new SecretReferenceInvalidError(
-                "the value is no secret reference",
-            );
-        if (!parsed.ok) throw new SecretReferenceInvalidError(parsed.message);
-        const reason = this.policy.refusal(
-            parsed.reference,
-            use,
+        const reference = parse(text);
+        const reason = this.policy.refusal(reference, use, this.reserved);
+        if (reason) throw new SecretReferenceRefusedError(text, reason);
+        return reference;
+    }
+
+    /**
+     * Checks that `scope` may define a secret of its own that reads the
+     * reference and may be used in `fields`, without reading it.
+     *
+     * @throws SecretReferenceInvalidError when `text` is no valid reference
+     * @throws SecretReferenceRefusedError when the reference lies outside
+     * the scope's own namespaces, or a kind keeps it from one of the fields
+     */
+    checkOwn(
+        text: string,
+        scope: SecretScope,
+        fields: readonly string[],
+    ): void {
+        const reason = this.policy.ownRefusal(
+            parse(text),
+            scope,
+            fields,
             this.reserved,
         );
         if (reason) throw new SecretReferenceRefusedError(text, reason);
-        return parsed.reference;
     }
 
     /**

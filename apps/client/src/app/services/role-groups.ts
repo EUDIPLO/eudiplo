@@ -32,7 +32,7 @@ const roleAreas: { title: string; icon: string; roles: string[] }[] = [
   {
     title: 'Administration',
     icon: 'admin_panel_settings',
-    roles: ['clients:manage', 'users:manage', 'tenant:admin', 'tenants:manage'],
+    roles: ['clients:manage', 'users:manage', 'secrets:manage', 'tenant:admin', 'tenants:manage'],
   },
 ];
 

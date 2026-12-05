@@ -144,6 +144,72 @@ describe("SecretPolicy", () => {
         ).toBeUndefined();
     });
 
+    describe("a secret a scope defines itself (ownRefusal)", () => {
+        const acme = { type: "tenant", tenantId: "acme" } as const;
+        const webhook = ["WebhookEndpoint:auth.config.value"];
+
+        it("accepts a reference of the scope's own namespace", () => {
+            for (const text of [
+                "${env:ACME_TOKEN}",
+                "${vault:kv/eudiplo/tenants/acme/shop#token}",
+            ])
+                expect(
+                    policy.ownRefusal(reference(text), acme, webhook),
+                    text,
+                ).toBeUndefined();
+        });
+
+        it("refuses a bound secret, also for its field", () => {
+            expect(
+                policy.ownRefusal(reference(SHARED_HUB), acme, webhook),
+            ).toBe(
+                "no grant of tenant 'acme' covers it as a secret of its own",
+            );
+        });
+
+        it("refuses a reference of another tenant, and one without a source", () => {
+            expect(
+                policy.ownRefusal(
+                    reference("${vault:kv/eudiplo/tenants/other/shop#token}"),
+                    acme,
+                    webhook,
+                ),
+            ).toBe(
+                "no grant of tenant 'acme' covers it as a secret of its own",
+            );
+            expect(
+                SecretPolicy.empty([]).ownRefusal(
+                    reference("${env:ACME_TOKEN}"),
+                    acme,
+                    webhook,
+                ),
+            ).toBe("the source 'env' is not configured on this instance");
+        });
+
+        it("refuses a field that a kind's reservation keeps the reference from", () => {
+            const kms = reference("${vault:kv/eudiplo/tenants/acme/kms#token}");
+            const reservations = { reservedFor: () => "KmsConfig" };
+            expect(
+                policy.ownRefusal(
+                    kms,
+                    acme,
+                    ["KmsConfig:providers.*.vaultToken", ...webhook],
+                    reservations,
+                ),
+            ).toBe(
+                "tenant 'acme' keeps it to the fields of KmsConfig, not WebhookEndpoint:auth.config.value",
+            );
+            expect(
+                policy.ownRefusal(
+                    kms,
+                    acme,
+                    ["KmsConfig:providers.*.vaultToken"],
+                    reservations,
+                ),
+            ).toBeUndefined();
+        });
+    });
+
     it("keeps tenants out of each other's namespaces", () => {
         const refused: Array<[string, string]> = [
             ["${env:ACME2_TOKEN}", "acme"],

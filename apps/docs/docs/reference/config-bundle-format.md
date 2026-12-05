@@ -335,8 +335,9 @@ every configuration in 10.x, with the warning
 ([empty allow-lists](../upgrade/10.x-to-11.0.md#integrators-and-operators-empty-client-allow-lists-allow-no-configuration)).
 10.x cannot read v3 files.
 
-**Client v4**, also with EUDIPLO 11.0, accepts the role `issuance:approve`
-([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)).
+**Client v4**, also with EUDIPLO 11.0, accepts the roles `issuance:approve` and `secrets:manage`
+([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance),
+[Secrets of a tenant](../operate/secrets.md)).
 The v3 to v4 step changes nothing. 10.x cannot read v4 files.
 
 **KmsConfig v2** came with EUDIPLO 10.0 as well. It adds the optional

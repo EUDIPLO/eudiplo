@@ -1163,8 +1163,11 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("accepts issuance:approve only from Client v4 on", () => {
-        const spec = { clientId: "approver", roles: ["issuance:approve"] };
+    it.each([
+        "issuance:approve",
+        "secrets:manage",
+    ])("accepts %s only from Client v4 on", (role) => {
+        const spec = { clientId: "approver", roles: [role] };
         const at = (version: number) =>
             validateConfigDocument({
                 $schema: schemaUrl("Client", version),

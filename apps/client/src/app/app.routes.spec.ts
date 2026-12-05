@@ -85,6 +85,9 @@ describe('Configuration routes', () => {
     ['kms', ['presentation:read'], ['credentials:status', 'sessions:read']],
     ['kms', ['keys:manage'], ['credentials:status', 'sessions:read']],
     ['kms', ['issuance:manage'], ['registrar:manage', 'audit:read']],
+    // Every secrets endpoint needs secrets:manage, which tenant:admin includes.
+    ['secrets', ['secrets:manage'], ['issuance:manage', 'presentation:manage', 'keys:export']],
+    ['secrets', ['tenant:admin'], ['clients:manage', 'users:manage', 'audit:read']],
   ])('opens %s for %j and denies %j', async (path, allowed, denied) => {
     expect(await canOpen(path, allowed)).toBe(true);
     expect(await canOpen(path, denied)).toBe(false);

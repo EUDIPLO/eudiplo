@@ -99,6 +99,9 @@ export const ACTION_TYPES = everyActionType([
   'status_list_deleted',
   'kms_config_updated',
   'kms_config_reset',
+  'secret_created',
+  'secret_updated',
+  'secret_deleted',
   'cache_cleared',
   'file_uploaded',
 ]);

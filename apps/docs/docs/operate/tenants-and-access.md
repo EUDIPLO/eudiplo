@@ -212,6 +212,7 @@ Typical role sets:
 | Support staff who look up sessions and revoke credentials | `sessions:read`, `credentials:status`        |
 | Auditor                                  | `audit:read`, `sessions:read`, and `issuance:read` or `presentation:read` to see the configurations |
 | Key custodian                            | `keys:manage`; `keys:export` to also export private keys and change the KMS settings |
+| Person who defines the tenant's secrets  | `secrets:manage` ([Secrets of a tenant](secrets.md)) |
 | CI pipeline that imports configuration   | `tenant:admin`                                                |
 | Person who configures a tenant           | `issuance:manage`, `presentation:manage`, `keys:manage`, `clients:manage`, `users:manage`, and the roles they hand out; or `tenant:admin`, which includes every role of the tenant |
 | Platform operator                        | `tenants:manage`, on a client without a tenant                |

@@ -1,0 +1,186 @@
+import { z } from "zod";
+import { SECRET_FIELDS } from "../../domain/secret-fields.js";
+
+/** Longest stored value: a PEM key or a token fits, a file does not. */
+const MAX_VALUE_LENGTH = 16_384;
+
+/**
+ * A secret ID: lowercase letters, digits, `_` and `-`. It has no `:`, which
+ * separates the owner from the ID in a reference to an operator secret.
+ */
+const SECRET_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+/**
+ * The parts of a Vault source, as a secret reference reads them: a mount of
+ * one segment and a path of segments, so that the source that is stored is
+ * the one the secret policy checked.
+ */
+const VAULT_SEGMENT = /^[A-Za-z0-9._~+=,:-]+$/;
+const VAULT_PATH = /^[A-Za-z0-9._~+=,:-]+(?:\/[A-Za-z0-9._~+=,:-]+)*$/;
+
+const storedValue = z
+    .string()
+    .min(1)
+    .max(MAX_VALUE_LENGTH)
+    .describe(
+        "The value, at most 16,384 characters. It is stored encrypted and never returned; send it again to replace it.",
+    );
+
+const EnvSourceSchema = z
+    .object({
+        type: z.literal("env"),
+        name: z
+            .string()
+            .regex(/^[A-Z0-9_]{1,255}$/)
+            .describe(
+                "Environment variable of the backend. The operator's secret policy must grant it to the tenant.",
+            ),
+    })
+    .strict()
+    .describe("A variable of the backend's environment.");
+
+const VaultSourceSchema = z
+    .object({
+        type: z.literal("vault"),
+        mount: z
+            .string()
+            .max(255)
+            .regex(VAULT_SEGMENT)
+            .describe("KV mount, such as `kv`: one path segment."),
+        path: z
+            .string()
+            .max(1024)
+            .regex(VAULT_PATH)
+            .describe(
+                "Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.",
+            ),
+        key: z
+            .string()
+            .max(255)
+            .regex(/^[A-Za-z0-9._-]+$/)
+            .describe("Key inside the secret."),
+        version: z
+            .number()
+            .int()
+            .positive()
+            .max(999_999_999)
+            .optional()
+            .describe("KV v2 version; the latest one when not set."),
+    })
+    .strict()
+    .describe("A key of a Vault KV secret.");
+
+const sourceSchema = <T extends z.ZodType>(value: T) =>
+    z
+        .discriminatedUnion("type", [
+            z
+                .object({ type: z.literal("stored"), value })
+                .strict()
+                .describe("A value stored encrypted in EUDIPLO's database."),
+            EnvSourceSchema,
+            VaultSourceSchema,
+        ])
+        .describe("Where the value of the secret comes from.");
+
+const spec = {
+    description: z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .nullable()
+        .describe("What the secret is for."),
+    uses: z
+        .array(z.enum(SECRET_FIELDS))
+        .min(1)
+        .max(SECRET_FIELDS.length)
+        .describe("The fields the secret is meant for, as `<Kind>:<path>`."),
+    destinations: z
+        .array(z.string().min(1).max(2048))
+        .min(1)
+        .max(20)
+        .optional()
+        .nullable()
+        .describe(
+            "Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.",
+        ),
+};
+
+export const CreateSecretSchema = z
+    .object({
+        id: z
+            .string()
+            .regex(SECRET_ID_PATTERN)
+            .describe(
+                "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.",
+            ),
+        ...spec,
+        source: sourceSchema(storedValue),
+    })
+    .strict()
+    .describe("Payload for creating a secret.");
+
+export const UpdateSecretSchema = z
+    .object({
+        ...spec,
+        source: sourceSchema(
+            storedValue
+                .optional()
+                .describe(
+                    "The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin to a secret that lists `destinations` or removes all of them.",
+                ),
+        ),
+    })
+    .strict()
+    .describe(
+        "Payload for replacing a secret. Fields that are left out are removed.",
+    );
+
+export const SecretResponseSchema = z
+    .object({
+        id: z.string().describe("ID of the secret in the tenant."),
+        description: z
+            .string()
+            .nullable()
+            .optional()
+            .describe("What the secret is for."),
+        source: z
+            .discriminatedUnion("type", [
+                z.object({ type: z.literal("stored") }).strict(),
+                EnvSourceSchema,
+                VaultSourceSchema,
+            ])
+            .describe(
+                "Where the value comes from. A stored value is never returned.",
+            ),
+        uses: z
+            .array(z.enum(SECRET_FIELDS))
+            .describe("The fields the secret is meant for."),
+        destinations: z
+            .array(z.string())
+            .nullable()
+            .optional()
+            .describe(
+                "Origins the value is meant to be sent to; null when the secret names none.",
+            ),
+        valueUpdatedAt: z.iso
+            .datetime()
+            .nullable()
+            .optional()
+            .describe(
+                "When the stored value was last written; null for a secret that is read from a source.",
+            ),
+        createdAt: z.iso
+            .datetime()
+            .optional()
+            .describe("When the secret was created."),
+        updatedAt: z.iso
+            .datetime()
+            .optional()
+            .describe("When the secret was last replaced."),
+    })
+    .describe("A secret of the tenant, without its value.");
+
+export type CreateSecret = z.infer<typeof CreateSecretSchema>;
+export type UpdateSecret = z.infer<typeof UpdateSecretSchema>;
+export type SecretResponse = z.infer<typeof SecretResponseSchema>;

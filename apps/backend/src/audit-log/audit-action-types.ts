@@ -86,6 +86,9 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     status_list_deleted: "status_list",
     kms_config_updated: "kms_config",
     kms_config_reset: "kms_config",
+    secret_created: "secret",
+    secret_updated: "secret",
+    secret_deleted: "secret",
     cache_cleared: "cache",
     file_uploaded: "file",
 } as const;

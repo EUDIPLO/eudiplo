@@ -122,6 +122,7 @@ passwords):
 | Sessions | `session_deleted` |
 | Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted` |
 | KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
+| Secrets of the tenant | `secret_created`, `secret_updated` (with `value` in `changedFields` when the stored value was replaced), `secret_deleted`; the entries hold the source, `uses` and `destinations`, never a value |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |
 

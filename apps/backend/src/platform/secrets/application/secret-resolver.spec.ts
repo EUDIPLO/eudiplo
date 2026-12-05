@@ -281,4 +281,45 @@ describe("SecretResolver", () => {
         expect(stale).toHaveLength(1);
         expect(stale.join()).not.toContain("v1");
     });
+
+    describe("checkOwn", () => {
+        const scope = { type: "tenant", tenantId: "acme" } as const;
+        const own = "${vault:kv/eudiplo/acme/kms#token}";
+        const ownResolver = () =>
+            new SecretResolver(
+                SecretPolicy.create(
+                    { tenants: { "*": { vault: ["kv/eudiplo/{tenant}/"] } } },
+                    [new StubVaultSource()],
+                ),
+                DEFAULT_SECRET_RESOLVER_OPTIONS,
+            );
+
+        it("asks the registered reservations for every field", () => {
+            const resolver = ownResolver();
+            resolver.reserve({ reservedFor: () => "KmsConfig" });
+
+            expect(() =>
+                resolver.checkOwn(own, scope, [
+                    "KmsConfig:providers.*.vaultToken",
+                    "WebhookEndpoint:auth.config.value",
+                ]),
+            ).toThrow(SecretReferenceRefusedError);
+            expect(() =>
+                resolver.checkOwn(own, scope, [
+                    "KmsConfig:providers.*.vaultToken",
+                ]),
+            ).not.toThrow();
+        });
+
+        it("refuses a malformed reference as invalid", () => {
+            const resolver = ownResolver();
+
+            expect(() => resolver.checkOwn("${vault:kv}", scope, [])).toThrow(
+                SecretReferenceInvalidError,
+            );
+            expect(() => resolver.checkOwn("plain", scope, [])).toThrow(
+                SecretReferenceInvalidError,
+            );
+        });
+    });
 });

@@ -12,6 +12,7 @@ import {
     Pkcs11KmsConfigSchema,
     VaultKmsConfigSchema,
 } from "../../../backend/src/crypto/key/schemas/kms-config.schema.js";
+import { CreateSecretSchema } from "../../../backend/src/platform/secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { CreateOidcClientSchema } from "../../../backend/src/verifier/oidc-provider/schemas/oidc-client.schema.js";
 import { PresentationRequestSchema } from "../../../backend/src/verifier/oid4vp/dto/presentation-request.schema.js";
 import { PresentationConfigCreateSchema } from "../../../backend/src/verifier/presentations/schemas/presentation-config.schema.js";
@@ -126,6 +127,7 @@ export const schemaDocs: SchemaDoc[] = [
         },
     },
     { name: "oidc-client", schema: CreateOidcClientSchema },
+    { name: "secret", schema: CreateSecretSchema },
     { name: "trust-list", schema: TrustListCreateSchema },
     { name: "kms-config", schema: KmsConfigSchema },
     { name: "kms-provider-db", schema: DbKmsConfigSchema, descriptions: kmsProviderDescriptions },

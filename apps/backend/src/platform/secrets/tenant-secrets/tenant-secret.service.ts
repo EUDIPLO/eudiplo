@@ -1,0 +1,260 @@
+import {
+    BadRequestException,
+    Inject,
+    Injectable,
+    NotFoundException,
+} from "@nestjs/common";
+import type { AuditLogRequestMeta } from "../../../audit-log/audit-log.service.js";
+import { AuditLogService } from "../../../audit-log/audit-log.service.js";
+import {
+    getChangedFields,
+    resolveAuditActor,
+} from "../../../audit-log/audit-log-context.util.js";
+import type { TokenPayload } from "../../../auth/token.decorator.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../application/secret-references.js";
+import {
+    SecretReferenceInvalidError,
+    SecretReferenceRefusedError,
+} from "../domain/secret-errors.js";
+import {
+    readDestinations,
+    sourceReference,
+    type TenantSecret,
+    type TenantSecretSource,
+    type TenantSecretSpec,
+    widens,
+} from "./domain/tenant-secret.js";
+import {
+    TENANT_SECRET_REPOSITORY,
+    type TenantSecretRepository,
+} from "./ports/tenant-secret.repository.js";
+import type {
+    CreateSecret,
+    UpdateSecret,
+} from "./schemas/tenant-secret.schema.js";
+
+/**
+ * The secrets a tenant defines: where each value comes from, which fields
+ * may use it and where it may be sent. A value goes in and is never given
+ * out by this service.
+ */
+@Injectable()
+export class TenantSecretService {
+    constructor(
+        @Inject(TENANT_SECRET_REPOSITORY)
+        private readonly repo: TenantSecretRepository,
+        private readonly auditLog: AuditLogService,
+        @Inject(SECRET_REFERENCES)
+        private readonly references: SecretReferences,
+    ) {}
+
+    getAll(tenantId: string): Promise<TenantSecret[]> {
+        return this.repo.listForTenant(tenantId);
+    }
+
+    async getById(tenantId: string, id: string): Promise<TenantSecret> {
+        const secret = await this.repo.findForTenant(tenantId, id);
+        if (!secret) throw new NotFoundException(`Secret '${id}' not found`);
+        return secret;
+    }
+
+    async create(
+        tenantId: string,
+        input: CreateSecret,
+        actorToken?: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<TenantSecret> {
+        const { spec, value } = this.readSpec(tenantId, input);
+        const now = new Date();
+        const saved = await this.repo.create(
+            {
+                ...spec,
+                id: input.id,
+                tenantId,
+                valueUpdatedAt: value === undefined ? null : now,
+                revision: 0,
+                createdAt: now,
+                updatedAt: now,
+            },
+            value,
+        );
+        if (actorToken) {
+            const after = describeForLog(saved);
+            await this.auditLog.record({
+                tenantId,
+                actionType: "secret_created",
+                actor: resolveAuditActor(actorToken),
+                changedFields: getChangedFields(undefined, after),
+                after,
+                requestMeta,
+            });
+        }
+        return saved;
+    }
+
+    /**
+     * Replaces the secret. A stored value is kept when the request sends
+     * none, but only while the request does not let it go anywhere new:
+     * whoever adds a field or an origin must know the value.
+     */
+    async replace(
+        tenantId: string,
+        id: string,
+        input: UpdateSecret,
+        actorToken?: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<TenantSecret> {
+        const existing = await this.getById(tenantId, id);
+        const { spec, value } = this.readSpec(tenantId, input);
+        const now = new Date();
+        let nextValue: string | null | undefined;
+        let valueUpdatedAt: Date | null;
+        if (spec.source.type !== "stored") {
+            nextValue = null;
+            valueUpdatedAt = null;
+        } else if (value !== undefined) {
+            nextValue = value;
+            valueUpdatedAt = now;
+        } else {
+            if (existing.source.type !== "stored")
+                throw new BadRequestException(
+                    "source.value: the secret has no stored value yet; send one",
+                );
+            if (widens(existing, spec))
+                throw new BadRequestException(
+                    "source.value: send the value again to add a field to uses or an origin the value may be sent to; a stored value is only kept while it goes nowhere new",
+                );
+            nextValue = undefined;
+            valueUpdatedAt = existing.valueUpdatedAt ?? null;
+        }
+        const saved = await this.repo.replace(
+            {
+                ...spec,
+                id,
+                tenantId,
+                valueUpdatedAt,
+                // The check above holds for the revision that was read:
+                // the repository refuses when another request changed it.
+                revision: existing.revision + 1,
+                createdAt: existing.createdAt,
+                updatedAt: now,
+            },
+            nextValue,
+        );
+        if (actorToken) {
+            const before = describeForLog(existing);
+            const after = describeForLog(saved);
+            await this.auditLog.record({
+                tenantId,
+                actionType: "secret_updated",
+                actor: resolveAuditActor(actorToken),
+                // The value itself is never logged; that it was replaced is.
+                changedFields: [
+                    ...getChangedFields(before, after),
+                    ...(value === undefined ? [] : ["value"]),
+                ],
+                before,
+                after,
+                requestMeta,
+            });
+        }
+        return saved;
+    }
+
+    async delete(
+        tenantId: string,
+        id: string,
+        actorToken?: TokenPayload,
+        requestMeta?: AuditLogRequestMeta,
+    ): Promise<void> {
+        const existing = await this.getById(tenantId, id);
+        await this.repo.deleteForTenant(tenantId, id);
+        if (actorToken) {
+            await this.auditLog.record({
+                tenantId,
+                actionType: "secret_deleted",
+                actor: resolveAuditActor(actorToken),
+                before: describeForLog(existing),
+                requestMeta,
+            });
+        }
+    }
+
+    /**
+     * The checked content of a request, and the value it sends apart from
+     * it.
+     *
+     * @throws BadRequestException for a destination that is no origin, or a
+     * source the operator's secret policy does not let the tenant read
+     */
+    private readSpec(
+        tenantId: string,
+        input: UpdateSecret,
+    ): { spec: TenantSecretSpec; value?: string } {
+        let destinations: string[] | null = null;
+        if (input.destinations) {
+            const read = readDestinations(input.destinations);
+            if ("invalid" in read)
+                throw new BadRequestException(
+                    `destinations: ${read.invalid.map((entry) => `'${entry}'`).join(", ")} is no origin; write scheme, host and port only, for example https://crm.example`,
+                );
+            destinations = read.origins;
+        }
+        let source: TenantSecretSource;
+        let value: string | undefined;
+        if (input.source.type === "stored") {
+            source = { type: "stored" };
+            value = input.source.value;
+        } else {
+            source = input.source;
+            this.assertSource(tenantId, source, input.uses);
+        }
+        return {
+            spec: {
+                description: input.description ?? null,
+                source,
+                uses: [...new Set(input.uses)],
+                destinations,
+            },
+            value,
+        };
+    }
+
+    private assertSource(
+        tenantId: string,
+        source: TenantSecretSource,
+        uses: readonly string[],
+    ): void {
+        const reference = sourceReference(source);
+        if (reference === undefined) return;
+        try {
+            this.references.assertOwn(
+                reference,
+                { type: "tenant", tenantId },
+                uses,
+            );
+        } catch (error) {
+            if (
+                error instanceof SecretReferenceRefusedError ||
+                error instanceof SecretReferenceInvalidError
+            )
+                throw new BadRequestException(`source: ${error.message}`);
+            throw error;
+        }
+    }
+}
+
+/** A secret as the audit log records it. It holds no value. */
+function describeForLog(secret: TenantSecret): Record<string, unknown> {
+    return {
+        id: secret.id,
+        description: secret.description ?? null,
+        source: secret.source,
+        uses: secret.uses,
+        destinations: secret.destinations ?? null,
+        valueUpdatedAt: secret.valueUpdatedAt?.toISOString() ?? null,
+    };
+}

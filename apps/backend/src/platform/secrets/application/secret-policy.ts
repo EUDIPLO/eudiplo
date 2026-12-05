@@ -216,17 +216,58 @@ export class SecretPolicy {
         reservations?: SecretReservations,
     ): string | undefined {
         const { scope } = use;
+        const source = this.usableSource(reference, scope);
+        if (typeof source === "string") return source;
+        const candidates = this.grantsOf(scope);
+        if (inOwnNamespace(reference, source, candidates, scope.type))
+            return reservationRefusal(reference, use, reservations);
+        return boundRefusal(reference, use, candidates);
+    }
+
+    /**
+     * Why `scope` may not define a secret of its own that reads `reference`
+     * and may be used in `fields`, or undefined when it may. Only a
+     * reference inside an own namespace of the scope passes: a bound grant
+     * lets a scope use an operator secret in one field for one address, not
+     * define where it goes. `reservations` are asked for every field.
+     */
+    ownRefusal(
+        reference: SecretReference,
+        scope: SecretScope,
+        fields: readonly string[],
+        reservations?: SecretReservations,
+    ): string | undefined {
+        const source = this.usableSource(reference, scope);
+        if (typeof source === "string") return source;
+        if (
+            !inOwnNamespace(reference, source, this.grantsOf(scope), scope.type)
+        )
+            return `no grant of ${describeScope(scope)} covers it as a secret of its own`;
+        for (const field of fields) {
+            const reserved = reservationRefusal(
+                reference,
+                { scope, field },
+                reservations,
+            );
+            if (reserved) return reserved;
+        }
+        return undefined;
+    }
+
+    /**
+     * The source that reads `reference`, or why no grant can let `scope`
+     * name it.
+     */
+    private usableSource(
+        reference: SecretReference,
+        scope: SecretScope,
+    ): SecretSource | string {
         if (reference.source === "required")
             return "${required:…} marks a value that must be supplied and has none";
         const source = this.source(reference.source);
         if (!source)
             return `the source '${reference.source}' is not configured on this instance`;
-        const refused = source.refusal(reference, scope.type);
-        if (refused) return refused;
-        const candidates = this.grantsOf(scope);
-        if (inOwnNamespace(reference, source, candidates, scope.type))
-            return reservationRefusal(reference, use, reservations);
-        return boundRefusal(reference, use, candidates);
+        return source.refusal(reference, scope.type) ?? source;
     }
 
     /**

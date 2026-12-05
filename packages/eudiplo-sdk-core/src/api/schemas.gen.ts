@@ -401,7 +401,8 @@ export const RoleDtoSchema = {
                 'sessions:read',
                 'credentials:status',
                 'keys:manage',
-                'keys:export'
+                'keys:export',
+                'secrets:manage'
             ],
             type: 'string',
             description: 'OAuth2 roles',
@@ -771,7 +772,8 @@ export const ClientEntitySchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             },
             description: 'Roles assigned to the client'
@@ -922,7 +924,8 @@ export const CreateTenantDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             }
         },
@@ -1352,6 +1355,9 @@ export const AuditLogResponseDtoSchema = {
                 'status_list_deleted',
                 'kms_config_updated',
                 'kms_config_reset',
+                'secret_created',
+                'secret_updated',
+                'secret_deleted',
                 'cache_cleared',
                 'file_uploaded'
             ],
@@ -1501,7 +1507,8 @@ export const UpdateClientDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             }
         },
@@ -1580,7 +1587,8 @@ export const CreateClientDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             },
             description: 'Roles assigned to the client. At least one role is required.'
@@ -1663,7 +1671,8 @@ export const ManagedUserDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             }
         },
@@ -1718,7 +1727,8 @@ export const CreateUserDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             }
         },
@@ -1766,7 +1776,8 @@ export const UpdateUserDtoSchema = {
                     'sessions:read',
                     'credentials:status',
                     'keys:manage',
-                    'keys:export'
+                    'keys:export',
+                    'secrets:manage'
                 ]
             }
         },
@@ -16743,4 +16754,477 @@ export const ConfigDocumentDtoSchema = {
         '$schema',
         'spec'
     ]
+} as const;
+
+export const SecretResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            description: 'ID of the secret in the tenant.'
+        },
+        description: {
+            description: 'What the secret is for.',
+            type: [
+                'string',
+                'null'
+            ]
+        },
+        source: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'stored'
+                        }
+                    },
+                    required: [
+                        'type'
+                    ],
+                    additionalProperties: false
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'env'
+                        },
+                        name: {
+                            type: 'string',
+                            pattern: '^[A-Z0-9_]{1,255}$',
+                            description: 'Environment variable of the backend. The operator\'s secret policy must grant it to the tenant.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'name'
+                    ],
+                    additionalProperties: false,
+                    description: 'A variable of the backend\'s environment.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'vault'
+                        },
+                        mount: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+$',
+                            description: 'KV mount, such as `kv`: one path segment.'
+                        },
+                        path: {
+                            type: 'string',
+                            maxLength: 1024,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+(?:\\/[A-Za-z0-9._~+=,:-]+)*$',
+                            description: 'Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator\'s secret policy must grant it to the tenant.'
+                        },
+                        key: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._-]+$',
+                            description: 'Key inside the secret.'
+                        },
+                        version: {
+                            description: 'KV v2 version; the latest one when not set.',
+                            type: 'integer',
+                            exclusiveMinimum: 0,
+                            maximum: 999999999
+                        }
+                    },
+                    required: [
+                        'type',
+                        'mount',
+                        'path',
+                        'key'
+                    ],
+                    additionalProperties: false,
+                    description: 'A key of a Vault KV secret.'
+                }
+            ],
+            description: 'Where the value comes from. A stored value is never returned.'
+        },
+        uses: {
+            type: 'array',
+            items: {
+                type: 'string',
+                enum: [
+                    'WebhookEndpoint:auth.config.value',
+                    'AttributeProvider:auth.config.value',
+                    'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+                    'Client:secret',
+                    'KmsConfig:providers.*.vaultToken',
+                    'KmsConfig:providers.*.secretAccessKey',
+                    'KmsConfig:providers.*.pin',
+                    'KmsConfig:providers.*.auth.token',
+                    'KmsConfig:providers.*.auth.clientSecret',
+                    'KmsConfig:providers.*.clientSecret',
+                    'KmsConfig:providers.*.sad',
+                    'KmsConfig:providers.*.authorizeAuthData.*.value'
+                ]
+            },
+            description: 'The fields the secret is meant for.'
+        },
+        destinations: {
+            description: 'Origins the value is meant to be sent to; null when the secret names none.',
+            anyOf: [
+                {
+                    type: 'array',
+                    items: {
+                        type: 'string'
+                    }
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        valueUpdatedAt: {
+            description: 'When the stored value was last written; null for a secret that is read from a source.',
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time',
+                    pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        createdAt: {
+            description: 'When the secret was created.',
+            type: 'string',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$'
+        },
+        updatedAt: {
+            description: 'When the secret was last replaced.',
+            type: 'string',
+            format: 'date-time',
+            pattern: '^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$'
+        }
+    },
+    required: [
+        'id',
+        'source',
+        'uses'
+    ],
+    description: 'A secret of the tenant, without its value.'
+} as const;
+
+export const CreateSecretDtoSchema = {
+    type: 'object',
+    properties: {
+        id: {
+            type: 'string',
+            pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
+            description: 'Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.'
+        },
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 500
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'What the secret is for.'
+        },
+        uses: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            items: {
+                type: 'string',
+                enum: [
+                    'WebhookEndpoint:auth.config.value',
+                    'AttributeProvider:auth.config.value',
+                    'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+                    'Client:secret',
+                    'KmsConfig:providers.*.vaultToken',
+                    'KmsConfig:providers.*.secretAccessKey',
+                    'KmsConfig:providers.*.pin',
+                    'KmsConfig:providers.*.auth.token',
+                    'KmsConfig:providers.*.auth.clientSecret',
+                    'KmsConfig:providers.*.clientSecret',
+                    'KmsConfig:providers.*.sad',
+                    'KmsConfig:providers.*.authorizeAuthData.*.value'
+                ]
+            },
+            description: 'The fields the secret is meant for, as `<Kind>:<path>`.'
+        },
+        destinations: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    maxItems: 20,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 2048
+                    }
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.'
+        },
+        source: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'stored'
+                        },
+                        value: {
+                            type: 'string',
+                            minLength: 1,
+                            maxLength: 16384,
+                            description: 'The value, at most 16,384 characters. It is stored encrypted and never returned; send it again to replace it.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'value'
+                    ],
+                    additionalProperties: false,
+                    description: 'A value stored encrypted in EUDIPLO\'s database.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'env'
+                        },
+                        name: {
+                            type: 'string',
+                            pattern: '^[A-Z0-9_]{1,255}$',
+                            description: 'Environment variable of the backend. The operator\'s secret policy must grant it to the tenant.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'name'
+                    ],
+                    additionalProperties: false,
+                    description: 'A variable of the backend\'s environment.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'vault'
+                        },
+                        mount: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+$',
+                            description: 'KV mount, such as `kv`: one path segment.'
+                        },
+                        path: {
+                            type: 'string',
+                            maxLength: 1024,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+(?:\\/[A-Za-z0-9._~+=,:-]+)*$',
+                            description: 'Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator\'s secret policy must grant it to the tenant.'
+                        },
+                        key: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._-]+$',
+                            description: 'Key inside the secret.'
+                        },
+                        version: {
+                            description: 'KV v2 version; the latest one when not set.',
+                            type: 'integer',
+                            exclusiveMinimum: 0,
+                            maximum: 999999999
+                        }
+                    },
+                    required: [
+                        'type',
+                        'mount',
+                        'path',
+                        'key'
+                    ],
+                    additionalProperties: false,
+                    description: 'A key of a Vault KV secret.'
+                }
+            ],
+            description: 'Where the value of the secret comes from.'
+        }
+    },
+    required: [
+        'id',
+        'uses',
+        'source'
+    ],
+    description: 'Payload for creating a secret.',
+    additionalProperties: false
+} as const;
+
+export const UpdateSecretDtoSchema = {
+    type: 'object',
+    properties: {
+        description: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 500
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'What the secret is for.'
+        },
+        uses: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            items: {
+                type: 'string',
+                enum: [
+                    'WebhookEndpoint:auth.config.value',
+                    'AttributeProvider:auth.config.value',
+                    'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+                    'Client:secret',
+                    'KmsConfig:providers.*.vaultToken',
+                    'KmsConfig:providers.*.secretAccessKey',
+                    'KmsConfig:providers.*.pin',
+                    'KmsConfig:providers.*.auth.token',
+                    'KmsConfig:providers.*.auth.clientSecret',
+                    'KmsConfig:providers.*.clientSecret',
+                    'KmsConfig:providers.*.sad',
+                    'KmsConfig:providers.*.authorizeAuthData.*.value'
+                ]
+            },
+            description: 'The fields the secret is meant for, as `<Kind>:<path>`.'
+        },
+        destinations: {
+            anyOf: [
+                {
+                    minItems: 1,
+                    maxItems: 20,
+                    type: 'array',
+                    items: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 2048
+                    }
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            description: 'Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.'
+        },
+        source: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'stored'
+                        },
+                        value: {
+                            description: 'The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin to a secret that lists `destinations` or removes all of them.',
+                            type: 'string',
+                            minLength: 1,
+                            maxLength: 16384
+                        }
+                    },
+                    required: [
+                        'type'
+                    ],
+                    additionalProperties: false,
+                    description: 'A value stored encrypted in EUDIPLO\'s database.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'env'
+                        },
+                        name: {
+                            type: 'string',
+                            pattern: '^[A-Z0-9_]{1,255}$',
+                            description: 'Environment variable of the backend. The operator\'s secret policy must grant it to the tenant.'
+                        }
+                    },
+                    required: [
+                        'type',
+                        'name'
+                    ],
+                    additionalProperties: false,
+                    description: 'A variable of the backend\'s environment.'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        type: {
+                            type: 'string',
+                            const: 'vault'
+                        },
+                        mount: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+$',
+                            description: 'KV mount, such as `kv`: one path segment.'
+                        },
+                        path: {
+                            type: 'string',
+                            maxLength: 1024,
+                            pattern: '^[A-Za-z0-9._~+=,:-]+(?:\\/[A-Za-z0-9._~+=,:-]+)*$',
+                            description: 'Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator\'s secret policy must grant it to the tenant.'
+                        },
+                        key: {
+                            type: 'string',
+                            maxLength: 255,
+                            pattern: '^[A-Za-z0-9._-]+$',
+                            description: 'Key inside the secret.'
+                        },
+                        version: {
+                            description: 'KV v2 version; the latest one when not set.',
+                            type: 'integer',
+                            exclusiveMinimum: 0,
+                            maximum: 999999999
+                        }
+                    },
+                    required: [
+                        'type',
+                        'mount',
+                        'path',
+                        'key'
+                    ],
+                    additionalProperties: false,
+                    description: 'A key of a Vault KV secret.'
+                }
+            ],
+            description: 'Where the value of the secret comes from.'
+        }
+    },
+    required: [
+        'uses',
+        'source'
+    ],
+    description: 'Payload for replacing a secret. Fields that are left out are removed.',
+    additionalProperties: false
 } as const;
