@@ -58,6 +58,23 @@ export class TypeOrmTenantSecretRepository implements TenantSecretRepository {
     async deleteForTenant(tenantId: string, id: string): Promise<void> {
         await this.repository.delete({ id, tenantId });
     }
+
+    async readValue(
+        tenantId: string,
+        id: string,
+    ): Promise<{ secret: TenantSecret; value: string | null } | null> {
+        const entity = await this.repository
+            .createQueryBuilder("secret")
+            .addSelect("secret.value")
+            .where("secret.id = :id AND secret.tenantId = :tenantId", {
+                id,
+                tenantId,
+            })
+            .getOne();
+        return entity
+            ? { secret: toData(entity), value: entity.value ?? null }
+            : null;
+    }
 }
 
 /** The columns of a secret, without the value. */
@@ -69,6 +86,7 @@ function columns(secret: TenantSecret) {
         source: secret.source,
         uses: secret.uses,
         destinations: secret.destinations ?? null,
+        allowAnyDestination: secret.allowAnyDestination === true,
         valueUpdatedAt: secret.valueUpdatedAt ?? null,
         revision: secret.revision,
         createdAt: secret.createdAt,
@@ -85,6 +103,7 @@ function toData(entity: TenantSecretEntity): TenantSecret {
         source: entity.source,
         uses: entity.uses,
         destinations: entity.destinations ?? null,
+        allowAnyDestination: entity.allowAnyDestination === true,
         valueUpdatedAt: entity.valueUpdatedAt ?? null,
         revision: entity.revision,
         createdAt: entity.createdAt,

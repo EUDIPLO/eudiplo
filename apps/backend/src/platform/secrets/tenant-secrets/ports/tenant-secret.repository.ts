@@ -27,4 +27,12 @@ export interface TenantSecretRepository {
         value: string | null | undefined,
     ): Promise<TenantSecret>;
     deleteForTenant(tenantId: string, id: string): Promise<void>;
+    /**
+     * The secret with its stored value (null when it has none), for the one
+     * place that sends it; null when the tenant has no such secret.
+     */
+    readValue(
+        tenantId: string,
+        id: string,
+    ): Promise<{ secret: TenantSecret; value: string | null } | null>;
 }

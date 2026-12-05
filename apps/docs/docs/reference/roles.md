@@ -70,8 +70,8 @@ Only `tenant:admin` and `tenants:manage` include it.
 `secrets:manage` defines the tenant's secrets
 ([Secrets of a tenant](../operate/secrets.md)).
 It includes no other role, and only `tenant:admin` and `tenants:manage`
-include it: whoever holds it writes the tenant's secrets and says which
-fields and origins they are meant for.
+include it: whoever holds it writes the tenant's secrets and decides which
+fields may use them and which origins they may be sent to.
 
 Changing key chains needs `keys:manage`: `issuance:manage` and
 `presentation:manage` read key chains and select them in their configurations,

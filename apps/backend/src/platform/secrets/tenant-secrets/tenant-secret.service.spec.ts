@@ -1,69 +1,47 @@
 import { NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
 import type { AuditLogService } from "../../../audit-log/audit-log.service.js";
 import type { TokenPayload } from "../../../auth/token.decorator.js";
-import { ResourceIdTaken } from "../../../shared/domain/conflict-error.js";
 import { SecretReferences } from "../application/secret-references.js";
+import { SecretUsage } from "./application/secret-usage.js";
 import {
-    type TenantSecret,
     TenantSecretChanged,
+    TenantSecretInUse,
 } from "./domain/tenant-secret.js";
-import type { TenantSecretRepository } from "./ports/tenant-secret.repository.js";
 import type { CreateSecret } from "./schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "./tenant-secret.service.js";
 
 const WEBHOOK = "WebhookEndpoint:auth.config.value" as const;
 const PROVIDER = "AttributeProvider:auth.config.value" as const;
 
-/** An in-memory repository that keeps values apart from what it returns. */
-function memoryRepository() {
-    const secrets = new Map<string, TenantSecret>();
-    const values = new Map<string, string | null>();
-    const key = (tenantId: string, id: string) => `${tenantId}/${id}`;
-    const repo: TenantSecretRepository = {
-        listForTenant: async (tenantId) =>
-            [...secrets.values()].filter((s) => s.tenantId === tenantId),
-        findForTenant: async (tenantId, id) =>
-            secrets.get(key(tenantId, id)) ?? null,
-        create: async (secret, value) => {
-            const k = key(secret.tenantId, secret.id);
-            if (secrets.has(k)) throw new ResourceIdTaken("Secret", secret.id);
-            secrets.set(k, secret);
-            values.set(k, value ?? null);
-            return secret;
-        },
-        replace: async (secret, value) => {
-            const k = key(secret.tenantId, secret.id);
-            if (secrets.get(k)?.revision !== secret.revision - 1)
-                throw new TenantSecretChanged(secret.id);
-            secrets.set(k, secret);
-            if (value !== undefined) values.set(k, value);
-            return secret;
-        },
-        deleteForTenant: async (tenantId, id) => {
-            secrets.delete(key(tenantId, id));
-            values.delete(key(tenantId, id));
-        },
-    };
-    return { repo, valueOf: (id: string) => values.get(key("acme", id)) };
-}
-
 function setup(references = stubSecretReferences().secrets) {
-    const { repo, valueOf } = memoryRepository();
+    const store = memorySecretStore();
+    const { repo } = store;
     const record = vi.fn(async () => undefined);
+    const usage = new SecretUsage();
     const service = new TenantSecretService(
         repo,
         { record } as unknown as AuditLogService,
         references,
+        usage,
     );
-    return { service, repo, valueOf, record };
+    return {
+        service,
+        repo,
+        usage,
+        valueOf: (id: string) => store.valueOf("acme", id),
+        record,
+    };
 }
 
+/** A stored secret for any destination, unless `overrides` lists origins. */
 const stored = (overrides: Partial<CreateSecret> = {}): CreateSecret => ({
     id: "crm",
     source: { type: "stored", value: "s3cret" },
     uses: [WEBHOOK],
+    ...(overrides.destinations ? {} : { allowAnyDestination: true }),
     ...overrides,
 });
 
@@ -129,7 +107,12 @@ describe("TenantSecretService", () => {
         await service.replace(
             "acme",
             "crm",
-            { source: { type: "stored" }, uses: [WEBHOOK], description: "new" },
+            {
+                source: { type: "stored" },
+                uses: [WEBHOOK],
+                allowAnyDestination: true,
+                description: "new",
+            },
             actor,
         );
 
@@ -155,6 +138,31 @@ describe("TenantSecretService", () => {
             created.valueUpdatedAt?.getTime() as number,
         );
         expect(replaced.revision).toBe(1);
+    });
+
+    it("needs destinations or the explicit choice of any destination, not both", async () => {
+        const { service } = setup();
+        const base = {
+            id: "crm",
+            source: { type: "stored" as const, value: "s3cret" },
+            uses: [WEBHOOK],
+        };
+
+        await expect(service.create("acme", base)).rejects.toThrow(
+            /^destinations: list the origins/,
+        );
+        await expect(
+            service.create("acme", {
+                ...base,
+                destinations: ["https://a.example"],
+                allowAnyDestination: true,
+            }),
+        ).rejects.toThrow(/^allowAnyDestination: cannot be combined/);
+        const limited = await service.create("acme", {
+            ...base,
+            destinations: ["https://a.example"],
+        });
+        expect(limited.allowAnyDestination).toBe(false);
     });
 
     it("refuses a destination that is no origin", async () => {
@@ -187,9 +195,29 @@ describe("TenantSecretService", () => {
             service.replace("acme", "crm", {
                 source: { type: "stored" },
                 uses: [WEBHOOK, PROVIDER],
+                allowAnyDestination: true,
             }),
         ).rejects.toBeInstanceOf(TenantSecretChanged);
         expect((await service.getById("acme", "crm")).uses).toEqual([WEBHOOK]);
+    });
+
+    it("does not delete a secret that resources of the tenant name", async () => {
+        const { service, usage, valueOf } = setup();
+        await service.create("acme", stored());
+        usage.register(async (tenantId, secretId) =>
+            tenantId === "acme" && secretId === "crm"
+                ? ["webhook endpoint 'shop'"]
+                : [],
+        );
+        usage.register(async () => ["attribute provider 'crm'"]);
+
+        await expect(service.delete("acme", "crm")).rejects.toThrow(
+            "Secret 'crm' is used by attribute provider 'crm', webhook endpoint 'shop'. Change these first, then delete the secret.",
+        );
+        await expect(service.delete("acme", "crm")).rejects.toBeInstanceOf(
+            TenantSecretInUse,
+        );
+        expect(valueOf("crm")).toBe("s3cret");
     });
 
     describe("a source other than stored", () => {
@@ -324,7 +352,10 @@ describe("TenantSecretService", () => {
                 "an origin more",
                 { destinations: ["https://a.example", "https://evil.example"] },
             ],
-            ["no limit on origins", { destinations: null }],
+            [
+                "any destination",
+                { destinations: undefined, allowAnyDestination: true },
+            ],
         ])("refuses %s", async (_name, change) => {
             const { service, valueOf } = setup();
             await service.create(
@@ -355,7 +386,7 @@ describe("TenantSecretService", () => {
             await service.replace(
                 "acme",
                 "crm",
-                stored({ uses: [WEBHOOK, PROVIDER], destinations: null }),
+                stored({ uses: [WEBHOOK, PROVIDER] }),
             );
 
             expect(valueOf("crm")).toBe("s3cret");

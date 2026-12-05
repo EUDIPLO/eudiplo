@@ -47,12 +47,12 @@ A webhook endpoint is a reusable, tenant-scoped target, managed under `/api/issu
 | `name`        | yes      | Display name                                      |
 | `description` | no       | Free text                                         |
 | `url`         | yes      | Target of the `POST` requests                     |
-| `auth`        | yes      | `{ "type": "none" }` or the `apiKey` object above |
+| `auth`        | yes      | `{ "type": "none" }` or the `apiKey` object above. `value` is the key, or `{ "secretRef": "<id>" }` to use a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) |
 | `events`      | no       | The [events](webhook-events.md#choose-the-events) sent to this endpoint; without it, the default events. `null` in a `PATCH` goes back to the default |
 
 With `apiKey`, EUDIPLO sends `value` in the header named `headerName`. To let your receiver check that a body comes from EUDIPLO unchanged, give the endpoint a [signing secret](#signatures); webhooks of a presentation request and claim requests are not signed, so use HTTPS and check the header. In a tenant folder, write `value` as a secret reference such as `${env:ACME__SHOP_TOKEN}` or `${vault:kv/eudiplo/acme/shop#token}`, which the operator's secret policy grants to the tenant and EUDIPLO reads when the webhook is sent ([Secret references](../operate/secret-references.md)); a `${VAR}` placeholder resolves only if `templates.tenant` of the policy lists the variable, which opens it to every tenant ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)). A webhook in a session request cannot use a reference.
 
-The API never returns a literal `value`: webhook endpoint and attribute provider responses and session details show `<redacted>` instead. A secret reference is shown as written. Send `<redacted>` back in a `PATCH` to keep the stored key. It is rejected with `400` when no key is stored, and when the same `PATCH` changes `url`: send the key again then, so that it never goes to a new address without you supplying it.
+The API never returns a literal `value`: webhook endpoint and attribute provider responses and session details show `<redacted>` instead. A secret reference and a `secretRef` are shown as written. Send `<redacted>` back in a `PATCH` to keep the stored key. It is rejected with `400` when no key is stored, and when the same `PATCH` changes `url`: send the key again then, so that it never goes to a new address without you supplying it.
 
 ### Where webhooks are referenced
 

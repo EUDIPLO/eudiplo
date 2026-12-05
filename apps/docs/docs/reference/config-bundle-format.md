@@ -48,8 +48,9 @@ first version with that field: a presentation file with
 `phone` in an entity's `info`, as `GET /api/trust-list/{id}/export` of 10.x
 writes it, v2, whose upgrade then stops at the v2 → v3 step with the
 required inputs of TrustList v3; one with `scheme` or `profile`, as the export
-of 11.0 writes it, becomes v3; a webhook endpoint file with `events` becomes
-v2. The upgrade leaves a bare `kms.json` as it is.
+of 11.0 writes it, becomes v3; a webhook endpoint file with `events` or an
+API key that names a secret (`secretRef`) becomes v2, and so does an attribute
+provider file whose API key names a secret. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -72,7 +73,7 @@ rejects versions newer than its own.
 | `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
-| `AttributeProvider`  | `AttributeProviderConfigFile` | 1               |           |
+| `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 2               |           |
 | `TrustList`          | `TrustListConfigFile`         | 3               |           |
 | `FederationTrustAnchor` | `FederationTrustAnchorConfigFile` | 1         |           |
@@ -318,8 +319,13 @@ document is migrated unchanged; 9.x cannot read v2 files.
 
 **WebhookEndpoint v2** comes with EUDIPLO 11.0. It adds the optional `events`,
 the [events](webhook-events.md#choose-the-events) the endpoint receives. A v1
-document is migrated unchanged and keeps the default events. 10.x cannot read
-v2 files.
+document is migrated unchanged and keeps the default events. In v2 the API key
+can also name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field)
+(`"value": { "secretRef": "<id>" }`). 10.x cannot read v2 files.
+
+**AttributeProvider v2**, also with EUDIPLO 11.0, lets the API key name a
+secret of the tenant in the same way. A v1 document is migrated unchanged.
+10.x cannot read v2 files.
 
 **Client v3** comes with EUDIPLO 11.0. It accepts the roles `issuance:read`,
 `presentation:read` and `keys:export`. Migrating a v2 document adds
@@ -426,7 +432,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement; a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint or attribute provider that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) (the secret itself is not exported); a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |

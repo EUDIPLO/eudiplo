@@ -3,7 +3,10 @@ import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { describe, expect, it } from 'vitest';
 
 import {
+  narrows,
   originOf,
+  type Secret,
+  secretUseRefusal,
   originValidator,
   SECRET_FIELDS,
   secretDeleteConfirmation,
@@ -17,10 +20,13 @@ import {
   widens,
 } from './secret-form';
 
-const stored = (
-  uses: SecretResponseDto['uses'],
-  destinations: string[] | null = null
-): SecretResponseDto => ({ id: 'crm', source: { type: 'stored' }, uses, destinations });
+const stored = (uses: SecretResponseDto['uses'], destinations: string[] | null = null): Secret => ({
+  id: 'crm',
+  source: { type: 'stored' },
+  uses,
+  destinations,
+  allowAnyDestination: false,
+});
 
 const webhook = 'WebhookEndpoint:auth.config.value' as const;
 const provider = 'AttributeProvider:auth.config.value' as const;
@@ -78,7 +84,7 @@ describe('secret form helpers', () => {
     });
   });
 
-  it.each<[string, SecretResponseDto, Parameters<typeof widens>[1], boolean]>([
+  it.each<[string, Secret, Parameters<typeof widens>[1], boolean]>([
     [
       'the same reach',
       stored([webhook], ['https://a.example']),
@@ -88,10 +94,10 @@ describe('secret form helpers', () => {
     ['a field less', stored([webhook, provider]), { uses: [webhook] }, false],
     ['a field more', stored([webhook]), { uses: [webhook, provider] }, true],
     [
-      'a first origin limit',
+      'a first origin where none was listed',
       stored([webhook]),
       { uses: [webhook], destinations: ['https://a.example'] },
-      false,
+      true,
     ],
     [
       'an origin less',
@@ -106,9 +112,33 @@ describe('secret form helpers', () => {
       true,
     ],
     [
-      'no origin limit any longer',
+      'removing every origin',
       stored([webhook], ['https://a.example']),
       { uses: [webhook], destinations: [] },
+      false,
+    ],
+    [
+      'any address after a list',
+      stored([webhook], ['https://a.example']),
+      { uses: [webhook], allowAnyDestination: true },
+      true,
+    ],
+    [
+      'origins after any address',
+      { ...stored([webhook]), allowAnyDestination: true },
+      { uses: [webhook], destinations: ['https://b.example'] },
+      false,
+    ],
+    [
+      'any address after any address',
+      { ...stored([webhook]), allowAnyDestination: true },
+      { uses: [webhook], allowAnyDestination: true },
+      false,
+    ],
+    [
+      'a field more after any address',
+      { ...stored([webhook]), allowAnyDestination: true },
+      { uses: [webhook, provider], allowAnyDestination: true },
       true,
     ],
   ])('says whether %s widens the reach: %s', (_, loaded, next, expected) => {
@@ -162,5 +192,68 @@ describe('secret form helpers', () => {
     expect(secretDeleteConfirmation({ id: 'crm', source: { type: 'env', name: 'CRM' } })).toBe(
       'Delete secret "crm"? The value at its source stays where it is. This cannot be undone.'
     );
+  });
+  it('says why a field may not name a secret for a URL, as the backend does', () => {
+    const listed = stored([webhook], ['https://crm.example']);
+    expect(secretUseRefusal(listed, webhook, 'https://crm.example/hook')).toBeUndefined();
+    expect(secretUseRefusal(listed, webhook, '')).toBeUndefined();
+    expect(secretUseRefusal(listed, webhook, 'https://other.example/hook')).toBe(
+      'Secret "crm" may be sent only to https://crm.example, not to https://other.example.'
+    );
+    expect(secretUseRefusal(listed, provider, 'https://crm.example/hook')).toBe(
+      'Secret "crm" may not be used by this field: its uses do not list it. Edit the secret first.'
+    );
+    expect(secretUseRefusal(stored([webhook]), webhook, 'https://crm.example')).toBe(
+      'Secret "crm" lists no origins and does not allow any address, so it is sent nowhere. Edit the secret first.'
+    );
+    expect(
+      secretUseRefusal(
+        { ...stored([webhook]), allowAnyDestination: true },
+        webhook,
+        'https://any.example/hook'
+      )
+    ).toBeUndefined();
+  });
+  it.each<[string, Secret, Parameters<typeof narrows>[1], boolean]>([
+    [
+      'the same reach',
+      stored([webhook], ['https://a.example']),
+      { uses: [webhook], destinations: ['https://a.example/'] },
+      false,
+    ],
+    ['a field less', stored([webhook, provider]), { uses: [webhook] }, true],
+    ['a field more', stored([webhook]), { uses: [webhook, provider] }, false],
+    [
+      'an origin less',
+      stored([webhook], ['https://a.example', 'https://b.example']),
+      { uses: [webhook], destinations: ['https://a.example'] },
+      true,
+    ],
+    [
+      'an origin more',
+      stored([webhook], ['https://a.example']),
+      { uses: [webhook], destinations: ['https://a.example', 'https://b.example'] },
+      false,
+    ],
+    [
+      'any address after origins',
+      stored([webhook], ['https://a.example']),
+      { uses: [webhook], allowAnyDestination: true },
+      false,
+    ],
+    [
+      'origins after any address',
+      { ...stored([webhook]), allowAnyDestination: true },
+      { uses: [webhook], destinations: ['https://a.example'] },
+      true,
+    ],
+    [
+      'any address kept',
+      { ...stored([webhook]), allowAnyDestination: true },
+      { uses: [webhook], allowAnyDestination: true },
+      false,
+    ],
+  ])('says whether %s takes something away: %s', (_, loaded, next, expected) => {
+    expect(narrows(loaded, next)).toBe(expected);
   });
 });

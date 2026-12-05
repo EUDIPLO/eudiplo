@@ -7,16 +7,16 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterModule } from '@angular/router';
-import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { BaseAsyncListComponent } from '../../common/base-async-list.component';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import {
-  NOT_IN_USE_NOTICE,
+  SECRET_USE_NOTICE,
   secretDeleteConfirmation,
   secretFieldLabel,
   SOURCE_LABELS,
+  type Secret,
 } from '../secret-form';
 import { SECRET_ROLES, SecretService } from '../secret.service';
 
@@ -39,10 +39,10 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
   styleUrl: './secret-list.component.scss',
   changeDetection: ChangeDetectionStrategy.Eager,
 })
-export class SecretListComponent extends BaseAsyncListComponent<SecretResponseDto> {
+export class SecretListComponent extends BaseAsyncListComponent<Secret> {
   readonly writeRoles = SECRET_ROLES;
   readonly fieldLabel = secretFieldLabel;
-  readonly notInUse = NOT_IN_USE_NOTICE;
+  readonly useNotice = SECRET_USE_NOTICE;
 
   protected readonly loadFailedMessage = 'Failed to load secrets';
 
@@ -50,11 +50,11 @@ export class SecretListComponent extends BaseAsyncListComponent<SecretResponseDt
 
   private readonly service = inject(SecretService);
 
-  get secrets(): SecretResponseDto[] {
+  get secrets(): Secret[] {
     return this.items;
   }
 
-  protected override searchTexts(secret: SecretResponseDto): string[] {
+  protected override searchTexts(secret: Secret): string[] {
     return [
       secret.id,
       secret.description ?? '',
@@ -64,19 +64,19 @@ export class SecretListComponent extends BaseAsyncListComponent<SecretResponseDt
     ];
   }
 
-  protected override sortName(secret: SecretResponseDto): string {
+  protected override sortName(secret: Secret): string {
     return secret.id;
   }
 
-  sourceLabel(secret: SecretResponseDto): string {
+  sourceLabel(secret: Secret): string {
     return SOURCE_LABELS[secret.source.type];
   }
 
-  protected fetchItems(): Promise<SecretResponseDto[]> {
+  protected fetchItems(): Promise<Secret[]> {
     return this.service.getAll();
   }
 
-  deleteSecret(secret: SecretResponseDto): Promise<boolean> {
+  deleteSecret(secret: Secret): Promise<boolean> {
     return this.deleteItem({
       item: secret,
       id: secret.id,

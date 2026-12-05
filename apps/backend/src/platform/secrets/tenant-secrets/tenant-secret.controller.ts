@@ -38,6 +38,7 @@ function toResponse(secret: TenantSecret): SecretResponse {
         source: secret.source,
         uses: secret.uses,
         destinations: secret.destinations ?? null,
+        allowAnyDestination: secret.allowAnyDestination === true,
         valueUpdatedAt: secret.valueUpdatedAt?.toISOString() ?? null,
         createdAt: secret.createdAt.toISOString(),
         updatedAt: secret.updatedAt.toISOString(),
@@ -54,7 +55,7 @@ export class TenantSecretController {
     @ApiOperation({
         summary: "List the secrets of the tenant",
         description:
-            "Returns where each secret comes from and which fields and origins it is meant for. A value is never returned. Requires the `secrets:manage` role.",
+            "Returns where each secret comes from, which fields may use it and which origins it may be sent to. A value is never returned. Requires the `secrets:manage` role.",
     })
     @ApiResponse({ status: 200, type: [SecretResponseDto] })
     async getAll(@Token() token: TokenPayload): Promise<SecretResponse[]> {
@@ -66,7 +67,7 @@ export class TenantSecretController {
     @ApiOperation({
         summary: "Get a secret by ID",
         description:
-            "Returns the secret without its value. Requires the `secrets:manage` role.",
+            "Returns the secret without its value, with the resources of the tenant that name it (`usedBy`). Requires the `secrets:manage` role.",
     })
     @ApiResponse({ status: 200, type: SecretResponseDto })
     @ApiResponse({ status: 404, description: "Secret not found" })
@@ -74,9 +75,11 @@ export class TenantSecretController {
         @Param("id") id: string,
         @Token() token: TokenPayload,
     ): Promise<SecretResponse> {
-        return toResponse(
-            await this.service.getById(requireTenantContext(token), id),
-        );
+        const tenantId = requireTenantContext(token);
+        return {
+            ...toResponse(await this.service.getById(tenantId, id)),
+            usedBy: await this.service.usedBy(tenantId, id),
+        };
     }
 
     @Post()
@@ -144,10 +147,15 @@ export class TenantSecretController {
     @ApiOperation({
         summary: "Delete a secret",
         description:
-            "Removes the secret and its stored value. Requires the `secrets:manage` role.",
+            "Removes the secret and its stored value. Refused with 409 while a resource of the tenant names the secret. Requires the `secrets:manage` role.",
     })
     @ApiResponse({ status: 204, description: "Secret deleted" })
     @ApiResponse({ status: 404, description: "Secret not found" })
+    @ApiResponse({
+        status: 409,
+        description:
+            "A webhook endpoint or attribute provider of the tenant names the secret. The message lists them.",
+    })
     @HttpCode(204)
     delete(
         @Param("id") id: string,

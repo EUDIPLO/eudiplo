@@ -30,11 +30,16 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import type { CreateSecretDto, SecretResponseDto, UpdateSecretDto } from '@eudiplo/sdk-core';
+import type { CreateSecretDto, UpdateSecretDto } from '@eudiplo/sdk-core';
 import { merge } from 'rxjs';
 import { firstFieldWithError, showFieldsToFix } from '../../common/field-to-fix.util';
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
+import {
+  type CreatedForForm,
+  openedFromForm as isOpenedFromForm,
+} from '../../common/return-to-form';
+import { ReturnToFormComponent } from '../../common/return-to-form.component';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
@@ -42,10 +47,11 @@ import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import {
   ENV_NAME_PATTERN,
   MAX_DESTINATIONS,
-  NOT_IN_USE_NOTICE,
+  SECRET_USE_NOTICE,
   originOf,
   originValidator,
   SECRET_FIELDS,
+  type Secret,
   SECRET_ID_PATTERN,
   type SecretField,
   secretFieldLabel,
@@ -53,6 +59,7 @@ import {
   SOURCE_LABELS,
   sourcePayload,
   type ValueRequirement,
+  narrows,
   VAULT_KEY_PATTERN,
   VAULT_PATH_PATTERN,
   VAULT_SEGMENT_PATTERN,
@@ -84,6 +91,7 @@ const SOURCE_FIELDS: Record<SecretSourceType, string[]> = {
     MatTooltipModule,
     RouterModule,
     LoadErrorComponent,
+    ReturnToFormComponent,
   ],
   templateUrl: './secret-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -91,11 +99,15 @@ const SOURCE_FIELDS: Record<SecretSourceType, string[]> = {
 })
 export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   readonly fields = SECRET_FIELDS;
+  /** Set when a form in another tab opened this page, which then stays after the create. */
+  private openedFromForm = false;
+  /** The secret created for such a form; the page shows the way back instead of the form. */
+  createdForForm: CreatedForForm | undefined;
   readonly fieldLabel = secretFieldLabel;
   readonly sourceLabels = SOURCE_LABELS;
   readonly sourceTypes: SecretSourceType[] = ['stored', 'env', 'vault'];
   readonly maxDestinations = MAX_DESTINATIONS;
-  readonly notInUse = NOT_IN_USE_NOTICE;
+  readonly useNotice = SECRET_USE_NOTICE;
 
   readonly form = new FormGroup({
     id: new FormControl('', {
@@ -152,12 +164,14 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       nonNullable: true,
       validators: [Validators.required],
     }),
-    destinations: new FormArray<FormControl<string>>([], [uniqueOrigins]),
+    /** Only the listed origins, or any address (`allowAnyDestination`). */
+    destinationMode: new FormControl<'origins' | 'any'>('origins', { nonNullable: true }),
+    destinations: new FormArray<FormControl<string>>([], [Validators.required, uniqueOrigins]),
   });
 
   create = true;
   /** The secret being edited, once it has loaded; what widening the reach is measured from. */
-  loaded: SecretResponseDto | undefined;
+  loaded: Secret | undefined;
   /** While a save runs, so a second click does not send it again. */
   saving = false;
   /** While the secret to edit loads; saving before would overwrite it with a blank form. */
@@ -182,13 +196,21 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   private readonly injector = inject(Injector);
 
   constructor() {
-    const { source, uses, destinations } = this.form.controls;
+    const { source, uses, destinations, destinationMode } = this.form.controls;
     this.applySourceType(source.controls.type.value);
+    destinationMode.valueChanges
+      .pipe(takeUntilDestroyed(inject(DestroyRef)))
+      .subscribe((mode) => this.applyDestinationMode(mode));
     source.controls.type.valueChanges
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe((type) => this.applySourceType(type));
     // Whether the value is required depends on the source, the fields and the origins.
-    merge(source.controls.type.valueChanges, uses.valueChanges, destinations.valueChanges)
+    merge(
+      source.controls.type.valueChanges,
+      uses.valueChanges,
+      destinations.valueChanges,
+      destinationMode.valueChanges
+    )
       .pipe(takeUntilDestroyed(inject(DestroyRef)))
       .subscribe(() => source.controls.value.updateValueAndValidity({ emitEvent: false }));
   }
@@ -199,7 +221,43 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       this.create = false;
       this.form.controls.id.disable();
       this.load(id);
+    } else {
+      // A new secret lists at least one origin unless it allows any address.
+      this.destinations.push(this.destinationControl());
+      // A form in another tab links here with the field it needs the secret for.
+      const query = this.route.snapshot.queryParamMap;
+      this.openedFromForm = !!query && isOpenedFromForm(query);
+      const field = query?.get('uses');
+      if (field && (SECRET_FIELDS as string[]).includes(field)) {
+        this.form.controls.uses.setValue([field as SecretField]);
+      }
+      this.form.markAsPristine();
     }
+  }
+
+  /** The resources that name the secret being edited. */
+  get usedBy(): string[] {
+    return this.loaded?.usedBy ?? [];
+  }
+
+  /**
+   * Whether the change takes away a field, an origin or any address while entries name the
+   * secret, which may then stop sending their API key.
+   */
+  get narrowsUse(): boolean {
+    if (!this.loaded || this.usedBy.length === 0) return false;
+    const { uses, destinations, destinationMode } = this.form.getRawValue();
+    const any = destinationMode === 'any';
+    return narrows(this.loaded, {
+      uses,
+      destinations: any ? [] : destinations.map((entry) => entry.trim()).filter(Boolean),
+      allowAnyDestination: any,
+    });
+  }
+
+  /** Whether the value may go to any address, which the form warns about. */
+  get allowsAnyDestination(): boolean {
+    return this.form.controls.destinationMode.value === 'any';
   }
 
   get destinations(): FormArray<FormControl<string>> {
@@ -212,11 +270,13 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
 
   /** Why the value must be entered, or undefined when an empty field keeps the stored value. */
   get requirement(): ValueRequirement {
-    const { uses, destinations } = this.form.getRawValue();
+    const { uses, destinations, destinationMode } = this.form.getRawValue();
+    const any = destinationMode === 'any';
     return valueRequirement(this.create ? undefined : this.loaded, {
       type: this.sourceType,
       uses,
-      destinations: destinations.map((entry) => entry.trim()).filter(Boolean),
+      destinations: any ? [] : destinations.map((entry) => entry.trim()).filter(Boolean),
+      allowAnyDestination: any,
     });
   }
 
@@ -259,7 +319,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       .finally(() => (this.loading = false));
   }
 
-  private fill(secret: SecretResponseDto): void {
+  private fill(secret: Secret): void {
     this.loaded = secret;
     this.destinations.clear();
     for (const origin of secret.destinations ?? []) {
@@ -270,6 +330,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       id: secret.id,
       description: secret.description ?? '',
       uses: [...secret.uses],
+      destinationMode: secret.allowAnyDestination ? 'any' : 'origins',
       source: {
         type: source.type,
         value: '',
@@ -332,7 +393,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     }
     switch (this.requirement) {
       case 'widened':
-        return 'Enter the value again: the secret is now meant for a field or origin it was not meant for before';
+        return 'Enter the value again: the secret may now reach a field or origin it could not before';
       case 'no-stored-value':
         return 'Enter a value: the secret has no stored value yet';
       default:
@@ -348,7 +409,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving || this.loading || this.loadError) return;
     if (this.form.invalid) {
-      const { id, description, source, uses, destinations } = this.form.controls;
+      const { id, description, source, uses, destinationMode, destinations } = this.form.controls;
       showFieldsToFix(this.form, {
         snackBar: this.snackBar,
         injector: this.injector,
@@ -356,12 +417,16 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
         // The destinations bind `[formControlName]="i"`, which `firstInvalidField` misses.
         field: () => firstFieldWithError(this.formElement?.nativeElement),
         // A listed-twice origin is an error of the list, which no field shows: focus the repeat.
-        fallback: () => this.duplicateDestinationInput(),
+        fallback: () =>
+          this.duplicateDestinationInput() ??
+          (this.destinations.hasError('required')
+            ? this.addDestinationButton?.nativeElement
+            : undefined),
         sections: [
           { name: 'Secret', controls: [id, description] },
           { name: 'Source', controls: [source] },
           { name: 'Fields', controls: [uses] },
-          { name: 'Destinations', controls: [destinations] },
+          { name: 'Destinations', controls: [destinationMode, destinations] },
         ],
       });
       return;
@@ -370,6 +435,15 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       this.dropsStoredValue &&
       !confirm(
         `Saving deletes the stored value of "${this.loaded!.id}". The secret then names the ${SOURCE_LABELS[this.sourceType].toLowerCase()} as its source. The stored value cannot be recovered. Continue?`
+      )
+    ) {
+      return;
+    }
+    const usedBy = this.usedBy;
+    if (
+      this.narrowsUse &&
+      !confirm(
+        `${usedBy.join(', ')} ${usedBy.length === 1 ? 'names' : 'name'} this secret. This change limits the fields or addresses the secret may be used for, so ${usedBy.length === 1 ? 'it' : 'they'} may stop sending ${usedBy.length === 1 ? 'its' : 'their'} API key. Continue?`
       )
     ) {
       return;
@@ -384,6 +458,11 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
         .then(
           () => {
             this.form.markAsPristine();
+            // The form that needs the secret waits in its own tab; this one does not move.
+            if (this.openedFromForm) {
+              this.createdForForm = { id, heading: `Secret "${id}" created` };
+              return;
+            }
             this.snackBar.open('Secret created', 'Close', { duration: 3000 });
             return this.router.navigate(['../', id], { relativeTo: this.route });
           },
@@ -416,6 +495,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
 
   private buildPayload(): UpdateSecretDto {
     const value = this.form.getRawValue();
+    const any = value.destinationMode === 'any';
     const destinations = value.destinations
       .map((entry) => entry.trim())
       .filter(Boolean)
@@ -423,9 +503,17 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     return {
       description: value.description.trim() || null,
       uses: value.uses,
-      destinations: destinations.length ? destinations : null,
+      // The backend takes either the origins or any address, never both.
+      destinations: any || !destinations.length ? null : destinations,
+      allowAnyDestination: any,
       source: sourcePayload(value.source),
     };
+  }
+
+  /** Disables the origins while any address is allowed, so they neither validate nor send. */
+  private applyDestinationMode(mode: 'origins' | 'any'): void {
+    if (mode === 'any') this.destinations.disable({ emitEvent: false });
+    else this.destinations.enable({ emitEvent: false });
   }
 
   /** The input of the first origin that repeats an earlier one, if any. */

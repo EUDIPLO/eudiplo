@@ -1,3 +1,7 @@
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../../platform/secrets/domain/secret-field-value.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
 import type { WebhookEvent } from "./webhook-events.js";
 
@@ -36,7 +40,23 @@ export interface StoredWebhook {
     tenantId: string;
     /** The ID of the endpoint or attribute provider. */
     id: string;
+    /**
+     * The secret of the tenant the stored entry names as its API key. The
+     * webhook's `auth.config.value` is empty then.
+     */
+    secretRef?: string;
 }
+
+/**
+ * The authentication of a stored webhook endpoint or attribute provider:
+ * its API key is a value, or names a secret of the tenant.
+ */
+export type StoredWebhookAuth =
+    | {
+          type: typeof WebhookAuthType.API_KEY;
+          config: { headerName: string; value: SecretFieldValue };
+      }
+    | { type: typeof WebhookAuthType.NONE };
 
 /**
  * How the API key of a stored webhook is used: by the tenant that owns it,
@@ -61,15 +81,35 @@ export function storedWebhook(
         id: string;
         tenantId: string;
         url: string;
-        auth: WebhookConfiguration["auth"];
+        auth: StoredWebhookAuth;
         events?: WebhookEvent[] | null;
     },
 ): WebhookConfiguration {
+    const secretRef = namedSecret(entry.auth);
     return {
         url: entry.url,
-        auth: entry.auth,
+        auth:
+            entry.auth?.type === WebhookAuthType.API_KEY
+                ? {
+                      type: entry.auth.type,
+                      config: {
+                          headerName: entry.auth.config.headerName,
+                          // The value of a named secret is read when the
+                          // webhook is sent.
+                          value:
+                              typeof entry.auth.config.value === "string"
+                                  ? entry.auth.config.value
+                                  : "",
+                      },
+                  }
+                : entry.auth,
         ...(entry.events ? { events: entry.events } : {}),
-        storedAs: { kind, tenantId: entry.tenantId, id: entry.id },
+        storedAs: {
+            kind,
+            tenantId: entry.tenantId,
+            id: entry.id,
+            ...(secretRef === undefined ? {} : { secretRef }),
+        },
     };
 }
 
@@ -104,13 +144,27 @@ export function changedEndpointFields(
 
 /**
  * `auth` with the API key replaced by `[REDACTED]`, for the audit log. A key
- * for which `shown` is true, a secret reference, is no secret and kept.
+ * for which `shown` is true, a secret reference, is no secret and kept, and
+ * so is the ID of a secret of the tenant.
  */
 export function redactWebhookAuth(
-    auth: WebhookConfiguration["auth"],
+    auth: StoredWebhookAuth,
     shown: (value: string) => boolean = () => false,
-): WebhookConfiguration["auth"] {
-    return auth?.type === WebhookAuthType.API_KEY && !shown(auth.config.value)
-        ? { ...auth, config: { ...auth.config, value: "[REDACTED]" } }
-        : auth;
+): StoredWebhookAuth {
+    if (auth?.type !== WebhookAuthType.API_KEY) return auth;
+    const { value } = auth.config;
+    // The ID of a secret is no secret either.
+    return isSecretRef(value) || shown(value)
+        ? auth
+        : { ...auth, config: { ...auth.config, value: "[REDACTED]" } };
+}
+
+/** The ID of the secret a stored webhook names as its API key, if any. */
+export function namedSecret(
+    auth: StoredWebhookAuth | undefined,
+): string | undefined {
+    return auth?.type === WebhookAuthType.API_KEY &&
+        isSecretRef(auth.config.value)
+        ? auth.config.value.secretRef
+        : undefined;
 }

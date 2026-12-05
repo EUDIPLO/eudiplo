@@ -76,12 +76,29 @@ export class SecretReferences {
         scope: SecretScope,
         fields: readonly string[],
     ): void {
+        this.ownResolver(text).checkOwn(text, scope, fields);
+    }
+
+    /** The resolver, which only a secret policy gives. */
+    private ownResolver(text: string): SecretResolver {
         if (!this.resolver)
             throw new SecretReferenceRefusedError(
                 text,
                 "this instance has no secret policy, so no secret can be read from a source",
             );
-        this.resolver.checkOwn(text, scope, fields);
+        return this.resolver;
+    }
+
+    /**
+     * The value of the reference `text` for a secret `use.scope` defined
+     * itself: checked as {@link assertOwn} for the field of `use`, then read.
+     *
+     * @throws what {@link assertOwn} and {@link SecretResolver.resolve} throw
+     */
+    async valueOfOwn(text: string, use: SecretUse): Promise<SecretValue> {
+        const resolver = this.ownResolver(text);
+        resolver.checkOwn(text, use.scope, [use.field]);
+        return resolver.resolve(text, use);
     }
 
     /**

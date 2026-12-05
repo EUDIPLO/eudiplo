@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretRefSchema } from "../../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { WebhookEventsSchema } from "../../../../webhook/webhook.schema.js";
 
 const WebhookAuthNoneSchema = z
@@ -19,9 +20,10 @@ const WebhookAuthApiKeySchema = z
                     .min(1)
                     .describe("HTTP header name for the API key."),
                 value: z
-                    .string()
-                    .min(1)
-                    .describe("API key value sent with webhook requests."),
+                    .union([z.string().min(1), SecretRefSchema])
+                    .describe(
+                        'API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.',
+                    ),
             })
             .describe("API key webhook authentication settings."),
     })

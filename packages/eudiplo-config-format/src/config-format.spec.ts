@@ -1584,6 +1584,46 @@ describe("portable schema identity and migrations", () => {
         expect(result.document.spec).toEqual({ access: "registrar" });
     });
 
+    it.each([
+        ["WebhookEndpoint", "webhook-endpoint-v2-events"],
+        ["AttributeProvider", "attribute-provider-v2-secret-ref"],
+    ] as const)("accepts an API key that names a secret only from %s v2 on", (kind, step) => {
+        const key = (value: unknown) => ({
+            id: "crm",
+            name: "CRM",
+            url: "https://crm.example/hook",
+            auth: { type: "apiKey", config: { headerName: "x-api-key", value } },
+        });
+        const issues = (version: number, spec: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl(kind, version),
+                    metadata: { generation: 1 },
+                    spec,
+                }),
+            );
+        const named = key({ secretRef: "crm-key" });
+        expect(issues(2, named)).toEqual([]);
+        expect(issues(1, named).length).toBeGreaterThan(0);
+        expect(issues(2, key({ secretRef: "Not An ID" })).length).toBeGreaterThan(0);
+        expect(issues(2, key({ secretRef: "crm-key", value: "x" })).length).toBeGreaterThan(0);
+        expect(bareFileVersion(kind, named)).toBe(2);
+        expect(bareFileVersion(kind, key("literal"))).toBe(1);
+
+        const v1 = {
+            $schema: schemaUrl(kind, 1),
+            metadata: { generation: 1 },
+            spec: key("literal"),
+        };
+        const result = migrateDocument(v1, validateConfigDocument);
+        expect(result.migrations).toEqual([step]);
+        expect(result.document.$schema).toBe(schemaUrl(kind, 2));
+        expect(result.document.spec).toEqual(key("literal"));
+        expect(result.issues).toEqual([]);
+        const again = migrateDocument(result.document, validateConfigDocument);
+        expect(again.migrations).toEqual([]);
+    });
+
     it("accepts the events of a webhook endpoint only from WebhookEndpoint v2 on", () => {
         const spec = {
             id: "orders",

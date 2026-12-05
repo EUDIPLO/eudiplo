@@ -17,6 +17,7 @@ const crm: SecretResponseDto = {
   source: { type: 'stored' },
   uses: ['WebhookEndpoint:auth.config.value'],
   destinations: ['https://crm.example'],
+  allowAnyDestination: false,
   valueUpdatedAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
 };
@@ -66,21 +67,27 @@ describe('SecretShowComponent', () => {
     expect(text).toContain('https://crm.example');
     expect(page.querySelector('input')).toBeNull();
     expect(page.querySelector('.info-box[role="note"]')?.textContent).toContain(
-      'No field reads a secret yet.'
+      'Webhook endpoints and attribute providers can name a secret'
     );
   });
 
-  it('shows where an environment or Vault secret is read, and any origin without a limit', async () => {
+  it('shows where an environment or Vault secret is read, and that it may go to any address', async () => {
     const env = await render({
       getById: vi.fn().mockResolvedValue({
         ...crm,
         source: { type: 'env', name: 'CRM_API_KEY' },
         destinations: null,
+        allowAnyDestination: true,
         valueUpdatedAt: null,
       }),
     });
     expect(env.page.textContent).toContain('CRM_API_KEY');
-    expect(env.page.textContent).toContain('No limit: no origin is named.');
+    expect(
+      env.page.querySelector('.any-destination .badge.status-warning')?.textContent?.trim()
+    ).toBe('Any address');
+    expect(env.page.textContent).toContain(
+      'Whoever may write a field that names this secret chooses where the value is sent.'
+    );
     TestBed.resetTestingModule();
 
     const vault = await render({
@@ -151,5 +158,38 @@ describe('SecretShowComponent', () => {
     expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe('Failed to delete secret: x');
     expect(navigate).not.toHaveBeenCalled();
     expect(component.deleting).toBe(false);
+  });
+  it('says which resources still name the secret when the delete is refused', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const message =
+      "Secret 'crm-key' is used by webhook endpoint 'shop'. Change these first, then delete the secret.";
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: vi.fn().mockRejectedValue({ statusCode: 409, message, error: 'Conflict' }),
+    });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await component.deleteSecret();
+
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(`Failed to delete secret: ${message}`);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.secret?.id).toBe('crm-key');
+  });
+  it('lists the entries that name the secret, or says that none does', async () => {
+    const used = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        usedBy: ["webhook endpoint 'shop'", "attribute provider 'registry'"],
+      }),
+    });
+    expect(
+      [...used.page.querySelectorAll('ul.used-by li')].map((li) => li.textContent?.trim())
+    ).toEqual(["webhook endpoint 'shop'", "attribute provider 'registry'"]);
+    TestBed.resetTestingModule();
+
+    const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
+    expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
+      'No webhook endpoint or attribute provider names this secret.'
+    );
   });
 });

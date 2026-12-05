@@ -566,6 +566,69 @@ export const attributeProviderControllerUpdate = <ThrowOnError extends boolean =
 });
 
 /**
+ * List the secrets of the tenant
+ *
+ * Returns where each secret comes from, which fields may use it and which origins it may be sent to. A value is never returned. Requires the `secrets:manage` role.
+ */
+export const tenantSecretControllerGetAll = <ThrowOnError extends boolean = true>(options?: Options<TenantSecretControllerGetAllData, ThrowOnError>): RequestResult<TenantSecretControllerGetAllResponses, unknown, ThrowOnError> => (options?.client ?? client).get<TenantSecretControllerGetAllResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/secrets',
+    ...options
+});
+
+/**
+ * Create a secret
+ *
+ * Stores a value (`stored`, encrypted in the database) or names where it is read (`env`, `vault`). A source other than `stored` needs a secret policy of the operator that grants it to the tenant. The response never contains the value. Requires the `secrets:manage` role.
+ */
+export const tenantSecretControllerCreate = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerCreateData, ThrowOnError>): RequestResult<TenantSecretControllerCreateResponses, TenantSecretControllerCreateErrors, ThrowOnError> => (options.client ?? client).post<TenantSecretControllerCreateResponses, TenantSecretControllerCreateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/secrets',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete a secret
+ *
+ * Removes the secret and its stored value. Refused with 409 while a resource of the tenant names the secret. Requires the `secrets:manage` role.
+ */
+export const tenantSecretControllerDelete = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerDeleteData, ThrowOnError>): RequestResult<TenantSecretControllerDeleteResponses, TenantSecretControllerDeleteErrors, ThrowOnError> => (options.client ?? client).delete<TenantSecretControllerDeleteResponses, TenantSecretControllerDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/secrets/{id}',
+    ...options
+});
+
+/**
+ * Get a secret by ID
+ *
+ * Returns the secret without its value, with the resources of the tenant that name it (`usedBy`). Requires the `secrets:manage` role.
+ */
+export const tenantSecretControllerGetById = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerGetByIdData, ThrowOnError>): RequestResult<TenantSecretControllerGetByIdResponses, TenantSecretControllerGetByIdErrors, ThrowOnError> => (options.client ?? client).get<TenantSecretControllerGetByIdResponses, TenantSecretControllerGetByIdErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/secrets/{id}',
+    ...options
+});
+
+/**
+ * Replace a secret
+ *
+ * Replaces the secret; fields that are left out are removed. For a `stored` source, leaving out `source.value` keeps the stored value, unless the request adds a field to `uses` or lets the value go to another origin: then the value must be sent again (400). Requires the `secrets:manage` role.
+ */
+export const tenantSecretControllerReplace = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerReplaceData, ThrowOnError>): RequestResult<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError> => (options.client ?? client).put<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/secrets/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * List credential configurations
  */
 export const credentialConfigControllerGetConfigs = <ThrowOnError extends boolean = true>(options?: Options<CredentialConfigControllerGetConfigsData, ThrowOnError>): RequestResult<CredentialConfigControllerGetConfigsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<CredentialConfigControllerGetConfigsResponses, unknown, ThrowOnError>({
@@ -1892,67 +1955,4 @@ export const configPortabilityControllerReattach = <ThrowOnError extends boolean
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/config-bundles/resources/{kind}/{id}/reattach',
     ...options
-});
-
-/**
- * List the secrets of the tenant
- *
- * Returns where each secret comes from and which fields and origins it is meant for. A value is never returned. Requires the `secrets:manage` role.
- */
-export const tenantSecretControllerGetAll = <ThrowOnError extends boolean = true>(options?: Options<TenantSecretControllerGetAllData, ThrowOnError>): RequestResult<TenantSecretControllerGetAllResponses, unknown, ThrowOnError> => (options?.client ?? client).get<TenantSecretControllerGetAllResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/secrets',
-    ...options
-});
-
-/**
- * Create a secret
- *
- * Stores a value (`stored`, encrypted in the database) or names where it is read (`env`, `vault`). A source other than `stored` needs a secret policy of the operator that grants it to the tenant. The response never contains the value. Requires the `secrets:manage` role.
- */
-export const tenantSecretControllerCreate = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerCreateData, ThrowOnError>): RequestResult<TenantSecretControllerCreateResponses, TenantSecretControllerCreateErrors, ThrowOnError> => (options.client ?? client).post<TenantSecretControllerCreateResponses, TenantSecretControllerCreateErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/secrets',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Delete a secret
- *
- * Removes the secret and its stored value. Requires the `secrets:manage` role.
- */
-export const tenantSecretControllerDelete = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerDeleteData, ThrowOnError>): RequestResult<TenantSecretControllerDeleteResponses, TenantSecretControllerDeleteErrors, ThrowOnError> => (options.client ?? client).delete<TenantSecretControllerDeleteResponses, TenantSecretControllerDeleteErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/secrets/{id}',
-    ...options
-});
-
-/**
- * Get a secret by ID
- *
- * Returns the secret without its value. Requires the `secrets:manage` role.
- */
-export const tenantSecretControllerGetById = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerGetByIdData, ThrowOnError>): RequestResult<TenantSecretControllerGetByIdResponses, TenantSecretControllerGetByIdErrors, ThrowOnError> => (options.client ?? client).get<TenantSecretControllerGetByIdResponses, TenantSecretControllerGetByIdErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/secrets/{id}',
-    ...options
-});
-
-/**
- * Replace a secret
- *
- * Replaces the secret; fields that are left out are removed. For a `stored` source, leaving out `source.value` keeps the stored value, unless the request adds a field to `uses` or lets the value go to another origin: then the value must be sent again (400). Requires the `secrets:manage` role.
- */
-export const tenantSecretControllerReplace = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerReplaceData, ThrowOnError>): RequestResult<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError> => (options.client ?? client).put<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/secrets/{id}',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
 });

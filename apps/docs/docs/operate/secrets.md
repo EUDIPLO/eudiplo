@@ -8,19 +8,9 @@ import SchemaReference from "@site/src/components/SchemaReference";
 
 Define a tenant's secrets as resources of their own with `/api/secrets` or
 the **Secrets** page of the Web Client: where a value comes from, which
-fields it is meant for and which origins it is meant to go to. The role is
-`secrets:manage`, which `tenant:admin` includes.
-
-:::note Nothing reads these secrets yet
-
-No field takes a secret by its ID. Webhook endpoints, attribute providers,
-the issuance configuration, clients and the KMS configuration take a value
-or a [secret reference](secret-references.md) as before, so `uses` and
-`destinations` are stored and checked for form, and nothing sends a value
-because of them. Exports and configuration bundles do not contain the
-secrets of a tenant.
-
-:::
+fields may use it and which origins it may be sent to. A webhook endpoint or
+attribute provider then names the secret by its ID instead of holding the
+API key. The role is `secrets:manage`, which `tenant:admin` includes.
 
 ## Create a secret
 
@@ -67,11 +57,61 @@ and the reason, for example when:
 
 Creating or replacing a secret checks the source and does not read it.
 
+## Use a secret in a field
+
+The API key of a webhook endpoint or an attribute provider can name a secret:
+
+```json
+{
+    "id": "member-db",
+    "name": "Member database",
+    "url": "https://crm.example/claims",
+    "auth": {
+        "type": "apiKey",
+        "config": { "headerName": "x-api-key", "value": { "secretRef": "crm-token" } }
+    }
+}
+```
+
+| Kind | Field to list in `uses` |
+| ---- | ----------------------- |
+| Webhook endpoint | `WebhookEndpoint:auth.config.value` |
+| Attribute provider | `AttributeProvider:auth.config.value` |
+
+- The secret must be one of the same tenant whose `uses` list the field, and
+  the origin of the entry's `url` must be one of its `destinations`.
+- A secret with `"allowAnyDestination": true` instead of `destinations` goes
+  to any address the outbound URL policy allows. Whoever may write a webhook
+  endpoint or attribute provider then decides where its value is sent, so use
+  it only for a value all of them may know.
+- EUDIPLO checks this when the entry is created or changed, also when only
+  its `url` changes, and answers `400` with the reason. It checks again each
+  time it sends a request, together with the secret policy for a secret that
+  is read from a source; a request whose secret is refused or has no value is
+  not sent ([when a value is read](secret-references.md#when-a-value-is-read)).
+- Responses and the audit log show `{ "secretRef": "…" }` as written. It is no
+  secret.
+- Whoever may write the entry chooses among the secrets whose `uses` list
+  its field; `secrets:manage` decides which those are and where they may go.
+  Listing secrets needs `secrets:manage` too, so tell the people who
+  configure endpoints the ID to use. A refused `secretRef` is answered with
+  the reason, which names the origins the secret allows.
+- A webhook defined in a session request cannot name a secret.
+- The other values `uses` accepts (the upstream client secret of the issuance
+  configuration, a client secret, KMS provider credentials) can be listed,
+  but those fields cannot name a secret.
+- A configuration file, bundle or export holds the `secretRef`, not the
+  secret: define a secret with the same ID in the tenant before you import
+  the entry.
+
 ## What the API returns
 
 `GET /api/secrets` and `GET /api/secrets/{id}` return the source, `uses`,
-`destinations` and, for a stored value, when it was last written
-(`valueUpdatedAt`). A value is never returned, by any request, and the
+`destinations`, `allowAnyDestination` and, for a stored value, when it was
+last written (`valueUpdatedAt`). `GET /api/secrets/{id}` also lists the
+webhook endpoints and attribute providers that name the secret (`usedBy`).
+Changing `uses` or `destinations` is not refused while they name it: an entry
+the secret no longer allows stops sending its requests. A value is never returned, by any request, and the
 [audit log](logging.md#audit-log) records that a value was replaced, never the
 value.
 
@@ -82,15 +122,16 @@ removed.
 
 - For a `stored` secret, leave out `source.value` to keep the stored value.
   That is refused with `400` when the request adds a field to `uses`, adds an
-  origin to a secret that already lists `destinations`, or removes all of its
-  `destinations`: send the value again, so that nobody can direct a value
-  they do not know to a new place.
+  origin or sets `allowAnyDestination`: send the value again, so that nobody
+  can direct a value they do not know to a new place.
 - Changing the source to `env` or `vault` deletes the stored value. Changing
   it back to `stored` needs `source.value`.
 - Two requests that replace the same secret at the same time: one is answered
   with `409`. Read the secret again and repeat the change.
 
-`DELETE /api/secrets/{id}` removes the secret and its stored value.
+`DELETE /api/secrets/{id}` removes the secret and its stored value. While a
+webhook endpoint or attribute provider names the secret, it answers `409` and
+lists them; change these first.
 
 ## Who gets the role
 

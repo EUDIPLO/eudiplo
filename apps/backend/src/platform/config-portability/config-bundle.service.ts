@@ -101,6 +101,7 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import { isSecretRef } from "../secrets/domain/secret-field-value.js";
 import {
     clientSecretValue,
     referenceWithoutPolicy,
@@ -2840,6 +2841,8 @@ export class ConfigBundleService {
                         ? item.slice(1)
                         : item;
                 // A reference is no secret: the export keeps it as written.
+                // Nor is the ID of a secret of the tenant.
+                if (isSecretRef(stored)) return stored;
                 if (typeof stored === "string" && this.secrets.isShown(stored))
                     return stored;
                 const secret = exportedSecret(

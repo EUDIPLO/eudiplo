@@ -16,10 +16,15 @@ const stored: SecretResponseDto = {
   source: { type: 'stored' },
   uses: [webhook],
   destinations: ['https://crm.example'],
+  allowAnyDestination: false,
   valueUpdatedAt: '2026-12-01T10:00:00.000Z',
 };
 
-async function render(id: string | null, service: Partial<SecretService>) {
+async function render(
+  id: string | null,
+  service: Partial<SecretService>,
+  query: Record<string, string> = {}
+) {
   const snackBar = { open: vi.fn() };
   const navigate = vi.fn().mockResolvedValue(true);
   await TestBed.configureTestingModule({
@@ -29,7 +34,12 @@ async function render(id: string | null, service: Partial<SecretService>) {
       { provide: SecretService, useValue: service },
       {
         provide: ActivatedRoute,
-        useValue: { snapshot: { paramMap: convertToParamMap(id ? { id } : {}) } },
+        useValue: {
+          snapshot: {
+            paramMap: convertToParamMap(id ? { id } : {}),
+            queryParamMap: convertToParamMap(query),
+          },
+        },
       },
       { provide: MatSnackBar, useValue: snackBar },
     ],
@@ -68,7 +78,7 @@ describe('SecretCreateComponent', () => {
     expect(value.type).toBe('password');
     expect(page.textContent).toContain('One line. Stored encrypted. It is never shown again.');
     expect(page.querySelector('.info-box[role="note"]')?.textContent).toContain(
-      'No field reads a secret yet.'
+      'Webhook endpoints and attribute providers can name a secret'
     );
 
     component.form.patchValue({
@@ -77,7 +87,8 @@ describe('SecretCreateComponent', () => {
       uses: [webhook],
       source: { value: 's3cret' },
     });
-    component.addDestination();
+    // A new secret starts with one origin row.
+    expect(component.destinations.length).toBe(1);
     component.destinations.at(0).setValue('https://CRM.example:443/');
     component.onSubmit();
 
@@ -87,6 +98,7 @@ describe('SecretCreateComponent', () => {
       description: 'API key of the CRM',
       uses: [webhook],
       destinations: ['https://crm.example'],
+      allowAnyDestination: false,
       source: { type: 'stored', value: 's3cret' },
     });
     expect(snackBar.open).toHaveBeenCalledWith('Secret created', 'Close', { duration: 3000 });
@@ -105,7 +117,7 @@ describe('SecretCreateComponent', () => {
     expect(uses.hasError('required')).toBe(true);
     expect(source.controls.value.hasError('required')).toBe(true);
     expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
-      'Check the highlighted fields in Secret, Source, Fields.'
+      'Check the highlighted fields in Secret, Source, Fields, Destinations.'
     );
 
     id.setValue('CRM key');
@@ -121,6 +133,7 @@ describe('SecretCreateComponent', () => {
     source.controls.type.setValue('vault');
     expect(source.controls.value.disabled).toBe(true);
     source.patchValue({ mount: 'kv', path: 'eudiplo/crm', key: 'api_key', version: 2 });
+    component.form.controls.destinationMode.setValue('any');
     component.onSubmit();
 
     await vi.waitFor(() => expect(create).toHaveBeenCalled());
@@ -129,6 +142,7 @@ describe('SecretCreateComponent', () => {
       description: null,
       uses: [webhook],
       destinations: null,
+      allowAnyDestination: true,
       source: { type: 'vault', mount: 'kv', path: 'eudiplo/crm', key: 'api_key', version: 2 },
     });
   });
@@ -144,6 +158,7 @@ describe('SecretCreateComponent', () => {
     component.form.patchValue({ id: 'env-key', uses: [webhook] });
     component.form.controls.source.patchValue({ type: 'env' });
     component.form.controls.source.patchValue({ name: 'CRM_API_KEY' });
+    component.destinations.at(0).setValue('https://crm.example');
     component.onSubmit();
 
     await vi.waitFor(() =>
@@ -173,6 +188,7 @@ describe('SecretCreateComponent', () => {
       description: 'CRM key',
       uses: [webhook],
       destinations: ['https://crm.example'],
+      allowAnyDestination: false,
       source: { type: 'stored' },
     });
     expect(navigate).toHaveBeenCalledWith(['../../', 'crm-key'], expect.anything());
@@ -200,12 +216,16 @@ describe('SecretCreateComponent', () => {
     component.form.controls.uses.setValue([webhook]);
     expect(value.valid).toBe(true);
 
-    // An origin more, or none at all where some were set, widens too.
+    // An origin more widens too; removing it again narrows.
     component.addDestination();
     component.destinations.at(1).setValue('https://other.example');
     expect(value.hasError('required')).toBe(true);
     component.removeDestination(1);
-    component.removeDestination(0);
+    expect(value.valid).toBe(true);
+
+    // Any address widens a secret that listed its origins.
+    component.form.controls.destinationMode.setValue('any');
+    expect(component.requirement).toBe('widened');
     expect(value.hasError('required')).toBe(true);
 
     value.setValue('n3w');
@@ -213,6 +233,7 @@ describe('SecretCreateComponent', () => {
     await vi.waitFor(() => expect(replace).toHaveBeenCalled());
     expect(replace.mock.calls[0][1]).toMatchObject({
       destinations: null,
+      allowAnyDestination: true,
       source: { type: 'stored', value: 'n3w' },
     });
   });
@@ -274,6 +295,7 @@ describe('SecretCreateComponent', () => {
 
     component.form.controls.id.markAsDirty();
     component.form.patchValue({ id: 'crm-key', uses: [webhook], source: { value: 's3cret' } });
+    component.destinations.at(0).setValue('https://crm.example');
     expect(component.hasUnsavedChanges()).toBe(true);
 
     component.onSubmit();
@@ -312,7 +334,6 @@ describe('SecretCreateComponent', () => {
     const create = vi.fn();
     const { fixture, page, component } = await render(null, { create });
     component.form.patchValue({ id: 'crm-key', uses: [webhook], source: { value: 's3cret' } });
-    component.addDestination();
     component.addDestination();
     fixture.detectChanges();
     component.destinations.at(0).setValue('https://crm.example');
@@ -378,5 +399,123 @@ describe('SecretCreateComponent', () => {
     });
     expect(getById).toHaveBeenCalledTimes(2);
     expect(component.loadError).toBe('');
+  });
+  it('sends the value to any address only when chosen, and warns while it is', async () => {
+    const create = vi.fn().mockResolvedValue(stored);
+    const { fixture, page, component } = await render(null, { create });
+    expect(component.form.controls.destinationMode.value).toBe('origins');
+    component.form.patchValue({ id: 'crm-key', uses: [webhook], source: { value: 's3cret' } });
+
+    // Only these origins needs at least one.
+    component.removeDestination(0);
+    component.onSubmit();
+    fixture.detectChanges();
+    expect(create).not.toHaveBeenCalled();
+    expect(component.destinations.hasError('required')).toBe(true);
+    expect(page.textContent).toContain('Add at least one origin, or choose Any address.');
+
+    component.form.controls.destinationMode.setValue('any');
+    fixture.detectChanges();
+    expect(component.destinations.disabled).toBe(true);
+    expect(page.querySelector('.notice.warning')?.textContent).toContain(
+      'Whoever may write a field that names this secret then chooses where the value is sent.'
+    );
+    component.onSubmit();
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0]).toMatchObject({
+      destinations: null,
+      allowAnyDestination: true,
+    });
+  });
+
+  it('opens a secret that allows any address with that choice', async () => {
+    const { component } = await renderEdit({
+      ...stored,
+      destinations: null,
+      allowAnyDestination: true,
+    } as never);
+
+    expect(component.form.controls.destinationMode.value).toBe('any');
+    expect(component.destinations.disabled).toBe(true);
+    // Narrowing to origins keeps the stored value.
+    component.form.controls.destinationMode.setValue('origins');
+    component.addDestination();
+    component.destinations.at(0).setValue('https://crm.example');
+    expect(component.requirement).toBeUndefined();
+  });
+  it('creates a secret for a form in another tab and says to return there', async () => {
+    const create = vi.fn().mockResolvedValue(stored);
+    const { fixture, page, component, navigate } = await render(
+      null,
+      { create },
+      { from: 'form', uses: provider }
+    );
+    // The field the form needs the secret for is chosen already.
+    expect(component.form.controls.uses.value).toEqual([provider]);
+    expect(component.hasUnsavedChanges()).toBe(false);
+
+    component.form.patchValue({ id: 'crm-key', source: { value: 's3cret' } });
+    component.destinations.at(0).setValue('https://crm.example');
+    component.onSubmit();
+    await vi.waitFor(() => expect(component.createdForForm).toBeDefined());
+    fixture.detectChanges();
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(page.querySelector('form')).toBeNull();
+    const card = page.querySelector('app-return-to-form');
+    expect(card?.textContent).toContain('Secret "crm-key" created');
+    expect(card?.querySelector('a')?.getAttribute('href')).toBe('/secrets/crm-key');
+  });
+
+  it('ignores a field in the link that does not take a secret', async () => {
+    const { component } = await render(null, {}, { from: 'form', uses: 'Nothing:here' });
+
+    expect(component.form.controls.uses.value).toEqual([]);
+  });
+
+  it('names the entries that use the secret, and asks before taking away what they rely on', async () => {
+    const replace = vi.fn().mockResolvedValue(stored);
+    const { fixture, page, component } = await renderEdit(
+      { ...stored, uses: [webhook, provider], usedBy: ["webhook endpoint 'shop'"] },
+      { replace }
+    );
+    expect(page.querySelector('.used-by')?.textContent).toContain(
+      "Named by webhook endpoint 'shop'."
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    // A description alone asks nothing.
+    component.form.patchValue({ description: 'CRM key' });
+    expect(component.narrowsUse).toBe(false);
+
+    // A field less, an origin less, or origins instead of any address may stop the entries.
+    component.form.controls.uses.setValue([webhook]);
+    fixture.detectChanges();
+    expect(component.narrowsUse).toBe(true);
+    component.onSubmit();
+    expect(confirm).toHaveBeenCalledWith(
+      "webhook endpoint 'shop' names this secret. This change limits the fields or addresses the secret may be used for, so it may stop sending its API key. Continue?"
+    );
+    expect(replace).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    component.onSubmit();
+    await vi.waitFor(() => expect(replace).toHaveBeenCalled());
+  });
+
+  it('asks nothing when no entry names the secret, and says so', async () => {
+    const replace = vi.fn().mockResolvedValue(stored);
+    const { page, component } = await renderEdit({ ...stored, usedBy: [] }, { replace });
+    const confirm = vi.spyOn(window, 'confirm');
+    expect(page.querySelector('.used-by')?.textContent).toContain(
+      'No webhook endpoint or attribute provider names this secret.'
+    );
+
+    component.destinations.at(0).setValue('https://other.example');
+    component.form.controls.source.controls.value.setValue('n3w');
+    component.onSubmit();
+
+    await vi.waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

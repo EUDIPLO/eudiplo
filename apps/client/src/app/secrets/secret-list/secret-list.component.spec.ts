@@ -18,15 +18,17 @@ const crm: SecretResponseDto = {
   source: { type: 'stored' },
   uses: ['WebhookEndpoint:auth.config.value'],
   destinations: ['https://crm.example'],
+  allowAnyDestination: false,
   valueUpdatedAt: '2026-12-01T00:00:00.000Z',
 };
 
-const vault: SecretResponseDto = {
+const vault = {
   id: 'billing',
   source: { type: 'vault', mount: 'kv', path: 'eudiplo/billing', key: 'token' },
   uses: ['AttributeProvider:auth.config.value', 'Client:secret'],
   destinations: null,
-};
+  allowAnyDestination: true,
+} as SecretResponseDto;
 
 describe('SecretListComponent', () => {
   describeListStates({
@@ -85,13 +87,15 @@ describe('SecretListComponent', () => {
       expect(
         [...rows[0].querySelectorAll('.role-badge')].map((badge) => badge.textContent?.trim())
       ).toEqual(['Attribute provider: API key', 'API client: client secret']);
-      expect(rows[0].querySelector('.destinations')?.textContent?.trim()).toBe('No limit');
+      expect(
+        rows[0].querySelector('.destinations .badge.status-warning')?.textContent?.trim()
+      ).toBe('Any address');
       expect(rows[1].querySelector('.destinations')?.textContent?.trim()).toBe(
         'https://crm.example'
       );
       expect(page.querySelector('.table-title output')?.textContent?.trim()).toBe('2 secrets');
       expect(page.querySelector('.info-box[role="note"]')?.textContent).toContain(
-        'No field reads a secret yet.'
+        'Webhook endpoints and attribute providers can name a secret'
       );
     });
 
@@ -150,6 +154,22 @@ describe('SecretListComponent', () => {
       fixture.detectChanges();
 
       expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe('Failed to delete secret: x');
+      expect(ids(page)).toEqual(['billing', 'crm-key']);
+    });
+
+    it('keeps the secret and lists what still names it when the delete is refused', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const message =
+        "Secret 'crm-key' is used by webhook endpoint 'shop'. Change these first, then delete the secret.";
+      const { fixture, page, component, snackBar } = await render({
+        delete: vi.fn().mockRejectedValue({ statusCode: 409, message }),
+      });
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+      await component.deleteSecret(crm);
+      fixture.detectChanges();
+
+      expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(`Failed to delete secret: ${message}`);
       expect(ids(page)).toEqual(['billing', 'crm-key']);
     });
 

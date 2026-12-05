@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretRefSchema } from "../../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 
 const ApiKeyAuthSchema = z
     .object({
@@ -9,7 +10,11 @@ const ApiKeyAuthSchema = z
                     .string()
                     .min(1)
                     .describe("HTTP header name carrying the API key."),
-                value: z.string().min(1).describe("API key value."),
+                value: z
+                    .union([z.string().min(1), SecretRefSchema])
+                    .describe(
+                        'API key value, or `{ "secretRef": "<id>" }` to use a secret of the tenant.',
+                    ),
             })
             .describe("API key authentication settings."),
     })

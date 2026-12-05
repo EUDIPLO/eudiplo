@@ -42,7 +42,7 @@ export enum Role {
     Keys = "keys:manage",
     // to export key chains with their private keys and to manage the tenant's KMS provider settings
     KeysExport = "keys:export",
-    // to define the tenant's secrets: store a value or name where it is read, and say which fields and origins it is meant for; a value is never returned
+    // to define the tenant's secrets: store a value or name where it is read, and decide which fields may use it and which origins it may be sent to; a value is never returned
     Secrets = "secrets:manage",
 }
 

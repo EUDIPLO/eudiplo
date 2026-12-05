@@ -3,6 +3,7 @@ import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
 import { SecretsModule } from "../../../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { OutboundUrlPolicyModule } from "../../../webhook/outbound-url-policy.module.js";
 import { TypeOrmWebhookEndpointRepository } from "./adapters/typeorm-webhook-endpoint.repository.js";
 import { WebhookEndpointEntity } from "./entities/webhook-endpoint.entity.js";
@@ -16,6 +17,7 @@ import { WebhookEndpointService } from "./webhook-endpoint.service.js";
         AuditLogModule,
         OutboundUrlPolicyModule,
         SecretsModule,
+        TenantSecretModule,
     ],
     controllers: [WebhookEndpointController],
     providers: [

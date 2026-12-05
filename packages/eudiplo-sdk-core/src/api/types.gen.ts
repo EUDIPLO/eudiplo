@@ -1742,7 +1742,7 @@ export type AttributeProviderEntity = {
      * Attribute provider URL
      */
     url: string;
-    auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+    auth: WebHookAuthConfigNone | StoredWebHookAuthConfigHeader;
     id: string;
     tenant: TenantEntity;
 };
@@ -1786,9 +1786,14 @@ export type CreateAttributeProviderDto = {
              */
             headerName: string;
             /**
-             * API key value.
+             * API key value, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
              */
-            value: string;
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
         };
     };
 };
@@ -1832,9 +1837,14 @@ export type UpdateAttributeProviderDto = {
              */
             headerName: string;
             /**
-             * API key value.
+             * API key value, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
              */
-            value: string;
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
         };
     };
 };
@@ -1876,6 +1886,194 @@ export type AttributeProviderInUseDto = {
      */
     message: string;
     references: Array<AttributeProviderReferenceDto>;
+};
+
+/**
+ * A secret of the tenant, without its value.
+ */
+export type SecretResponseDto = {
+    /**
+     * ID of the secret in the tenant.
+     */
+    id: string;
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * Where the value comes from. A stored value is never returned.
+     */
+    source: {
+        type: 'stored';
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
+    /**
+     * The fields that may use the secret.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins the value may be sent to.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * Whether the value may go to any address the outbound URL policy allows.
+     */
+    allowAnyDestination: boolean;
+    /**
+     * When the stored value was last written; null for a secret that is read from a source.
+     */
+    valueUpdatedAt?: string | null;
+    /**
+     * The resources of the tenant that name the secret, such as `webhook endpoint 'shop'`. Only in the response for one secret.
+     */
+    usedBy?: Array<string>;
+    /**
+     * When the secret was created.
+     */
+    createdAt?: string;
+    /**
+     * When the secret was last replaced.
+     */
+    updatedAt?: string;
+};
+
+/**
+ * Payload for creating a secret.
+ */
+export type CreateSecretDto = {
+    /**
+     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.
+     */
+    id: string;
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.
+     */
+    allowAnyDestination?: boolean;
+    /**
+     * Where the value of the secret comes from.
+     */
+    source: {
+        type: 'stored';
+        /**
+         * The value, at most 16,384 characters. It is stored encrypted and never returned; send it again to replace it.
+         */
+        value: string;
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
+};
+
+/**
+ * Payload for replacing a secret. Fields that are left out are removed.
+ */
+export type UpdateSecretDto = {
+    /**
+     * What the secret is for.
+     */
+    description?: string | null;
+    /**
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.
+     */
+    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
+    /**
+     * Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`.
+     */
+    destinations?: Array<string> | null;
+    /**
+     * Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.
+     */
+    allowAnyDestination?: boolean;
+    /**
+     * Where the value of the secret comes from.
+     */
+    source: {
+        type: 'stored';
+        /**
+         * The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin or sets `allowAnyDestination`.
+         */
+        value?: string;
+    } | {
+        type: 'env';
+        /**
+         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
+         */
+        name: string;
+    } | {
+        type: 'vault';
+        /**
+         * KV mount, such as `kv`: one path segment.
+         */
+        mount: string;
+        /**
+         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
+         */
+        path: string;
+        /**
+         * Key inside the secret.
+         */
+        key: string;
+        /**
+         * KV v2 version; the latest one when not set.
+         */
+        version?: number;
+    };
 };
 
 export type ClaimsQuery = {
@@ -1984,7 +2182,7 @@ export type WebhookEndpointEntity = {
      * Webhook endpoint URL
      */
     url: string;
-    auth: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+    auth: WebHookAuthConfigNone | StoredWebHookAuthConfigHeader;
     /**
      * Events sent to this endpoint. When not set, all except session.fetched, session.expired and credentials.status_changed.
      */
@@ -4953,6 +5151,31 @@ export type WebHookAuthConfigHeader = {
     };
 };
 
+export type StoredWebHookAuthConfigHeader = {
+    /**
+     * Use API key authentication.
+     */
+    type: 'apiKey';
+    /**
+     * API key authentication settings.
+     */
+    config: {
+        /**
+         * The header name used to send the API key.
+         */
+        headerName: string;
+        /**
+         * The API key: `<redacted>` for a stored value, or `{ "secretRef": "<id>" }` for a secret of the tenant.
+         */
+        value: string | {
+            /**
+             * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+             */
+            secretRef: string;
+        };
+    };
+};
+
 export type WebhookConfig = {
     /**
      * Webhook authentication strategy.
@@ -5844,9 +6067,14 @@ export type CreateWebhookEndpointDto = {
              */
             headerName: string;
             /**
-             * API key value sent with webhook requests.
+             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
              */
-            value: string;
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
         };
     };
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
@@ -5891,9 +6119,14 @@ export type UpdateWebhookEndpointDto = {
              */
             headerName: string;
             /**
-             * API key value sent with webhook requests.
+             * API key value sent with webhook requests, or `{ "secretRef": "<id>" }` to use a secret of the tenant.
              */
-            value: string;
+            value: string | {
+                /**
+                 * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+                 */
+                secretRef: string;
+            };
         };
     };
     events?: Array<'presentation.result' | 'credential.notification' | 'session.cancelled' | 'credentials.revoked' | 'session.fetched' | 'session.expired' | 'credentials.status_changed'> | null;
@@ -7924,178 +8157,6 @@ export type ConfigDocumentDto = {
     };
 };
 
-/**
- * A secret of the tenant, without its value.
- */
-export type SecretResponseDto = {
-    /**
-     * ID of the secret in the tenant.
-     */
-    id: string;
-    /**
-     * What the secret is for.
-     */
-    description?: string | null;
-    /**
-     * Where the value comes from. A stored value is never returned.
-     */
-    source: {
-        type: 'stored';
-    } | {
-        type: 'env';
-        /**
-         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
-         */
-        name: string;
-    } | {
-        type: 'vault';
-        /**
-         * KV mount, such as `kv`: one path segment.
-         */
-        mount: string;
-        /**
-         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
-         */
-        path: string;
-        /**
-         * Key inside the secret.
-         */
-        key: string;
-        /**
-         * KV v2 version; the latest one when not set.
-         */
-        version?: number;
-    };
-    /**
-     * The fields the secret is meant for.
-     */
-    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
-    /**
-     * Origins the value is meant to be sent to; null when the secret names none.
-     */
-    destinations?: Array<string> | null;
-    /**
-     * When the stored value was last written; null for a secret that is read from a source.
-     */
-    valueUpdatedAt?: string | null;
-    /**
-     * When the secret was created.
-     */
-    createdAt?: string;
-    /**
-     * When the secret was last replaced.
-     */
-    updatedAt?: string;
-};
-
-/**
- * Payload for creating a secret.
- */
-export type CreateSecretDto = {
-    /**
-     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.
-     */
-    id: string;
-    /**
-     * What the secret is for.
-     */
-    description?: string | null;
-    /**
-     * The fields the secret is meant for, as `<Kind>:<path>`.
-     */
-    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
-    /**
-     * Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.
-     */
-    destinations?: Array<string> | null;
-    /**
-     * Where the value of the secret comes from.
-     */
-    source: {
-        type: 'stored';
-        /**
-         * The value, at most 16,384 characters. It is stored encrypted and never returned; send it again to replace it.
-         */
-        value: string;
-    } | {
-        type: 'env';
-        /**
-         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
-         */
-        name: string;
-    } | {
-        type: 'vault';
-        /**
-         * KV mount, such as `kv`: one path segment.
-         */
-        mount: string;
-        /**
-         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
-         */
-        path: string;
-        /**
-         * Key inside the secret.
-         */
-        key: string;
-        /**
-         * KV v2 version; the latest one when not set.
-         */
-        version?: number;
-    };
-};
-
-/**
- * Payload for replacing a secret. Fields that are left out are removed.
- */
-export type UpdateSecretDto = {
-    /**
-     * What the secret is for.
-     */
-    description?: string | null;
-    /**
-     * The fields the secret is meant for, as `<Kind>:<path>`.
-     */
-    uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
-    /**
-     * Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.
-     */
-    destinations?: Array<string> | null;
-    /**
-     * Where the value of the secret comes from.
-     */
-    source: {
-        type: 'stored';
-        /**
-         * The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin to a secret that lists `destinations` or removes all of them.
-         */
-        value?: string;
-    } | {
-        type: 'env';
-        /**
-         * Environment variable of the backend. The operator's secret policy must grant it to the tenant.
-         */
-        name: string;
-    } | {
-        type: 'vault';
-        /**
-         * KV mount, such as `kv`: one path segment.
-         */
-        mount: string;
-        /**
-         * Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.
-         */
-        path: string;
-        /**
-         * Key inside the secret.
-         */
-        key: string;
-        /**
-         * KV v2 version; the latest one when not set.
-         */
-        version?: number;
-    };
-};
-
 export type AppControllerGetVersionData = {
     body?: never;
     path?: never;
@@ -9218,6 +9279,10 @@ export type AttributeProviderControllerCreateData = {
 
 export type AttributeProviderControllerCreateErrors = {
     /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
+    /**
      * The tenant already has an attribute provider with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -9299,6 +9364,10 @@ export type AttributeProviderControllerUpdateData = {
 
 export type AttributeProviderControllerUpdateErrors = {
     /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
+    /**
      * Attribute provider not found
      */
     404: unknown;
@@ -9312,6 +9381,124 @@ export type AttributeProviderControllerUpdateResponses = {
 };
 
 export type AttributeProviderControllerUpdateResponse = AttributeProviderControllerUpdateResponses[keyof AttributeProviderControllerUpdateResponses];
+
+export type TenantSecretControllerGetAllData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/secrets';
+};
+
+export type TenantSecretControllerGetAllResponses = {
+    200: Array<SecretResponseDto>;
+};
+
+export type TenantSecretControllerGetAllResponse = TenantSecretControllerGetAllResponses[keyof TenantSecretControllerGetAllResponses];
+
+export type TenantSecretControllerCreateData = {
+    body: CreateSecretDto;
+    path?: never;
+    query?: never;
+    url: '/api/secrets';
+};
+
+export type TenantSecretControllerCreateErrors = {
+    /**
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
+     */
+    400: unknown;
+    /**
+     * The tenant already has a secret with this ID. Replace it with PUT.
+     */
+    409: unknown;
+};
+
+export type TenantSecretControllerCreateResponses = {
+    201: SecretResponseDto;
+};
+
+export type TenantSecretControllerCreateResponse = TenantSecretControllerCreateResponses[keyof TenantSecretControllerCreateResponses];
+
+export type TenantSecretControllerDeleteData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerDeleteErrors = {
+    /**
+     * Secret not found
+     */
+    404: unknown;
+    /**
+     * A webhook endpoint or attribute provider of the tenant names the secret. The message lists them.
+     */
+    409: unknown;
+};
+
+export type TenantSecretControllerDeleteResponses = {
+    /**
+     * Secret deleted
+     */
+    204: void;
+};
+
+export type TenantSecretControllerDeleteResponse = TenantSecretControllerDeleteResponses[keyof TenantSecretControllerDeleteResponses];
+
+export type TenantSecretControllerGetByIdData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerGetByIdErrors = {
+    /**
+     * Secret not found
+     */
+    404: unknown;
+};
+
+export type TenantSecretControllerGetByIdResponses = {
+    200: SecretResponseDto;
+};
+
+export type TenantSecretControllerGetByIdResponse = TenantSecretControllerGetByIdResponses[keyof TenantSecretControllerGetByIdResponses];
+
+export type TenantSecretControllerReplaceData = {
+    body: UpdateSecretDto;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/secrets/{id}';
+};
+
+export type TenantSecretControllerReplaceErrors = {
+    /**
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
+     */
+    400: unknown;
+    /**
+     * Secret not found
+     */
+    404: unknown;
+    /**
+     * Another request changed the secret at the same time. Read it again and repeat the change.
+     */
+    409: unknown;
+};
+
+export type TenantSecretControllerReplaceResponses = {
+    200: SecretResponseDto;
+};
+
+export type TenantSecretControllerReplaceResponse = TenantSecretControllerReplaceResponses[keyof TenantSecretControllerReplaceResponses];
 
 export type CredentialConfigControllerGetConfigsData = {
     body?: never;
@@ -10991,6 +11178,10 @@ export type WebhookEndpointControllerCreateData = {
 
 export type WebhookEndpointControllerCreateErrors = {
     /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
+    /**
      * The tenant already has a webhook endpoint with this ID. Change it with PATCH.
      */
     409: unknown;
@@ -11065,6 +11256,10 @@ export type WebhookEndpointControllerUpdateData = {
 };
 
 export type WebhookEndpointControllerUpdateErrors = {
+    /**
+     * The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.
+     */
+    400: unknown;
     /**
      * Webhook endpoint not found
      */
@@ -12001,117 +12196,3 @@ export type ConfigPortabilityControllerReattachResponses = {
 };
 
 export type ConfigPortabilityControllerReattachResponse = ConfigPortabilityControllerReattachResponses[keyof ConfigPortabilityControllerReattachResponses];
-
-export type TenantSecretControllerGetAllData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/secrets';
-};
-
-export type TenantSecretControllerGetAllResponses = {
-    200: Array<SecretResponseDto>;
-};
-
-export type TenantSecretControllerGetAllResponse = TenantSecretControllerGetAllResponses[keyof TenantSecretControllerGetAllResponses];
-
-export type TenantSecretControllerCreateData = {
-    body: CreateSecretDto;
-    path?: never;
-    query?: never;
-    url: '/api/secrets';
-};
-
-export type TenantSecretControllerCreateErrors = {
-    /**
-     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
-     */
-    400: unknown;
-    /**
-     * The tenant already has a secret with this ID. Replace it with PUT.
-     */
-    409: unknown;
-};
-
-export type TenantSecretControllerCreateResponses = {
-    201: SecretResponseDto;
-};
-
-export type TenantSecretControllerCreateResponse = TenantSecretControllerCreateResponses[keyof TenantSecretControllerCreateResponses];
-
-export type TenantSecretControllerDeleteData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/secrets/{id}';
-};
-
-export type TenantSecretControllerDeleteErrors = {
-    /**
-     * Secret not found
-     */
-    404: unknown;
-};
-
-export type TenantSecretControllerDeleteResponses = {
-    /**
-     * Secret deleted
-     */
-    204: void;
-};
-
-export type TenantSecretControllerDeleteResponse = TenantSecretControllerDeleteResponses[keyof TenantSecretControllerDeleteResponses];
-
-export type TenantSecretControllerGetByIdData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/secrets/{id}';
-};
-
-export type TenantSecretControllerGetByIdErrors = {
-    /**
-     * Secret not found
-     */
-    404: unknown;
-};
-
-export type TenantSecretControllerGetByIdResponses = {
-    200: SecretResponseDto;
-};
-
-export type TenantSecretControllerGetByIdResponse = TenantSecretControllerGetByIdResponses[keyof TenantSecretControllerGetByIdResponses];
-
-export type TenantSecretControllerReplaceData = {
-    body: UpdateSecretDto;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/secrets/{id}';
-};
-
-export type TenantSecretControllerReplaceErrors = {
-    /**
-     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.
-     */
-    400: unknown;
-    /**
-     * Secret not found
-     */
-    404: unknown;
-    /**
-     * Another request changed the secret at the same time. Read it again and repeat the change.
-     */
-    409: unknown;
-};
-
-export type TenantSecretControllerReplaceResponses = {
-    200: SecretResponseDto;
-};
-
-export type TenantSecretControllerReplaceResponse = TenantSecretControllerReplaceResponses[keyof TenantSecretControllerReplaceResponses];

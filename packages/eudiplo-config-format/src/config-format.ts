@@ -65,7 +65,7 @@ export const CONFIG_FORMATS = {
     AttributeProvider: {
         slug: "attribute-provider",
         file: "AttributeProviderConfigFile",
-        version: 1,
+        version: 2,
     },
     WebhookEndpoint: {
         slug: "webhook-endpoint",
@@ -160,6 +160,15 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
     });
 }
 
+/** Whether the API key of a webhook endpoint or attribute provider names a secret. */
+function namesSecret(spec: Record<string, unknown>): boolean {
+    const value = (spec.auth as { config?: { value?: unknown } } | undefined)
+        ?.config?.value;
+    return (
+        typeof value === "object" && value !== null && "secretRef" in value
+    );
+}
+
 /**
  * The format version that `eudiplo config upgrade` gives a bare file (a spec
  * without envelope). For every bare file that the import of 10.x could read,
@@ -204,7 +213,10 @@ export function bareFileVersion(
         return "type" in spec ? 2 : 1;
     }
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
-    if (kind === "WebhookEndpoint") return "events" in spec ? 2 : 1;
+    // A file whose API key names a secret of the tenant is from 11.0.
+    if (kind === "WebhookEndpoint")
+        return "events" in spec || namesSecret(spec) ? 2 : 1;
+    if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
         if ("scheme" in spec || "profile" in spec) return 3;
@@ -1175,8 +1187,19 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         kind: "WebhookEndpoint",
         from: 1,
         to: 2,
-        // v2 only adds the optional `events`: a v1 spec is a valid v2 spec,
-        // whose endpoint keeps receiving the events it received before.
+        // v2 only adds the optional `events`, and lets the API key name a
+        // secret of the tenant (`{ "secretRef": … }`): a v1 spec is a
+        // valid v2 spec, whose endpoint keeps receiving the events it
+        // received before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "attribute-provider-v2-secret-ref",
+        kind: "AttributeProvider",
+        from: 1,
+        to: 2,
+        // v2 only lets the API key name a secret of the tenant
+        // (`{ "secretRef": … }`): a v1 spec is a valid v2 spec.
         migrate: (spec) => ({ spec }),
     },
     {

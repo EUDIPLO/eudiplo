@@ -2,14 +2,29 @@ import { Module } from "@nestjs/common";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../application/secret-references.js";
 import { SecretsModule } from "../secrets.module.js";
 import { TypeOrmTenantSecretRepository } from "./adapters/typeorm-tenant-secret.repository.js";
+import {
+    SECRET_FIELD_VALUES,
+    SecretFieldValues,
+} from "./application/secret-field-values.js";
+import { SECRET_USAGE, SecretUsage } from "./application/secret-usage.js";
 import { TenantSecretEntity } from "./entities/tenant-secret.entity.js";
-import { TENANT_SECRET_REPOSITORY } from "./ports/tenant-secret.repository.js";
+import {
+    TENANT_SECRET_REPOSITORY,
+    type TenantSecretRepository,
+} from "./ports/tenant-secret.repository.js";
 import { TenantSecretController } from "./tenant-secret.controller.js";
 import { TenantSecretService } from "./tenant-secret.service.js";
 
-/** The secrets a tenant defines (`/api/secrets`). */
+/**
+ * The secrets a tenant defines (`/api/secrets`), and their values for the
+ * fields that name them.
+ */
 @Module({
     imports: [
         TypeOrmModule.forFeature([TenantSecretEntity]),
@@ -25,6 +40,17 @@ import { TenantSecretService } from "./tenant-secret.service.js";
             useFactory: (repository: Repository<TenantSecretEntity>) =>
                 new TypeOrmTenantSecretRepository(repository),
         },
+        {
+            provide: SECRET_FIELD_VALUES,
+            inject: [TENANT_SECRET_REPOSITORY, SECRET_REFERENCES],
+            useFactory: (
+                repository: TenantSecretRepository,
+                references: SecretReferences,
+            ) => new SecretFieldValues(repository, references),
+        },
+        // One per application, not per process: features register in it.
+        { provide: SECRET_USAGE, useFactory: () => new SecretUsage() },
     ],
+    exports: [SECRET_FIELD_VALUES, SECRET_USAGE],
 })
 export class TenantSecretModule {}

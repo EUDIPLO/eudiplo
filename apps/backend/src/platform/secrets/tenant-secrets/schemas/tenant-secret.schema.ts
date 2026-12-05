@@ -1,14 +1,9 @@
 import { z } from "zod";
 import { SECRET_FIELDS } from "../../domain/secret-fields.js";
+import { SECRET_ID_PATTERN } from "./secret-ref.schema.js";
 
 /** Longest stored value: a PEM key or a token fits, a file does not. */
 const MAX_VALUE_LENGTH = 16_384;
-
-/**
- * A secret ID: lowercase letters, digits, `_` and `-`. It has no `:`, which
- * separates the owner from the ID in a reference to an operator secret.
- */
-const SECRET_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 /**
  * The parts of a Vault source, as a secret reference reads them: a mount of
@@ -94,7 +89,9 @@ const spec = {
         .array(z.enum(SECRET_FIELDS))
         .min(1)
         .max(SECRET_FIELDS.length)
-        .describe("The fields the secret is meant for, as `<Kind>:<path>`."),
+        .describe(
+            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.',
+        ),
     destinations: z
         .array(z.string().min(1).max(2048))
         .min(1)
@@ -102,7 +99,13 @@ const spec = {
         .optional()
         .nullable()
         .describe(
-            "Origins (scheme, host and port, such as `https://crm.example`) the value is meant to be sent to, at most 20. Without them, the secret names no origin.",
+            "Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`.",
+        ),
+    allowAnyDestination: z
+        .boolean()
+        .optional()
+        .describe(
+            "Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.",
         ),
 };
 
@@ -127,7 +130,7 @@ export const UpdateSecretSchema = z
             storedValue
                 .optional()
                 .describe(
-                    "The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin to a secret that lists `destinations` or removes all of them.",
+                    "The new value. Leave it out to keep the stored value; that is refused when the request adds a field to `uses`, adds an origin or sets `allowAnyDestination`.",
                 ),
         ),
     })
@@ -155,13 +158,16 @@ export const SecretResponseSchema = z
             ),
         uses: z
             .array(z.enum(SECRET_FIELDS))
-            .describe("The fields the secret is meant for."),
+            .describe("The fields that may use the secret."),
         destinations: z
             .array(z.string())
             .nullable()
             .optional()
+            .describe("Origins the value may be sent to."),
+        allowAnyDestination: z
+            .boolean()
             .describe(
-                "Origins the value is meant to be sent to; null when the secret names none.",
+                "Whether the value may go to any address the outbound URL policy allows.",
             ),
         valueUpdatedAt: z.iso
             .datetime()
@@ -169,6 +175,12 @@ export const SecretResponseSchema = z
             .optional()
             .describe(
                 "When the stored value was last written; null for a secret that is read from a source.",
+            ),
+        usedBy: z
+            .array(z.string())
+            .optional()
+            .describe(
+                "The resources of the tenant that name the secret, such as `webhook endpoint 'shop'`. Only in the response for one secret.",
             ),
         createdAt: z.iso
             .datetime()

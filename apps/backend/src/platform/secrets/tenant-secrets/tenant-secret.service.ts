@@ -19,10 +19,12 @@ import {
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
 } from "../domain/secret-errors.js";
+import { SECRET_USAGE, type SecretUsage } from "./application/secret-usage.js";
 import {
     readDestinations,
     sourceReference,
     type TenantSecret,
+    TenantSecretInUse,
     type TenantSecretSource,
     type TenantSecretSpec,
     widens,
@@ -49,6 +51,8 @@ export class TenantSecretService {
         private readonly auditLog: AuditLogService,
         @Inject(SECRET_REFERENCES)
         private readonly references: SecretReferences,
+        @Inject(SECRET_USAGE)
+        private readonly usage: SecretUsage,
     ) {}
 
     getAll(tenantId: string): Promise<TenantSecret[]> {
@@ -59,6 +63,11 @@ export class TenantSecretService {
         const secret = await this.repo.findForTenant(tenantId, id);
         if (!secret) throw new NotFoundException(`Secret '${id}' not found`);
         return secret;
+    }
+
+    /** The resources of the tenant that name the secret. */
+    usedBy(tenantId: string, id: string): Promise<string[]> {
+        return this.usage.usedBy(tenantId, id);
     }
 
     async create(
@@ -125,7 +134,7 @@ export class TenantSecretService {
                 );
             if (widens(existing, spec))
                 throw new BadRequestException(
-                    "source.value: send the value again to add a field to uses or an origin the value may be sent to; a stored value is only kept while it goes nowhere new",
+                    "source.value: send the value again to add a field to uses, add an origin or allow any destination; a stored value is only kept while it goes nowhere new",
                 );
             nextValue = undefined;
             valueUpdatedAt = existing.valueUpdatedAt ?? null;
@@ -171,6 +180,8 @@ export class TenantSecretService {
         requestMeta?: AuditLogRequestMeta,
     ): Promise<void> {
         const existing = await this.getById(tenantId, id);
+        const usedBy = await this.usage.usedBy(tenantId, id);
+        if (usedBy.length > 0) throw new TenantSecretInUse(id, usedBy);
         await this.repo.deleteForTenant(tenantId, id);
         if (actorToken) {
             await this.auditLog.record({
@@ -203,6 +214,15 @@ export class TenantSecretService {
                 );
             destinations = read.origins;
         }
+        const allowAnyDestination = input.allowAnyDestination === true;
+        if (allowAnyDestination && destinations)
+            throw new BadRequestException(
+                "allowAnyDestination: cannot be combined with destinations; list the origins, or allow any destination",
+            );
+        if (!allowAnyDestination && !destinations)
+            throw new BadRequestException(
+                "destinations: list the origins the value may be sent to, or set allowAnyDestination to let whoever writes a field that names the secret choose the address",
+            );
         let source: TenantSecretSource;
         let value: string | undefined;
         if (input.source.type === "stored") {
@@ -218,6 +238,7 @@ export class TenantSecretService {
                 source,
                 uses: [...new Set(input.uses)],
                 destinations,
+                allowAnyDestination,
             },
             value,
         };
@@ -255,6 +276,7 @@ function describeForLog(secret: TenantSecret): Record<string, unknown> {
         source: secret.source,
         uses: secret.uses,
         destinations: secret.destinations ?? null,
+        allowAnyDestination: secret.allowAnyDestination === true,
         valueUpdatedAt: secret.valueUpdatedAt?.toISOString() ?? null,
     };
 }

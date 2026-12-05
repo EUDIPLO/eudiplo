@@ -1,32 +1,55 @@
 import { BadRequestException } from "@nestjs/common";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
-import { assertSecretFieldAllowed } from "../platform/secrets/secret-reference-request.js";
+import {
+    SecretReferenceInvalidError,
+    SecretReferenceRefusedError,
+} from "../platform/secrets/domain/secret-errors.js";
+import type { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../platform/secrets/tenant-secrets/domain/tenant-secret.js";
 import {
     type StoredWebhook,
+    type StoredWebhookAuth,
     storedWebhookSecretUse,
     type WebhookConfiguration,
 } from "./domain/webhook-configuration.js";
 
 /**
  * Checks the API key of a webhook endpoint or attribute provider before it
- * is stored: a secret reference must be one the tenant's secret policy
- * lets this field name for this URL. A literal key passes.
+ * is stored: a secret the entry names by ID must be one of the tenant that
+ * is meant for this field and this URL, and a secret reference one the
+ * tenant's secret policy lets this field name for this URL. A literal key
+ * passes.
  *
- * @throws BadRequestException naming the reference and why it is refused
+ * @throws BadRequestException naming the secret or reference and why it is
+ * refused
  */
-export function assertStoredWebhookSecret(
-    secrets: SecretReferences,
+export async function assertStoredWebhookSecret(
+    secrets: SecretFieldValues,
     kind: StoredWebhook["kind"],
     tenantId: string,
-    entry: { url: string; auth?: WebhookConfiguration["auth"] },
-): void {
+    entry: { url: string; auth?: StoredWebhookAuth },
+): Promise<void> {
     if (entry.auth?.type !== "apiKey") return;
-    assertSecretFieldAllowed(
-        secrets,
-        entry.auth.config.value,
-        storedWebhookSecretUse({ kind, tenantId }, entry.url),
-        "auth.config.value",
-    );
+    try {
+        await secrets.assertAllowed(
+            entry.auth.config.value,
+            storedWebhookSecretUse({ kind, tenantId }, entry.url),
+        );
+    } catch (error) {
+        if (
+            error instanceof TenantSecretUnknown ||
+            error instanceof TenantSecretRefused ||
+            error instanceof SecretReferenceRefusedError ||
+            error instanceof SecretReferenceInvalidError
+        )
+            throw new BadRequestException(
+                `auth.config.value: ${error.message}`,
+            );
+        throw error;
+    }
 }
 
 /**

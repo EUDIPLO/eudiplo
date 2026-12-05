@@ -4952,6 +4952,179 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json",
+    "title": "AttributeProviderConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CreateAttributeProviderDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CreateAttributeProviderDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique attribute provider identifier."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name of the attribute provider."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional attribute provider description."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Base URL of the attribute provider endpoint."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "none",
+                    "description": "Disable authentication for attribute provider calls."
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "No authentication variant."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "apiKey",
+                    "description": "Use API key authentication."
+                  },
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "headerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "HTTP header name carrying the API key."
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "secretRef": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                              }
+                            },
+                            "required": [
+                              "secretRef"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                          }
+                        ],
+                        "description": "API key value, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
+                      }
+                    },
+                    "required": [
+                      "headerName",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "description": "API key authentication settings."
+                  }
+                },
+                "required": [
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false,
+                "description": "API key authentication variant."
+              }
+            ],
+            "description": "Authentication configuration for outbound provider requests."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "auth"
+        ],
+        "additionalProperties": false,
+        "title": "CreateAttributeProviderDto"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v2/ClientConfigFile.schema.json",
     "title": "ClientConfigFile",
     "type": "object",
@@ -10111,9 +10284,28 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                         "description": "HTTP header name for the API key."
                       },
                       "value": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "API key value sent with webhook requests."
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "secretRef": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                              }
+                            },
+                            "required": [
+                              "secretRef"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                          }
+                        ],
+                        "description": "API key value sent with webhook requests, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
                       }
                     },
                     "required": [

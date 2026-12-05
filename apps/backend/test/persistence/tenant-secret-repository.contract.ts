@@ -30,6 +30,7 @@ export function tenantSecretRepositoryContract(getDb: () => DataSource) {
             source: { type: "stored" },
             uses: ["WebhookEndpoint:auth.config.value"],
             destinations: ["https://crm.example"],
+            allowAnyDestination: false,
             valueUpdatedAt: new Date("2026-12-01T10:00:00.000Z"),
             revision: 0,
             createdAt: new Date("2026-12-01T10:00:00.000Z"),
@@ -139,6 +140,43 @@ export function tenantSecretRepositoryContract(getDb: () => DataSource) {
             );
             stored = await valueOf("tenant-a", "crm");
             expect(stored.raw).toBeNull();
+        });
+
+        it("reads the value only for the tenant that owns the secret", async () => {
+            await adapter.create(secret(), VALUE);
+            await adapter.create(
+                secret({ id: "env", source: { type: "env", name: "A" } }),
+            );
+
+            expect(await adapter.readValue("tenant-a", "crm")).toEqual({
+                secret: secret(),
+                value: VALUE,
+            });
+            expect(
+                (await adapter.readValue("tenant-a", "env"))?.value,
+            ).toBeNull();
+            expect(await adapter.readValue("tenant-b", "crm")).toBeNull();
+            expect(await adapter.readValue("tenant-a", "none")).toBeNull();
+        });
+
+        it("stores whether the secret allows any destination", async () => {
+            const any = secret({
+                destinations: null,
+                allowAnyDestination: true,
+            });
+            await adapter.create(any, VALUE);
+
+            expect(await adapter.findForTenant("tenant-a", "crm")).toEqual(any);
+            expect(
+                (await adapter.readValue("tenant-a", "crm"))?.secret
+                    .allowAnyDestination,
+            ).toBe(true);
+
+            await adapter.replace(secret({ revision: 1 }), undefined);
+            expect(
+                (await adapter.findForTenant("tenant-a", "crm"))
+                    ?.allowAnyDestination,
+            ).toBe(false);
         });
 
         it("refuses a replace of a revision it did not read", async () => {

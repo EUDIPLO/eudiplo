@@ -9,6 +9,7 @@ import {
 } from "../issuer/configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
 import { WebhookEndpointModule } from "../issuer/configuration/webhook-endpoint/webhook-endpoint.module.js";
 import { SecretsModule } from "../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { SessionModule } from "../session/session.module.js";
 import { PinoWebhookDeliveryReporter } from "./adapters/pino-webhook-delivery-reporter.js";
 import { TypeOrmWebhookOutboxStore } from "./adapters/typeorm-webhook-outbox-store.js";
@@ -59,6 +60,7 @@ const LEASE_MS = 3 * WEBHOOK_TIMEOUT_MS;
         OutboundUrlPolicyModule,
         WebhookEndpointModule,
         SecretsModule,
+        TenantSecretModule,
         AuditLogModule,
         TypeOrmModule.forFeature([
             WebhookEventEntity,

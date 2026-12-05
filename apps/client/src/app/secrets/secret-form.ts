@@ -1,7 +1,7 @@
 import type { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
 import type { CreateSecretDto, SecretResponseDto } from '@eudiplo/sdk-core';
 
-/** A field a secret can be meant for, as `<Kind>:<path>`. */
+/** A field that may use a secret, as `<Kind>:<path>`. */
 export type SecretField = SecretResponseDto['uses'][number];
 
 /** Where the value of a secret comes from. */
@@ -24,7 +24,7 @@ const fieldLabels: Record<SecretField, string> = {
   'KmsConfig:providers.*.authorizeAuthData.*.value': 'KMS provider (CSC): authorization data',
 };
 
-/** Every field a secret can be meant for, in the order the form offers them. */
+/** Every field that may use a secret, in the order the form offers them. */
 export const SECRET_FIELDS = Object.keys(fieldLabels) as SecretField[];
 
 /** The name the page shows for a field; a field this client does not know shows as it is. */
@@ -57,11 +57,10 @@ export const VAULT_PATH_PATTERN = /^[A-Za-z0-9._~+=,:-]+(?:\/[A-Za-z0-9._~+=,:-]
 export const VAULT_KEY_PATTERN = /^[A-Za-z0-9._-]+$/;
 
 /**
- * Shown on every secrets page: secrets can be defined, but no field can name one yet, so the
- * fields and origins are stored and checked for form only.
+ * Shown on every secrets page: which fields can name a secret now, and that the others cannot yet.
  */
-export const NOT_IN_USE_NOTICE =
-  'No field reads a secret yet. EUDIPLO stores the fields and origins you choose and checks their form, but nothing uses the secret until a later version lets fields name it.';
+export const SECRET_USE_NOTICE =
+  'Webhook endpoints and attribute providers can name a secret as their API key. EUDIPLO then checks the fields and origins of the secret. The other fields cannot name a secret yet.';
 
 /**
  * The origin `text` names, normalized (`https://CRM.example:443` gives `https://crm.example`),
@@ -92,34 +91,84 @@ export const originValidator: ValidatorFn = (control: AbstractControl): Validati
   return { origin: 'Write scheme, host and port only, for example https://crm.example' };
 };
 
-/** What a secret is meant for: its fields and the origins its value is meant to be sent to. */
+/**
+ * A secret as the API returns it, without its value. `usedBy` comes with a single secret only:
+ * the resources of the tenant that name it, such as `webhook endpoint 'shop'`.
+ */
+export type Secret = SecretResponseDto;
+
+/**
+ * Where a secret may go: the fields that may use it, the origins its value may be sent to, or
+ * any address with `allowAnyDestination`. Without either, the value is sent nowhere.
+ */
 export interface SecretReach {
   uses: readonly string[];
   destinations?: readonly string[] | null;
+  allowAnyDestination?: boolean;
 }
 
 /**
- * Whether `next` is meant for more than `stored`: a field more, an origin more, or no limit on
- * the origins any longer. The backend then refuses to keep the stored value without it being
- * sent again, so the form asks for it. Mirrors `widens` in the backend's `tenant-secret.ts`.
+ * Whether `next` lets the value go where `stored` did not: a field more, or, unless `stored`
+ * already allowed any address, any address now or an origin more. Removing origins narrows.
+ * The backend then refuses to keep the stored value without it being sent again, so the form
+ * asks for it. Mirrors `widens` in the backend's `tenant-secret.ts`.
  */
 export function widens(stored: SecretReach, next: SecretReach): boolean {
   if (next.uses.some((field) => !stored.uses.includes(field))) return true;
+  if (stored.allowAnyDestination) return false;
+  if (next.allowAnyDestination) return true;
   const before = (stored.destinations ?? []).map((entry) => originOf(entry) ?? entry);
-  if (before.length === 0) return false;
   const after = (next.destinations ?? []).map((entry) => originOf(entry) ?? entry);
-  if (after.length === 0) return true;
   return after.some((origin) => !before.includes(origin));
 }
 
 /**
+ * Whether `next` takes away something the entries that name the secret may rely on: a field,
+ * an origin, or any address. The backend allows it, but such an entry may then stop sending
+ * its API key, so the form asks first.
+ */
+export function narrows(stored: SecretReach, next: SecretReach): boolean {
+  if (stored.uses.some((field) => !next.uses.includes(field))) return true;
+  if (stored.allowAnyDestination) return !next.allowAnyDestination;
+  if (next.allowAnyDestination) return false;
+  const after = (next.destinations ?? []).map((entry) => originOf(entry) ?? entry);
+  return (stored.destinations ?? [])
+    .map((entry) => originOf(entry) ?? entry)
+    .some((origin) => !after.includes(origin));
+}
+
+/**
+ * Why a field that names `secret` and sends its value to `url` is refused, or undefined when it
+ * is not. Mirrors `useRefusal` in the backend's `tenant-secret.ts`.
+ */
+export function secretUseRefusal(secret: Secret, field: string, url: string): string | undefined {
+  if (!(secret.uses as readonly string[]).includes(field)) {
+    return `Secret "${secret.id}" may not be used by this field: its uses do not list it. Edit the secret first.`;
+  }
+  if (secret.allowAnyDestination) return undefined;
+  const allowed = (secret.destinations ?? []).map((entry) => originOf(entry) ?? entry);
+  if (allowed.length === 0) {
+    return `Secret "${secret.id}" lists no origins and does not allow any address, so it is sent nowhere. Edit the secret first.`;
+  }
+  let origin: string | undefined;
+  try {
+    origin = url.trim() ? new URL(url.trim()).origin : undefined;
+  } catch {
+    origin = undefined;
+  }
+  // Without a URL yet there is nothing to compare; the URL field says what is missing.
+  if (origin === undefined || allowed.includes(origin)) return undefined;
+  return `Secret "${secret.id}" may be sent only to ${allowed.join(', ')}, not to ${origin}.`;
+}
+
+/**
  * Why the form needs a value: for a new secret, for a secret that had no stored value, or for
- * a stored value now meant for a field or origin it was not meant for. Undefined when an empty field keeps the value.
+ * a stored value that may now reach a field or origin it could not. Undefined when an empty field keeps the value.
  */
 export type ValueRequirement = 'new' | 'no-stored-value' | 'widened' | undefined;
 
 export function valueRequirement(
-  loaded: SecretResponseDto | undefined,
+  loaded: Secret | undefined,
   next: SecretReach & { type: SecretSourceType }
 ): ValueRequirement {
   if (next.type !== 'stored') return undefined;

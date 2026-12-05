@@ -46,7 +46,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/attribute-providers" \
   }'
 ```
 
-`auth` is required: use `{ "type": "none" }` or an API key that EUDIPLO sends in the named header. Check it in your endpoint. The API returns a literal key as `<redacted>` (a [secret reference](../operate/secret-references.md) as written) and keeps it when you send `<redacted>` back, as for [webhook endpoints](../reference/webhooks.md#webhook-endpoints). In the web client, open **Attribute Providers**.
+`auth` is required: use `{ "type": "none" }` or an API key that EUDIPLO sends in the named header. Instead of the key, `value` can name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) as `{ "secretRef": "<id>" }`. Check it in your endpoint. The API returns a literal key as `<redacted>` (a [secret reference](../operate/secret-references.md) as written) and keeps it when you send `<redacted>` back, as for [webhook endpoints](../reference/webhooks.md#webhook-endpoints). In the web client, open **Attribute Providers**.
 
 ## 3. Use it
 

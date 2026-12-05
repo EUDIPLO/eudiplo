@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ApiKeyValueFieldsComponent } from '../../../common/api-key-value-fields.component';
 import { ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -34,12 +35,14 @@ import { attributeProviderSchema } from '../../../utils/schemas';
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    ApiKeyValueFieldsComponent,
   ],
   templateUrl: './attribute-provider-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './attribute-provider-create.component.scss',
 })
 export class AttributeProviderCreateComponent extends ApiKeyEndpointFormComponent {
+  readonly secretField = 'AttributeProvider:auth.config.value' as const;
   protected readonly noun = 'attribute provider';
   protected readonly detailsTitle = 'Provider Details';
   protected readonly jsonTitle = 'Attribute Provider JSON';

@@ -41,6 +41,10 @@ export class TenantSecretEntity {
     @Column("json", { nullable: true })
     destinations?: string[] | null;
 
+    /** The value may go to any address the outbound URL policy allows. */
+    @Column("boolean", { default: false })
+    allowAnyDestination!: boolean;
+
     /** When the stored value was last written. */
     @Column({ type: "bigint", nullable: true, transformer: epochMilliseconds })
     valueUpdatedAt?: Date | null;

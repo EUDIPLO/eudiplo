@@ -22,13 +22,18 @@ export type TenantSecretSource =
 export interface TenantSecretSpec {
     description?: string | null;
     source: TenantSecretSource;
-    /** The fields it is meant for. */
+    /** The fields that may use it. */
     uses: SecretField[];
     /**
-     * The origins its value may be sent to. Without them, to any address
-     * the outbound URL policy allows.
+     * The origins its value may be sent to. A secret without them is sent
+     * nowhere, unless {@link allowAnyDestination} is set.
      */
     destinations?: string[] | null;
+    /**
+     * Lets the value go to any address the outbound URL policy allows,
+     * which whoever writes a field that names the secret then chooses.
+     */
+    allowAnyDestination?: boolean;
 }
 
 /** A secret a tenant defined. It never carries the value. */
@@ -115,16 +120,73 @@ export function readDestinations(
 
 /**
  * Whether `next` lets the value go where `stored` did not: a field more, an
- * origin more, or no limit on the origins any longer.
+ * origin more, or any address where the origins were limited before.
  */
-export function widens(
-    stored: Pick<TenantSecretSpec, "uses" | "destinations">,
-    next: Pick<TenantSecretSpec, "uses" | "destinations">,
-) {
+export function widens(stored: Reach, next: Reach) {
     if (next.uses.some((field) => !stored.uses.includes(field))) return true;
-    const before = stored.destinations;
-    if (!before || before.length === 0) return false;
-    const after = next.destinations;
-    if (!after || after.length === 0) return true;
-    return after.some((origin) => !before.includes(origin));
+    if (stored.allowAnyDestination) return false;
+    if (next.allowAnyDestination) return true;
+    const before = stored.destinations ?? [];
+    return (next.destinations ?? []).some((origin) => !before.includes(origin));
+}
+
+type Reach = Pick<
+    TenantSecretSpec,
+    "uses" | "destinations" | "allowAnyDestination"
+>;
+
+/** A field names a secret the tenant does not have. */
+export class TenantSecretUnknown extends Error {
+    constructor(readonly id: string) {
+        super(`the tenant has no secret '${id}'`);
+        this.name = "TenantSecretUnknown";
+    }
+}
+
+/** The secret is not meant for this field or this address. */
+export class TenantSecretRefused extends Error {
+    constructor(
+        readonly id: string,
+        reason: string,
+    ) {
+        super(`secret '${id}' is refused: ${reason}`);
+        this.name = "TenantSecretRefused";
+    }
+}
+
+/**
+ * Why `field` may not use the secret for a value sent to `destination`, or
+ * undefined when it may: the field must be one of `uses`, and the address
+ * must have one of the origins in `destinations`, unless the secret allows
+ * any destination. A secret with neither is sent nowhere.
+ */
+export function useRefusal(
+    secret: Reach,
+    field: string,
+    destination: string | undefined,
+): string | undefined {
+    if (!(secret.uses as readonly string[]).includes(field))
+        return `its uses do not list ${field}`;
+    if (secret.allowAnyDestination) return undefined;
+    const allowed = secret.destinations ?? [];
+    if (allowed.length === 0)
+        return "it lists no destinations and does not allow any destination";
+    let origin: string | undefined;
+    try {
+        origin = destination ? new URL(destination).origin : undefined;
+    } catch {
+        origin = undefined;
+    }
+    if (origin !== undefined && allowed.includes(origin)) return undefined;
+    return `it may be sent only to ${allowed.join(", ")}${origin ? `, not to ${origin}` : ""}`;
+}
+
+/** The secret is named by resources of the tenant and cannot be deleted. */
+export class TenantSecretInUse extends ConflictError {
+    constructor(id: string, usedBy: readonly string[]) {
+        super(
+            `Secret '${id}' is used by ${usedBy.join(", ")}. Change these first, then delete the secret.`,
+        );
+        this.name = "TenantSecretInUse";
+    }
 }

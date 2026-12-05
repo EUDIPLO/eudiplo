@@ -15,17 +15,17 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
-import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { confirmAndDelete } from '../../common/confirm-delete';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { getApiErrorMessage } from '../../utils/error-message';
 import {
-  NOT_IN_USE_NOTICE,
+  SECRET_USE_NOTICE,
   secretDeleteConfirmation,
   secretFieldLabel,
   SOURCE_LABELS,
+  type Secret,
 } from '../secret-form';
 import { SECRET_ROLES, SecretService } from '../secret.service';
 
@@ -50,9 +50,9 @@ export class SecretShowComponent implements OnInit {
   readonly writeRoles = SECRET_ROLES;
   readonly sourceLabels = SOURCE_LABELS;
   readonly fieldLabel = secretFieldLabel;
-  readonly notInUse = NOT_IN_USE_NOTICE;
+  readonly useNotice = SECRET_USE_NOTICE;
 
-  secret: SecretResponseDto | undefined;
+  secret: Secret | undefined;
   /** Set when the secret could not be loaded, so the page is not left blank. */
   loadError = '';
   /** While the secret is deleted, so a second click does not delete it again. */

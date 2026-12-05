@@ -110,7 +110,7 @@
           <h2 id="webhook-auth-heading">Authentication</h2>
           <p>
             How EUDIPLO identifies itself to the endpoint. An API key is sent in a header of your
-            choice and stored encrypted.
+            choice. Enter it here, or take it from a secret.
           </p>
         </div>
         <mat-card appearance="outlined">
@@ -131,23 +131,24 @@
                 <mat-error>{{ fieldError('authHeaderName') }}</mat-error>
               </mat-form-field>
 
-              <mat-form-field appearance="outline">
-                <mat-label>Header value</mat-label>
-                <input
-                  matInput
-                  formControlName="authHeaderValue"
-                  type="password"
-                  autocomplete="new-password"
-                  placeholder="secret-value"
-                />
-                <mat-icon matSuffix aria-hidden="true">lock</mat-icon>
-                @if (!create) {
-                  <mat-hint
-                    >Kept unless you enter a new key; enter it again for a new URL.</mat-hint
-                  >
-                }
-                <mat-error>{{ fieldError('authHeaderValue') }}</mat-error>
-              </mat-form-field>
+              <app-api-key-value-fields
+                [valueSource]="form.controls.authValueSource"
+                [headerValue]="form.controls.authHeaderValue"
+                [secretRef]="form.controls.authSecretRef"
+                [loadedStoredValue]="loadedStoredValue"
+                [secrets]="secrets"
+                [secretsLoading]="secretsLoading"
+                [secretsError]="secretsError"
+                [options]="secretOptions"
+                [unlisted]="unlistedSecretRef"
+                [chosen]="chosenSecret"
+                [headerValueError]="headerValueError"
+                [secretRefError]="secretRefError"
+                [fieldLabel]="secretFieldLabel"
+                [field]="secretField"
+                (retry)="loadSecrets()"
+                (createOpened)="creatingSecret = true"
+              />
             }
           </mat-card-content>
         </mat-card>
