@@ -1,9 +1,4 @@
-import {
-    ApiHideProperty,
-    ApiProperty,
-    ApiPropertyOptional,
-    ApiSchema,
-} from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from "@nestjs/swagger";
 import { Role } from "../../roles/role.enum.js";
 
 /**
@@ -45,7 +40,16 @@ export class ClientResponseDto {
             "List of issuance (credential) config IDs this client can use. Absent or null: all of them, including those created later. An empty list: none, so every credential offer of the client answers 403.",
     })
     allowedIssuanceConfigs?: string[] | null;
+}
 
-    @ApiHideProperty()
+/**
+ * The answer to `POST /api/client`. `@ApiSchema` is not inherited, so this
+ * schema keeps its own name and `ClientEntity` stays without the secret.
+ */
+export class CreatedClientResponseDto extends ClientResponseDto {
+    @ApiPropertyOptional({
+        description:
+            "The client secret. It is returned only now and cannot be read again. Absent when EUDIPLO takes over an existing Keycloak client without a `secret` in the request: that client keeps its secret.",
+    })
     clientSecret?: string;
 }
