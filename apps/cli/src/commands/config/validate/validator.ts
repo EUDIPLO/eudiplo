@@ -25,7 +25,10 @@ import {
     kmsNamedSecrets,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
-import type { SecretPolicy } from "@eudiplo/config-format/secret-policy.js";
+import {
+    type SecretPolicy,
+    secretSourceIdentity,
+} from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
     TenantVariableNamespaceRegistry,
@@ -36,7 +39,11 @@ import {
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
-import { readSecretFieldPlaceholders, specOf } from "../secret-fields.js";
+import {
+    filePointer,
+    readSecretFieldPlaceholders,
+    specOf,
+} from "../secret-fields.js";
 import { CLI_VALIDATED_REGISTRY, kindForSchemaFile } from "./registry.js";
 import {
     type FileSecretField,
@@ -150,6 +157,8 @@ export async function validateTenantDirectory(
         secretPolicy: options.secretPolicy,
         secretFields: [],
         kmsSecrets: new Set(),
+        secretSources: new Map(),
+        secretDocuments: [],
         resourceCounts: {},
         files: 0,
     };
@@ -167,7 +176,9 @@ export async function validateTenantDirectory(
                 state.secretFields,
                 state.secretPolicy,
                 state.kmsSecrets,
+                state.secretSources,
             ),
+            ...kmsReservedSecretSources(state),
         );
     // Files of retired kinds are skipped on import, with this warning.
     const warnings: ValidationIssue[] = [
@@ -206,6 +217,13 @@ interface TenantValidationState {
     secretFields: FileSecretField[];
     /** The secrets kms.json names, which other fields may not name. */
     kmsSecrets: Set<string>;
+    /**
+     * The sources the folder's secret documents read, by identity, with the
+     * ID of the secret: other fields may name them only by that ID.
+     */
+    secretSources: Map<string, string>;
+    /** The secret documents that read a source, for the kms.json check. */
+    secretDocuments: { file: string; id: string; source: string }[];
     resourceCounts: Record<string, number>;
     files: number;
 }
@@ -350,11 +368,10 @@ async function validateResourceFile(
         type: "tenant",
         tenantId: state.tenantId,
     });
-    const specPath = isConfigDocument(payload) ? "spec." : "";
     for (const issue of read.issues)
         errors.push({
             file: relativeFile,
-            path: `${specPath}${issue.path}`,
+            path: filePointer(payload, issue.at),
             message: issue.message,
         });
     payload = read.payload;
@@ -364,11 +381,17 @@ async function validateResourceFile(
     }
 
     // A bare kms.json, which the backend writes in this form: wrapped and
-    // upgraded as the backend's folder import does (bareFileVersion).
+    // upgraded as the backend's folder import does (bareFileVersion). Its
+    // issues still name paths of the file as written, without `/spec`.
+    const bare = !isConfigDocument(resolved);
+    const asWritten = (path: string) =>
+        bare && (path === "/spec" || path.startsWith("/spec/"))
+            ? path.slice("/spec".length) || "/"
+            : path;
     if (
         kind &&
         acceptsBareConfigFile(kind) &&
-        !isConfigDocument(resolved) &&
+        bare &&
         resolved &&
         typeof resolved === "object" &&
         !Array.isArray(resolved)
@@ -386,7 +409,7 @@ async function validateResourceFile(
                 for (const issue of blocking)
                     errors.push({
                         file: relativeFile,
-                        path: issue.path,
+                        path: asWritten(issue.path),
                         message: issue.message,
                     });
                 return false;
@@ -413,7 +436,7 @@ async function validateResourceFile(
         for (const issue of validate.errors ?? []) {
             errors.push({
                 file: relativeFile,
-                path: formatErrorPath(issue),
+                path: asWritten(formatErrorPath(issue)),
                 message: issue.message ?? "Invalid value",
             });
         }
@@ -440,15 +463,54 @@ async function validateResourceFile(
         const scope = { type: "tenant", tenantId: state.tenantId } as const;
         state.secretFields.push(
             ...secretFieldValues(kind, specOf(resolved), scope).map(
-                (field) => ({ file: relativeFile, field }),
+                (field) => ({
+                    file: relativeFile,
+                    // As the file is written: a bare kms.json has no spec.
+                    path: filePointer(payload, field.at),
+                    field,
+                }),
             ),
         );
         // As the backend, from the file before placeholders are resolved.
         if (kind === "KmsConfig")
             for (const secret of kmsNamedSecrets(specOf(payload)))
                 state.kmsSecrets.add(secret);
+        if (kind === "Secret")
+            recordSecretSource(state, relativeFile, specOf(resolved));
     }
     return true;
+}
+
+/** Notes the source a secret document reads, as the backend looks it up. */
+function recordSecretSource(
+    state: TenantValidationState,
+    file: string,
+    spec: unknown,
+) {
+    const id = (spec as { id?: unknown } | undefined)?.id;
+    const source = secretSourceIdentity(
+        (spec as { source?: unknown } | undefined)?.source,
+    );
+    if (typeof id !== "string" || source === undefined) return;
+    state.secretSources.set(source, id);
+    state.secretDocuments.push({ file, id, source });
+}
+
+/**
+ * The secret documents that read a source the tenant's kms.json names: the
+ * backend refuses them whatever their `uses`, since the KMS credential
+ * would stop being read once the secret exists.
+ */
+function kmsReservedSecretSources(
+    state: TenantValidationState,
+): ValidationIssue[] {
+    return state.secretDocuments
+        .filter(({ source }) => state.kmsSecrets.has(source))
+        .map(({ file, id }) => ({
+            file,
+            path: "/spec/source",
+            message: `secret '${id}' reads a source the tenant's kms.json names: tenant '${state.tenantId}' keeps it to the fields of KmsConfig, not Secret:source`,
+        }));
 }
 
 /**
@@ -469,22 +531,19 @@ function destinationsAreOrigins(
         valid = false;
         errors.push({
             file,
-            path: `spec.destinations.${index}`,
+            path: filePointer(document, ["destinations", index]),
             message: invalidDestinationsMessage([entry]),
         });
     });
     return valid;
 }
 
-function formatErrorPath(issue: ErrorObject): string | undefined {
-    const path = issue.instancePath.replace(/^\//, "").replaceAll("/", ".");
-    if (path) {
-        return path;
-    }
-    const missingProperty = (
-        issue.params as { missingProperty?: string } | undefined
-    )?.missingProperty;
-    return missingProperty;
+/**
+ * The JSON pointer of the value a schema error is about, as the backend's
+ * validation writes it (validateConfigDocument): `/` for the root.
+ */
+function formatErrorPath(issue: ErrorObject): string {
+    return issue.instancePath || "/";
 }
 
 /**
@@ -584,11 +643,10 @@ export async function validateInstanceKms(
         const read = readSecretFieldPlaceholders("KmsConfig", payload, {
             type: "instance",
         });
-        const specPath = isConfigDocument(payload) ? "spec." : "";
         for (const issue of read.issues)
             errors.push({
                 file,
-                path: `${specPath}${issue.path}`,
+                path: filePointer(payload, issue.at),
                 message: issue.message,
             });
         // Only the references matter here: a placeholder without a value
@@ -597,7 +655,11 @@ export async function validateInstanceKms(
         const resolved = resolveConfigVariables(read.payload, env, "none");
         const fields = secretFieldValues("KmsConfig", specOf(resolved.value), {
             type: "instance",
-        }).map((field) => ({ file, field }));
+        }).map((field) => ({
+            file,
+            path: filePointer(resolved.value, field.at),
+            field,
+        }));
         errors.push(...secretReferenceIssues(fields, secretPolicy, new Set()));
         const spec = specOf(read.payload);
         for (const issue of kmsCatalogueIssues(spec))

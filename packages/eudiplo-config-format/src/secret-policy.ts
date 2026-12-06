@@ -2,6 +2,10 @@ import { z } from "zod";
 import { TENANT_ID_PATTERN } from "./config-format.js";
 import { parseSecretReference, type SecretReference } from "./config-values.js";
 import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "./secret-destinations.js";
+import {
     inTenantVariableSpace,
     isTenantKeyVariable,
     TENANT_KEY_VARIABLE,
@@ -157,6 +161,36 @@ export function secretIdentity(reference: SecretReference): string {
         default:
             return reference.reference;
     }
+}
+
+/**
+ * The identity ({@link secretIdentity}) of the source a secret of a tenant
+ * reads, `{ type: "env", name }` or `{ type: "vault", mount, path, key }`;
+ * undefined for a stored secret or a source of another shape. The version
+ * of a Vault source is not part of it.
+ */
+export function secretSourceIdentity(source: unknown): string | undefined {
+    const read = source as Record<string, unknown> | null | undefined;
+    if (read?.type === "env" && typeof read.name === "string")
+        return `env:${read.name}`;
+    if (
+        read?.type === "vault" &&
+        typeof read.mount === "string" &&
+        typeof read.path === "string" &&
+        typeof read.key === "string"
+    )
+        return `vault:${read.mount}/${read.path}#${read.key}`;
+    return undefined;
+}
+
+/**
+ * Why a field of a tenant may not name a reference that the tenant's secret
+ * `owner` reads as its source: the secret's `uses` and `destinations`
+ * decide where that value goes, and a field cannot go around them by naming
+ * the source itself.
+ */
+export function secretSourceRefusal(owner: string): string {
+    return `it reads the source of the tenant's secret '${owner}', which a field can use only by naming the secret: { "secretRef": "${owner}" }`;
 }
 
 /** `<Kind>:<path>`, the path with `*` for any array index or key. */
@@ -611,14 +645,15 @@ function readBoundGrant(
         }
         return true;
     });
+    // Read as a tenant's secret reads its destinations: an origin as URL
+    // writes it, so a grant matches the origin of the address it is sent to.
     const destinations = new Set<string>();
     for (const destination of grant.destinations) {
-        const found = origin(destination);
-        if (found && found === destination.replace(/\/$/, ""))
-            destinations.add(found);
+        const read = readDestinations([destination]);
+        if ("origins" in read) destinations.add(read.origins[0]);
         else
             issues.push(
-                `${at}.destinations: '${destination}' is no origin; write scheme, host and port only, for example https://csc.example.eu`,
+                `${at}.destinations: ${invalidDestinationsMessage(read.invalid)}`,
             );
     }
     return {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { envSource } from "../../../test/secrets/secret-test-sources.js";
+import {
+    envSource,
+    secretSourceOwners,
+} from "../../../test/secrets/secret-test-sources.js";
 import { SecretPolicy } from "../secrets/application/secret-policy.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import {
@@ -113,6 +116,37 @@ describe("keyChainPrivateKeys", () => {
             },
         ]);
         expect(JSON.stringify(read?.refused)).not.toContain("operator-d-value");
+    });
+
+    it("reports a reference to the source of a secret of the tenant", async () => {
+        // A secret cannot read the tenant's key variables today; the rule
+        // holds for this field all the same.
+        const tracked = new SecretReferences(
+            new SecretResolver(
+                SecretPolicy.empty([
+                    envSource({ EUDIPLO_ACME__KEY_ROOT_D: "root-d-value" }),
+                ]),
+                DEFAULT_SECRET_RESOLVER_OPTIONS,
+            ),
+        );
+        tracked.trackSources(
+            secretSourceOwners({
+                acme: { root: "${env:EUDIPLO_ACME__KEY_ROOT_D}" },
+            }),
+        );
+        const read = await keyChainPrivateKeys(
+            tracked,
+            "acme",
+            "KeyChain",
+            spec("${env:EUDIPLO_ACME__KEY_ROOT_D}"),
+        );
+        expect(read?.refused).toEqual([
+            {
+                path: "/keySource/jwk/d",
+                message: expect.stringContaining('{ "secretRef": "root" }'),
+            },
+        ]);
+        expect(JSON.stringify(read)).not.toContain("root-d-value");
     });
 
     it("reports an unset variable and a malformed reference", async () => {

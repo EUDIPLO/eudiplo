@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { escapeConfigPlaceholders } from "@eudiplo/config-format/config-values.js";
 import {
     BadRequestException,
+    ForbiddenException,
     Injectable,
     InternalServerErrorException,
     Logger,
@@ -37,6 +38,10 @@ import {
     pickDefaultAccessKeyChain,
 } from "./domain/default-access-key-chain.js";
 import { KeyChainInUseError } from "./domain/key-chain-reference.js";
+import {
+    PRIVATE_KEY_EXPORT_DISABLED,
+    privateKeyExportAllowed,
+} from "./domain/private-key-export.js";
 import { toPublicJwk } from "./domain/public-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
 import {
@@ -431,6 +436,12 @@ export class KeyChainService {
         const storedKey = keyChain.hasInternalCa()
             ? keyChain.rootJwk!
             : keyChain.activeJwk;
+        const databaseHeld = this.isDatabaseHeld(keyChain);
+        // The export is an import body, which needs the private key of a
+        // database-held key; without it there is nothing to import.
+        if (databaseHeld && !privateKeyExportAllowed(this.configService)) {
+            throw new ForbiddenException(PRIVATE_KEY_EXPORT_DISABLED);
+        }
 
         // Nullable columns come back as null; the import schema only accepts
         // an absent field, so leave them out to keep the export importable.
@@ -447,7 +458,7 @@ export class KeyChainService {
             // For external KMS providers the entity stores the public JWK;
             // strip private components defensively so a key that belongs
             // to a KMS can never leave through this endpoint.
-            key: (this.isDatabaseHeld(keyChain)
+            key: (databaseHeld
                 ? storedKey
                 : this.getPublicJwk(storedKey)) as KeyChainExportDto["key"],
             kmsProvider: keyChain.kmsProvider,

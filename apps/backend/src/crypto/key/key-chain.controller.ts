@@ -298,7 +298,8 @@ export class KeyChainController {
 
     /**
      * Export a key chain in config-import-compatible format.
-     * The response includes private key material; `eudiplo config upgrade`
+     * The response includes private key material, so a database-held key
+     * chain is exported only with `KEY_CHAIN_PRIVATE_KEY_EXPORT`; `eudiplo config upgrade`
      * turns a saved export into a configuration document. Because of that it
      * requires the same roles as the configuration export instead of the
      * key chain management roles.
@@ -308,14 +309,17 @@ export class KeyChainController {
     @ApiOperation({
         summary: "Export a key chain as an import request body",
         description:
-            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
+            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key, and only when the operator set `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; without it, which is the default, the export is refused with 403. For external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,
         description: "Key chain export data",
         type: KeyChainExportDto,
     })
-    @ApiResponse({ status: 403, description: KEYS_EXPORT_REQUIRED })
+    @ApiResponse({
+        status: 403,
+        description: `${KEYS_EXPORT_REQUIRED} Also returned for a key chain held in the database while \`KEY_CHAIN_PRIVATE_KEY_EXPORT\` is not set.`,
+    })
     @ApiResponse({ status: 404, description: "Key chain not found" })
     export(
         @Token() token: TokenPayload,

@@ -53,6 +53,7 @@ import {
     isKeyChainReferenceKind,
     keyChainReferenceId,
 } from "../../crypto/key/domain/key-chain-reference.js";
+import { privateKeyExportAllowed } from "../../crypto/key/domain/private-key-export.js";
 import {
     type KeyChainEntity,
     KeyUsage,
@@ -649,9 +650,10 @@ export class ConfigBundleService {
     /**
      * Exports one resource as a configuration document: the format of the
      * files in the config folder and of the documents in a bundle. Secrets
-     * become placeholders like in the bundle export, but a key chain held in
-     * the database keeps its private keys, like `GET /key-chain/{id}/export`,
-     * so importing the document restores the same keys.
+     * become placeholders like in the bundle export. A key chain held in the
+     * database keeps its private keys only with `KEY_CHAIN_PRIVATE_KEY_EXPORT`,
+     * so importing the document restores the same keys; otherwise its key
+     * source is `required`, as in the bundle export.
      */
     async exportDocument(
         tenantId: string,
@@ -674,7 +676,8 @@ export class ConfigBundleService {
             kind,
             id,
             spec,
-            // A client names a placeholder for its secret; key chains keep their keys.
+            // A client names a placeholder for its secret; a key chain names
+            // its keys by its key source.
             kind !== "Client" && kind !== "KeyChain",
         );
         await this.rewriteAssetReferences(tenantId, documents);
@@ -696,16 +699,21 @@ export class ConfigBundleService {
             });
             return client ? this.clientSpec(client, []) : undefined;
         }
-        // The tenant's encryption key chain is system-owned, not configuration.
-        if (
-            kind === "KeyChain" &&
-            (await this.keyChains.countBy({
+        if (kind === "KeyChain") {
+            // The tenant's encryption key chain is system-owned, not configuration.
+            const keyChain = await this.keyChains.findOneBy({
                 tenantId,
                 id,
                 usage: KeyUsage.Sign,
-            })) === 0
-        ) {
-            return undefined;
+            });
+            // Keys held in the database leave only when the operator allows
+            // it; otherwise the key source is `required`, as in a bundle.
+            return keyChain
+                ? this.keyChainSpec(
+                      keyChain,
+                      privateKeyExportAllowed(this.configService),
+                  )
+                : undefined;
         }
         return this.storedSpec(tenantId, kind, id);
     }
@@ -993,7 +1001,7 @@ export class ConfigBundleService {
                 result.document.kind === "KmsConfig" &&
                 !startupFolder &&
                 !skipped
-                    ? this.kmsTenantConfigService.refusedSetting(
+                    ? await this.kmsTenantConfigService.refusedSetting(
                           tenantId,
                           result.document.spec,
                       )
@@ -3716,7 +3724,9 @@ export class ConfigBundleService {
     /**
      * The persisted configuration of one resource in the fields of its spec.
      * Client secrets are the stored hashes and key chains held in the
-     * database carry their private keys.
+     * database carry their private keys, which only the plan comparison may
+     * see: an export of a key chain goes through `exportSpec`, which follows
+     * `KEY_CHAIN_PRIVATE_KEY_EXPORT`.
      */
     private async storedSpec(
         tenantId: string,

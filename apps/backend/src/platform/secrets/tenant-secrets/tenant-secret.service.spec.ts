@@ -287,6 +287,28 @@ describe("TenantSecretService", () => {
             ).rejects.toThrow(/it is no reference of tenant 'acme' itself/);
         });
 
+        it("refuses a source the tenant's kms.json keeps, also for KMS uses only", async () => {
+            const references = stubSecretReferences().secrets;
+            references.reserve({
+                reservedFor: (reference, use) =>
+                    reference.source === "vault" &&
+                    reference.path === "eudiplo/acme/kms" &&
+                    !use.field.startsWith("KmsConfig:")
+                        ? "KmsConfig"
+                        : undefined,
+            });
+            const { service } = setup(references);
+
+            await expect(
+                service.create("acme", {
+                    ...vault("eudiplo/acme/kms"),
+                    uses: ["KmsConfig:providers.*.vaultToken"],
+                }),
+            ).rejects.toThrow(
+                "source: ${vault:kv/eudiplo/acme/kms#token} is refused: tenant 'acme' keeps it to the fields of KmsConfig, not Secret:source",
+            );
+        });
+
         it("refuses a path that would read another secret", async () => {
             const { service } = setup();
 

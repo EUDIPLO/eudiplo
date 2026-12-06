@@ -17,6 +17,7 @@ import {
     KeyChainInUseError,
     type KeyChainReference,
 } from "./domain/key-chain-reference.js";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "./domain/private-key-export.js";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
 import { KeyChainController } from "./key-chain.controller.js";
 import { KeyChainService } from "./key-chain.service.js";
@@ -57,8 +58,18 @@ function keyChain(overrides: Partial<KeyChainEntity>): KeyChainEntity {
     });
 }
 
-function serviceFor(entity: KeyChainEntity, providerType: string) {
+function serviceFor(
+    entity: KeyChainEntity,
+    providerType: string,
+    privateKeyExport = true,
+) {
     const service = Object.create(KeyChainService.prototype) as any;
+    service.configService = {
+        get: (name: string) =>
+            name === KEY_CHAIN_PRIVATE_KEY_EXPORT
+                ? privateKeyExport
+                : undefined,
+    };
     service.keyChainRepository = {
         findOne: vi.fn().mockResolvedValue(entity),
     };
@@ -77,6 +88,40 @@ describe("KeyChainService.export", () => {
         const exported = await service.export("tenant", "key");
 
         expect(exported.key.d).toBe(privateJwk.d);
+    });
+
+    it("refuses a database-held key chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(keyChain({}), "db", false);
+
+        await expect(service.export("tenant", "key")).rejects.toThrow(
+            new ForbiddenException(
+                "The private key of this key chain is held in the database, and this instance does not export private keys. The operator can allow it with KEY_CHAIN_PRIVATE_KEY_EXPORT=true.",
+            ),
+        );
+    });
+
+    it("refuses a database-held internal chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(
+            keyChain({ rootJwk, rootCertificate: "root" }),
+            "db",
+            false,
+        );
+
+        await expect(service.export("tenant", "key")).rejects.toThrow(
+            ForbiddenException,
+        );
+    });
+
+    it("exports an external KMS key chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(
+            keyChain({ kmsProvider: "vault", externalKeyId: "vault-key" }),
+            "vault",
+            false,
+        );
+
+        const exported = await service.export("tenant", "key");
+
+        expect(exported.key).not.toHaveProperty("d");
     });
 
     it("never exports private material of an external KMS key chain", async () => {

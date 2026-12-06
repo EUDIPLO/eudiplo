@@ -308,7 +308,14 @@ export class TenantSecretService {
         const reference = sourceReference(source);
         if (reference === undefined) return;
         try {
-            this.references.assertOwn(reference, tenantId, uses);
+            // The source itself counts as a use: a reference a kind keeps to
+            // itself, such as a credential of the tenant's kms.json, cannot
+            // become a secret, whatever its uses. Every field naming the
+            // reference would stop reading it once the secret exists.
+            this.references.assertOwn(reference, tenantId, [
+                ...uses,
+                SECRET_SOURCE_USE,
+            ]);
         } catch (error) {
             if (
                 error instanceof SecretReferenceRefusedError ||
@@ -321,6 +328,9 @@ export class TenantSecretService {
 }
 
 const NEW_VALUE_REQUIRED = "source.value: a new stored secret needs a value";
+
+/** The use of a reference as a secret's source, for reservations. */
+const SECRET_SOURCE_USE = "Secret:source";
 
 /**
  * Why a replace that sends no value cannot keep the stored one, or

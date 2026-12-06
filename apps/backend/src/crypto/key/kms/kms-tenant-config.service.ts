@@ -88,27 +88,28 @@ export class KmsTenantConfigService {
      * Refuses a credential that is a secret reference this tenant's policy
      * does not let it name, for the address the provider sends it to. The
      * tenant writes both the reference and that address, so a reference
-     * outside its own namespace, or bound to another address, is refused.
+     * outside its own namespace, or bound to another address, is refused, and
+     * so is one that reads the source of a secret of the tenant.
      *
      * @throws BadRequestException naming the credential
      */
-    private assertCredentialReferences(
+    private async assertCredentialReferences(
         tenantId: string,
         config: KmsConfig,
-    ): void {
-        const refusal = this.credentialReferenceRefusal(tenantId, config);
+    ): Promise<void> {
+        const refusal = await this.credentialReferenceRefusal(tenantId, config);
         if (refusal) throw new BadRequestException(refusal);
     }
 
     /** Why a credential reference of `config` is refused, or undefined. */
-    private credentialReferenceRefusal(
+    private async credentialReferenceRefusal(
         tenantId: string,
         config: KmsConfig,
-    ): string | undefined {
+    ): Promise<string | undefined> {
         for (const [index, provider] of config.providers.entries()) {
             for (const credential of kmsCredentials(provider)) {
                 try {
-                    this.secrets.assertAllowed(
+                    await this.secrets.assertAllowed(
                         credential.value,
                         kmsCredentialUse(
                             { type: "tenant", tenantId },
@@ -258,7 +259,10 @@ export class KmsTenantConfigService {
      * as the redaction marker keeps the stored value of the same provider, as
      * long as the address it is sent to stays the same.
      */
-    updateTenantConfig(tenantId: string, config: KmsConfig): KmsConfig {
+    async updateTenantConfig(
+        tenantId: string,
+        config: KmsConfig,
+    ): Promise<KmsConfig> {
         let restored: KmsConfig;
         try {
             restored = restoreKmsSecrets(
@@ -283,13 +287,14 @@ export class KmsTenantConfigService {
      * placeholder, a kept one whose variable is unset or may not be used, a
      * new file of the backend's host or one that is not listed, or an
      * `aws-kms` provider without credentials, or a credential that is a
-     * secret reference the tenant's policy refuses. For plans; says nothing about
-     * a configuration that is invalid in another way.
+     * secret reference the tenant's policy refuses or that reads the source of
+     * a secret of the tenant. For plans; says nothing about a configuration
+     * that is invalid in another way.
      */
-    refusedSetting(
+    async refusedSetting(
         tenantId: string,
         config: unknown,
-    ): RefusedKmsSetting | undefined {
+    ): Promise<RefusedKmsSetting | undefined> {
         try {
             const stored = this.getTenantConfig(tenantId);
             assertNoNewKmsPlaceholders(config as KmsConfig, stored);
@@ -314,7 +319,10 @@ export class KmsTenantConfigService {
         const referenceRefusal = Array.isArray(
             (config as Partial<KmsConfig> | null)?.providers,
         )
-            ? this.credentialReferenceRefusal(tenantId, config as KmsConfig)
+            ? await this.credentialReferenceRefusal(
+                  tenantId,
+                  config as KmsConfig,
+              )
             : undefined;
         if (referenceRefusal)
             return { code: "KMS_SETTING_REFUSED", message: referenceRefusal };
@@ -369,7 +377,10 @@ export class KmsTenantConfigService {
      * assertNoNewKmsPlaceholders, assertNoNewKmsServerFiles,
      * assertNoNewKmsInstanceCredentials).
      */
-    saveTenantConfig(tenantId: string, config: KmsConfig): KmsConfig {
+    async saveTenantConfig(
+        tenantId: string,
+        config: KmsConfig,
+    ): Promise<KmsConfig> {
         const path = this.getTenantConfigPath(tenantId);
         if (!path) {
             throw new NotFoundException("CONFIG_FOLDER is not configured");
@@ -399,7 +410,7 @@ export class KmsTenantConfigService {
         }
         // Every reference, also one the stored file holds: its address may
         // have changed, or the policy since it was stored.
-        this.assertCredentialReferences(tenantId, validatedConfig);
+        await this.assertCredentialReferences(tenantId, validatedConfig);
         // Nothing is written that the tenant could not load afterwards.
         this.kmsConfigService.resolveTenantConfig(
             validatedConfig,

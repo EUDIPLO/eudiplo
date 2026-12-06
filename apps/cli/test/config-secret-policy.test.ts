@@ -39,7 +39,7 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(code).toBe(1);
         expect(output.stdout).toContain("webhook-endpoints/shop.json");
         expect(output.stdout).toContain(
-            "auth.config.value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
+            "/spec/auth/config/value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
         );
     });
 
@@ -167,6 +167,126 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(output.stdout).not.toContain("kms.json\n");
     });
 
+    it("keeps the source of a secret document to the secret, as the backend does", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "acme", "secrets", "shop-key.json"),
+            document("Secret", {
+                id: "shop-key",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                destinations: ["https://shop.example"],
+                source: { type: "env", name: "EUDIPLO_ACME__SHOP_KEY" },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+        await writeClient(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const refusal =
+            '${env:EUDIPLO_ACME__SHOP_KEY} is refused: it reads the source of the tenant\'s secret \'shop-key\', which a field can use only by naming the secret: { "secretRef": "shop-key" }';
+        expect(output.stdout).toContain(`webhook-endpoints/shop.json`);
+        expect(output.stdout).toContain(`clients/shop.json`);
+        expect(output.stdout.split(refusal)).toHaveLength(3);
+    });
+
+    it("keeps a Vault source of a secret document to the secret in every version, not the key next to it", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "acme", "secrets", "crm.json"),
+            document("Secret", {
+                id: "crm",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                allowAnyDestination: true,
+                source: {
+                    type: "vault",
+                    mount: "kv",
+                    path: "eudiplo/acme/crm",
+                    key: "token",
+                },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/acme/crm#token@2}");
+
+        const refused = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(refused).toBe(1);
+        expect(output.stdout).toContain(
+            '${vault:kv/eudiplo/acme/crm#token@2} is refused: it reads the source of the tenant\'s secret \'crm\', which a field can use only by naming the secret: { "secretRef": "crm" }',
+        );
+
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/acme/crm#other}");
+        output.stdout = "";
+        const passed = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(output.stdout).toContain("PASS acme");
+        expect(passed).toBe(0);
+    });
+
+    it("refuses a secret document that reads a source of kms.json, as the backend does", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeTenantKms(cwd, "acme", "${env:EUDIPLO_ACME__KMS_TOKEN}");
+        await writeJson(
+            join(cwd, "acme", "secrets", "kms.json"),
+            document("Secret", {
+                id: "kms",
+                uses: ["KmsConfig:providers.*.vaultToken"],
+                allowAnyDestination: true,
+                source: { type: "env", name: "EUDIPLO_ACME__KMS_TOKEN" },
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(output.stdout).toContain("secrets/kms.json");
+        expect(output.stdout).toContain(
+            "keeps it to the fields of KmsConfig, not Secret:source",
+        );
+    });
+
+    it("checks each tenant folder against its own secret documents only", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeTenant(cwd, "beta");
+        await writeJson(
+            join(cwd, "beta", "secrets", "shop-key.json"),
+            document("Secret", {
+                id: "shop-key",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                allowAnyDestination: true,
+                source: { type: "env", name: "EUDIPLO_BETA__SHOP_KEY" },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(output.stdout).toContain("PASS acme");
+        expect(output.stdout).toContain("PASS beta");
+        expect(code).toBe(0);
+    });
+
     it("reports a malformed reference without its text", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
@@ -183,6 +303,26 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(output.stdout).not.toContain("not-a-name");
     });
 
+    it("names the path below spec in a global kms.json written as a document", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "kms.json"),
+            document(
+                "KmsConfig",
+                vaultProvider("${vault:kv/operator/kms#token}"),
+            ),
+        );
+        await writePolicy(cwd, {});
+
+        expect(
+            await runCli(["config", "validate", "tenants", cwd], context),
+        ).toBe(1);
+        expect(output.stdout).toContain(
+            "/spec/providers/0/vaultToken: ${vault:kv/operator/kms#token} is refused",
+        );
+    });
+
     it("checks the global kms.json as the instance's, which may name any variable", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
@@ -197,7 +337,7 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(refused).toBe(1);
         expect(output.stdout).toContain("FAIL instance (global kms.json)");
         expect(output.stdout).toContain(
-            "providers[0].vaultToken: ${vault:kv/operator/kms#token} is refused: the source 'vault' is not configured on this instance",
+            "/providers/0/vaultToken: ${vault:kv/operator/kms#token} is refused: the source 'vault' is not configured on this instance",
         );
         expect(output.stdout).toContain("in the global kms.json.");
 
@@ -489,7 +629,7 @@ describe("eudiplo config secret-policy suggest", () => {
             problems: [
                 {
                     file: "beta/clients/shop.json",
-                    path: "secret",
+                    path: "/spec/secret",
                     message: expect.stringContaining(
                         "a malformed env reference",
                     ),
@@ -564,7 +704,7 @@ describe("eudiplo config secret-policy suggest", () => {
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("Move these");
         expect(output.stdout).toContain(
-            "gamma/webhook-endpoints/shop.json auth.config.value: ${vault:kv/gamma/shop#key} is refused: the source 'vault' is not configured on this instance",
+            "gamma/webhook-endpoints/shop.json /spec/auth/config/value: ${vault:kv/gamma/shop#key} is refused: the source 'vault' is not configured on this instance",
         );
 
         // Nor for a mount SECRET_VAULT_MOUNTS does not list.
@@ -632,7 +772,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/webhook-endpoints/shop.json",
-                path: "auth.config.value",
+                path: "/spec/auth/config/value",
                 message:
                     "${vault:kv/eudiplo/beta/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own",
             },
@@ -670,7 +810,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/clients/shop.json",
-                path: "secret",
+                path: "/spec/secret",
                 message:
                     "${env:SHOP_KEY} is refused: tenant 'acme' may use it only in WebhookEndpoint:auth.config.value, not in Client:secret",
             },
@@ -798,19 +938,19 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/clients/shop.json",
-                path: "secret",
+                path: "/spec/secret",
                 message:
                     "${vault:kv/eudiplo/acme/keys/root#d} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not Client:secret",
             },
             {
                 file: "acme/key-chains/root.json",
-                path: "keySource.jwk.d",
+                path: "/spec/keySource/jwk/d",
                 message:
                     "${vault:kv/eudiplo/beta/keys/root#d} is refused: a key chain's private key is kept among the tenant's keys: name a secret below kv/eudiplo/acme/keys/",
             },
             {
                 file: "acme/webhook-endpoints/shop.json",
-                path: "auth.config.value",
+                path: "/spec/auth/config/value",
                 message:
                     "${env:EUDIPLO_ACME__KEY_ROOT} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not WebhookEndpoint:auth.config.value",
             },
@@ -861,7 +1001,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(JSON.parse(output.stdout).problems).toEqual([
             {
                 file: "acme/kms.json",
-                path: "providers[0].vaultToken",
+                path: "/providers/0/vaultToken",
                 message: expect.stringContaining(
                     "${EUDIPLO_ACME__TOKEN} in a secret field is read when it is used and has no default",
                 ),
@@ -899,7 +1039,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("->");
         expect(output.stdout).toContain(
-            "acme/webhook-endpoints/shop.json auth.config.value: ${env:EUDIPLO_ACME__KMS_TOKEN} is refused: tenant 'acme' keeps it to the fields of KmsConfig",
+            "acme/webhook-endpoints/shop.json /spec/auth/config/value: ${env:EUDIPLO_ACME__KMS_TOKEN} is refused: tenant 'acme' keeps it to the fields of KmsConfig",
         );
     });
 
@@ -918,7 +1058,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("KMS_ID ->");
         expect(output.stdout).toContain(
-            "acme/kms.json providers[0].id: the identifiers of a tenant kms.json cannot hold a placeholder",
+            "acme/kms.json /providers/0/id: the identifiers of a tenant kms.json cannot hold a placeholder",
         );
     });
 

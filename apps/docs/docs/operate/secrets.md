@@ -55,20 +55,36 @@ The request is answered with `400` and the reason, for example when:
   the private key of a key chain reads;
 - the instance has no Vault server set (`SECRET_VAULT_ADDRESS`), or does not
   list the mount;
-- the tenant's `kms.json` names the same secret, or cannot be read, and
-  `uses` lists a field outside the KMS configuration
+- the tenant's `kms.json` names the same secret, or cannot be read, also
+  when `uses` lists only fields of the KMS configuration: the credential
+  would stop being read once the secret exists
   ([grants](secret-references.md#grants)).
 
 Creating or replacing a secret checks the source and does not read it.
 
-While a secret reads a source, the API key of a webhook endpoint or attribute
-provider and an upstream client secret can use that source only by naming the
-secret: the same variable or Vault key written into the field as a
-[secret reference](secret-references.md) (`${env:…}`, `${vault:…}`) is
-refused with `400`, when the entry is written and when its value is sent.
-The other secret fields, such as KMS credentials, do not know the tenant's
-secrets: whoever may write them can still name any of the tenant's own
-references ([grants](secret-references.md#grants)).
+While a secret reads a source, a field of the tenant can use that source only
+by naming the secret. The same variable or Vault key, in any version, written
+into a secret field as a [secret reference](secret-references.md)
+(`${env:…}`, `${vault:…}`) is refused. This holds for every secret field:
+the API key of a webhook endpoint or attribute provider, an upstream client
+secret, KMS provider credentials, the status list publication key, and, in
+an imported document, a client secret, the private key `d` of a key chain and
+`source.value` of another stored secret. A request to a resource API or to
+`POST /api/config-bundles/import` is refused with `400`, naming the secret to
+use instead (`{ "secretRef": "<id>" }`); a tenant folder in `CONFIG_FOLDER`
+reports the refusal in the log of the startup or reattach import. The
+tenant's secrets are looked up when the field is checked, so every replica
+refuses it as soon as the secret is stored.
+
+A field written before the secret was defined keeps its reference, and its
+value is no longer read: a webhook is not sent ("the API key of the webhook
+could not be read"), the upstream login of a chained authorization server
+ends with `server_error`, a status list is not published, and an operation of
+the KMS provider fails with the provider's credential error. The backend's log
+names the reference and the secret to name instead, never a value; so does
+the error of a status list publication. Other providers, tenants and the
+instance keep working. Replace the reference with the secret where the field
+can name one, or delete the secret.
 
 ## Use a secret in a field
 
@@ -151,7 +167,10 @@ name it.
   `${EUDIPLO_ACME__CRM_TOKEN}` or `${vault:kv/eudiplo/acme/crm#token}`. A
   reference is read once, when the document is applied; the secret then
   stores the value encrypted, not the reference. To have the value read each
-  time it is used, write an `env` or `vault` source instead.
+  time it is used, write an `env` or `vault` source instead. A reference
+  that another secret of the tenant reads as its source is refused
+  ([sources](#sources)), also when that secret is the one the document
+  replaces.
 - Leave `source.value` out to keep the stored value. A new stored secret
   needs it, and so does one that gets a field in `uses`, an origin or
   `allowAnyDestination` (plan issue `SECRET_VALUE_REQUIRED`).

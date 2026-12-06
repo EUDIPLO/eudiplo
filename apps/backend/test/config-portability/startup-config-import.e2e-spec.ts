@@ -2374,7 +2374,7 @@ describe("startup configuration reconciliation", () => {
                 }));
 
         try {
-            kmsConfig.saveTenantConfig("demo", es384Only as any);
+            await kmsConfig.saveTenantConfig("demo", es384Only as any);
             for (const spec of [internalChain, importedKey]) {
                 expect(
                     issues(
@@ -2431,7 +2431,7 @@ describe("startup configuration reconciliation", () => {
 
             // A key chain applied before the provider was narrowed is left alone.
             await apply.apply("demo", keyChainBundle(internalChain), "upsert");
-            kmsConfig.saveTenantConfig("demo", es384Only as any);
+            await kmsConfig.saveTenantConfig("demo", es384Only as any);
             const unchanged = await service.plan(
                 "demo",
                 keyChainBundle(internalChain),

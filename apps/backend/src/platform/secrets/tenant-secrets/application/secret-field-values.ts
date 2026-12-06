@@ -1,11 +1,9 @@
-import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
 import type { SecretReferences } from "../../application/secret-references.js";
 import { SecretMissingError } from "../../domain/secret-errors.js";
 import {
     isSecretRef,
     type SecretFieldValue,
 } from "../../domain/secret-field-value.js";
-import { secretIdentity } from "../../domain/secret-identity.js";
 import type { SecretUse } from "../../domain/secret-use.js";
 import { SecretValue } from "../../domain/secret-value.js";
 import {
@@ -30,9 +28,8 @@ export const SECRET_FIELD_VALUES = Symbol("SECRET_FIELD_VALUES");
  * one of the tenant's own that no kind keeps from that field.
  *
  * A secret reference written into the field (`${env:…}`, `${vault:…}`) is
- * refused when it reads the source of one of the tenant's secrets: the
- * secret's `uses` and `destinations` then decide where the value goes, and
- * a field cannot go around them by naming the source itself.
+ * checked by `SecretReferences`, which also refuses one that reads the
+ * source of one of the tenant's secrets, as it does in every secret field.
  */
 export class SecretFieldValues {
     constructor(
@@ -50,11 +47,8 @@ export class SecretFieldValues {
         value: SecretFieldValue,
         use: SecretUse,
     ): Promise<void> {
-        if (!isSecretRef(value)) {
-            await this.assertNoSecretSource(value, use);
-            this.references.assertAllowed(value, use);
-            return;
-        }
+        if (!isSecretRef(value))
+            return this.references.assertAllowed(value, use);
         const tenantId = tenantOf(use, value.secretRef);
         const secret = await this.repo.findForTenant(tenantId, value.secretRef);
         if (!secret) throw new TenantSecretUnknown(value.secretRef);
@@ -73,10 +67,7 @@ export class SecretFieldValues {
         value: SecretFieldValue,
         use: SecretUse,
     ): Promise<SecretValue> {
-        if (!isSecretRef(value)) {
-            await this.assertNoSecretSource(value, use);
-            return this.references.valueOf(value, use);
-        }
+        if (!isSecretRef(value)) return this.references.valueOf(value, use);
         const tenantId = tenantOf(use, value.secretRef);
         const read = await this.repo.readValue(tenantId, value.secretRef);
         if (!read) throw new TenantSecretUnknown(value.secretRef);
@@ -87,33 +78,6 @@ export class SecretFieldValues {
         if (read.value === null)
             throw new SecretMissingError(`secret '${value.secretRef}'`);
         return new SecretValue(read.value);
-    }
-
-    /**
-     * @throws TenantSecretRefused when `value` is a secret reference that
-     * reads the source of one of the tenant's secrets
-     */
-    private async assertNoSecretSource(
-        value: string,
-        use: SecretUse,
-    ): Promise<void> {
-        if (use.scope.type !== "tenant" || !this.references.isReference(value))
-            return;
-        const parsed = parseSecretReference(value);
-        // A malformed reference is refused by the caller's next check.
-        if (!parsed?.ok) return;
-        const identity = secretIdentity(parsed.reference);
-        const secrets = await this.repo.listForTenant(use.scope.tenantId);
-        const owner = secrets.find((secret) => {
-            const source = sourceReference(secret.source);
-            const read = source ? parseSecretReference(source) : undefined;
-            return read?.ok && secretIdentity(read.reference) === identity;
-        });
-        if (owner)
-            throw new TenantSecretRefused(
-                owner.id,
-                `it reads ${value}, which a field can use only by naming the secret: { "secretRef": "${owner.id}" }`,
-            );
     }
 
     private assertUse(secret: TenantSecret, use: SecretUse): void {

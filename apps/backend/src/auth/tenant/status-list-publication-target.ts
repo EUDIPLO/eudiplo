@@ -38,18 +38,18 @@ export function statusListPublicationSecretUse(
  *
  * @throws BadRequestException naming the field and the reason
  */
-export function assertStatusListPublicationTarget(
+export async function assertStatusListPublicationTarget(
     secrets: SecretReferences,
     outbound: Pick<OutboundUrlPolicyService, "refusedUrl">,
     tenantId: string,
     target: StatusListPublication,
     path = "statusListPublication",
-): void {
+): Promise<void> {
     const refused = outbound.refusedUrl(target.endpoint);
     if (refused) throw new BadRequestException(`${path}.endpoint: ${refused}`);
     if (target.secretAccessKey === REDACTED_SECRET)
         throw new SecretNotStoredError(`${path}.secretAccessKey`);
-    assertSecretFieldAllowed(
+    await assertSecretFieldAllowed(
         secrets,
         target.secretAccessKey,
         statusListPublicationSecretUse(tenantId, target),

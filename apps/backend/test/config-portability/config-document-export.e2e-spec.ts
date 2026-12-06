@@ -7,10 +7,12 @@ import {
     schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import { type INestApplication, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import {
     KeyChainEntity,
     KeyUsage,
@@ -126,9 +128,13 @@ describe("single-resource configuration documents", () => {
         }).compile();
         app = moduleFixture.createNestApplication();
         await app.init();
+        // The round trips re-import key chains with their private keys; the
+        // default is tested on its own below.
+        app.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
     }, 30_000);
 
     afterAll(async () => {
+        app?.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
         await app?.close();
         rmSync(runtimeFolder, { recursive: true, force: true });
         for (const key of [...overridden, ...placeholders]) {
@@ -523,7 +529,26 @@ describe("single-resource configuration documents", () => {
         }
     });
 
-    it("keeps the private keys of a key chain held in the database", async () => {
+    it("asks for the private key of a key chain held in the database without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const settings = app.get(ConfigService);
+        settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
+        try {
+            const keyChain = await signingKeyChain();
+            const response = await download(
+                await token(adminClientId("demo"), adminSecret),
+                "KeyChain",
+                keyChain.id,
+            ).expect(200);
+
+            expect(response.body.spec.keySource.type).toBe("required");
+            expect(response.body.spec.keySource.publicJwk.x).toBeDefined();
+            expect(JSON.stringify(response.body)).not.toMatch(/"d":/);
+        } finally {
+            settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
+        }
+    });
+
+    it("keeps the private keys of a key chain held in the database with KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
         const keyChain = await signingKeyChain();
         const response = await download(
             await token(adminClientId("demo"), adminSecret),

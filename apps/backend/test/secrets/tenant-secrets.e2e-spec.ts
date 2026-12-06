@@ -1189,6 +1189,30 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             ]);
         });
 
+        test("blocks a stored value that reads the source of another secret of the tenant", async () => {
+            const target = await tokenOf("secrets-bundle-src");
+            await api(target)
+                .post("/secrets", {
+                    id: "src-owner",
+                    source: {
+                        type: "env",
+                        name: "EUDIPLO_SECRETS_BUNDLE_SRC__TOKEN",
+                    },
+                    uses: [WEBHOOK],
+                    allowAnyDestination: true,
+                })
+                .expect(201);
+
+            const copied = await plan(
+                target,
+                bundle({ value: "${env:EUDIPLO_SECRETS_BUNDLE_SRC__TOKEN}" }),
+            );
+            expect(copied.actions.Secret).toBe("blocked");
+            expect(copied.issues).toContain(
+                "SECRET_REFERENCE_REFUSED Secret /spec/source/value",
+            );
+        });
+
         test("judges a field by the stored secret when the plan skips the bundle's secret", async () => {
             const narrowed = {
                 uses: [WEBHOOK],
@@ -1496,6 +1520,73 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 .get("/config-bundles/resources/Secret/bundle-key/document")
                 .expect(403);
         });
+    });
+
+    test("keeps a secret's source to the secret in every field, also a KMS credential", async () => {
+        const config = app.get(ConfigService);
+        const token = await utils.getToken(
+            app,
+            config.getOrThrow<string>("AUTH_CLIENT_ID"),
+            config.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            "secrets-src",
+            [Role.TenantAdmin, Role.Secrets, Role.KeysExport],
+        );
+        const reference = "${env:EUDIPLO_SECRETS_SRC__KMS_TOKEN}";
+        const kmsConfig = {
+            providers: [
+                { id: "db", type: "db" },
+                {
+                    id: "own-vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example.com",
+                    vaultToken: reference,
+                },
+            ],
+        };
+        await api(token)
+            .post("/secrets", {
+                id: "kms-token",
+                source: {
+                    type: "env",
+                    name: "EUDIPLO_SECRETS_SRC__KMS_TOKEN",
+                },
+                uses: [WEBHOOK],
+                allowAnyDestination: true,
+            })
+            .expect(201);
+
+        const refused = await api(token).put(
+            "/key-chain/providers/config",
+            kmsConfig,
+        );
+        expect(refused.status).toBe(400);
+        expect(refused.body.message).toContain(
+            `providers[1] ('own-vault').vaultToken: ${reference} is refused: it reads the source of the tenant's secret 'kms-token', which a field can use only by naming the secret: { "secretRef": "kms-token" }`,
+        );
+        // Nothing was stored, and the tenant's KMS still answers.
+        const stored = await api(token)
+            .get("/key-chain/providers/config")
+            .expect(200);
+        expect(JSON.stringify(stored.body)).not.toContain("own-vault");
+
+        // Once the secret is gone, the tenant may name its variable again.
+        await api(token).delete("/secrets/kms-token").expect(204);
+        await api(token)
+            .put("/key-chain/providers/config", kmsConfig)
+            .expect(200);
+        // Now kms.json names it: no secret may read it, whatever its uses,
+        // since the credential would stop being read.
+        const kept = await api(token).post("/secrets", {
+            id: "kms-token",
+            source: { type: "env", name: "EUDIPLO_SECRETS_SRC__KMS_TOKEN" },
+            uses: ["KmsConfig:providers.*.vaultToken"],
+            allowAnyDestination: true,
+        });
+        expect(kept.status).toBe(400);
+        expect(kept.body.message).toContain(
+            "keeps it to the fields of KmsConfig, not Secret:source",
+        );
+        await api(token).delete("/key-chain/providers/config").expect(204);
     });
 
     test("deletes a secret", async () => {

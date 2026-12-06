@@ -241,7 +241,7 @@ describe('KeyManagementShowComponent download button', () => {
       ],
       loaded: (component) => !!component.keyChain,
       downloading: ['KeyChain', 'key'],
-      label: 'Download configuration (includes the private key)',
+      label: 'Download configuration',
     });
 
     expect(button?.getAttribute('aria-disabled')).toBe('true');
@@ -264,7 +264,7 @@ describe('KeyManagementShowComponent download button', () => {
       ],
       loaded: (component) => !!component.keyChain,
       downloading: ['KeyChain', 'other'],
-      label: 'Download configuration (includes the private key)',
+      label: 'Download configuration',
     });
 
     expect(button).not.toBeNull();
