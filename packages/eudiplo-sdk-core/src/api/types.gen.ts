@@ -9377,7 +9377,7 @@ export type KeyChainControllerExportData = {
 
 export type KeyChainControllerExportErrors = {
     /**
-     * The caller lacks the `keys:export` role or a tenant context.
+     * The caller lacks the `keys:export` role or a tenant context. Also returned for a key chain held in the database while `KEY_CHAIN_PRIVATE_KEY_EXPORT` is not set.
      */
     403: unknown;
     /**

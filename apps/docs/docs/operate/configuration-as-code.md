@@ -329,8 +329,10 @@ variables and need no grant
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 **Choose bundle or document** under **Settings > Config Portability** also
 takes the file and plans it like a bundle with that one resource. A key chain document
-contains the private keys of a `db` key chain and needs `keys:export`, which
-`tenant:admin` includes.
+needs `keys:export`, which `tenant:admin` includes. It contains the private
+keys of a `db` key chain only when the operator sets
+`KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; otherwise its `keySource` is `required`,
+as in a bundle, and the Web Client says so after the download.
 
 ## Upgrade old files
 
