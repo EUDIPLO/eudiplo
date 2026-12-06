@@ -70,7 +70,7 @@ A `.jsonl` file holds one JSON object per line, UTF-8, each line ending in `\n`;
 - **Trust list versions**: every published version with its data, entity configuration and signed JWT.
 - **Legal holds**, **session logs**, **audit log**: every stored column, the fields the API returns.
 
-Not exported: secrets and private keys in any form, the tenant's [secrets](../operate/secrets.md) (`/api/secrets`, also their source, `uses` and `destinations`; an entry of `configuration.json` keeps its `secretRef`), the values listed above, caches, the webhook delivery sequence and per-endpoint delivery state (with its signing secret), the configuration import journal, the sign-ins of the [OpenID Provider](../operate/oidc-provider.md), active-credential slots, trust list sequence counters and the state of running authorization flows (nonces, DPoP proofs, interactive and chained authorization sessions).
+Not exported: secrets and private keys in any form, the stored values of the tenant's [secrets](../operate/secrets.md) (`configuration.json` holds each secret without it), the values listed above, caches, the webhook delivery sequence and per-endpoint delivery state (with its signing secret), the configuration import journal, the sign-ins of the [OpenID Provider](../operate/oidc-provider.md), active-credential slots, trust list sequence counters and the state of running authorization flows (nonces, DPoP proofs, interactive and chained authorization sessions).
 
 ## Manifest
 

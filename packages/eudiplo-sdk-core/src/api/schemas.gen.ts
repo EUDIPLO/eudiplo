@@ -18277,7 +18277,8 @@ export const ConfigResourceMetadataEntitySchema = {
                 'TrustList',
                 'FederationTrustAnchor',
                 'IssuancePolicy',
-                'StatusList'
+                'StatusList',
+                'Secret'
             ],
             type: 'string'
         },
@@ -18343,7 +18344,8 @@ export const ConfigResourceOwnershipDtoSchema = {
                 'TrustList',
                 'FederationTrustAnchor',
                 'IssuancePolicy',
-                'StatusList'
+                'StatusList',
+                'Secret'
             ],
             type: 'string',
             description: 'Resource kind, as in the config bundle format'

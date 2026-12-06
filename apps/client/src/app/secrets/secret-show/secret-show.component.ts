@@ -1,3 +1,5 @@
+import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
+import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -35,6 +37,7 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
 @Component({
   selector: 'app-secret-show',
   imports: [
+    ConfigOwnershipDirective,
     RoleLockDirective,
     DatePipe,
     MatIconModule,
@@ -44,6 +47,7 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
     MatProgressSpinnerModule,
     RouterModule,
     LoadErrorComponent,
+    ConfigOwnershipNoticeComponent,
   ],
   templateUrl: './secret-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

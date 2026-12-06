@@ -423,4 +423,93 @@ describe("TenantSecretService", () => {
             ).rejects.toThrow(/has no stored value yet/);
         });
     });
+    describe("for a plan: refusal and hasValue", () => {
+        const input = ({ id: _id, ...rest }: CreateSecret) => rest;
+
+        it("asks for the value of a new stored secret, and of one that would go somewhere new", async () => {
+            const { service } = setup();
+            const withoutValue = {
+                ...input(stored()),
+                source: { type: "stored" as const },
+            };
+
+            expect(await service.refusal("acme", "crm", withoutValue)).toEqual({
+                reason: "value-required",
+                message: "source.value: a new stored secret needs a value",
+            });
+            expect(
+                await service.refusal("acme", "crm", input(stored())),
+            ).toBeUndefined();
+
+            await service.create("acme", stored());
+            expect(
+                await service.refusal("acme", "crm", withoutValue),
+            ).toBeUndefined();
+            expect(
+                await service.refusal("acme", "crm", {
+                    ...withoutValue,
+                    uses: [WEBHOOK, PROVIDER],
+                }),
+            ).toMatchObject({ reason: "value-required" });
+        });
+
+        it("names what a create or replace would refuse, and stores nothing", async () => {
+            const { service, repo } = setup();
+
+            expect(
+                await service.refusal("acme", "crm", {
+                    ...input(stored()),
+                    allowAnyDestination: false,
+                    destinations: ["https://crm.example/path"],
+                }),
+            ).toMatchObject({
+                reason: "refused",
+                message: expect.stringContaining("is no origin"),
+            });
+            expect(
+                await service.refusal("acme", "crm", {
+                    ...input(stored()),
+                    source: {
+                        type: "vault",
+                        mount: "kv",
+                        path: "eudiplo/other/crm",
+                        key: "token",
+                    },
+                }),
+            ).toMatchObject({
+                reason: "refused",
+                message: expect.stringContaining(
+                    "it is no reference of tenant 'acme' itself",
+                ),
+            });
+            expect(await repo.listForTenant("acme")).toEqual([]);
+        });
+
+        it("tells whether a value is the stored one, without giving it out", async () => {
+            const { service } = setup();
+            await service.create("acme", stored());
+
+            expect(await service.hasValue("acme", "crm", "s3cret")).toBe(true);
+            expect(await service.hasValue("acme", "crm", "other")).toBe(false);
+            expect(await service.hasValue("other", "crm", "s3cret")).toBe(
+                false,
+            );
+            expect(await service.hasValue("acme", "nope", "s3cret")).toBe(
+                false,
+            );
+        });
+
+        it("refuses to create a stored secret without a value", async () => {
+            const { service } = setup();
+
+            await expect(
+                service.create("acme", {
+                    ...stored(),
+                    source: { type: "stored" },
+                } as unknown as CreateSecret),
+            ).rejects.toThrow(
+                "source.value: a new stored secret needs a value",
+            );
+        });
+    });
 });

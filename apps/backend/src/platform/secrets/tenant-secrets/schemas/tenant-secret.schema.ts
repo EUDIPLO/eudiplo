@@ -124,6 +124,31 @@ export const CreateSecretSchema = z
     .strict()
     .describe("Payload for creating a secret.");
 
+/**
+ * A secret in a configuration file or bundle. The value of a stored secret
+ * may be left out to keep the one that is stored, and may be a secret
+ * reference, which is read once when the document is applied.
+ */
+export const SecretConfigSchema = z
+    .object({
+        id: z
+            .string()
+            .regex(SECRET_ID_PATTERN)
+            .describe(
+                "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.",
+            ),
+        ...spec,
+        source: sourceSchema(
+            storedValue
+                .optional()
+                .describe(
+                    "The value, or a secret reference (`${env:…}`, `${vault:…}`) that is read once when the document is applied. Leave it out to keep the stored value; a new secret needs it, and so does one that gets a field in `uses`, an origin or `allowAnyDestination`.",
+                ),
+        ),
+    })
+    .strict()
+    .describe("A secret of a tenant in a configuration file.");
+
 export const UpdateSecretSchema = z
     .object({
         ...spec,

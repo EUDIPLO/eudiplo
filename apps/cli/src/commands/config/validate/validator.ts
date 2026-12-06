@@ -14,6 +14,10 @@ import {
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "@eudiplo/config-format/secret-destinations.js";
+import {
     kmsNamedSecrets,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
@@ -411,6 +415,11 @@ async function validateResourceFile(
         }
         return false;
     }
+    if (
+        kind === "Secret" &&
+        !destinationsAreOrigins(resolved, relativeFile, errors)
+    )
+        return false;
 
     if (state.secretPolicy) {
         const scope = { type: "tenant", tenantId: state.tenantId } as const;
@@ -425,6 +434,31 @@ async function validateResourceFile(
                 state.kmsSecrets.add(secret);
     }
     return true;
+}
+
+/**
+ * Whether every entry of a secret document's `destinations` is an origin, as
+ * the backend requires; reports each one that is not.
+ */
+function destinationsAreOrigins(
+    document: unknown,
+    file: string,
+    errors: ValidationIssue[],
+): boolean {
+    const destinations = (specOf(document) as { destinations?: unknown })
+        ?.destinations;
+    if (!Array.isArray(destinations)) return true;
+    let valid = true;
+    destinations.forEach((entry: string, index) => {
+        if (!("invalid" in readDestinations([entry]))) return;
+        valid = false;
+        errors.push({
+            file,
+            path: `spec.destinations.${index}`,
+            message: invalidDestinationsMessage([entry]),
+        });
+    });
+    return valid;
 }
 
 function formatErrorPath(issue: ErrorObject): string | undefined {

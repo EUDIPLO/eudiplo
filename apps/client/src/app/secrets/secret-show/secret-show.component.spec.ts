@@ -1,3 +1,4 @@
+import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { TestBed } from '@angular/core/testing';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
@@ -38,7 +39,10 @@ const upstream = {
   description: "authorization server 'login'",
 } as const;
 
-async function render(service: Partial<SecretService>) {
+async function render(
+  service: Partial<SecretService>,
+  ownership: Partial<ConfigOwnershipService> = { get: async () => undefined }
+) {
   const snackBar = { open: vi.fn() };
   const navigate = vi.fn().mockResolvedValue(true);
   await TestBed.configureTestingModule({
@@ -51,6 +55,7 @@ async function render(service: Partial<SecretService>) {
         useValue: { snapshot: { paramMap: convertToParamMap({ id: 'crm-key' }) } },
       },
       { provide: MatSnackBar, useValue: snackBar },
+      { provide: ConfigOwnershipService, useValue: ownership },
     ],
   }).compileComponents();
   TestBed.inject(Router).navigate = navigate;
@@ -116,6 +121,39 @@ describe('SecretShowComponent', () => {
     expect(text).toContain('eudiplo/crm');
     expect(text).toContain('api_key');
     expect(text).toContain('Latest');
+  });
+
+  it('says when the secret is managed by a configuration file', async () => {
+    const { fixture, page } = await render(
+      { getById: vi.fn().mockResolvedValue(crm) },
+      {
+        get: async () =>
+          ({
+            kind: 'Secret',
+            resourceId: 'crm-key',
+            ownership: 'file-managed',
+            source: 'acme/secrets/crm-key.json',
+            generation: 2,
+          }) as never,
+      }
+    );
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(page.querySelector('app-config-ownership-notice')?.textContent).toContain(
+        'Managed by a configuration bundle'
+      );
+    });
+    // Edit and Delete are locked, as on every other page of a managed resource.
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      for (const label of ['Edit secret', 'Delete secret'])
+        expect(
+          page
+            .querySelector(`[aria-label="${label}"]`)
+            ?.classList.contains('config-managed-action'),
+          label
+        ).toBe(true);
+    });
   });
 
   it('keeps Delete from a secret that is in use, and says why', async () => {

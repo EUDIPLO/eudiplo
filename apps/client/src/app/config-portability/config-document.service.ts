@@ -35,6 +35,7 @@ const CONFIG_DOCUMENT_ROLES: Record<ConfigResourceKind, Role[]> = {
   FederationTrustAnchor: [...TENANT_ADMIN_ROLES, 'issuance:manage', 'presentation:manage'],
   IssuancePolicy: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
   StatusList: [...TENANT_ADMIN_ROLES, 'issuance:manage'],
+  Secret: [...TENANT_ADMIN_ROLES, 'secrets:manage'],
 };
 
 /** True for the backend role guard's `403`, whose reason names no roles. */

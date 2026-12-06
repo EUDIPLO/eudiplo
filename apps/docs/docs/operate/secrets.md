@@ -6,8 +6,9 @@ import SchemaReference from "@site/src/components/SchemaReference";
 
 # Secrets of a Tenant
 
-Define a tenant's secrets as resources of their own with `/api/secrets` or
-the **Secrets** page of the Web Client: where a value comes from, which
+Define a tenant's secrets as resources of their own with `/api/secrets`,
+the **Secrets** page of the Web Client or a
+[configuration file](#secrets-in-files-and-bundles): where a value comes from, which
 fields may use it and which origins it may be sent to. A webhook endpoint, an
 attribute provider or a chained authorization server then names the secret by
 its ID instead of holding the value. The role is `secrets:manage`, which `tenant:admin` includes.
@@ -116,12 +117,62 @@ client secret of a chained authorization server, can name a secret:
 - A webhook defined in a session request cannot name a secret.
 - The other values `uses` accepts (a client secret, KMS provider
   credentials) can be listed, but those fields cannot name a secret.
-- A configuration file, bundle or export holds the `secretRef`, not the
-  secret: define a secret with the same ID in the tenant before you import
-  the entry. A plan blocks an entry it would create or change whose secret
-  is missing or not meant for the field or its address
-  (`NAMED_SECRET_REFUSED`), and an import refuses it, so for a new tenant create the tenant first, define its secrets, and
-  then import the files that name them.
+- A configuration file or bundle holds the `secretRef` in the entry and the
+  secret as a document of its own
+  ([secrets in files and bundles](#secrets-in-files-and-bundles)). A plan
+  blocks an entry it would create or change whose secret is missing, also
+  from the bundle, or not meant for the field or its address
+  (`NAMED_SECRET_REFUSED`), and an import refuses it.
+
+## Secrets in files and bundles
+
+A secret is a configuration document of kind `Secret`
+([bundle format](../reference/config-bundle-format.md)): a file in
+`<tenant>/secrets/` of a [tenant folder](configuration-as-code.md), and a
+document of an export or bundle. Its `spec` has the fields of the request
+above. Secrets are applied before the webhook endpoints, attribute providers
+and issuance configuration, so one bundle or folder can define a secret and
+name it.
+
+```json
+{
+    "$schema": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json",
+    "spec": {
+        "id": "crm-token",
+        "uses": ["AttributeProvider:auth.config.value"],
+        "destinations": ["https://crm.example"],
+        "source": { "type": "stored", "value": "${EUDIPLO_ACME__CRM_TOKEN}" }
+    }
+}
+```
+
+- `source.value` of a stored secret can be the value, or a
+  [secret reference](secret-references.md) such as
+  `${EUDIPLO_ACME__CRM_TOKEN}` or `${vault:kv/eudiplo/acme/crm#token}`. A
+  reference is read once, when the document is applied; the secret then
+  stores the value encrypted, not the reference. To have the value read each
+  time it is used, write an `env` or `vault` source instead.
+- Leave `source.value` out to keep the stored value. A new stored secret
+  needs it, and so does one that gets a field in `uses`, an origin or
+  `allowAnyDestination` (plan issue `SECRET_VALUE_REQUIRED`).
+- An export writes a stored secret without its value: `source.value` is a
+  reference to a variable of the tenant, and the manifest asks for it
+  (`SECRET_REQUIRED`), as for
+  [every other stored secret](../reference/config-bundle-format.md#exported-secrets).
+  Set the variable, or write the value, before you import the export: also
+  into the same tenant, where the plan otherwise blocks the document
+  (`SECRET_REFERENCE_REFUSED`).
+- Applying a document replaces the secret, as `PUT /api/secrets/{id}` does:
+  a field that is left out is removed. The same value again changes
+  nothing.
+- A plan blocks a document that would be refused: a reference that cannot be
+  read (`SECRET_REFERENCE_REFUSED`), and a source that is not the tenant's
+  own or a destination that is no origin (`SECRET_REFUSED`).
+- In `replace` mode, a secret that this folder or bundle imported earlier
+  and no longer contains is deleted, unless an entry still names it after
+  the import (`SECRET_IN_USE`). A secret created through the API stays.
+- A secret that a tenant folder manages cannot be changed through the API
+  until it is [detached](configuration-as-code.md).
 
 ## What the API returns
 

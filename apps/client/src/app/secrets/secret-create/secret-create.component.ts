@@ -1,3 +1,5 @@
+import { ConfigOwnershipDirective } from '../../config-portability/config-ownership.directive';
+import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -87,6 +89,8 @@ const SOURCE_FIELDS: Record<SecretSourceType, string[]> = {
 @Component({
   selector: 'app-secret-create',
   imports: [
+    ConfigOwnershipDirective,
+    ConfigOwnershipNoticeComponent,
     ReactiveFormsModule,
     MatButtonModule,
     MatCardModule,

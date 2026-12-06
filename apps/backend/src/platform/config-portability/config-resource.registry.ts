@@ -109,6 +109,14 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         sensitivePaths: [],
     },
     {
+        // Before the kinds whose fields name a secret.
+        kind: "Secret",
+        importPhase: 40,
+        dependsOn: ["Tenant"],
+        directory: "secrets",
+        sensitivePaths: ["source.value"],
+    },
+    {
         kind: "AttributeProvider",
         importPhase: 50,
         dependsOn: ["Tenant"],

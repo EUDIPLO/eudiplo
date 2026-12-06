@@ -92,6 +92,7 @@ export const CONFIG_FORMATS = {
         file: "StatusListConfigFile",
         version: 1,
     },
+    Secret: { slug: "secret", file: "SecretConfigFile", version: 1 },
 } as const;
 export type ConfigResourceKind = keyof typeof CONFIG_FORMATS;
 export const CONFIG_RESOURCE_KINDS = Object.keys(

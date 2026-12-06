@@ -317,7 +317,13 @@ export class ConfigPortabilityController {
     @Get("resources/:kind")
     // A literal list for the roles reference; config-resource-access.spec.ts
     // keeps it equal to the roles mayReadConfigOwnership admits.
-    @Secured([Role.Issuances, Role.Presentations, Role.Clients, Role.Keys])
+    @Secured([
+        Role.Issuances,
+        Role.Presentations,
+        Role.Clients,
+        Role.Keys,
+        Role.Secrets,
+    ])
     @ApiOperation({
         summary: "List the configuration ownership of one resource kind",
         description:
@@ -348,7 +354,13 @@ export class ConfigPortabilityController {
     @Get("resources/:kind/:id/document")
     // A literal list for the roles reference; config-resource-access.spec.ts
     // keeps it equal to the roles mayExportConfigDocument admits.
-    @Secured([Role.Issuances, Role.Presentations, Role.Clients, Role.Keys])
+    @Secured([
+        Role.Issuances,
+        Role.Presentations,
+        Role.Clients,
+        Role.Keys,
+        Role.Secrets,
+    ])
     @ApiOperation({
         summary: "Export one resource as a configuration document",
         description:

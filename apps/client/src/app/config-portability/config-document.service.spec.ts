@@ -241,6 +241,9 @@ describe('ConfigDocumentService', () => {
     ['KmsConfig', 'keys:manage', false],
     ['KmsConfig', 'keys:export', true],
     ['KmsConfig', 'tenant:admin', true],
+    ['Secret', 'secrets:manage', true],
+    ['Secret', 'tenant:admin', true],
+    ['Secret', 'issuance:manage', false],
   ] as const)('offers %s to %s: %s', (kind, role, offered) => {
     expect(create([role]).canDownload(kind)).toBe(offered);
   });

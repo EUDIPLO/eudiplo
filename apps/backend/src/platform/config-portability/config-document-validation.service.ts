@@ -22,6 +22,7 @@ import { resolveDcqlTenantUrl } from "../../verifier/presentations/domain/dcql-t
 import { uncheckableTransactionData } from "../../verifier/presentations/domain/transaction-data-references.js";
 import { missingTrustedAuthorities } from "../../verifier/presentations/domain/trusted-authority-requirement.js";
 import { PresentationConfigCreateSchema } from "../../verifier/presentations/schemas/presentation-config.schema.js";
+import { SecretConfigSchema } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
 import type {
     ConfigDocument,
@@ -390,6 +391,8 @@ export class ConfigDocumentValidationService {
                 return CreateIssuancePolicySchema;
             case "StatusList":
                 return StatusListImportSchema;
+            case "Secret":
+                return SecretConfigSchema;
         }
     }
 }
