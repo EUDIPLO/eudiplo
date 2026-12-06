@@ -393,8 +393,9 @@ export class SdjwtvcverifierService {
                 const message =
                     error instanceof Error ? error.message : String(error);
                 const failure = signatureFailure;
+                const reason = failure?.reason ? ` (${failure.reason})` : "";
                 this.rejectStatus(
-                    `Status List JWT verification failed: ${message}${failure?.reason ? ` (${failure.reason})` : ""} (${uri})`,
+                    `Status List JWT verification failed: ${message}${reason} (${uri})`,
                     failure?.failureType,
                 );
             });
