@@ -249,7 +249,12 @@ define a [secret of the tenant](secrets.md) with a stored value, or use a
   ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
-  of the listed origins. Fields are written `<Kind>:<path>`:
+  of the listed origins. An origin is scheme (`http` or `https`), host and
+  port only, as in a
+  [secret's](secrets.md) `destinations`, and is compared as a URL writes it:
+  `https://CRM.example:443` and `https://crm.example` are one origin, and an
+  entry with a path, query, fragment or credentials is refused. Fields are
+  written `<Kind>:<path>`:
   `WebhookEndpoint:auth.config.value`,
   `AttributeProvider:auth.config.value`,
   `IssuanceConfig:authorizationServers.*.upstream.clientSecret`,

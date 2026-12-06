@@ -596,9 +596,9 @@ describe("SecretPolicy", () => {
             "tenants.acme.bound.0.ref: is no secret reference",
             "tenants.acme.bound.1.ref: the source 'required' cannot be granted",
             "tenants.acme.bound.2.fields: 'no field' is no field; write <Kind>:<path>, for example KmsConfig:providers.*.clientSecret",
-            "tenants.acme.bound.2.destinations: 'https://a.example/path' is no origin; write scheme, host and port only, for example https://csc.example.eu",
-            "tenants.acme.bound.2.destinations: 'ftp://a.example' is no origin; write scheme, host and port only, for example https://csc.example.eu",
-            "tenants.acme.bound.2.destinations: 'not a url' is no origin; write scheme, host and port only, for example https://csc.example.eu",
+            "tenants.acme.bound.2.destinations: 'https://a.example/path' is no origin; write scheme, host and port only, for example https://crm.example",
+            "tenants.acme.bound.2.destinations: 'ftp://a.example' is no origin; write scheme, host and port only, for example https://crm.example",
+            "tenants.acme.bound.2.destinations: 'not a url' is no origin; write scheme, host and port only, for example https://crm.example",
         ]);
         expect(issues.join()).not.toContain("hunter2");
     });
