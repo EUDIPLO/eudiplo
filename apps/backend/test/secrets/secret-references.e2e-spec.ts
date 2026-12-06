@@ -12,6 +12,7 @@ import {
     test,
     vi,
 } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { setupIssuanceTestApp } from "../utils.js";
 
 const receiver = "http://localhost:8788";
@@ -38,7 +39,9 @@ describe("Secret references in webhook endpoints, attribute providers and the is
     beforeAll(async () => {
         process.env.EUDIPLO_ROOT__SHOP_TOKEN = "value-from-env";
         process.env.E2E_OTHER_TOKEN = "not-granted";
-        ({ app, authToken } = await setupIssuanceTestApp());
+        ({ app, authToken } = await setupIssuanceTestApp({
+            extraRoles: [Role.Secrets],
+        }));
     });
 
     afterEach(() => {
@@ -92,6 +95,92 @@ describe("Secret references in webhook endpoints, attribute providers and the is
             .set("Authorization", `Bearer ${authToken}`)
             .expect(200);
         expect(JSON.stringify(session.body)).not.toContain("value-from-env");
+    });
+
+    test("sends the value of a named secret, and nothing once the secret no longer allows the address", async () => {
+        const value = "named-secret-value-0815";
+        const secret = (destinations: string[]) => ({
+            source: { type: "stored", value },
+            uses: ["WebhookEndpoint:auth.config.value"],
+            destinations,
+        });
+        await post("/secrets", {
+            id: "shop-key",
+            ...secret([receiver]),
+        }).expect(201);
+        await post("/issuer/webhook-endpoints", {
+            ...endpoint("named", ""),
+            auth: {
+                type: "apiKey",
+                config: {
+                    headerName: "x-api-key",
+                    value: { secretRef: "shop-key" },
+                },
+            },
+        }).expect(201);
+        /** An offer for the endpoint, cancelled, which sends an event. */
+        const cancelOffer = async () => {
+            const offer = await post("/issuer/offer", {
+                response_type: "uri",
+                credentialConfigurationIds: ["pid-no-key"],
+                flow: "pre_authorized_code",
+                webhookEndpointId: "named",
+            }).expect(201);
+            await api()
+                .post(`/session/${offer.body.session}/cancel`)
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({})
+                .expect(204);
+            return offer.body.session as string;
+        };
+
+        const headers: Record<string, string>[] = [];
+        nock(receiver)
+            .post("/named")
+            .reply(async (req: Request) => {
+                headers.push(Object.fromEntries(req.headers));
+                return [200, ""];
+            });
+        await cancelOffer();
+        await vi.waitFor(() => expect(headers).toHaveLength(1), {
+            timeout: 10_000,
+        });
+        expect(headers[0]["x-api-key"]).toBe(value);
+
+        // The secret now goes elsewhere only; the endpoint is not changed.
+        await api()
+            .put("/secrets/shop-key")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send(secret(["https://elsewhere.example"]))
+            .expect(200);
+        const receiving = nock(receiver)
+            .post("/named")
+            .reply(async (req: Request) => {
+                headers.push(Object.fromEntries(req.headers));
+                return [200, ""];
+            });
+        const session = await cancelOffer();
+        // The delivery is tried and refused before anything is sent.
+        await vi.waitFor(
+            async () => {
+                const { body } = await api()
+                    .get("/webhook-events?webhookEndpointId=named&after=0")
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+                const event = body.events.find(
+                    (entry: { session: string }) => entry.session === session,
+                );
+                // The reason stays in the log; the event names no secret.
+                expect(event?.delivery).toMatchObject({
+                    status: "pending",
+                    attempts: 1,
+                    lastError: "the API key of the webhook could not be read",
+                });
+            },
+            { timeout: 10_000 },
+        );
+        expect(receiving.isDone()).toBe(false);
+        expect(headers).toHaveLength(1);
     });
 
     test("keeps a literal API key write-only", async () => {

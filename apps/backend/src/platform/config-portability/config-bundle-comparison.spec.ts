@@ -515,4 +515,45 @@ describe("configuration comparisons", () => {
             ).unchanged,
         ).toBe(false);
     });
+    it("reports a field a secret document leaves out as removed, since applying it replaces the secret", async () => {
+        const result = service({}) as any;
+        // Use the real stored-spec mapping instead of the stub.
+        delete result.currentSpec;
+        const source = { type: "env", name: "EUDIPLO_TENANT__CRM" };
+        result.tenantSecrets = {
+            find: async () => ({
+                id: "crm",
+                tenantId: "tenant",
+                description: "CRM API key",
+                source,
+                uses: ["WebhookEndpoint:auth.config.value"],
+                destinations: ["https://crm.example"],
+                revision: 0,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            }),
+        };
+        const document: ConfigDocument = {
+            $schema: schemaUrl("Secret"),
+            kind: "Secret",
+            metadata: {},
+            spec: {
+                id: "crm",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                destinations: ["https://crm.example"],
+                source,
+            },
+        };
+        expect(await result.compareDocument("tenant", document)).toEqual({
+            unchanged: false,
+            // Applying stores no description, which the secret reads as null.
+            changes: [
+                {
+                    path: "/spec/description",
+                    before: "CRM API key",
+                    after: null,
+                },
+            ],
+        });
+    });
 });

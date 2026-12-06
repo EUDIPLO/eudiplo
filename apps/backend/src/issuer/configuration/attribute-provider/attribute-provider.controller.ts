@@ -24,6 +24,7 @@ import {
     redactApiKey,
     restoreApiKey,
 } from "../../../shared/utils/write-only-secrets.util.js";
+import { OUTBOUND_API_KEY_REFUSED_DESCRIPTION } from "../outbound-api-key.openapi.js";
 import { AttributeProviderService } from "./attribute-provider.service.js";
 import { AttributeProviderInUseError } from "./domain/attribute-provider-reference.js";
 import { AttributeProviderInUseDto } from "./dto/attribute-provider-in-use.dto.js";
@@ -87,8 +88,7 @@ export class AttributeProviderController {
     })
     @ApiResponse({
         status: 400,
-        description:
-            "The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.",
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
     })
     @ApiBody({ type: CreateAttributeProviderDto })
     async create(
@@ -116,8 +116,7 @@ export class AttributeProviderController {
     @ApiResponse({ status: 404, description: "Attribute provider not found" })
     @ApiResponse({
         status: 400,
-        description:
-            "The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.",
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
     })
     @ApiBody({ type: UpdateAttributeProviderDto })
     async update(

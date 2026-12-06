@@ -83,7 +83,7 @@ import {
     keyChainSettingsColumns,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
-import { secretDocumentValue } from "./secret-document.js";
+import { secretDocumentValue, storedSourceValue } from "./secret-document.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -895,10 +895,8 @@ export class ConfigBundleApplyService {
             case "Secret": {
                 const id = resourceId(document);
                 const { id: _id, ...secret } = spec as unknown as CreateSecret;
-                if (
-                    secret.source.type === "stored" &&
-                    typeof secret.source.value === "string"
-                )
+                const value = storedSourceValue(secret);
+                if (value !== undefined)
                     // A reference is read once; the secret stores its value.
                     secret.source = {
                         type: "stored",
@@ -906,7 +904,7 @@ export class ConfigBundleApplyService {
                             this.secrets,
                             tenantId,
                             id,
-                            secret.source.value,
+                            value,
                         ),
                     };
                 if (await this.tenantSecrets.find(tenantId, id))
