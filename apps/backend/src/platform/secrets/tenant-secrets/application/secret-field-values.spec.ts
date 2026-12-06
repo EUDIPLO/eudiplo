@@ -183,15 +183,15 @@ describe("SecretFieldValues", () => {
             );
         });
 
-        it("checks the secret policy again when the value is sent", async () => {
-            // The secret was stored while the policy granted its source.
-            const store = memorySecretStore();
-            store.put("acme", "crm", vaultSecret);
-            const { secrets, vault } = stubSecretReferences({
-                tenants: { "*": { vault: ["kv/elsewhere/{tenant}/"] } },
+        it("checks the source again when the value is sent", async () => {
+            // A stored row whose source is not the tenant's own, as after a
+            // change of the database outside the API.
+            const { store, vault, values } = setup();
+            store.put("acme", "crm", {
+                ...vaultSecret,
+                source: { ...vaultSecret.source, path: "eudiplo/other/crm" },
             });
-            vault.values.set("kv/eudiplo/acme/crm#token", "from-vault");
-            const values = new SecretFieldValues(store.repo, secrets);
+            vault.values.set("kv/eudiplo/other/crm#token", "from-vault");
 
             await expect(values.valueOf(ref, use())).rejects.toBeInstanceOf(
                 SecretReferenceRefusedError,
@@ -212,7 +212,48 @@ describe("SecretFieldValues", () => {
             expect(vault.reads).toBe(0);
         });
 
-        it("is refused without a secret policy", async () => {
+        it("keeps the source to the secret: a field cannot name it as a reference", async () => {
+            const { store, vault, values } = setup();
+            store.put("acme", "crm", {
+                ...vaultSecret,
+                allowAnyDestination: false,
+                destinations: ["https://crm.example"],
+            });
+            store.put("other", "crm", {
+                ...vaultSecret,
+                source: { ...vaultSecret.source, path: "eudiplo/acme/free" },
+            });
+            vault.values.set("kv/eudiplo/acme/crm#token", "from-vault");
+            vault.values.set("kv/eudiplo/acme/free#token", "free");
+            const elsewhere = use({
+                destination: "https://attacker.example/x",
+            });
+
+            // Also another version of the same key.
+            for (const text of [
+                "${vault:kv/eudiplo/acme/crm#token}",
+                "${vault:kv/eudiplo/acme/crm#token@2}",
+            ]) {
+                await expect(
+                    values.assertAllowed(text, elsewhere),
+                ).rejects.toThrow(
+                    `secret 'crm' is refused: it reads ${text}, which a field can use only by naming the secret: { "secretRef": "crm" }`,
+                );
+                await expect(
+                    values.valueOf(text, elsewhere),
+                ).rejects.toBeInstanceOf(TenantSecretRefused);
+            }
+            expect(vault.reads).toBe(0);
+
+            // A reference no secret of this tenant reads stays usable.
+            const free = "${vault:kv/eudiplo/acme/free#token}";
+            await values.assertAllowed(free, elsewhere);
+            expect((await values.valueOf(free, elsewhere)).reveal()).toBe(
+                "free",
+            );
+        });
+
+        it("is refused where no source is read", async () => {
             const store = memorySecretStore();
             store.put("acme", "crm", vaultSecret);
             const values = new SecretFieldValues(
@@ -221,7 +262,7 @@ describe("SecretFieldValues", () => {
             );
 
             await expect(values.valueOf(ref, use())).rejects.toThrow(
-                /has no secret policy/,
+                /secret sources are not read here/,
             );
         });
     });

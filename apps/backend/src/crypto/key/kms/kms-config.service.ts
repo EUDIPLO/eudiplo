@@ -1,20 +1,20 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import {
-    CONFIG_TEMPLATE_POLICY,
-    type ConfigTemplatePolicy,
-} from "../../../platform/config/config-template-policy.js";
 import { refusedConfigVariable } from "../../../platform/config/config-variable-scope.js";
+import { TENANT_VARIABLE_NAMESPACES } from "../../../platform/secrets/application/tenant-variable-namespaces.js";
 import {
     createValidationException,
     findRefusedEnvPlaceholderIssues,
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import {
+    checkKmsConfig,
     type KmsConfig,
     type KmsProviderConfig,
+    kmsConfigIssuesException,
     parseRawKmsConfig,
     parseResolvedKmsConfig,
 } from "../schemas/kms-config.schema.js";
@@ -35,6 +35,11 @@ const DEFAULT_PROVIDER_ID = "db";
 interface TenantKmsSnapshot {
     /** The content of the file, null without a file. */
     text: string | null;
+    /**
+     * The prefix of the tenant's variables the file was resolved with: it
+     * changes when a tenant whose ID collided is deleted.
+     */
+    prefix?: string;
     /** The file as stored, placeholders unresolved. */
     file: KmsConfig | null;
     /** Why the file is no valid KMS configuration. */
@@ -57,7 +62,7 @@ interface TenantKmsSnapshot {
  * `config-variable-scope.ts`): the global file is the operator's, a tenant
  * file can be written through the API by that tenant's administrators and
  * resolves only the variables every tenant file may use: the built-in ones
- * and those `templates.tenant` of the secret policy lists.
+ * and the tenant's own, `EUDIPLO_<TENANT>__…`.
  * For the same reason a tenant file may only name the files of the host
  * listed in `KMS_TENANT_FILES`, and gets AWS credentials from the backend's
  * environment only with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` (see
@@ -75,8 +80,8 @@ export class KmsConfigService {
         private readonly configService: ConfigService,
         private readonly outboundUrlPolicy: OutboundUrlPolicyService,
         // Provided by SecretsModule, which KeyModule imports.
-        @Inject(CONFIG_TEMPLATE_POLICY)
-        private readonly templatePolicy: ConfigTemplatePolicy,
+        @Inject(TENANT_VARIABLE_NAMESPACES)
+        private readonly namespaces: TenantVariableNamespaces,
     ) {
         this.tenantAllowances = {
             files: parseTenantKmsFiles(
@@ -101,20 +106,20 @@ export class KmsConfigService {
      * in an identifier (findKmsIdentifierPlaceholderIssues), or holds a setting
      * only the global file may hold (findTenantKmsRestrictionIssues).
      */
-    resolveTenantConfig(input: unknown, source: string): KmsConfig {
+    resolveTenantConfig(
+        input: unknown,
+        source: string,
+        tenantId: string,
+    ): KmsConfig {
+        const refuse = this.refuseInTenantFile(tenantId);
         // Before anything is resolved: an identifier comes back from the API.
-        const identifiers = findKmsIdentifierPlaceholderIssues(input);
-        if (identifiers.length > 0) {
-            throw createValidationException(
-                identifiers,
-                `${source}: ${identifiers.map((issue) => issue.message).join("; ")}`,
-            );
-        }
-        const resolved = parseResolvedKmsConfig(
+        const identifiers = this.identifierPlaceholderException(
             input,
             source,
-            this.refuseInTenantFile,
+            refuse,
         );
+        if (identifiers) throw identifiers;
+        const resolved = parseResolvedKmsConfig(input, source, refuse);
         const issues = findTenantKmsRestrictionIssues(
             resolved,
             this.tenantAllowances,
@@ -128,8 +133,36 @@ export class KmsConfigService {
         return resolved;
     }
 
-    private readonly refuseInTenantFile = (name: string) =>
-        refusedConfigVariable(name, "tenant-kms", this.templatePolicy.tenant);
+    /**
+     * The `400` for a tenant configuration with a placeholder in an
+     * identifier, or undefined without one. It fails before a value is read,
+     * and names every such placeholder with every refused and unset variable
+     * and the schema's issues, which may not accept such an identifier.
+     */
+    private identifierPlaceholderException(
+        input: unknown,
+        source: string,
+        refuse: (name: string) => string | undefined,
+    ) {
+        const identifiers = findKmsIdentifierPlaceholderIssues(input);
+        if (identifiers.length === 0) return undefined;
+        const { schema, variables } = checkKmsConfig(input, refuse);
+        return kmsConfigIssuesException(source, [
+            ...identifiers,
+            ...variables,
+            ...schema,
+        ]);
+    }
+
+    /** Why the `kms.json` of `tenantId` may not name a variable. */
+    private refuseInTenantFile(tenantId: string) {
+        const tenant = {
+            id: tenantId,
+            prefix: this.namespaces.prefix(tenantId),
+        };
+        return (name: string) =>
+            refusedConfigVariable(name, "tenant-kms", tenant);
+    }
 
     getDefaultProviderId(tenantId?: string): string {
         return this.getConfig(tenantId).defaultProvider || DEFAULT_PROVIDER_ID;
@@ -187,12 +220,16 @@ export class KmsConfigService {
      */
     private tenantSnapshot(tenantId: string): TenantKmsSnapshot {
         const text = this.readTenantFile(tenantId);
+        const prefix = this.namespaces.prefix(tenantId);
         const cached = this.tenantConfigCache.get(tenantId);
-        if (cached?.text === text) {
+        if (cached?.text === text && cached.prefix === prefix) {
             return cached;
         }
 
-        const snapshot = this.loadTenantSnapshot(tenantId, text);
+        const snapshot = {
+            ...this.loadTenantSnapshot(tenantId, text),
+            prefix,
+        };
         this.tenantConfigCache.set(tenantId, snapshot);
         return snapshot;
     }
@@ -208,7 +245,10 @@ export class KmsConfigService {
         let spec: unknown;
         let file: KmsConfig;
         try {
-            spec = parseKmsConfigFile(text, source);
+            spec = parseKmsConfigFile(text, source, {
+                type: "tenant",
+                tenantId,
+            });
             file = parseRawKmsConfig(spec, source);
         } catch (err) {
             this.warnTenantFile(tenantId, err);
@@ -220,7 +260,7 @@ export class KmsConfigService {
                 file,
                 config: mergeConfigs(
                     this.globalConfig,
-                    this.resolveTenantConfig(spec, source),
+                    this.resolveTenantConfig(spec, source, tenantId),
                 ),
             };
         } catch (err) {
@@ -267,7 +307,7 @@ export class KmsConfigService {
             const raw = readFileSync(globalPath, "utf8");
             const source = "global kms.json";
             return parseResolvedKmsConfig(
-                parseKmsConfigFile(raw, source),
+                parseKmsConfigFile(raw, source, { type: "instance" }),
                 source,
                 (name) => refusedConfigVariable(name, "global"),
             );
@@ -310,12 +350,13 @@ export class KmsConfigService {
                 const spec = parseKmsConfigFile(
                     readFileSync(path, "utf8"),
                     source,
+                    { type: "tenant", tenantId },
                 );
                 // Before the schema, as when the file is loaded: it may not
                 // accept an identifier with a placeholder.
                 const reportVariables = (issues: { message: string }[]) =>
                     this.logger.error(
-                        `${path} cannot be loaded, so the tenant's key operations fail: ${[...new Set(issues.map((issue) => issue.message))].join("; ")}. The file waits for the operator: list a variable the operator approves for every tenant in templates.tenant of the secret policy, or replace the placeholder with a secret reference or the value.`,
+                        `${path} cannot be loaded, so the tenant's key operations fail: ${[...new Set(issues.map((issue) => issue.message))].join("; ")}. The file waits for the operator: rename the variable to one starting with the tenant's prefix, EUDIPLO_<TENANT>__, or replace the placeholder with the value.`,
                     );
                 const identifiers = findKmsIdentifierPlaceholderIssues(spec);
                 if (identifiers.length > 0) {
@@ -324,7 +365,7 @@ export class KmsConfigService {
                         ...identifiers,
                         ...findRefusedEnvPlaceholderIssues(
                             spec,
-                            this.refuseInTenantFile,
+                            this.refuseInTenantFile(tenantId),
                         ),
                     ]);
                     continue;
@@ -332,7 +373,7 @@ export class KmsConfigService {
                 const raw = parseRawKmsConfig(spec, source);
                 const variables = findRefusedEnvPlaceholderIssues(
                     raw,
-                    this.refuseInTenantFile,
+                    this.refuseInTenantFile(tenantId),
                 );
                 if (variables.length > 0) {
                     reportVariables(variables);

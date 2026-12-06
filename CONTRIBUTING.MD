@@ -132,6 +132,8 @@ Content is organized into cookbooks, guides (`issuance/`, `presentation/`, `trus
 
 We follow a [Code of Conduct](CODE_OF_CONDUCT.md). Please be kind and constructive.
 
+Regular contributors can become Triagers, Committers and Maintainers. [GOVERNANCE.md](GOVERNANCE.md) describes the roles and how nominations work.
+
 ## Need help?
 
 Open a discussion or issue on [GitHub](https://github.com/EUDIPLO/eudiplo/issues), join the [Discord](https://discord.gg/5Q4bgBQABa), or contact the [maintainers](MAINTAINERS.md).

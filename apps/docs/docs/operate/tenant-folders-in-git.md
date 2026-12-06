@@ -37,7 +37,7 @@ also without an extension.
 
   ```text
   2 value(s) to supply before this folder can be imported:
-    clients/portal.json /spec/secret: ${env:ACME__CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
+    clients/portal.json /spec/secret: ${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET} (CLIENT_SECRET_REQUIRED)
     key-chains/signing.json /spec/keySource: private key (PRIVATE_KEY_REQUIRED)
   ```
 
@@ -60,21 +60,30 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    A folder with errors exits with `1` and is not sent, and so is a folder
    with a symbolic link that points outside it or does not resolve. The
    rules on which variables a file of `CONFIG_FOLDER` can use
-   (`templates.tenant` of the secret policy) do not apply here, because the
-   CLI fills in the placeholders (step 2).
+   (the [tenant's own variables](secret-references.md#a-tenants-variables))
+   do not apply to placeholders here, because the CLI fills them in
+   (step 2).
 2. It fills in the `${VAR}` placeholders you wrote from the variables named
    in `--allow-env` (see below), for example
    `--allow-env SHOP_URL` for `"url": "${SHOP_URL}/hooks"`. It leaves the
-   secret references of an export, such as `${env:ACME__CLIENT_PORTAL_SECRET}`,
-   to the backend, which reads them from its own environment under the
-   secret policy: set the variable there and grant `ACME__*` to the tenant
+   secret references of an export, such as `${env:EUDIPLO_ACME__CLIENT_PORTAL_SECRET}`,
+   and a whole `${VAR}` in a secret field, which is the reference
+   `${env:VAR}`, to the backend, which reads them from its own environment:
+   set the variable there; the tenant's own variables need no grant
    ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). A placeholder without a value is named in a
    warning and sent as it is; the plan blocks that resource with
    `SECRET_REQUIRED` until the variable is set and named. One inside a
    longer value is stored as text, and the plan warns with
    `PLACEHOLDER_STORED_AS_TEXT`. In the folder's
-   `kms.json`, fill in every placeholder: the API accepts none there
+   `kms.json`, fill in every placeholder outside a credential: the API
+   accepts none there
    ([placeholders in a tenant `kms.json`](kms.md#placeholders-in-a-tenant-kmsjson)).
+   A credential, like every secret field (such as `secretAccessKey` in
+   `info.json` or a key chain's `d`), is sent as the reference
+   `${env:VAR}`, even when `--allow-env` names the variable: name a variable
+   of the tenant, `EUDIPLO_<TENANT>__…` (`EUDIPLO_<TENANT>__KEY_…` for a key
+   chain's `d`, see [a tenant's keys](secret-references.md#a-tenants-keys)),
+   and set it on the backend.
    It also refuses a new `pkcs11` provider, new mTLS files and a new `aws-kms`
    provider without credentials there
    ([files and AWS credentials in a tenant `kms.json`](kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)),
@@ -93,16 +102,15 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
 The tenant comes from the access token, not from the folder name.
 
 Planning a freshly exported folder against the same instance, whose backend
-has a secret policy with the `<TENANT>__*` grant and the exported
-variables set, shows every resource as `unchanged`: a client compares the
+has the exported variables set, shows every resource as `unchanged`: a client compares the
 value of its reference with the stored hash, and stays `unchanged` only while
 the variable holds the secret the client already has; with another value it
 shows an `update` that replaces the client's secret. A resource that stored a literal
 API key or credential shows one `update`, which replaces the literal with the
 reference. A key chain with `"type": "required"` is blocked with
-`PRIVATE_KEY_REQUIRED`, as when the bundle export itself is planned. Without a
-secret policy, each reference is blocked with
-`SECRET_REFERENCE_WITHOUT_POLICY`: replace it with the value
+`PRIVATE_KEY_REQUIRED`, as when the bundle export itself is planned. A client
+whose variable has no value is blocked with `SECRET_REFERENCE_REFUSED`: set
+it, or replace the reference with the value
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 
 ## Placeholders and the CLI's environment
@@ -115,7 +123,13 @@ for example a CI runner:
   `--allow-env` (comma-separated). The CLI reads no other variable, and the
   option applies to a folder only. The server fills in no placeholder of a
   bundle it receives: the plan blocks a value that is only a placeholder with `SECRET_REQUIRED`
-  ([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)).
+  ([placeholders and the API](../reference/config-bundle-format.md#placeholders-and-the-api)),
+  except in a secret field, where a whole `${VAR}` is the secret reference
+  `${env:VAR}`, which the CLI leaves to the backend.
+- Secret fields are excluded from `--allow-env`: the CLI never fills in a
+  whole `${VAR}` there, even when the option names the variable. The backend
+  reads the reference from its own environment or from Vault
+  ([secret references](secret-references.md)).
 - `EUDIPLO_TOKEN`, `EUDIPLO_CLIENT_ID` and `EUDIPLO_CLIENT_SECRET` hold the
   CLI's own credentials and are refused in `--allow-env`.
 - The plan or result that `config plan` and `config import` print or save,

@@ -102,6 +102,21 @@ describe('SecretShowComponent', () => {
     expect(text).toContain('Latest');
   });
 
+  it('keeps Delete from a secret that is in use, and says why', async () => {
+    const remove = vi.fn();
+    const { fixture, page } = await render({
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: ['webhook endpoint "orders"'] }),
+      delete: remove,
+    });
+    const button = page.querySelector<HTMLButtonElement>('button[aria-label="Delete secret"]')!;
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(fixture.componentInstance.deleteBlockedReason).toBe(
+      'In use. Change the entries under Used By first.'
+    );
+    await fixture.componentInstance.deleteSecret();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('shows why the secret could not be loaded and loads it again on Retry', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const getById = vi

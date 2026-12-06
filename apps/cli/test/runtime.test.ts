@@ -31,6 +31,29 @@ describe("EUDIPLO CLI", () => {
         expect(output.stdout).toContain("For more information");
     });
 
+    it("registers export with its verify subcommand", async () => {
+        const { context, output } = await createContext();
+
+        expect(await runCli(["export", "--help"], context)).toBe(0);
+        expect(output.stdout).toContain("--all");
+        expect(output.stdout).toContain("verify [options] <file>");
+        const archive = join(context.cwd, "not-a-zip.zip");
+        await writeFile(archive, "not an archive");
+        expect(
+            await runCli(
+                [
+                    "export",
+                    "verify",
+                    archive,
+                    "--manifest-sha256",
+                    "0".repeat(64),
+                ],
+                context,
+            ),
+        ).toBe(1);
+        expect(output.stderr).toContain("not a readable ZIP archive");
+    });
+
     it("registers ps and offers workload selection on logs", async () => {
         const { context, output } = await createContext();
 
@@ -214,6 +237,10 @@ describe("EUDIPLO CLI", () => {
         );
         expect(output.stdout).toContain("--config-directory <path>");
         expect(output.stdout).not.toContain("## `eudiplo _complete`");
+        // The docs compile it as MDX: outside the help blocks, every brace
+        // is escaped.
+        const prose = output.stdout.replace(/```text\n[\s\S]*?```/g, "");
+        expect(prose).not.toMatch(/(?<!\\)[{}]/);
     });
 
     it("shows instance subcommands before action help", async () => {

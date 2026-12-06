@@ -4,6 +4,7 @@ import {
     normalizeDocument,
     resourceId,
 } from "@eudiplo/config-format/config-format.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     BadRequestException,
     ConflictException,
@@ -22,6 +23,7 @@ import { isRole } from "../../auth/roles/role.enum.js";
 import { assertMayGrantRoles } from "../../auth/roles/role-grants.js";
 import { defaultKeyChainsOrNull } from "../../auth/tenant/domain/tenant-data.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
+import type { StatusListPublication } from "../../auth/tenant/schemas/status-list-publication.schema.js";
 import { KeyChainType } from "../../crypto/key/dto/key-chain-create.dto.js";
 import { KeyUsage } from "../../crypto/key/entities/key-chain.entity.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
@@ -34,6 +36,7 @@ import { IssuanceService } from "../../issuer/configuration/issuance/issuance.se
 import { IssuancePolicyService } from "../../issuer/configuration/issuance-policy/issuance-policy.service.js";
 import { WebhookEndpointService } from "../../issuer/configuration/webhook-endpoint/webhook-endpoint.service.js";
 import { StatusListService } from "../../issuer/status-list/status-list.service.js";
+import { StatusListPublicationService } from "../../issuer/status-list/status-list-publication.service.js";
 import { TrustListService } from "../../issuer/trust-list/trustlist.service.js";
 import { FilesService } from "../../storage/files.service.js";
 import { FederationTrustAnchorService } from "../../trust/federation-trust-anchor/federation-trust-anchor.service.js";
@@ -77,6 +80,7 @@ import {
     isInternalChainWithPrivateKeys,
     keyChainSettingsColumns,
 } from "./key-chain-document.js";
+import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -117,6 +121,7 @@ export class ConfigBundleApplyService {
         private readonly trustListService: TrustListService,
         private readonly federationTrustAnchorService: FederationTrustAnchorService,
         private readonly statusListService: StatusListService,
+        private readonly statusListPublicationService: StatusListPublicationService,
         private readonly issuancePolicyService: IssuancePolicyService,
         @Inject(CLIENTS_PROVIDER)
         private readonly clientsProvider: ClientsProvider,
@@ -347,6 +352,14 @@ export class ConfigBundleApplyService {
             );
         for (const input of ordered) {
             const { document } = this.migrationService.upgradeFile(input);
+            // As in the plan: a whole ${NAME} in a secret field is the
+            // reference ${env:NAME}, never its text. The plan blocked a
+            // default there.
+            document.spec = secretFieldReferences(
+                document.kind,
+                document.spec,
+                { type: "tenant", tenantId },
+            ).spec as typeof document.spec;
             // The values the plan compared.
             readDocumentFile(document);
             const item = items.get(`${document.kind}/${resourceId(document)}`);
@@ -367,6 +380,7 @@ export class ConfigBundleApplyService {
                 sourceHash: documentSourceHash(document),
             };
             if (write && document.kind === "Tenant") {
+                await this.assertTenantDocument(tenantId, document);
                 // These writes share a database, so commit the config and ownership together.
                 add(
                     {
@@ -622,6 +636,7 @@ export class ConfigBundleApplyService {
         const spec = structuredClone(document.spec) as Record<string, any>;
         switch (document.kind) {
             case "Tenant":
+                await this.assertTenantDocument(tenantId, document);
                 await this.tenants.update({ id: tenantId }, spec);
                 return;
             case "KeyChainDefaults":
@@ -877,9 +892,24 @@ export class ConfigBundleApplyService {
      */
     private async applyKeyChain(
         tenantId: string,
-        document: ConfigDocument,
+        written: ConfigDocument,
         fromRequest: boolean,
     ): Promise<void> {
+        // A private key that is a reference is read once more and imported
+        // as a written key; the plan has checked that it can be read.
+        const keys = await keyChainPrivateKeys(
+            this.secrets,
+            tenantId,
+            written.kind,
+            written.spec,
+        );
+        if (keys?.refused.length)
+            throw new BadRequestException(
+                keys.refused.map((refusal) => refusal.message).join("; "),
+            );
+        const document = keys
+            ? { ...written, spec: keys.spec as ConfigDocument["spec"] }
+            : written;
         const spec = document.spec as any;
         if (spec.keySource?.type === "regenerate") {
             await this.keyChainService.regenerate(
@@ -892,6 +922,7 @@ export class ConfigBundleApplyService {
                     kmsProvider:
                         spec.keySource.provider ?? spec.kmsProvider ?? "db",
                     rotationPolicy: spec.rotationPolicy,
+                    credentialHeaders: spec.credentialHeaders,
                 },
             );
             return;
@@ -977,6 +1008,29 @@ export class ConfigBundleApplyService {
             });
         };
         await this.kmsKeyOwnershipService.exclusive(tenantId, attach);
+    }
+
+    /**
+     * Checks the status list publication target of a Tenant document: the
+     * endpoint against the outbound URL policy and a secret reference
+     * against the secret policy.
+     *
+     * @throws BadRequestException naming the field
+     * @throws ConflictException when a list served from the target would
+     * lose its URI
+     */
+    private async assertTenantDocument(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<void> {
+        const target = (document.spec as { statusListPublication?: unknown })
+            .statusListPublication;
+        if (target)
+            await this.statusListPublicationService.assertImportedTarget(
+                tenantId,
+                target as StatusListPublication,
+                "spec.statusListPublication",
+            );
     }
 
     /**

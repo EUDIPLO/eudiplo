@@ -11,9 +11,11 @@ import {
     CLIENT_SECRET_FIELD,
     clientSecretValue,
     referenceWithoutPolicy,
+} from "./client-secret-reference.js";
+import {
     SecretFieldReferenceError,
     shownReference,
-} from "./client-secret-reference.js";
+} from "./secret-field-reference.js";
 
 describe("clientSecretValue", () => {
     const reference = "${env:ACME__CLIENT_SHOP_SECRET}";

@@ -12,15 +12,19 @@ import {
     NO_EVENTS,
 } from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionData as Session } from "../../../../../session/domain/session-data.js";
+import type { IssuedStatusEntry } from "../../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../../status-list/domain/wallet-unit-reference.js";
 import { StatusListService } from "../../../../status-list/status-list.service.js";
 import { signWithEvidence } from "../../application/sign-with-evidence.js";
+import { signWithStatusEntry } from "../../application/sign-with-status-entry.js";
 import {
     CREDENTIAL_SETTINGS,
     type CredentialSettings,
 } from "../../credential-settings.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
+import { signingServiceCall } from "../../domain/credential-signing-failed.js";
+import { effectiveCredentialLifetime } from "../../domain/credential-lifetime.js";
 import { hostedVctUrl } from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
@@ -44,6 +48,10 @@ export interface SdJwtVcIssueOptions {
     walletUnit?: WalletUnitReference;
     /** The issuance policy, recorded with the credential's evidence. */
     issuancePolicy?: AppliedIssuancePolicy;
+    /** Receives the status entry of the signed credential, if it has one. */
+    issuedStatusEntries?: IssuedStatusEntry[];
+    /** Credential lifetime the offer set; only shortens `lifeTime`. */
+    offerLifetimeSeconds?: number;
 }
 
 /**
@@ -89,9 +97,12 @@ export class SdjwtvcIssuerService {
             certificate.keyId,
         );
         const sdjwt = new SdJwtVcInstance({
-            signer: await this.keyChainService.signer(
-                session.tenantId,
-                certificate.keyId,
+            // Only the call to the KMS provider counts as a signing failure.
+            signer: signingServiceCall(
+                await this.keyChainService.signer(
+                    session.tenantId,
+                    certificate.keyId,
+                ),
             ),
             signAlg,
             hasher: digest,
@@ -100,14 +111,19 @@ export class SdjwtvcIssuerService {
             loadTypeMetadataFormat: true,
         });
 
-        const { issuedAt: iat, expiresAt } = roundedCredentialValidity(
-            credentialConfiguration.lifeTime ?? 0,
+        const lifetime = effectiveCredentialLifetime(
+            credentialConfiguration,
+            options.offerLifetimeSeconds,
         );
-        // Set expiration time if lifeTime is defined, ending before the
-        // status maintenance period of the attestations the credential
-        // follows (which also gives one to a credential without lifeTime).
+        const { issuedAt: iat, expiresAt } = roundedCredentialValidity(
+            lifetime.seconds ?? 0,
+        );
+        // Set expiration time if a lifetime applies (the offer's or
+        // lifeTime), ending before the status maintenance period of the
+        // attestations the credential follows (which also gives one to a
+        // credential without lifetime).
         const boundExp = boundCredentialExpiry(
-            credentialConfiguration.lifeTime ? expiresAt : undefined,
+            lifetime.seconds ? expiresAt : undefined,
             maintenancePeriodEnd(
                 credentialConfiguration.revokeWithWalletUnit,
                 walletUnit,
@@ -124,24 +140,10 @@ export class SdjwtvcIssuerService {
                       boundExp,
                       this.certService.validityEnd(certificate),
                       {
-                          configured: !!credentialConfiguration.lifeTime,
+                          configured: lifetime.seconds !== undefined,
                           keyChainId: certificate.keyId,
                       },
                   );
-
-        // If status management is enabled, create a status entry
-        let status: { status: StatusClaim } | undefined;
-        if (credentialConfiguration.statusManagement) {
-            status = await this.statusListService.createEntry(
-                session,
-                credentialConfiguration.id,
-                credentialConfiguration,
-                issuanceSetId,
-                walletUnit,
-                exp === undefined ? undefined : new Date(exp * 1000),
-                certificate.keyId,
-            );
-        }
 
         // If key binding is enabled, include the JWK in the cnf
         let cnf: { jwk: Jwk } | undefined;
@@ -203,6 +205,27 @@ export class SdjwtvcIssuerService {
             // Include the presented chain for verification, excluding the
             // configured trust anchor certificate.
             header.x5c = this.certService.getCertChain(certificate);
+            // x5u and x5t#S256 of the leaf, as the key chain sets them; x5c
+            // stays, as HAIP 6.1.1 requires it.
+            Object.assign(
+                header,
+                this.certService.credentialJoseHeaders(certificate, header.x5c),
+            );
+        }
+
+        // If status management is enabled, create a status entry. Allocated
+        // last, right before signing: a failed signing releases it.
+        let status: { status: StatusClaim } | undefined;
+        if (credentialConfiguration.statusManagement) {
+            status = await this.statusListService.createEntry(
+                session,
+                credentialConfiguration.id,
+                credentialConfiguration,
+                issuanceSetId,
+                walletUnit,
+                exp === undefined ? undefined : new Date(exp * 1000),
+                certificate.keyId,
+            );
         }
 
         const payload = {
@@ -215,23 +238,33 @@ export class SdjwtvcIssuerService {
             ...status,
         };
         const statusList = status?.status.status_list;
-        return signWithEvidence(
-            this.events,
-            {
-                session,
-                credentialConfigurationId: credentialConfiguration.id,
-                format: "dc+sd-jwt",
-                configuration: credentialConfiguration,
-                issuancePolicy: options.issuancePolicy,
-                payload,
-                statusList: statusList
-                    ? { uri: statusList.uri, index: statusList.idx }
-                    : undefined,
-                keyChainId: certificate.keyId,
-                kmsProvider: certificate.keyChain?.kmsProvider,
-                algorithm: signAlg,
-            },
-            () => sdjwt.issue(payload, disclosureFrame, { header }),
+        return signWithStatusEntry(
+            this.statusListService,
+            session,
+            statusList,
+            options.issuedStatusEntries,
+            () =>
+                signWithEvidence(
+                    this.events,
+                    {
+                        session,
+                        credentialConfigurationId: credentialConfiguration.id,
+                        format: "dc+sd-jwt",
+                        configuration: credentialConfiguration,
+                        configurationVersion:
+                            credentialConfiguration.version ?? 1,
+                        issuancePolicy: options.issuancePolicy,
+                        lifetime,
+                        payload,
+                        statusList: statusList
+                            ? { uri: statusList.uri, index: statusList.idx }
+                            : undefined,
+                        keyChainId: certificate.keyId,
+                        kmsProvider: certificate.keyChain?.kmsProvider,
+                        algorithm: signAlg,
+                    },
+                    () => sdjwt.issue(payload, disclosureFrame, { header }),
+                ),
         );
     }
 }

@@ -26,6 +26,7 @@ interface OfferRequestData {
     credentialClaims?: Record<string, ClaimsSource>;
     webhookEndpointId?: string;
     offerLifetimeSeconds?: number;
+    credentialLifetimeSeconds?: Record<string, number>;
     reference?: string;
 }
 
@@ -177,6 +178,23 @@ export class OfferRequestDto
         example: 600,
     })
     offerLifetimeSeconds?: number;
+
+    /**
+     * Credential lifetime in seconds per credential configuration ID. It can
+     * only shorten the configured lifetime.
+     */
+    @ApiPropertyOptional({
+        description:
+            "Credential lifetime in seconds per credential configuration ID; keys must appear in credentialConfigurationIds. At most 3153600000 (100 years). It can only shorten the lifetime: a value longer than the configuration's lifeTime (one year for an mDOC without lifeTime) or its issuance policy's maxCredentialLifetimeSeconds is refused with 400. Applies to every credential of the session, also batch, deferred and refreshed ones, counted from when each is signed.",
+        type: "object",
+        additionalProperties: {
+            type: "integer",
+            minimum: 1,
+            maximum: 3153600000,
+        },
+        example: { citizen: 86400 },
+    })
+    credentialLifetimeSeconds?: Record<string, number>;
 
     /**
      * Caller reference stored with the session, e.g. an order or case id.

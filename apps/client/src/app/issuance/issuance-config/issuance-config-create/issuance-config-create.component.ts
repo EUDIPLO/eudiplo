@@ -471,6 +471,13 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
    */
   private federationEntitySettings: Record<string, unknown> = {};
 
+  /**
+   * Signed issuer metadata settings of the loaded configuration or JSON
+   * View. The form has no control for them; they are sent back unchanged,
+   * and null resets them to signing with the default access key chain.
+   */
+  signedMetadata: IssuanceConfig['signedMetadata'] = null;
+
   /** Whether the loaded configuration published an entity configuration (entity ID and trust anchors). */
   federationWasPublished = false;
 
@@ -764,6 +771,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
   }
 
   private async applyConfiguration(config: IssuanceConfig): Promise<void> {
+    this.signedMetadata = config.signedMetadata ?? null;
     // Load display configurations
     const displayArray = this.form.get('display') as FormArray;
     displayArray.clear();
@@ -1152,6 +1160,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       ),
       federation: this.buildFederationConfig(formValue.federation),
       registrationCertificate,
+      signedMetadata: this.signedMetadata,
     };
   }
 

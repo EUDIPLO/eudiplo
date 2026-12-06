@@ -11,9 +11,10 @@ import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * Without a secret policy, the `${VAR}` placeholders of tenant folder files
- * may name only `PUBLIC_URL`: a variable of the operator, set or not, fails
- * the import of its tenant, and other tenants continue. CONFIG_FOLDER has
- * no secret-policy.json, so there is no secret policy.
+ * may name only `PUBLIC_URL` and the tenant's own variables: a variable of
+ * the operator, set or not, fails the import of its tenant, and other
+ * tenants continue. CONFIG_FOLDER has no secret-policy.json, so there is no
+ * secret policy.
  */
 describe("Tenant folder placeholders without a secret policy", () => {
     let app: INestApplication;
@@ -109,7 +110,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 .applyTenantFolder(refusedTenant, "upsert"),
         ).rejects.toMatchObject({
             message: expect.stringContaining(
-                "webhook-endpoints/hook.json: ${E2E_X} is not available to tenants",
+                "webhook-endpoints/hook.json: ${E2E_X} is not available to tenant 'placeholders-operator-variable'",
             ),
         });
     });
@@ -124,8 +125,11 @@ describe("Tenant folder placeholders without a secret policy", () => {
                     {
                         id: "vault",
                         type: "vault",
-                        vaultUrl: "https://vault.example.com",
-                        vaultToken: "${E2E_X}",
+                        // A setting that is no credential: a template,
+                        // read when the file loads. A whole ${NAME} in the
+                        // credential would be a reference instead.
+                        vaultUrl: "${E2E_X}",
+                        vaultToken: "a-token",
                     },
                 ],
             }),
@@ -137,7 +141,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 .set("Authorization", `Bearer ${issued.body.access_token}`)
                 .expect(400);
             expect(JSON.stringify(response.body)).toContain(
-                "${E2E_X} is not available to tenants",
+                "${E2E_X} is not available to tenant 'placeholders-public-url'",
             );
             expect(JSON.stringify(response.body)).not.toContain(
                 process.env.E2E_X,
@@ -147,7 +151,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
         }
     });
 
-    it("blocks an export with a secret reference sent back to the API while no secret policy is set", async () => {
+    it("accepts an export with a secret reference sent back to the API without a secret policy", async () => {
         const issued = await token(publicTenant).expect(201);
         const auth = `Bearer ${issued.body.access_token}`;
         await request(app.getHttpServer())
@@ -169,7 +173,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
             .expect(200);
         const reference = exported.body.spec.auth.config.value;
         expect(reference).toBe(
-            "${env:PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
         );
 
         const plan = await request(app.getHttpServer())
@@ -187,18 +191,10 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 ]),
             )
             .expect(201);
-        // Stored as it is, the text of the reference would become the key.
-        expect(plan.body.applicable).toBe(false);
-        expect(plan.body.items[0].issues).toEqual([
-            expect.objectContaining({
-                code: "SECRET_REFERENCE_WITHOUT_POLICY",
-                path: "/spec/auth/config/value",
-                message:
-                    "The env secret reference at /spec/auth/config/value is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
-            }),
-        ]);
+        // The reference names one of the tenant's own variables, which it
+        // may name without a policy: it is stored and read when it is used.
+        expect(plan.body.applicable).toBe(true);
+        expect(plan.body.items[0].issues ?? []).toEqual([]);
         expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
-        // Nor the text of the reference, which might have been a literal.
-        expect(JSON.stringify(plan.body.issues)).not.toContain(reference);
     });
 });

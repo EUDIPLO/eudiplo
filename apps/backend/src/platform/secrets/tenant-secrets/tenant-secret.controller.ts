@@ -25,7 +25,7 @@ import type { SecretResponse } from "./schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "./tenant-secret.service.js";
 
 const REFUSED =
-    "The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the operator's secret policy does not let the tenant read the source.";
+    "The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the source is not one of the tenant's own.";
 
 /**
  * The response for a secret. Every field is named, so nothing else of the
@@ -86,7 +86,7 @@ export class TenantSecretController {
     @ApiOperation({
         summary: "Create a secret",
         description:
-            "Stores a value (`stored`, encrypted in the database) or names where it is read (`env`, `vault`). A source other than `stored` needs a secret policy of the operator that grants it to the tenant. The response never contains the value. Requires the `secrets:manage` role.",
+            "Stores a value (`stored`, encrypted in the database) or names where it is read (`env`, `vault`). A source other than `stored` must be one of the tenant's own: a variable `EUDIPLO_<TENANT>__…` or a Vault secret below `<mount>/eudiplo/<tenant>/`. The response never contains the value. Requires the `secrets:manage` role.",
     })
     @ApiResponse({ status: 201, type: SecretResponseDto })
     @ApiResponse({ status: 400, description: REFUSED })

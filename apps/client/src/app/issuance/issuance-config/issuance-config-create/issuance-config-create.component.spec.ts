@@ -399,6 +399,27 @@ describe('issuer settings guided setup', () => {
     });
   });
 
+  it('keeps signedMetadata, which the form has no control for, when saving', async () => {
+    service.getConfig.mockResolvedValue({
+      ...config,
+      signedMetadata: { keyChainId: 'issuer-access', lifetimeSeconds: 600 },
+    });
+    await component.loadConfigForEdit();
+    expect(component.signedMetadata).toEqual({ keyChainId: 'issuer-access', lifetimeSeconds: 600 });
+    component.onSubmit();
+    expect(service.saveConfiguration.mock.calls[0][0].signedMetadata).toEqual({
+      keyChainId: 'issuer-access',
+      lifetimeSeconds: 600,
+    });
+  });
+
+  it('sends null for signedMetadata when the configuration has none', async () => {
+    service.getConfig.mockResolvedValue({ ...config });
+    await component.loadConfigForEdit();
+    component.onSubmit();
+    expect(service.saveConfiguration.mock.calls[0][0].signedMetadata).toBeNull();
+  });
+
   it('saves the registration certificate JWT with the values kept for the next request', async () => {
     service.getConfig.mockResolvedValue({
       ...config,

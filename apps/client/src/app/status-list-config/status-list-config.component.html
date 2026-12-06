@@ -334,6 +334,22 @@
         </span>
       </div>
 
+      <div class="info-box">
+        <mat-icon aria-hidden="true">cloud_upload</mat-icon>
+        <span>
+          <strong>Publication target:</strong> to push every status list token to S3-compatible
+          object storage, so verifiers can fetch them without this instance, set
+          <code>statusListPublication</code> in the tenant's <code>info.json</code> or call
+          <code>PUT /api/status-list-config/publication</code>. This page does not edit it yet; see
+          <a
+            href="https://docs.eudiplo.dev/issuance/revocation#publish-status-lists-outside-eudiplo"
+            target="_blank"
+            rel="noopener"
+            >Publish status lists outside EUDIPLO</a
+          >.
+        </span>
+      </div>
+
       <!-- Stays in view at the bottom while the form scrolls -->
       <div class="action-bar">
         <span class="reset-action">

@@ -62,10 +62,11 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         tmpConfigDir = createTempConfigDir();
         // A global provider whose credential comes from the environment.
         process.env.E2E_GLOBAL_VAULT_TOKEN = GLOBAL_SECRET;
-        // An operator variable: only the one templates.tenant of the secret
-        // policy lists resolves in tenant files.
+        // An operator variable outside the tenant's prefix, which tenant
+        // files cannot use, and one of the tenant's own variables
+        // (EUDIPLO_KMS_CONFIG_ADMIN__…), which they can.
         process.env.E2E_UNLISTED_SECRET = UNLISTED_SECRET;
-        process.env.E2E_TENANT_KMS_TOKEN = LISTED_SECRET;
+        process.env.EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN = LISTED_SECRET;
         writeFileSync(
             join(tmpConfigDir, "kms.json"),
             JSON.stringify({
@@ -82,10 +83,6 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             }),
         );
 
-        writeFileSync(
-            join(tmpConfigDir, "secret-policy.json"),
-            JSON.stringify({ templates: { tenant: ["E2E_TENANT_KMS_TOKEN"] } }),
-        );
         const moduleFixture: TestingModule = await Test.createTestingModule({
             imports: [
                 ConfigModule.forRoot({
@@ -154,7 +151,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         rmSync(tmpConfigDir, { recursive: true, force: true });
         delete process.env.E2E_GLOBAL_VAULT_TOKEN;
         delete process.env.E2E_UNLISTED_SECRET;
-        delete process.env.E2E_TENANT_KMS_TOKEN;
+        delete process.env.EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN;
     });
 
     test("accepts and returns a valid tenant KMS configuration", async () => {
@@ -295,12 +292,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     });
 
     test.each([
-        ["a credential", { vaultToken: "${MASTER_SECRET}" }],
         ["a part of a credential", { vaultToken: "x${MASTER_SECRET}" }],
-        ["an operator variable", { vaultToken: "${E2E_UNLISTED_SECRET}" }],
-        ["a listed variable", { vaultToken: "${E2E_TENANT_KMS_TOKEN}" }],
         ["a description", { description: "${MASTER_SECRET}" }],
-        ["the default form", { description: "${E2E_TENANT_KMS_TOKEN:x}" }],
+        [
+            "the default form",
+            { description: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN:x}" },
+        ],
     ])("refuses a placeholder sent as %s", async (_, change) => {
         const stored = storedTenantConfig();
         const update = {
@@ -362,6 +359,115 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             });
 
         expect(storedTenantConfig()).toEqual(stored);
+    });
+
+    // A whole ${NAME} in a credential is the secret reference ${env:NAME}.
+    test.each([
+        [
+            "a setting of EUDIPLO",
+            "MASTER_SECRET",
+            "MASTER_SECRET is a setting of EUDIPLO itself",
+        ],
+        [
+            "an operator variable",
+            "E2E_UNLISTED_SECRET",
+            "no grant of tenant 'kms-config-admin' covers it; name a variable starting with EUDIPLO_KMS_CONFIG_ADMIN__",
+        ],
+    ])("refuses %s as a credential reference", async (_, variable, reason) => {
+        const stored = storedTenantConfig();
+        const vault = (vaultToken: string) => ({
+            defaultProvider: "vault",
+            providers: [
+                { id: "db", type: "db" },
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example.com",
+                    vaultToken,
+                },
+            ],
+        });
+        const res = await request(app.getHttpServer())
+            .put("/key-chain/providers/config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send(vault(`\${${variable}}`))
+            .expect(400);
+        expect(res.body.message).toContain(
+            `\${env:${variable}} is refused: ${reason}`,
+        );
+
+        const plan = await request(app.getHttpServer())
+            .post("/config-bundles/plan?mode=upsert")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send(
+                documentBundle(
+                    TENANT_ID,
+                    "KmsConfig",
+                    "kms",
+                    "kms.json",
+                    vault(`\${${variable}}`),
+                ),
+            )
+            .expect(201);
+        expect(plan.body.applicable).toBe(false);
+        expect(plan.body.items[0].issues).toContainEqual(
+            expect.objectContaining({
+                code: "KMS_SETTING_REFUSED",
+                message: expect.stringContaining(reason),
+            }),
+        );
+        expect(storedTenantConfig()).toEqual(stored);
+    });
+
+    test("stores a whole variable of the tenant in a credential as a reference", async () => {
+        const stored = storedTenantConfig();
+        const config = {
+            defaultProvider: "vault",
+            providers: [
+                { id: "db", type: "db" },
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example.com",
+                    vaultToken: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                },
+            ],
+        };
+        const res = await request(app.getHttpServer())
+            .put("/key-chain/providers/config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send(config)
+            .expect(200);
+        expect(res.body.tenantConfig.providers[1].vaultToken).toBe(
+            "${env:EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+        );
+        expect(JSON.stringify(res.body)).not.toContain(LISTED_SECRET);
+        expect(storedTenantConfig().providers[1].vaultToken).toBe(
+            "${env:EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+        );
+        // A default makes no reference.
+        const withDefault = await request(app.getHttpServer())
+            .put("/key-chain/providers/config")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                ...config,
+                providers: [
+                    config.providers[0],
+                    {
+                        ...config.providers[1],
+                        vaultToken: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN:x}",
+                    },
+                ],
+            })
+            .expect(400);
+        expect(withDefault.body.message).toContain("has no default");
+        expect(JSON.stringify(withDefault.body)).not.toContain(LISTED_SECRET);
+
+        writeFileSync(
+            join(tmpConfigDir, TENANT_ID, "kms.json"),
+            JSON.stringify(stored),
+        );
+        app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
     });
 
     test("rejects <redacted> for a credential that is not stored", async () => {
@@ -608,7 +714,8 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 // Nothing of such a file is kept.
                 for (const [kept, refusal] of [
                     ["<redacted>", "stores no value"],
-                    ["${TENANT_TOKEN}", "does not accept placeholders"],
+                    // Part of a credential: a template, not a reference.
+                    ["x${TENANT_TOKEN}", "does not accept placeholders"],
                 ]) {
                     const res = await put(vault(kept)).expect(400);
                     expect(res.body.message).toContain(refusal);
@@ -703,8 +810,8 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             app.get(KmsProviderRegistry).invalidateTenant(TENANT_ID);
         });
 
-        test("sends a variable templates.tenant of the secret policy lists", async () => {
-            storeTenantFile("${E2E_TENANT_KMS_TOKEN}");
+        test("sends a variable of the tenant's own prefix", async () => {
+            storeTenantFile("${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}");
 
             await health().expect(200);
 
@@ -729,7 +836,10 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                         { id: "db", type: "db" },
                         { id: "${AUTH_CLIENT_SECRET}", type: "db" },
                         { id: "${MASTER_SECRET}", type: "db" },
-                        { id: "${E2E_TENANT_KMS_TOKEN}", type: "db" },
+                        {
+                            id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                            type: "db",
+                        },
                     ],
                 })
                 .expect(400);
@@ -744,18 +854,23 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             [
                 "a provider id",
                 {
-                    providers: [{ id: "${E2E_TENANT_KMS_TOKEN}", type: "db" }],
+                    providers: [
+                        {
+                            id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                            type: "db",
+                        },
+                    ],
                 },
             ],
             [
                 "defaultProvider",
                 {
-                    defaultProvider: "${E2E_TENANT_KMS_TOKEN}",
+                    defaultProvider: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
                     providers: [{ id: "own", type: "db" }],
                 },
             ],
         ])(
-            "a stored file with a listed variable in %s is not loaded and shows no value",
+            "a stored file with a variable of the tenant in %s is not loaded and shows no value",
             async (_, config) => {
                 writeFileSync(tenantFile(), JSON.stringify(config));
                 app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
@@ -783,11 +898,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                         {
                             id: "remote",
                             type: "http",
-                            description: "${E2E_TENANT_KMS_TOKEN}",
+                            description:
+                                "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
                             baseUrl: kmsUrl,
                             auth: {
                                 type: "bearer",
-                                token: "${E2E_TENANT_KMS_TOKEN}",
+                                token: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
                             },
                         },
                     ],
@@ -807,8 +923,9 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                     (provider: { id: string }) => provider.id === "remote",
                 ),
             ).toMatchObject({
-                description: "${E2E_TENANT_KMS_TOKEN}",
-                auth: { token: "${E2E_TENANT_KMS_TOKEN}" },
+                description: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                // A whole ${NAME} in a credential is a reference.
+                auth: { token: "${env:EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}" },
             });
 
             // A kms.json has no escaped form: an export keeps the
@@ -826,12 +943,13 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 kmsDocument.spec.providers.find(
                     (provider: { id: string }) => provider.id === "remote",
                 ).description,
-            ).toBe("${E2E_TENANT_KMS_TOKEN}");
+            ).toBe("${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}");
         });
 
-        test("keeps a stored placeholder that is sent back, for the same address only", async () => {
-            storeTenantFile("${E2E_TENANT_KMS_TOKEN}");
-            const stored = readFileSync(tenantFile(), "utf8");
+        test("keeps a stored credential reference that is sent back", async () => {
+            // A whole variable of the tenant is a reference to its own
+            // secret, shown as written and kept on an update.
+            storeTenantFile("${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}");
             const server = app.getHttpServer();
             const current = await request(server)
                 .get("/key-chain/providers/config")
@@ -839,32 +957,18 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .expect(200);
             const update = current.body.tenantConfig;
             expect(update.providers[0].auth.token).toBe(
-                "${E2E_TENANT_KMS_TOKEN}",
+                "${env:EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
             );
-
-            await request(server)
-                .put("/key-chain/providers/config")
-                .set("Authorization", `Bearer ${authToken}`)
-                .send({
-                    ...update,
-                    providers: [
-                        {
-                            ...update.providers[0],
-                            baseUrl: "https://attacker.example.com",
-                        },
-                    ],
-                })
-                .expect(400);
-            expect(readFileSync(tenantFile(), "utf8")).toBe(stored);
-
             await request(server)
                 .put("/key-chain/providers/config")
                 .set("Authorization", `Bearer ${authToken}`)
                 .send(update)
                 .expect(200);
-            expect(storedTenantConfig()).toEqual(JSON.parse(stored));
+            expect(storedTenantConfig().providers[0].auth.token).toBe(
+                "${env:EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+            );
 
-            // A stored placeholder the tenant could not load is not kept.
+            // A stored reference the tenant may not name is not kept.
             storeTenantFile("${E2E_UNLISTED_SECRET}");
             const refused = await request(server)
                 .put("/key-chain/providers/config")
@@ -887,7 +991,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 writeFileSync(tenantFile(), JSON.stringify(file));
             };
 
-            storeTenantFile("${E2E_TENANT_KMS_TOKEN}");
+            storeTenantFile("${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}");
             const listed = await plan();
             expect(listed.status).toBeLessThan(300);
             expect(JSON.stringify(listed.body)).not.toContain(
@@ -895,9 +999,9 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             );
             expect(JSON.stringify(listed.body)).not.toContain(LISTED_SECRET);
 
-            // A listed variable in a setting that is no credential: the plan
+            // A variable of the tenant in a setting that is no credential: the plan
             // shows the placeholder, and applying it keeps the file as it is.
-            withDescription("${E2E_TENANT_KMS_TOKEN}");
+            withDescription("${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}");
             const stored = readFileSync(tenantFile(), "utf8");
             const kept = await plan();
             expect(kept.status).toBeLessThan(300);
@@ -924,13 +1028,38 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
 
             // An identifier, bare and as a document.
             for (const file of [
-                { providers: [{ id: "${E2E_TENANT_KMS_TOKEN}", type: "db" }] },
+                {
+                    providers: [
+                        {
+                            id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                            type: "db",
+                        },
+                    ],
+                },
+                // With a refused variable: both are named in one answer.
+                {
+                    providers: [
+                        {
+                            id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                            type: "db",
+                        },
+                        {
+                            id: "vault",
+                            type: "vault",
+                            vaultUrl: "https://vault.example.com",
+                            vaultToken: "${MASTER_SECRET}",
+                        },
+                    ],
+                },
                 {
                     $schema:
                         "https://eudiplo.dev/schemas/v1/KmsConfigFile.schema.json",
                     spec: {
                         providers: [
-                            { id: "${E2E_TENANT_KMS_TOKEN}", type: "db" },
+                            {
+                                id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                                type: "db",
+                            },
                         ],
                     },
                 },
@@ -941,13 +1070,18 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 expect(refused.status).toBeLessThan(500);
                 const body = JSON.stringify(refused.body);
                 expect(body).toContain("identifiers of a tenant kms.json");
+                if (JSON.stringify(file).includes("MASTER_SECRET"))
+                    expect(body).toMatch(/\$\{MASTER_SECRET\} names a setting/);
                 expect(body).not.toContain(LISTED_SECRET);
+                expect(body).not.toContain(
+                    app.get(ConfigService).getOrThrow<string>("MASTER_SECRET"),
+                );
             }
 
             for (const [description, reason] of [
                 ["${E2E_UNLISTED_SECRET}", "E2E_UNLISTED_SECRET"],
                 ["${MASTER_SECRET}", "MASTER_SECRET"],
-                ["${E2E_TENANT_KMS_TOKEN:x}", "${VAR:default}"],
+                ["${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN:x}", "${VAR:default}"],
             ]) {
                 storeTenantFile("a-token");
                 withDescription(description);
@@ -966,7 +1100,12 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
 
         test("the API refuses an identifier placeholder the stored file holds", async () => {
             const spec = {
-                providers: [{ id: "${E2E_TENANT_KMS_TOKEN}", type: "db" }],
+                providers: [
+                    {
+                        id: "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                        type: "db",
+                    },
+                ],
             };
             writeFileSync(tenantFile(), JSON.stringify(spec));
             app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
@@ -1001,7 +1140,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             expect(JSON.stringify(plan.body)).not.toContain(LISTED_SECRET);
         });
 
-        test("a bundle plan reports a kept placeholder the tenant cannot load", async () => {
+        test("a bundle plan reports a kept credential reference the tenant may not name", async () => {
             storeTenantFile("${E2E_UNLISTED_SECRET}");
             const spec = storedTenantConfig();
             spec.providers[0].description = "changed";
@@ -1021,8 +1160,10 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             expect(plan.body.applicable).toBe(false);
             expect(plan.body.items[0].issues).toContainEqual(
                 expect.objectContaining({
-                    code: "KMS_PLACEHOLDER_REFUSED",
-                    message: expect.stringContaining("E2E_UNLISTED_SECRET"),
+                    code: "KMS_SETTING_REFUSED",
+                    message: expect.stringContaining(
+                        "${env:E2E_UNLISTED_SECRET} is refused",
+                    ),
                 }),
             );
         });
@@ -1037,12 +1178,14 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                             {
                                 id: "whole",
                                 type: "db",
-                                description: "${E2E_TENANT_KMS_TOKEN}",
+                                description:
+                                    "${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
                             },
                             {
                                 id: "inside",
                                 type: "db",
-                                description: "x${E2E_TENANT_KMS_TOKEN}",
+                                description:
+                                    "x${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
                             },
                         ],
                     }),
@@ -1065,17 +1208,54 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             expect(JSON.stringify(plan.body)).not.toContain(LISTED_SECRET);
         });
 
+        // A whole ${NAME} in a credential is the reference ${env:NAME}: the
+        // file loads, and the provider fails when it is used.
         test.each([
-            ["a setting of EUDIPLO", "${MASTER_SECRET}", "MASTER_SECRET"],
+            ["a setting of EUDIPLO", "MASTER_SECRET"],
+            ["a variable the operator did not list", "E2E_UNLISTED_SECRET"],
+        ])(
+            "never sends %s named as a whole credential",
+            async (_, variable) => {
+                const masterSecret = app
+                    .get(ConfigService)
+                    .getOrThrow<string>("MASTER_SECRET");
+                storeTenantFile(`\${${variable}}`);
+
+                const res = await health().expect(200);
+                expect(
+                    res.body.find(
+                        (provider: { providerId: string }) =>
+                            provider.providerId === "remote",
+                    ),
+                ).toMatchObject({
+                    ok: false,
+                    error: expect.stringContaining(
+                        "The credentials of KMS provider 'remote' cannot be used",
+                    ),
+                });
+                expect(JSON.stringify(res.body)).not.toContain(masterSecret);
+                expect(JSON.stringify(res.body)).not.toContain(UNLISTED_SECRET);
+                expect(received).toEqual([]);
+                // The stored file shows the reference, never its value.
+                const stored = await request(app.getHttpServer())
+                    .get("/key-chain/providers/config/stored")
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+                expect(stored.body.tenantConfig.providers[0].auth.token).toBe(
+                    `\${env:${variable}}`,
+                );
+                expect(JSON.stringify(stored.body)).not.toContain(masterSecret);
+                expect(JSON.stringify(stored.body)).not.toContain(
+                    UNLISTED_SECRET,
+                );
+            },
+        );
+
+        test.each([
             [
                 "a setting of EUDIPLO inside a value",
                 "x${MASTER_SECRET}",
                 "MASTER_SECRET",
-            ],
-            [
-                "a variable the operator did not list",
-                "${E2E_UNLISTED_SECRET}",
-                "E2E_UNLISTED_SECRET",
             ],
         ])("never sends %s", async (_, token, variable) => {
             const masterSecret = app
@@ -1113,6 +1293,66 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .expect(200);
             await health().expect(200);
             expect((await stored()).body).not.toHaveProperty("refusedReason");
+        });
+
+        test("names a refused and an unset variable in one refusedReason", async () => {
+            const masterSecret = app
+                .get(ConfigService)
+                .getOrThrow<string>("MASTER_SECRET");
+            // The tenant's own variable, but unset for this test. Both are
+            // part of a credential: templates, read when the file loads (a
+            // whole ${NAME} would be a reference, read when it is used).
+            delete process.env.EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN;
+            try {
+                writeFileSync(
+                    tenantFile(),
+                    JSON.stringify({
+                        defaultProvider: "remote",
+                        providers: [
+                            {
+                                id: "remote",
+                                type: "http",
+                                baseUrl: kmsUrl,
+                                auth: {
+                                    type: "bearer",
+                                    token: "t-${EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN}",
+                                },
+                            },
+                            {
+                                id: "other",
+                                type: "http",
+                                baseUrl: kmsUrl,
+                                auth: {
+                                    type: "bearer",
+                                    token: "t-${MASTER_SECRET}",
+                                },
+                            },
+                        ],
+                    }),
+                );
+                app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
+                app.get(KmsProviderRegistry).invalidateTenant(TENANT_ID);
+
+                const refused = await request(app.getHttpServer())
+                    .get("/key-chain/providers/config/stored")
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+
+                const reason: string = refused.body.refusedReason;
+                expect(reason).toMatch(/\$\{MASTER_SECRET\} names a setting/);
+                expect(reason).toContain(
+                    "Missing environment variables: EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN",
+                );
+                expect(JSON.stringify(refused.body)).not.toContain(
+                    masterSecret,
+                );
+                expect(JSON.stringify(refused.body)).not.toContain(
+                    UNLISTED_SECRET,
+                );
+            } finally {
+                process.env.EUDIPLO_KMS_CONFIG_ADMIN__KMS_TOKEN = LISTED_SECRET;
+                storeTenantFile("a-token");
+            }
         });
     });
 

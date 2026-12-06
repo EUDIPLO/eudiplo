@@ -20,10 +20,8 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
-import {
-    exportedSecretPrefix,
-    exportedSecretVariable,
-} from "@eudiplo/config-format/tenant-placeholders.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
     ConflictException,
@@ -47,6 +45,8 @@ import {
     KeyChainReferences,
 } from "../../crypto/key/application/key-chain-references.js";
 import { authorizationServerKeyChainUsageRefusal } from "../../crypto/key/domain/authorization-server-keys.js";
+import { isSelfSignedDer } from "../../crypto/key/domain/certificate-issuer.js";
+import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import { defaultKeyChainUsageRefusal } from "../../crypto/key/domain/default-access-key-chain.js";
 import {
     describeKeyChainReferences,
@@ -62,6 +62,10 @@ import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.s
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
+import {
+    signedMetadataKeyChainRefusal,
+    signedMetadataKeyChainUsageRefusal,
+} from "../../issuer/configuration/issuance/domain/signed-metadata.js";
 import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
 import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
 import {
@@ -105,7 +109,6 @@ import { isSecretRef } from "../secrets/domain/secret-field-value.js";
 import {
     clientSecretValue,
     referenceWithoutPolicy,
-    SecretFieldReferenceError,
 } from "./client-secret-reference.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
@@ -144,6 +147,8 @@ import {
     externalKeyIds,
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
+import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { SecretFieldReferenceError } from "./secret-field-reference.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
 const OMITTED_FIELDS = new Set([
@@ -295,22 +300,17 @@ function exportedValues(kind: ConfigResourceKind, spec: unknown): unknown {
 /**
  * The secret reference an export of `tenantId` writes for the secret at
  * `path` of a resource, and the environment variable it names. The name lies
- * in the tenant's own namespace `<TENANT>__*`, which a per-tenant `env` grant
- * of the secret policy covers without covering another tenant's
- * (exportedSecretVariable).
+ * among the tenant's own variables, `EUDIPLO_<TENANT>__*`, which the tenant
+ * names without a grant (exportedSecretVariable).
  */
 function exportedSecret(
     tenantId: string,
     kind: ConfigResourceKind,
     id: string,
     path: string,
-): { variable: string; reference: string; grant: string } {
+): { variable: string; reference: string } {
     const variable = exportedSecretVariable(tenantId, kind, id, path);
-    return {
-        variable,
-        reference: `\${env:${variable}}`,
-        grant: `${exportedSecretPrefix(tenantId)}*`,
-    };
+    return { variable, reference: `\${env:${variable}}` };
 }
 
 @Injectable()
@@ -400,7 +400,10 @@ export class ConfigBundleService {
     }
 
     async exportBundle(tenantId: string): Promise<ConfigBundle> {
-        const tenant = await this.tenants.findOneByOrFail({ id: tenantId });
+        const tenant = {
+            ...(await this.tenants.findOneByOrFail({ id: tenantId })),
+            statusListPublication: await this.statusListPublication(tenantId),
+        };
         const requirements: ConfigBundleRequirement[] = [];
         const warnings: ConfigMigrationIssue[] = [];
         const documents: ConfigDocument[] = [];
@@ -717,11 +720,41 @@ export class ConfigBundleService {
             const input = this.migrationService.normalize(file);
             const sourceVersion = input.$schema!;
             const result = this.migrationService.upgradeFile(input);
+            // A whole ${NAME} in a secret field is the reference ${env:NAME},
+            // as in a folder file: read when it is used, never stored.
+            const secretFields = secretFieldReferences(
+                result.document.kind,
+                result.document.spec,
+                { type: "tenant", tenantId },
+            );
+            result.document.spec =
+                secretFields.spec as typeof result.document.spec;
             // A document is a file: its values are read here, and no variable
             // of the backend with them. In a folder bundle the loader has
             // filled in the placeholders it could.
             const placeholders = readDocumentFile(result.document);
-            const wholePlaceholders = wholePlaceholderPaths(placeholders);
+            // A private key that is a reference is read once, here and on
+            // apply, and checked and compared as the key it reads.
+            const keys = await keyChainPrivateKeys(
+                this.secrets,
+                tenantId,
+                result.document.kind,
+                result.document.spec,
+            );
+            const keyDocument = keys
+                ? {
+                      ...result.document,
+                      spec: keys.spec as typeof result.document.spec,
+                  }
+                : result.document;
+            // A key that cannot be read is no invalid key: its refusal is
+            // reported instead.
+            const wholePlaceholders = keys?.refused.length
+                ? new Set([
+                      ...(wholePlaceholderPaths(placeholders) ?? []),
+                      ...keys.refused.map((refusal) => refusal.path),
+                  ])
+                : wholePlaceholderPaths(placeholders);
             upgradedDocuments.push(result.document);
             const exists = await this.exists(
                 tenantId,
@@ -747,8 +780,15 @@ export class ConfigBundleService {
                 systemOwnedKeyChains.has(reference.id);
             const itemIssues = [...result.issues];
             itemIssues.push(
+                ...secretFields.issues.map((issue) => ({
+                    severity: "error" as const,
+                    code: "SECRET_FIELD_DEFAULT",
+                    path: `/spec/${issue.at.join("/")}`,
+                    message: issue.message,
+                    resource: reference,
+                })),
                 ...this.documentValidationService.validate(
-                    result.document,
+                    keyDocument,
                     wholePlaceholders,
                 ),
             );
@@ -958,9 +998,22 @@ export class ConfigBundleService {
                         ? { unchanged: true, changes: [] }
                         : await this.compareDocument(
                               tenantId,
-                              result.document,
+                              keyDocument,
                               clientSecret,
                           );
+            }
+            // A key whose reference cannot be read fails on apply, unless
+            // the plan leaves the key chain as it is.
+            if (keys?.refused.length && !skipped && !comparison?.unchanged) {
+                for (const refusal of keys.refused)
+                    itemIssues.push({
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: `/spec${refusal.path}`,
+                        message: refusal.message,
+                        resource: reference,
+                    });
+                blocked = true;
             }
             // A client whose reference cannot be read fails on apply, unless
             // the plan leaves it as it is.
@@ -1934,6 +1987,120 @@ export class ConfigBundleService {
     }
 
     /**
+     * `signedMetadata.keyChainId` must name a key chain with usage type
+     * `access`, else the issuance configuration is refused when applied. A
+     * missing key chain is reported as a missing reference, and a stored
+     * key chain also needs a CA-issued certificate
+     * (`KEY_CHAIN_CERTIFICATE_REFUSED`). As for
+     * `token.signingKeyId`, a value the stored configuration already has
+     * only warns, as signed metadata requests fail until it is changed.
+     */
+    private async checkSignedMetadataKeyChain(
+        tenantId: string,
+        documents: ConfigDocument[],
+        availableKeyChains: Set<string> | undefined,
+    ): Promise<ConfigMigrationIssue[]> {
+        const named = documents.flatMap((document) => {
+            if (document.kind !== "IssuanceConfig") return [];
+            const keyChainId = signedMetadataKeyChainId(document.spec);
+            return keyChainId && availableKeyChains?.has(keyChainId)
+                ? [{ document, keyChainId }]
+                : [];
+        });
+        if (named.length === 0) return [];
+        const stored = await this.issuanceConfigs.findOne({
+            where: { tenantId },
+            select: { tenantId: true, signedMetadata: true },
+        });
+        const refusals = await Promise.all(
+            named.map(({ keyChainId }) =>
+                this.signedMetadataKeyChainRefusal(
+                    tenantId,
+                    documents,
+                    keyChainId,
+                ),
+            ),
+        );
+        return named.flatMap(
+            ({ document, keyChainId }, index): ConfigMigrationIssue[] => {
+                const refusal = refusals[index];
+                if (!refusal) return [];
+                return [
+                    {
+                        severity:
+                            signedMetadataKeyChainId(stored) === keyChainId
+                                ? "warning"
+                                : "error",
+                        code: refusal.code,
+                        path: "/spec/signedMetadata/keyChainId",
+                        message: refusal.message,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    },
+                ];
+            },
+        );
+    }
+
+    /**
+     * Why the key chain cannot sign the issuer metadata, with the issue code:
+     * `KEY_CHAIN_USAGE_MISMATCH` for another usage type, else
+     * `KEY_CHAIN_CERTIFICATE_REFUSED` for a self-signed certificate (or an
+     * unreadable one of a stored key chain). A key chain of the bundle
+     * without a certificate gets one when applied, which checks it then.
+     */
+    private async signedMetadataKeyChainRefusal(
+        tenantId: string,
+        documents: ConfigDocument[],
+        keyChainId: string,
+    ): Promise<{ code: string; message: string } | undefined> {
+        const usage = signedMetadataKeyChainUsageRefusal(
+            keyChainId,
+            await this.keyChainUsageType(tenantId, documents, keyChainId),
+        );
+        if (usage) return { code: "KEY_CHAIN_USAGE_MISMATCH", message: usage };
+        const bundled = documents.find(
+            (document) =>
+                document.kind === "KeyChain" &&
+                resourceId(document) === keyChainId,
+        );
+        if (bundled) {
+            // A bundled key chain with a certificate is checked by it; one
+            // without (EUDIPLO creates it) is checked when applied.
+            const spec = bundled.spec as {
+                type?: unknown;
+                crt?: unknown;
+            };
+            const leaf = Array.isArray(spec.crt) ? spec.crt[0] : undefined;
+            return spec.type !== "internalChain" &&
+                typeof leaf === "string" &&
+                isSelfSignedDer(
+                    leaf.replace(/-----(BEGIN|END) CERTIFICATE-----|\s/g, ""),
+                )
+                ? {
+                      code: "KEY_CHAIN_CERTIFICATE_REFUSED",
+                      message: `Key chain ${JSON.stringify(keyChainId)} has a self-signed certificate; signed issuer metadata needs a certificate issued by a CA (HAIP 1.0 Section 4.1).`,
+                  }
+                : undefined;
+        }
+        const keyChain = await this.keyChains.findOne({
+            where: { tenantId, id: keyChainId },
+            select: {
+                id: true,
+                usageType: true,
+                activeCertificate: true,
+                rootCertificate: true,
+            },
+        });
+        const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
+        return refusal
+            ? { code: "KEY_CHAIN_CERTIFICATE_REFUSED", message: refusal }
+            : undefined;
+    }
+
+    /**
      * The key chain that signs a trust list the import writes, the one in
      * `keyChainId` or else the one the stored list is signed with, must have
      * usage type `trustList`, else applying the document fails. A document
@@ -2362,6 +2529,11 @@ export class ConfigBundleService {
                 written,
                 available.get("KeyChain"),
             )),
+            ...(await this.checkSignedMetadataKeyChain(
+                tenantId,
+                written,
+                available.get("KeyChain"),
+            )),
             ...(await this.checkTrustListKeyChains(
                 tenantId,
                 written,
@@ -2552,6 +2724,8 @@ export class ConfigBundleService {
                     txCodeMaxAttempts: entity.txCodeMaxAttempts,
                     offerLifetimeSeconds:
                         entity.offerLifetimeSeconds ?? undefined,
+                    // The schema accepts null, and applying null clears it.
+                    signedMetadata: entity.signedMetadata ?? null,
                 };
             case "CredentialConfig":
                 return {
@@ -2594,6 +2768,10 @@ export class ConfigBundleService {
                     // without them keep the content of an earlier CredentialConfig export
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
+                    // Only when disabled (CredentialConfig v10), so that
+                    // exports of enabled configurations stay v9 content. The
+                    // version is instance state and never exported.
+                    disabled: entity.disabled ? true : undefined,
                 };
             case "PresentationConfig":
                 return {
@@ -2659,12 +2837,25 @@ export class ConfigBundleService {
         }
     }
 
+    /**
+     * The tenant's status list publication target, which a plain load of
+     * the tenant leaves out (`select: false`).
+     */
+    private async statusListPublication(tenantId: string) {
+        const row = await this.tenants.findOne({
+            select: { id: true, statusListPublication: true },
+            where: { id: tenantId },
+        });
+        return row?.statusListPublication ?? null;
+    }
+
     private tenantSpec(tenant: Record<string, any>): Record<string, unknown> {
         return {
             name: tenant.name,
             description: tenant.description ?? undefined,
             sessionConfig: tenant.sessionConfig ?? undefined,
             statusListConfig: tenant.statusListConfig ?? undefined,
+            statusListPublication: tenant.statusListPublication ?? undefined,
         };
     }
 
@@ -2700,7 +2891,7 @@ export class ConfigBundleService {
                 path: "/spec/secret",
                 placeholder: secret.variable,
                 reference: secret.reference,
-                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), replace the reference with a secret, or set secret to !generate during import.`,
+                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment, replace the reference with a secret, or set secret to !generate during import.`,
             });
         }
         return spec;
@@ -2857,7 +3048,7 @@ export class ConfigBundleService {
                     path: `/spec/${path.join("/")}`,
                     placeholder: secret.variable,
                     reference: secret.reference,
-                    message: `Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), or replace the reference with the value.`,
+                    message: `Set ${secret.variable} in the backend's environment, or replace the reference with the value.`,
                 });
                 return secret.reference;
             },
@@ -3126,6 +3317,9 @@ export class ConfigBundleService {
             desired.rotationPolicy = appliedRotationPolicy(desired);
             desired.kmsProvider = appliedKmsProvider(desired);
             desired.type = appliedKeyChainType(desired);
+            desired.credentialHeaders = normalizedCredentialHeaders(
+                desired.credentialHeaders,
+            );
         }
         if (
             document.kind === "Client" &&
@@ -3213,6 +3407,9 @@ export class ConfigBundleService {
         switch (kind) {
             case "Tenant": {
                 entity = await this.tenants.findOneBy({ id: tenantId });
+                if (entity)
+                    entity.statusListPublication =
+                        await this.statusListPublication(tenantId);
                 return entity ? this.tenantSpec(entity) : undefined;
             }
             case "Client": {
@@ -3389,6 +3586,19 @@ export class ConfigBundleService {
                 return (await this.statusLists.countBy({ tenantId, id })) > 0;
         }
     }
+}
+
+/**
+ * The `signedMetadata.keyChainId` of an issuance configuration spec or
+ * entity, if it names one.
+ */
+function signedMetadataKeyChainId(spec: unknown): string | undefined {
+    const keyChainId = (
+        spec as { signedMetadata?: { keyChainId?: unknown } | null } | null
+    )?.signedMetadata?.keyChainId;
+    return typeof keyChainId === "string" && keyChainId !== ""
+        ? keyChainId
+        : undefined;
 }
 
 /**

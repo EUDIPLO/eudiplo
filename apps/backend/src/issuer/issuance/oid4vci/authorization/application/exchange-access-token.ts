@@ -19,7 +19,12 @@ import {
 import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
+import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
+import {
+    type DisabledCredentialConfigurations,
+    NONE_DISABLED,
+} from "../../ports/disabled-credential-configurations.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import { clientAttestationLogDetail } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
@@ -35,6 +40,7 @@ import {
     assertCodeIssuedForGrant,
     assertIssuedToClient,
     authorizationDetailsForToken,
+    authorizationDetailsForTokenResponse,
     builtInAccessTokenSettings,
     clientInstanceKeyThumbprint,
     DEFAULT_TX_CODE_MAX_ATTEMPTS,
@@ -135,6 +141,7 @@ export class ExchangeAccessToken {
         private readonly settings: Oid4vciSettings,
         private readonly dpopProofs: DpopProofReplayRegistry,
         private readonly events: EventRecorder = NO_EVENTS,
+        private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
     ) {}
 
     /**
@@ -470,6 +477,38 @@ export class ExchangeAccessToken {
                 }));
         }
 
+        // Checked once the grant is verified, so that a code or refresh token
+        // alone does not tell which configurations are disabled. A disabled
+        // configuration is no longer in the published metadata,
+        // which an offer must match (OID4VCI 1.0 Section 4.1.1), and a refresh
+        // would issue new credentials of it: no grant of such a session gets
+        // a token. Access tokens issued before stay valid.
+        // The offer's configurations and those of the wallet's own
+        // authorization_details, which the token would carry.
+        const disabled = await this.disabledConfigurations.disabledAmong(
+            tenantId,
+            [
+                ...(session.credentialConfigurationIds ??
+                    session.credentialPayload?.credentialConfigurationIds ??
+                    []),
+                ...(authorizationDetailsForToken(session) ?? []).flatMap(
+                    (detail) =>
+                        typeof detail.credential_configuration_id === "string"
+                            ? [detail.credential_configuration_id]
+                            : [],
+                ),
+            ],
+        );
+        if (disabled.length > 0) {
+            throw new OAuthError(
+                "invalid_grant",
+                disabledGrantDescription(
+                    isRefreshGrant ? "refresh_token" : "code",
+                    disabled,
+                ),
+            );
+        }
+
         // Key of the built-in entry, else the tenant's authorization server key chain.
         const { keyId: signingKeyId, publicJwk } =
             await this.signingKeys.resolve(
@@ -477,9 +516,12 @@ export class ExchangeAccessToken {
                 accessTokenSettings.signingKeyId,
             );
 
-        // The JWT (for the credential endpoint) and the token response (for
-        // the wallet) carry the same authorization_details (OID4VCI Section 6).
+        // The JWT bounds what the credential endpoint issues. The token
+        // response repeats it only where the wallet should request by
+        // credential_identifier (OID4VCI Sections 6.2 and 8.2).
         const authorizationDetails = authorizationDetailsForToken(session);
+        const responseAuthorizationDetails =
+            authorizationDetailsForTokenResponse(session, authorizationDetails);
 
         // The header names the key as the JWKS publishes it, which is the
         // key chain ID only for a key without its own kid.
@@ -503,9 +545,13 @@ export class ExchangeAccessToken {
                 additionalAccessTokenPayload: authorizationDetails
                     ? { authorization_details: authorizationDetails }
                     : undefined,
-                additionalAccessTokenResponsePayload: authorizationDetails
-                    ? { authorization_details: authorizationDetails }
-                    : undefined,
+                additionalAccessTokenResponsePayload:
+                    responseAuthorizationDetails
+                        ? {
+                              authorization_details:
+                                  responseAuthorizationDetails,
+                          }
+                        : undefined,
             })
             .catch((err) => {
                 throw new OAuthError(

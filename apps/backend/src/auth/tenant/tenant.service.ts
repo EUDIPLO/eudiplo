@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readConfigFileValues } from "@eudiplo/config-format/config-values.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     Inject,
     Injectable,
     Logger,
     OnApplicationBootstrap,
+    OnModuleInit,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { UpDownCounter } from "@opentelemetry/api";
@@ -26,8 +28,17 @@ import {
     ConfigOwnershipService,
     sourceInScope,
 } from "../../platform/config-portability/config-ownership.service.js";
+import {
+    SECRET_REFERENCES,
+    type SecretReferences,
+} from "../../platform/secrets/application/secret-references.js";
+import {
+    TENANT_VARIABLE_NAMESPACES,
+    TenantVariableNamespaceRegistry,
+} from "../../platform/secrets/application/tenant-variable-namespaces.js";
 import { tenantConfigFolder } from "../../shared/utils/tenant-config-folder.util.js";
 import { FilesService } from "../../storage/files.service.js";
+import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import {
     CLIENTS_PROVIDER,
     ClientsProvider,
@@ -40,6 +51,7 @@ import {
     defaultKeyChainsOrNull,
     type TenantData,
     type TenantUpdate,
+    TenantVariablePrefixTaken,
 } from "./domain/tenant-data.js";
 import {
     TENANT_REPOSITORY,
@@ -50,9 +62,11 @@ import type {
     UpdateTenant,
 } from "./schemas/create-tenant.schema.js";
 import { ImportTenantSchema } from "./schemas/create-tenant.schema.js";
+import type { StatusListPublication } from "./schemas/status-list-publication.schema.js";
+import { assertStatusListPublicationTarget } from "./status-list-publication-target.js";
 
 @Injectable()
-export class TenantService implements OnApplicationBootstrap {
+export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     private readonly logger = new Logger(TenantService.name);
     private readonly tenantTotal: UpDownCounter;
 
@@ -70,6 +84,11 @@ export class TenantService implements OnApplicationBootstrap {
         private readonly configMigrationService: ConfigMigrationService,
         private readonly configImportModeService: ConfigImportModeService,
         private readonly keyChainService: KeyChainService,
+        @Inject(SECRET_REFERENCES)
+        private readonly secrets: SecretReferences,
+        private readonly outboundUrlPolicy: OutboundUrlPolicyService,
+        @Inject(TENANT_VARIABLE_NAMESPACES)
+        private readonly variableNamespaces: TenantVariableNamespaceRegistry,
     ) {
         this.tenantTotal = metricService.getUpDownCounter("tenant_total", {
             description: "Total number of tenants",
@@ -80,6 +99,36 @@ export class TenantService implements OnApplicationBootstrap {
             "tenants",
             (tenantId) => this.setupTenant(tenantId),
         );
+    }
+
+    /**
+     * Loads the tenants into the registry of their variable prefixes before
+     * any configuration is imported, so that two tenants whose IDs map to the
+     * same prefix get none.
+     */
+    async onModuleInit() {
+        const tenants = await this.tenantRepository.list();
+        this.variableNamespaces.load(tenants.map((tenant) => tenant.id));
+        for (const tenant of tenants) {
+            const other = this.variableNamespaces.sharingPrefix(tenant.id);
+            if (other !== undefined && tenant.id < other)
+                this.logger.error(
+                    `Tenants '${tenant.id}' and '${other}' map to the same variable prefix, so neither can name environment variables. Delete one of them to give the other its variables.`,
+                );
+        }
+    }
+
+    /**
+     * A stored tenant other than `tenantId` whose ID maps to the same
+     * variable prefix, `EUDIPLO_<TENANT>__`.
+     */
+    private async tenantSharingPrefix(
+        tenantId: string,
+    ): Promise<string | undefined> {
+        const tenants = await this.tenantRepository.list();
+        return new TenantVariableNamespaceRegistry()
+            .load(tenants.map((tenant) => tenant.id))
+            .sharingPrefix(tenantId);
     }
 
     async onApplicationBootstrap() {
@@ -150,6 +199,10 @@ export class TenantService implements OnApplicationBootstrap {
                 return false;
             }
 
+            this.assertStatusListPublication(
+                tenantId,
+                validationResult.data.statusListPublication,
+            );
             // ID is always derived from folder name, not from config file
             await this.createTenant({
                 ...validationResult.data,
@@ -231,6 +284,17 @@ export class TenantService implements OnApplicationBootstrap {
             return;
         }
 
+        try {
+            this.assertStatusListPublication(
+                tenantId,
+                validationResult.data.statusListPublication,
+            );
+        } catch (error) {
+            this.logger.warn(
+                `[${tenantId}] info.json is not applied: ${(error as Error).message}`,
+            );
+            return;
+        }
         await this.tenantRepository.update(tenantId, validationResult.data);
         await this.configOwnershipService.markApplied({
             tenantId,
@@ -250,12 +314,27 @@ export class TenantService implements OnApplicationBootstrap {
         spec: Record<string, unknown>;
         document: import("../../platform/config-portability/config-resource.types.js").ConfigDocument;
     } {
-        // info.json resolves no variable, but it is a configuration file: an
-        // export writes the text `${` of a tenant's name or description in
-        // its escaped form `$${`, which is read back here.
-        const payload = readConfigFileValues(
-            JSON.parse(raw) as Record<string, unknown>,
-        ).value;
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        // A whole ${NAME} in a secret field is the reference ${env:NAME},
+        // as in every file of a tenant folder; read before the escaped
+        // form, so that `$${NAME}` stays text.
+        if (parsed && typeof parsed === "object" && "spec" in parsed) {
+            const read = secretFieldReferences("Tenant", parsed.spec, {
+                type: "tenant",
+                tenantId,
+            });
+            if (read.issues.length > 0)
+                throw new Error(
+                    read.issues
+                        .map((issue) => `spec.${issue.path}: ${issue.message}`)
+                        .join("; "),
+                );
+            parsed.spec = read.spec;
+        }
+        // info.json resolves no other variable, but it is a configuration
+        // file: an export writes the text `${` of a tenant's name or
+        // description in its escaped form `$${`, which is read back here.
+        const payload = readConfigFileValues(parsed).value;
         const document = this.configMigrationService.documentOfFile(
             "Tenant",
             payload,
@@ -315,10 +394,32 @@ export class TenantService implements OnApplicationBootstrap {
         if (existingAdmin && existingAdmin.tenantId !== data.id) {
             throw new ClientIdTaken(adminClientId);
         }
+        // Creating an existing tenant again only updates it: a pair that
+        // shares a prefix from before 11.0 keeps working without variables.
+        const existed =
+            (await this.tenantRepository.findById(data.id)) !== null;
+        // Checked against the database, not only this process's registry:
+        // another replica may have created the colliding tenant.
+        const sharing = existed
+            ? undefined
+            : await this.tenantSharingPrefix(data.id);
+        if (sharing !== undefined)
+            throw new TenantVariablePrefixTaken(data.id, sharing);
         const tenant = await this.tenantRepository.save({
             ...data,
             id: data.id,
         });
+        // A create of a colliding ID that ran at the same time, here or on
+        // another replica, passed the check above too: the new tenant gives
+        // way, so that no two tenants share a prefix.
+        const raced = existed
+            ? undefined
+            : await this.tenantSharingPrefix(tenant.id);
+        if (raced !== undefined) {
+            await this.tenantRepository.delete(tenant.id);
+            throw new TenantVariablePrefixTaken(tenant.id, raced);
+        }
+        this.variableNamespaces.add(tenant.id);
         await this.setUpTenant(tenant);
 
         let clientCredentials:
@@ -464,6 +565,7 @@ export class TenantService implements OnApplicationBootstrap {
         await this.filesService.deleteByTenant(tenantId);
         //because of cascading, all related entities will be deleted.
         await this.tenantRepository.delete(tenantId);
+        this.variableNamespaces.remove(tenantId);
 
         if (actorToken) {
             await this.tenantActionLogService.record({
@@ -476,6 +578,26 @@ export class TenantService implements OnApplicationBootstrap {
                 requestMeta,
             });
         }
+    }
+
+    /**
+     * Checks the status list publication target of an `info.json`: its
+     * endpoint against the outbound URL policy, a secret reference against
+     * the secret policy.
+     *
+     * @throws BadRequestException naming the field
+     */
+    private assertStatusListPublication(
+        tenantId: string,
+        target: StatusListPublication | undefined,
+    ): void {
+        if (target)
+            assertStatusListPublicationTarget(
+                this.secrets,
+                this.outboundUrlPolicy,
+                tenantId,
+                target,
+            );
     }
 
     private sanitizeTenantForLog(tenant: TenantData): Record<string, unknown> {

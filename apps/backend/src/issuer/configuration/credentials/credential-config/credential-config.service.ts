@@ -33,8 +33,14 @@ import {
     type ActiveCredentialPolicySettings,
     activeCredentialsLackStatusManagement,
 } from "../domain/active-credential-policy.js";
+import {
+    CredentialConfigVersionNotFound,
+    credentialConfigVersionChanged,
+    withCredentialConfigChange,
+} from "../domain/credential-config-version.js";
 import type { CredentialConfiguration as CredentialConfig } from "../domain/credential-configuration.js";
 import { disclosurePolicyChanged } from "../domain/disclosure-policy-change.js";
+import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
 import {
     type WalletUnitRevocationSettings,
     walletUnitRevocationProblems,
@@ -51,6 +57,7 @@ import {
     type IssuedCredentialRevocation,
 } from "../ports/issued-credential-revocation.js";
 import { CredentialConfigCreateSchema } from "../schemas/credential-config.schema.js";
+import type { ClaimFieldDefinition } from "../utils/types.js";
 
 /** Options of {@link CredentialConfigService.update}. */
 export interface CredentialConfigUpdateOptions {
@@ -119,12 +126,17 @@ export class CredentialConfigService {
                     this.credentialConfigRepository
                         .deleteForTenant(tid, data.id)
                         .then(() => undefined),
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(
                         filePath,
                         CredentialConfigCreateSchema,
                         (value) =>
-                            this.configImportService.replacePlaceholders(value),
+                            this.configImportService.replacePlaceholders(
+                                value,
+                                "tenant",
+                                "resolve",
+                                tenantId,
+                            ),
                     ),
                 processItem: async (tid, config) => {
                     await this.processCredentialConfig(tid, config);
@@ -364,6 +376,7 @@ export class CredentialConfigService {
     ) {
         assertActiveCredentialsEnforceable(config);
         assertWalletUnitRevocationEnforceable(config);
+        assertMdocImagesAreByteStrings(config);
         await this.issuancePolicies.assertCredentialConfigMeetsPolicy(
             tenantId,
             config.id,
@@ -374,10 +387,16 @@ export class CredentialConfigService {
         if (!skipValidation) {
             await this.validateIaeActions(tenantId, config);
         }
+        // As for the other optional fields, a document without `disabled`
+        // keeps the stored state (imports compare it so, see
+        // ConfigBundleService.compareDocument); a new one starts enabled.
         const row = { ...config, tenantId };
         const saved = replace
-            ? await this.credentialConfigRepository.save(row)
-            : await this.credentialConfigRepository.create(row);
+            ? await this.replaceVersioned(tenantId, row)
+            : await this.credentialConfigRepository.create({
+                  ...row,
+                  version: await this.nextVersion(tenantId, config.id),
+              });
 
         if (actorToken) {
             await this.tenantActionLogService.record({
@@ -394,6 +413,102 @@ export class CredentialConfigService {
         }
 
         return saved;
+    }
+
+    /**
+     * The next version number of a configuration ID. An ID that was deleted
+     * continues its numbers, so that a version a session recorded keeps
+     * naming the same content.
+     * @param current - The stored version, when the configuration exists.
+     */
+    private async nextVersion(
+        tenantId: string,
+        id: string,
+        current = 0,
+    ): Promise<number> {
+        return (
+            Math.max(
+                current,
+                await this.credentialConfigRepository.latestVersion(
+                    tenantId,
+                    id,
+                ),
+            ) + 1
+        );
+    }
+
+    /**
+     * Stores a configuration that replaces a stored one (imports), with a
+     * new version when the versioned content changed.
+     */
+    private async replaceVersioned(
+        tenantId: string,
+        row: CredentialConfigCreate & { tenantId: string },
+    ): Promise<CredentialConfig> {
+        const existing = await this.credentialConfigRepository.findForTenant(
+            tenantId,
+            row.id,
+        );
+        if (!existing) {
+            return this.credentialConfigRepository.save(
+                { ...row, version: await this.nextVersion(tenantId, row.id) },
+                true,
+            );
+        }
+        await this.credentialConfigRepository.ensureVersionStored(existing);
+        // As stored: a field the document leaves undefined keeps its value.
+        const next = withCredentialConfigChange(existing, row);
+        const changed = credentialConfigVersionChanged(existing, next);
+        return this.credentialConfigRepository.save(
+            {
+                ...next,
+                version: changed
+                    ? await this.nextVersion(tenantId, row.id, existing.version)
+                    : existing.version,
+            },
+            changed,
+        );
+    }
+
+    /**
+     * Every stored version of a configuration, oldest first; also those of a
+     * deleted one.
+     * @throws CredentialConfigVersionNotFound when the ID never had a version.
+     */
+    async getVersions(tenantId: string, id: string) {
+        const current = await this.credentialConfigRepository.findForTenant(
+            tenantId,
+            id,
+        );
+        if (current) {
+            await this.credentialConfigRepository.ensureVersionStored(current);
+        }
+        const versions = await this.credentialConfigRepository.listVersions(
+            tenantId,
+            id,
+        );
+        if (versions.length === 0) {
+            throw new CredentialConfigVersionNotFound(id);
+        }
+        return versions;
+    }
+
+    /** @throws CredentialConfigVersionNotFound */
+    async getVersion(tenantId: string, id: string, version: number) {
+        const current = await this.credentialConfigRepository.findForTenant(
+            tenantId,
+            id,
+        );
+        if (current?.version === version) {
+            await this.credentialConfigRepository.ensureVersionStored(current);
+        }
+        const found = await this.credentialConfigRepository.findVersion(
+            tenantId,
+            id,
+            version,
+        );
+        if (!found) throw new CredentialConfigVersionNotFound(id, version);
+        return found;
     }
 
     /**
@@ -497,6 +612,12 @@ export class CredentialConfigService {
                         : existing.config,
             });
         }
+        if (config.config !== undefined || config.fields !== undefined) {
+            assertMdocImagesAreByteStrings({
+                config: config.config ?? existing.config,
+                fields: config.fields ?? existing.fields,
+            });
+        }
     }
 
     /**
@@ -548,12 +669,24 @@ export class CredentialConfigService {
         const revoked = revoke
             ? await this.issuedCredentials.revokeIssuedUnder(tenantId, id)
             : 0;
-        const saved = await this.credentialConfigRepository.save({
-            ...existing,
-            ...config,
+        await this.credentialConfigRepository.ensureVersionStored(existing);
+        const next = {
+            ...withCredentialConfigChange(existing, config),
+            // null clears the flag, as for the other optional fields
+            ...(config.disabled === null ? { disabled: false } : {}),
             id,
             tenantId,
-        });
+        };
+        const newVersion = credentialConfigVersionChanged(existing, next);
+        const saved = await this.credentialConfigRepository.save(
+            {
+                ...next,
+                version: newVersion
+                    ? await this.nextVersion(tenantId, id, existing.version)
+                    : existing.version,
+            },
+            newVersion,
+        );
         if (revoke) {
             await this.revokeIssuedDuringSave(tenantId, id, revoked);
         }
@@ -620,7 +753,26 @@ export class CredentialConfigService {
             iaeActions: config.iaeActions,
             keyChainId: config.keyChainId,
             approval: config.approval,
+            version: config.version,
+            disabled: config.disabled ?? false,
         };
+    }
+}
+
+/** Rejects an mDOC configuration that would issue an image as text (HTTP 400). */
+function assertMdocImagesAreByteStrings(settings: {
+    config: { format: string; docType?: string };
+    fields?: unknown[] | null;
+}): void {
+    if (settings.config.format !== "mso_mdoc") return;
+    const problems = mdocImageFieldProblems(
+        settings.fields as ClaimFieldDefinition[] | undefined,
+        settings.config.docType,
+    );
+    if (problems.length > 0) {
+        throw new BadRequestException(
+            problems.map((problem) => problem.message).join(" "),
+        );
     }
 }
 

@@ -109,6 +109,24 @@
                     </span>
                   </dd>
                 </div>
+                <div data-testid="signed-metadata">
+                  <dt>Signed Metadata</dt>
+                  <dd>
+                    @if (config.signedMetadata?.enabled === false) {
+                      <span class="badge">Off</span>
+                    } @else {
+                      <span class="badge status-active">On</span>
+                      {{
+                        (config.signedMetadata?.keyChainId
+                          ? 'key chain ' + config.signedMetadata?.keyChainId
+                          : 'default access key chain') +
+                          (config.signedMetadata?.lifetimeSeconds
+                            ? ', valid ' + config.signedMetadata?.lifetimeSeconds + ' s'
+                            : '')
+                      }}
+                    }
+                  </dd>
+                </div>
               </dl>
             </mat-card-content>
           </mat-card>

@@ -120,7 +120,12 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   /** The tenant's secrets the API key may name. */
   readonly secretPicker = new SecretPicker(
     () => this.secretField,
-    () => this.form.controls.authSecretRef.updateValueAndValidity({ emitEvent: false })
+    () => {
+      const control = this.form.controls.authSecretRef;
+      control.updateValueAndValidity({ emitEvent: false });
+      // A loaded endpoint whose secret is refused says so before Save.
+      if (control.hasError('refused')) control.markAsTouched();
+    }
   );
   /** Whether the loaded endpoint has a stored API key value, which an empty field keeps. */
   loadedStoredValue = false;

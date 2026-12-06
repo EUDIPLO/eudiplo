@@ -8,7 +8,7 @@ const MAX_VALUE_LENGTH = 16_384;
 /**
  * The parts of a Vault source, as a secret reference reads them: a mount of
  * one segment and a path of segments, so that the source that is stored is
- * the one the secret policy checked.
+ * the one that was checked.
  */
 const VAULT_SEGMENT = /^[A-Za-z0-9._~+=,:-]+$/;
 const VAULT_PATH = /^[A-Za-z0-9._~+=,:-]+(?:\/[A-Za-z0-9._~+=,:-]+)*$/;
@@ -28,7 +28,7 @@ const EnvSourceSchema = z
             .string()
             .regex(/^[A-Z0-9_]{1,255}$/)
             .describe(
-                "Environment variable of the backend. The operator's secret policy must grant it to the tenant.",
+                "Environment variable of the backend. It must be one of the tenant's own, `EUDIPLO_<TENANT>__…`.",
             ),
     })
     .strict()
@@ -47,7 +47,7 @@ const VaultSourceSchema = z
             .max(1024)
             .regex(VAULT_PATH)
             .describe(
-                "Path of the secret below the mount, such as `eudiplo/acme/crm`. The operator's secret policy must grant it to the tenant.",
+                "Path of the secret below the mount. It must lie below the tenant's own path, `eudiplo/<tenant>/`, such as `eudiplo/acme/crm`.",
             ),
         key: z
             .string()

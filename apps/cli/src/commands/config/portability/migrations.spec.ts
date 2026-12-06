@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { upgradeDocument } from "./migrations.js";
 
 describe("offline configuration migrations", () => {
-    it("upgrades a v1 issuance document to v7 without retaining metadata.id", () => {
+    it("upgrades a v1 issuance document to v8 without retaining metadata.id", () => {
         const result = upgradeDocument({
             $schema:
                 "https://eudiplo.dev/schemas/v1/IssuanceConfigFile.schema.json",
@@ -28,7 +28,7 @@ describe("offline configuration migrations", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
-            "issuance-config-v8-secret-ref",
+            "issuance-config-v8-signed-metadata",
         ]);
         expect(result.issues).toEqual([]);
     });

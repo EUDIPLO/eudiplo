@@ -5,6 +5,8 @@ import {
     normalizeDocument,
 } from "@eudiplo/config-format/config-format.js";
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import type { SecretScope } from "@eudiplo/config-format/secret-policy.js";
 import { BadRequestException } from "@nestjs/common";
 import { tenantConfigFolder } from "../../../shared/utils/tenant-config-folder.util.js";
 
@@ -50,7 +52,11 @@ export function kmsConfigFileSpec(payload: unknown, source: string): unknown {
  * configuration. The reason names only where parsing stopped: the message
  * of the parser quotes the file, which holds credentials.
  */
-export function parseKmsConfigFile(text: string, source: string): unknown {
+export function parseKmsConfigFile(
+    text: string,
+    source: string,
+    scope: SecretScope,
+): unknown {
     let payload: unknown;
     try {
         payload = JSON.parse(text);
@@ -62,7 +68,35 @@ export function parseKmsConfigFile(text: string, source: string): unknown {
             `${source}: the file is not valid JSON${position ? ` ${position}` : ""}`,
         );
     }
-    return kmsConfigFileSpec(payload, source);
+    return kmsCredentialReferences(
+        kmsConfigFileSpec(payload, source),
+        source,
+        scope,
+    );
+}
+
+/**
+ * The KMS configuration with each credential that is a whole `${NAME}` read
+ * as the secret reference `${env:NAME}`, as in every secret field: the
+ * provider reads it when it is used, and the file keeps the placeholder.
+ * `scope` is the instance for the global `kms.json`.
+ *
+ * @throws BadRequestException naming each credential with a default, which
+ * a reference does not have
+ */
+export function kmsCredentialReferences(
+    spec: unknown,
+    source: string,
+    scope: SecretScope,
+): unknown {
+    const read = secretFieldReferences("KmsConfig", spec, scope);
+    if (read.issues.length > 0)
+        throw new BadRequestException(
+            `${source}: ${read.issues
+                .map((issue) => `${issue.path}: ${issue.message}`)
+                .join("; ")}`,
+        );
+    return read.spec;
 }
 
 /**

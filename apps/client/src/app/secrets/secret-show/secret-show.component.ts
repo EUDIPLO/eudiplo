@@ -89,10 +89,21 @@ export class SecretShowComponent implements OnInit {
     );
   }
 
+  /** Whether a resource names the secret, which keeps it from being deleted. */
+  get inUse(): boolean {
+    return (this.secret?.usedBy?.length ?? 0) > 0;
+  }
+
+  /** Why Delete cannot be used right now, for its tooltip. */
+  get deleteBlockedReason(): string {
+    if (this.deleting) return 'Deleting the secret…';
+    return this.inUse ? 'In use. Change the entries under Used By first.' : '';
+  }
+
   async deleteSecret(): Promise<void> {
-    // Delete stays focusable while a delete runs (disabledInteractive).
+    // Delete stays focusable while it cannot be used (disabledInteractive).
     const secret = this.secret;
-    if (!secret || this.deleting) return;
+    if (!secret || this.deleting || this.inUse) return;
     const deleted = await confirmAndDelete(this.snackBar, {
       question: secretDeleteConfirmation(secret),
       request: () => this.service.delete(secret.id),

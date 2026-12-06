@@ -243,69 +243,109 @@ export function assertIssuedToClient(
 }
 
 /**
+ * The `credential_configuration_id`s of the `openid_credential` entries of
+ * the authorization request's `authorization_details` (RFC 9396, OID4VCI
+ * Section 5.1.1). Malformed input and entries without an ID are ignored.
+ */
+function requestedCredentialConfigurationIds(raw: unknown): string[] {
+    let entries: unknown = raw;
+    if (typeof raw === "string") {
+        try {
+            entries = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+    }
+    if (!Array.isArray(entries)) {
+        return [];
+    }
+    return entries
+        .filter(
+            (entry): entry is Record<string, unknown> =>
+                typeof entry === "object" &&
+                entry !== null &&
+                (entry as Record<string, unknown>).type === "openid_credential",
+        )
+        .map((entry) => entry.credential_configuration_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+}
+
+function toAuthorizationDetails(ids: string[]): Record<string, unknown>[] {
+    return ids.map((id) => ({
+        type: "openid_credential",
+        credential_configuration_id: id,
+        credential_identifiers: [id],
+    }));
+}
+
+/**
  * Build the RFC 9396 `authorization_details` bound to the issued access token
- * (OID4VCI Sections 6 and 7):
+ * (OID4VCI Sections 6 and 7). They bound what the credential endpoint issues:
  *
- * - `openid_credential` entries of the (pushed) authorization request, or
- * - the `credential_configuration_ids` of the credential offer.
+ * - the configurations the authorization request asked for with
+ *   `authorization_details`, limited to those of the offer if there is one,
+ * - otherwise the `credential_configuration_ids` of the offer.
  *
- * Each entry carries `credential_identifiers` (OID4VCI Final Section 6.2).
- * Returns `undefined` when nothing can be derived.
+ * A request that names no offered configuration gets the offer's: a wallet
+ * cannot widen a token beyond its offer. Each entry carries
+ * `credential_identifiers` (OID4VCI Final Section 6.2). Returns `undefined`
+ * when nothing can be derived (a wallet-initiated request without
+ * `authorization_details`).
  */
 export function authorizationDetailsForToken(session: {
     auth_queries?: { authorization_details?: unknown };
     credentialPayload?: unknown;
 }): Record<string, unknown>[] | undefined {
-    const raw = session.auth_queries?.authorization_details;
-    let requested: Record<string, unknown>[] | undefined;
-    if (typeof raw === "string") {
-        try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-                requested = parsed as Record<string, unknown>[];
-            }
-        } catch {
-            // Malformed JSON falls through to the offer-based default.
-        }
-    } else if (Array.isArray(raw)) {
-        requested = raw;
-    }
-
-    if (requested && requested.length > 0) {
-        return requested
-            .filter(
-                (ad) => (ad.type as string | undefined) === "openid_credential",
-            )
-            .map((ad) => ({
-                type: "openid_credential",
-                credential_configuration_id: ad.credential_configuration_id,
-                credential_identifiers: [
-                    ad.credential_configuration_id as string,
-                ],
-            }))
-            .filter(
-                (ad) =>
-                    typeof ad.credential_configuration_id === "string" &&
-                    (ad.credential_configuration_id as string).length > 0,
-            );
-    }
-
-    const offerIds: unknown = (
+    const requested = requestedCredentialConfigurationIds(
+        session.auth_queries?.authorization_details,
+    );
+    const offerIdsRaw: unknown = (
         session.credentialPayload as
             | { credentialConfigurationIds?: unknown }
             | undefined
     )?.credentialConfigurationIds;
-    if (Array.isArray(offerIds) && offerIds.length > 0) {
-        return offerIds
-            .filter((id): id is string => typeof id === "string")
-            .map((id) => ({
-                type: "openid_credential",
-                credential_configuration_id: id,
-                credential_identifiers: [id],
-            }));
-    }
+    const offerIds = Array.isArray(offerIdsRaw)
+        ? offerIdsRaw.filter((id): id is string => typeof id === "string")
+        : [];
 
+    const authorized =
+        offerIds.length > 0
+            ? requested.filter((id) => offerIds.includes(id))
+            : requested;
+    if (authorized.length > 0) {
+        return toAuthorizationDetails(authorized);
+    }
+    if (offerIds.length > 0) {
+        return toAuthorizationDetails(offerIds);
+    }
     return undefined;
+}
+
+/**
+ * The `authorization_details` of the token response, given those of the
+ * access token (OID4VCI Final Section 6.2): required when the wallet sent
+ * `authorization_details`, optional when it asked by `scope`.
+ *
+ * For an authorization code, they are returned only when the authorization
+ * request named a configuration in `authorization_details`; otherwise the
+ * wallet requests by `credential_configuration_id` (Section 8.2). A
+ * pre-authorized code keeps them, as wallets may request by
+ * `credential_identifier` there. The access token carries them either way.
+ */
+export function authorizationDetailsForTokenResponse(
+    session: {
+        auth_queries?: { authorization_details?: unknown };
+        credentialPayload?: { flow?: string };
+    },
+    tokenAuthorizationDetails: Record<string, unknown>[] | undefined,
+): Record<string, unknown>[] | undefined {
+    if (session.credentialPayload?.flow === "pre_authorized_code") {
+        return tokenAuthorizationDetails;
+    }
+    const requested = requestedCredentialConfigurationIds(
+        session.auth_queries?.authorization_details,
+    );
+    return requested.length > 0 ? tokenAuthorizationDetails : undefined;
 }
 
 /**

@@ -75,6 +75,7 @@ const sidebars: SidebarsConfig = {
       link: {type: 'doc', id: 'trust/index'},
       items: [
         'trust/keys-and-certificates',
+        'trust/credential-certificate-headers',
         'trust/eudi-hub',
         'trust/registration-certificates',
         'trust/trust-lists',
@@ -126,6 +127,7 @@ const sidebars: SidebarsConfig = {
         // Standards and wallets.
         'reference/protocols',
         'reference/wallet-compatibility',
+        'reference/qeaa-profile',
         // The management API and the payloads EUDIPLO sends or expects.
         'reference/api',
         'reference/webhooks',
@@ -133,6 +135,7 @@ const sidebars: SidebarsConfig = {
         'reference/attribute-provider-api',
         'reference/session-outcome',
         'reference/event-register',
+        'reference/tenant-export',
         // Configuration and operation.
         'reference/credential-configuration',
         'reference/presentation-configuration',

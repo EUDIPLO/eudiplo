@@ -199,7 +199,7 @@ export class TenantSecretService {
      * it.
      *
      * @throws BadRequestException for a destination that is no origin, or a
-     * source the operator's secret policy does not let the tenant read
+     * source that is not one of the tenant's own
      */
     private readSpec(
         tenantId: string,
@@ -252,11 +252,7 @@ export class TenantSecretService {
         const reference = sourceReference(source);
         if (reference === undefined) return;
         try {
-            this.references.assertOwn(
-                reference,
-                { type: "tenant", tenantId },
-                uses,
-            );
+            this.references.assertOwn(reference, tenantId, uses);
         } catch (error) {
             if (
                 error instanceof SecretReferenceRefusedError ||

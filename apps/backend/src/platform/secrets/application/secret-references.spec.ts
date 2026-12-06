@@ -76,7 +76,7 @@ describe("SecretReferences", () => {
     });
 
     describe("assertOwn", () => {
-        const scope = { type: "tenant", tenantId: "acme" } as const;
+        const scope = "acme";
         const fields = ["WebhookEndpoint:auth.config.value"];
 
         it("accepts a reference of the tenant's namespace without reading it", () => {
@@ -102,7 +102,7 @@ describe("SecretReferences", () => {
             ).toThrow(SecretReferenceInvalidError);
             expect(() =>
                 new SecretReferences().assertOwn(own, scope, fields),
-            ).toThrow(/has no secret policy/);
+            ).toThrow(/secret sources are not read here/);
         });
     });
 });

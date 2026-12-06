@@ -66,6 +66,7 @@ function exchange(
         publicJwk?: Jwk;
         createAccessTokenResponse?: Oauth2AuthorizationServer["createAccessTokenResponse"];
         verifyClientAttestation?: () => Promise<void>;
+        disabled?: string[];
     } = {},
 ) {
     const server = {
@@ -131,6 +132,11 @@ function exchange(
         { publicUrl: "https://issuer.example" } as Oid4vciSettings,
         { register: vi.fn().mockResolvedValue(true) },
         events,
+        {
+            disabledAmong: vi.fn(async (_tenantId, ids: readonly string[]) =>
+                ids.filter((id) => options.disabled?.includes(id)),
+            ),
+        },
     );
     const execute = () =>
         useCase.execute({
@@ -372,6 +378,72 @@ describe("ExchangeAccessToken", () => {
         expect(
             server.verifyRefreshTokenAccessTokenRequest,
         ).not.toHaveBeenCalled();
+    });
+
+    it("refuses a refresh token of a session that includes a disabled credential configuration", async () => {
+        const { execute, server, events } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            refreshTokenRequest,
+            issuanceSession({
+                consumed: true,
+                refresh_token: hashRefreshToken("refresh"),
+                credentialConfigurationIds: ["pid", "mdl"],
+            }),
+            { disabled: ["pid"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+            description:
+                "The refresh_token cannot be used: credential configuration 'pid' is disabled",
+        });
+        // Refused only after the grant was verified, before any token.
+        expect(server.verifyRefreshTokenAccessTokenRequest).toHaveBeenCalled();
+        expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                details: { endpoint: "token", error: "invalid_grant" },
+            }),
+        );
+    });
+
+    it("refuses a code whose authorization_details, chosen by the wallet, name a disabled configuration", async () => {
+        const { execute } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            preAuthorizedCodeRequest,
+            issuanceSession({
+                auth_queries: {
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "mdl",
+                        },
+                    ],
+                },
+            } as never),
+            { disabled: ["mdl"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+    });
+
+    it("refuses to redeem an offer whose configuration was disabled after it was created", async () => {
+        const { execute, server } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { disabled: ["pid"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+            description:
+                "The authorization grant cannot be used: credential configuration 'pid' is disabled",
+        });
+        expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
     });
 
     it("finds the session by the refresh token hash and verifies the presented token", async () => {

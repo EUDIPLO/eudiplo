@@ -156,6 +156,22 @@ describe('IssuanceConfigShowComponent page', () => {
       TestBed.resetTestingModule();
     }
   );
+  it.each([
+    [undefined, 'On default access key chain'],
+    [
+      { keyChainId: 'issuer-access', lifetimeSeconds: 600 },
+      'On key chain issuer-access, valid 600 s',
+    ],
+    [{ enabled: false }, 'Off'],
+  ])('shows how the issuer metadata is signed for %j', async (signedMetadata, text) => {
+    const fixture = await render(vi.fn().mockResolvedValue({ display: [], signedMetadata }));
+    await vi.waitFor(() => expect(fixture.componentInstance.config).toBeTruthy());
+    fixture.detectChanges();
+    const row = (fixture.nativeElement as HTMLElement).querySelector(
+      '[data-testid="signed-metadata"] dd'
+    );
+    expect(row?.textContent?.replace(/\s+/g, ' ').trim()).toBe(text);
+  });
 
   it('shows a spinner while loading and the reason with Retry when loading fails', async () => {
     let fail: (error: unknown) => void = () => undefined;

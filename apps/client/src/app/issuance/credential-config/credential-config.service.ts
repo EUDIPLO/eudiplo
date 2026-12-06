@@ -3,17 +3,42 @@ import {
   CredentialConfig,
   CredentialConfigCreate,
   CredentialConfigUpdate,
+  type CredentialConfigVersionResponseDto,
   credentialConfigControllerDeleteIssuanceConfiguration,
+  credentialConfigControllerGetVersions,
   credentialConfigControllerGetConfigById,
   credentialConfigControllerGetConfigs,
   credentialConfigControllerStoreCredentialConfiguration,
   credentialConfigControllerUpdateCredentialConfiguration,
 } from '@eudiplo/sdk-core';
 
+export type CredentialConfigVersion = CredentialConfigVersionResponseDto;
+
 @Injectable({
   providedIn: 'root',
 })
 export class CredentialConfigService {
+  /**
+   * Every stored version of the configuration, newest first. The backend stores one for each
+   * change of a field that affects issued credentials; they outlive the configuration.
+   */
+  async getVersions(id: string): Promise<CredentialConfigVersion[]> {
+    const response = await credentialConfigControllerGetVersions({ path: { id } });
+    return [...(response.data ?? [])].sort((a, b) => b.version - a.version);
+  }
+
+  /**
+   * Disables or enables the configuration. A disabled one refuses new offers and is left out of
+   * the issuer metadata; sessions that include it complete.
+   */
+  async setDisabled(id: string, disabled: boolean): Promise<CredentialConfig> {
+    const response = await credentialConfigControllerUpdateCredentialConfiguration({
+      path: { id },
+      body: { disabled },
+    });
+    return response.data;
+  }
+
   getConfig(configId: string) {
     return credentialConfigControllerGetConfigById({ path: { id: configId } }).then(
       (response) => response.data

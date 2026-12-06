@@ -11,12 +11,17 @@ describe("removed settings", () => {
         expect(error).toContain(
             "KMS_TENANT_VARIABLES is no setting of EUDIPLO 11.0",
         );
-        expect(error).toContain("templates.tenant");
+        expect(error).not.toContain("templates.tenant");
         // The package's built-in list, which equals the schema's (config-variable-scope.spec.ts).
         expect(error).toContain(
             `may name only ${builtInTenantVariables().join(", ")} and`,
         );
-        expect(error).toContain("${env:NAME}");
+        expect(error).toContain(
+            "and the tenant's own variables, EUDIPLO_<TENANT>__",
+        );
+        expect(error).toContain(
+            "Rename the variables into the tenant's prefix, and unset KMS_TENANT_VARIABLES.",
+        );
     });
 
     it("refuses SECRET_POLICY_FILE with a value and points to CONFIG_FOLDER", () => {

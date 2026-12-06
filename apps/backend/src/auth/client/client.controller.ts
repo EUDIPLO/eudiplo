@@ -36,7 +36,10 @@ import {
     rotatesSecretsOfAnyTenant,
 } from "./client-access.service.js";
 import { ClientIdTaken } from "./domain/client-data.js";
-import { ClientResponseDto } from "./dto/client-response.dto.js";
+import {
+    ClientResponseDto,
+    CreatedClientResponseDto,
+} from "./dto/client-response.dto.js";
 import { ClientSecretResponseDto } from "./dto/client-secret-response.dto.js";
 import { CreateClientDto } from "./dto/create-client.dto.js";
 import { UpdateClientDto } from "./dto/update-client.dto.js";
@@ -182,7 +185,7 @@ export class ClientController {
     @Secured([Role.Clients])
     @ApiOperation({ summary: "Create a new client" })
     @ApiBody({ type: CreateClientDto })
-    @ApiResponse({ status: 201, type: ClientResponseDto })
+    @ApiResponse({ status: 201, type: CreatedClientResponseDto })
     @ApiResponse({
         status: 403,
         description: `${GRANT_DENIED_DESCRIPTION}. ${TAKEOVER_DENIED_DESCRIPTION}`,
@@ -199,7 +202,7 @@ export class ClientController {
     async createClient(
         @Body() createClientDto: CreateClientDto,
         @Token() user: TokenPayload,
-    ) {
+    ): Promise<CreatedClientResponseDto> {
         const tenantId = requireTenantContext(user);
         assertMayGrantRoles(user.roles, createClientDto.roles);
         // Before the lookup, which also finds records left from an earlier mode.

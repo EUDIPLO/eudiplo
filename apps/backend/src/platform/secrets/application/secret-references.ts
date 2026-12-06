@@ -1,6 +1,6 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
 import { SecretReferenceRefusedError } from "../domain/secret-errors.js";
-import type { SecretScope, SecretUse } from "../domain/secret-use.js";
+import type { SecretUse } from "../domain/secret-use.js";
 import { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretResolver } from "./secret-resolver.js";
@@ -11,14 +11,16 @@ export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
  * The values of secret fields, which may be secret references such as
  * `${vault:kv/eudiplo/acme/shop#token}`.
  *
- * References are only read while the operator sets a secret policy
- * (`secret-policy.json` in `CONFIG_FOLDER`). Without one, every value is a literal, as before,
+ * The backend always reads them under a policy (SecretsModule): the
+ * operator's `secret-policy.json` in `CONFIG_FOLDER`, or without one the
+ * policy that lets each tenant name its own variables, `EUDIPLO_<TENANT>__…`.
+ * Constructed without a resolver, as in tests, every value is a literal,
  * also text that looks like a reference.
  */
 export class SecretReferences {
     constructor(private readonly resolver?: SecretResolver) {}
 
-    /** Whether a secret policy is set. */
+    /** Whether references are read, which is the case with a resolver. */
     get enabled(): boolean {
         return this.resolver !== undefined;
     }
@@ -63,41 +65,42 @@ export class SecretReferences {
     }
 
     /**
-     * Checks, without reading it, that `scope` may define a secret of its
+     * Checks, without reading it, that the tenant may define a secret of its
      * own that reads the reference `text` and may be used in `fields`.
      *
      * @throws SecretReferenceInvalidError when `text` is no valid reference
-     * @throws SecretReferenceRefusedError when no policy is set, the
-     * reference lies outside the scope's own namespaces, or a kind keeps it
-     * from one of the fields
+     * @throws SecretReferenceRefusedError when the reference is not one of
+     * the tenant's own, or a kind keeps it from one of the fields
      */
-    assertOwn(
-        text: string,
-        scope: SecretScope,
-        fields: readonly string[],
-    ): void {
-        this.ownResolver(text).checkOwn(text, scope, fields);
+    assertOwn(text: string, tenantId: string, fields: readonly string[]): void {
+        this.ownResolver(text).checkOwn(text, tenantId, fields);
     }
 
-    /** The resolver, which only a secret policy gives. */
+    /** The resolver; without one no source is read. */
     private ownResolver(text: string): SecretResolver {
         if (!this.resolver)
             throw new SecretReferenceRefusedError(
                 text,
-                "this instance has no secret policy, so no secret can be read from a source",
+                "secret sources are not read here",
             );
         return this.resolver;
     }
 
     /**
-     * The value of the reference `text` for a secret `use.scope` defined
-     * itself: checked as {@link assertOwn} for the field of `use`, then read.
+     * The value of the reference `text` for a secret the tenant of
+     * `use.scope` defined itself: checked as {@link assertOwn} for the field
+     * of `use`, then read.
      *
      * @throws what {@link assertOwn} and {@link SecretResolver.resolve} throw
      */
     async valueOfOwn(text: string, use: SecretUse): Promise<SecretValue> {
         const resolver = this.ownResolver(text);
-        resolver.checkOwn(text, use.scope, [use.field]);
+        if (use.scope.type !== "tenant")
+            throw new SecretReferenceRefusedError(
+                text,
+                "only a tenant defines secrets of its own",
+            );
+        resolver.checkOwn(text, use.scope.tenantId, [use.field]);
         return resolver.resolve(text, use);
     }
 

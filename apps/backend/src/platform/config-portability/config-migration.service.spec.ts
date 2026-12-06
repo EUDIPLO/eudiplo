@@ -73,7 +73,7 @@ describe("ConfigMigrationService", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
-            "issuance-config-v8-secret-ref",
+            "issuance-config-v8-signed-metadata",
         ]);
         expect(result.issues).toEqual([]);
     });

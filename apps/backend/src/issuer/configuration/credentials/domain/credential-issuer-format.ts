@@ -1,5 +1,6 @@
 import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { CredentialConfiguration } from "./credential-configuration.js";
 
@@ -31,6 +32,18 @@ export interface CredentialIssuanceContext {
      * records the policy with the credential's evidence.
      */
     issuancePolicy?: AppliedIssuancePolicy;
+    /**
+     * Receives the status entry of the signed credential, if it has one, so
+     * that a caller that discards the credential can release the entry. A
+     * failed signing releases its entry itself.
+     */
+    issuedStatusEntries?: IssuedStatusEntry[];
+    /**
+     * Credential lifetime in seconds the offer set for this configuration
+     * (`credentialLifetimeSeconds`). It only shortens the configuration's
+     * lifetime: see `effectiveCredentialLifetime`.
+     */
+    offerLifetimeSeconds?: number;
 }
 
 export interface CredentialIssuerFormat {

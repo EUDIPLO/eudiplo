@@ -111,7 +111,7 @@ test('shows why an environment source is refused, and deletes a secret from its 
 }) => {
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
 
-  // The build-mode instance has no secret policy, so the backend refuses any source but stored.
+  // CRM_API_KEY is no variable of the tenant's own (EUDIPLO_<TENANT>__…), so the backend refuses it.
   await page.goto('/secrets/create');
   await page.getByRole('textbox', { name: 'ID' }).fill('env-key');
   await page.getByRole('radio', { name: 'Environment variable' }).check();
@@ -127,7 +127,7 @@ test('shows why an environment source is refused, and deletes a secret from its 
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(
     page.getByText(
-      'Failed to create secret: source: ${env:CRM_API_KEY} is refused: this instance has no secret policy'
+      /Failed to create secret: source: \$\{env:CRM_API_KEY\} is refused: it is no reference of tenant '[^']+' itself; name a variable starting with EUDIPLO_/
     )
   ).toBeVisible();
   await expect(page).toHaveURL(/\/secrets\/create$/);

@@ -769,6 +769,35 @@
           "type": "null"
         }
       ]
+    },
+    "signedMetadata": {
+      "description": "Optional settings for signed Credential Issuer metadata. Null or unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Whether a request with Accept: application/jwt gets the metadata as a signed JWT. Defaults to true; false serves unsigned JSON only.",
+              "type": "boolean"
+            },
+            "keyChainId": {
+              "description": "ID of a key chain with usage type \"access\" and a certificate issued by a CA (not self-signed) that signs the Credential Issuer metadata, instead of the tenant's default access key chain. Its certificate chain goes into the x5c header.",
+              "type": "string",
+              "minLength": 1
+            },
+            "lifetimeSeconds": {
+              "description": "Lifetime (exp - iat) of the signed metadata in seconds. Defaults to 86400.",
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 31536000
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

@@ -40,22 +40,34 @@ be changed.
 | `env` | Read from the environment variable `name` of the backend. |
 | `vault` | Read from the key `key` of the KV secret `path` in the mount `mount`, optionally in `version`. |
 
-`env` and `vault` need a [secret policy](secret-references.md#the-policy-file)
-that grants the source to the tenant as its own namespace: `tenants.<id>.env`,
-`tenants.<id>.vault` or a `tenants.*` `vault` grant with `{tenant}`
-([grants](secret-references.md#grants)). The request is answered with `400`
-and the reason, for example when:
+`env` and `vault` read only what is the tenant's own, without a grant in
+the secret policy: a variable `EUDIPLO_<TENANT>__…`
+([a tenant's variables](secret-references.md#a-tenants-variables)) or a Vault
+secret below `<mount>/eudiplo/<tenant>/` ([Vault](secret-references.md#vault)).
+The request is answered with `400` and the reason, for example when:
 
-- the instance has no secret policy, so only `stored` secrets can be defined,
-  or its policy does not configure the source (`vault` without
-  `sources.vault`);
-- the source lies outside the tenant's namespace, also when a `bound` grant
-  lets the tenant use that operator secret in a field;
+- the source is not one of the tenant's own, also when a `bound` grant of the
+  [secret policy](secret-references.md#the-policy-file) lets the tenant use
+  that operator secret in a field;
+- the source is one of the [tenant's keys](secret-references.md#a-tenants-keys)
+  (`EUDIPLO_<TENANT>__KEY_…`, `<mount>/eudiplo/<tenant>/keys/`), which only
+  the private key of a key chain reads;
+- the instance has no Vault server set (`SECRET_VAULT_ADDRESS`), or does not
+  list the mount;
 - the tenant's `kms.json` names the same secret, or cannot be read, and
   `uses` lists a field outside the KMS configuration
   ([grants](secret-references.md#grants)).
 
 Creating or replacing a secret checks the source and does not read it.
+
+While a secret reads a source, the API key of a webhook endpoint or attribute
+provider and an upstream client secret can use that source only by naming the
+secret: the same variable or Vault key written into the field as a
+[secret reference](secret-references.md) (`${env:…}`, `${vault:…}`) is
+refused with `400`, when the entry is written and when its value is sent.
+The other secret fields, such as KMS credentials, do not know the tenant's
+secrets: whoever may write them can still name any of the tenant's own
+references ([grants](secret-references.md#grants)).
 
 ## Use a secret in a field
 
@@ -106,7 +118,10 @@ client secret of a chained authorization server, can name a secret:
   credentials) can be listed, but those fields cannot name a secret.
 - A configuration file, bundle or export holds the `secretRef`, not the
   secret: define a secret with the same ID in the tenant before you import
-  the entry.
+  the entry. An entry whose secret is missing is refused when it is imported
+  or applied, not yet when a bundle is planned, so for a new tenant
+  create the tenant first, define its secrets, and then import the files
+  that name them.
 
 ## What the API returns
 

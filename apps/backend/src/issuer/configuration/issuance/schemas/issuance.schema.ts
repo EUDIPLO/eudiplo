@@ -492,6 +492,36 @@ const IssuerRegistrationCertificateConfigSchema = z
     .describe("Issuer registration certificate settings.")
     .strict();
 
+const SignedMetadataConfigSchema = z
+    .object({
+        enabled: z
+            .boolean()
+            .optional()
+            .describe(
+                "Whether a request with Accept: application/jwt gets the metadata as a signed JWT. Defaults to true; false serves unsigned JSON only.",
+            ),
+        keyChainId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+                'ID of a key chain with usage type "access" and a certificate issued by a CA (not self-signed) that signs the Credential Issuer metadata, instead of the tenant\'s default access key chain. Its certificate chain goes into the x5c header.',
+            ),
+        lifetimeSeconds: z.coerce
+            .number()
+            .int()
+            .min(60)
+            .max(31536000)
+            .optional()
+            .describe(
+                "Lifetime (exp - iat) of the signed metadata in seconds. Defaults to 86400.",
+            ),
+    })
+    .describe(
+        "Signed Credential Issuer metadata (OpenID4VCI 1.0 Section 12.2.3). A request with Accept: application/jwt gets the metadata as a JWT; these settings choose the signing key chain and lifetime or turn signing off.",
+    )
+    .strict();
+
 export const IssuanceConfigSchema = z
     .object({
         batchSize: z.coerce
@@ -569,6 +599,11 @@ export const IssuanceConfigSchema = z
             .optional()
             .describe(
                 "Default lifetime of credential offers in seconds. Can be overridden per offer request. Null or unset: offers do not expire.",
+            ),
+        signedMetadata: SignedMetadataConfigSchema.nullable()
+            .optional()
+            .describe(
+                "Optional settings for signed Credential Issuer metadata. Null or unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.",
             ),
     })
     .describe("Issuer issuance configuration.")

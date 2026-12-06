@@ -24,6 +24,7 @@ import { TenantSecretModule } from "./platform/secrets/tenant-secrets/tenant-sec
 import { RegistrarModule } from "./registrar/registrar.module.js";
 import { SessionModule } from "./session/session.module.js";
 import { StorageModule } from "./storage/storage.module.js";
+import { TenantExportModule } from "./tenant-export/tenant-export.module.js";
 import { VerifierModule } from "./verifier/verifier.module.js";
 import { CredentialStatusWebhookModule } from "./webhook/credential-status-webhook.module.js";
 
@@ -66,6 +67,7 @@ import { CredentialStatusWebhookModule } from "./webhook/credential-status-webho
         ConfigPortabilityModule,
         ConfigImportModule,
         TenantSecretModule,
+        TenantExportModule,
     ],
     controllers: [],
     providers: [],

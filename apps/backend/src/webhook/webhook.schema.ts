@@ -39,7 +39,7 @@ export const StoredWebHookAuthConfigHeaderSchema = z
                 value: z
                     .union([z.string().min(1), SecretRefSchema])
                     .describe(
-                        'The API key: `<redacted>` for a stored value, or `{ "secretRef": "<id>" }` for a secret of the tenant.',
+                        'The API key: `<redacted>` for a stored value, a secret reference (`${env:…}`, `${vault:…}`) as written, or `{ "secretRef": "<id>" }` for a secret of the tenant.',
                     ),
             })
             .strict()
@@ -95,7 +95,7 @@ export const WebhookEventsSchema = z
         message: "Each event may be listed only once.",
     })
     .describe(
-        "Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired, credentials.status_changed. When omitted, all except session.fetched, session.expired and credentials.status_changed. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.",
+        "Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.",
     );
 
 /**

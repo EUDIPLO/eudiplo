@@ -6,6 +6,7 @@ import {
     assertCodeIssuedForGrant,
     assertIssuedToClient,
     authorizationDetailsForToken,
+    authorizationDetailsForTokenResponse,
     builtInAccessTokenSettings,
     clientInstanceKeyThumbprint,
     enforcedRefreshTokenExpiry,
@@ -370,6 +371,13 @@ describe("clientInstanceKeyThumbprint", () => {
 });
 
 describe("authorizationDetailsForToken", () => {
+    const details = (...ids: string[]) =>
+        ids.map((id) => ({
+            type: "openid_credential",
+            credential_configuration_id: id,
+            credential_identifiers: [id],
+        }));
+
     it("keeps openid_credential entries of the authorization request", () => {
         expect(
             authorizationDetailsForToken({
@@ -386,39 +394,170 @@ describe("authorizationDetailsForToken", () => {
                         { type: "other", credential_configuration_id: "x" },
                     ],
                 },
-                credentialPayload: { credentialConfigurationIds: ["ignored"] },
+                credentialPayload: {
+                    credentialConfigurationIds: ["pid", "mdl"],
+                },
             }),
-        ).toEqual([
-            {
-                type: "openid_credential",
-                credential_configuration_id: "pid",
-                credential_identifiers: ["pid"],
-            },
-        ]);
+        ).toEqual(details("pid"));
     });
 
-    it("falls back to the offer for malformed or empty requests", () => {
+    it("never authorizes a configuration outside the offer", () => {
+        const offer = { credentialConfigurationIds: ["pid"] };
+        expect(
+            authorizationDetailsForToken({
+                auth_queries: {
+                    authorization_details: JSON.stringify([
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "pid",
+                        },
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "mdl",
+                        },
+                    ]),
+                },
+                credentialPayload: offer,
+            }),
+        ).toEqual(details("pid"));
+        expect(
+            authorizationDetailsForToken({
+                auth_queries: {
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "mdl",
+                        },
+                    ],
+                },
+                credentialPayload: offer,
+            }),
+        ).toEqual(details("pid"));
+    });
+
+    it("uses the request as is without an offer", () => {
+        expect(
+            authorizationDetailsForToken({
+                auth_queries: {
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "mdl",
+                        },
+                    ],
+                },
+            }),
+        ).toEqual(details("mdl"));
+    });
+
+    it("falls back to the offer for malformed, empty or unusable requests", () => {
         const offer = { credentialConfigurationIds: ["a"] };
-        const expected = [
-            {
-                type: "openid_credential",
-                credential_configuration_id: "a",
-                credential_identifiers: ["a"],
-            },
-        ];
-        expect(
-            authorizationDetailsForToken({
-                auth_queries: { authorization_details: "{not json" },
-                credentialPayload: offer,
-            }),
-        ).toEqual(expected);
-        expect(
-            authorizationDetailsForToken({
-                auth_queries: { authorization_details: "[]" },
-                credentialPayload: offer,
-            }),
-        ).toEqual(expected);
+        for (const authorization_details of [
+            "{not json",
+            "[]",
+            [{ type: "other" }],
+            [{ type: "openid_credential" }],
+        ]) {
+            expect(
+                authorizationDetailsForToken({
+                    auth_queries: { authorization_details },
+                    credentialPayload: offer,
+                }),
+            ).toEqual(details("a"));
+        }
         expect(authorizationDetailsForToken({})).toBeUndefined();
+        expect(
+            authorizationDetailsForToken({
+                auth_queries: { authorization_details: [{ type: "other" }] },
+            }),
+        ).toBeUndefined();
+    });
+});
+
+describe("authorizationDetailsForTokenResponse", () => {
+    const details = [
+        {
+            type: "openid_credential",
+            credential_configuration_id: "pid",
+            credential_identifiers: ["pid"],
+        },
+    ];
+    const authorizationCode = { flow: "authorization_code" };
+
+    it("omits them for an authorization request by scope alone", () => {
+        for (const auth_queries of [
+            {},
+            { authorization_details: "" },
+            { authorization_details: "{not json" },
+            { authorization_details: [{ type: "other" }] },
+        ]) {
+            expect(
+                authorizationDetailsForTokenResponse(
+                    { auth_queries, credentialPayload: authorizationCode },
+                    details,
+                ),
+            ).toBeUndefined();
+        }
+        // A wallet-initiated request has no offer.
+        expect(
+            authorizationDetailsForTokenResponse({ auth_queries: {} }, details),
+        ).toBeUndefined();
+    });
+
+    it("returns them when the authorization request named a configuration", () => {
+        for (const authorization_details of [
+            '[{"type":"openid_credential","credential_configuration_id":"pid"}]',
+            [{ type: "openid_credential", credential_configuration_id: "pid" }],
+        ]) {
+            expect(
+                authorizationDetailsForTokenResponse(
+                    {
+                        auth_queries: { authorization_details },
+                        credentialPayload: authorizationCode,
+                    },
+                    details,
+                ),
+            ).toBe(details);
+        }
+    });
+
+    it("returns the offer's when the request named only configurations outside it", () => {
+        const session = {
+            auth_queries: {
+                authorization_details: [
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "mdl",
+                    },
+                ],
+            },
+            credentialPayload: {
+                flow: "authorization_code",
+                credentialConfigurationIds: ["pid"],
+            },
+        };
+        expect(
+            authorizationDetailsForTokenResponse(
+                session,
+                authorizationDetailsForToken(session),
+            ),
+        ).toEqual(details);
+    });
+
+    it("returns them for a pre-authorized code", () => {
+        const preAuthorized = { flow: "pre_authorized_code" };
+        expect(
+            authorizationDetailsForTokenResponse(
+                { credentialPayload: preAuthorized },
+                details,
+            ),
+        ).toBe(details);
+        expect(
+            authorizationDetailsForTokenResponse(
+                { credentialPayload: preAuthorized },
+                undefined,
+            ),
+        ).toBeUndefined();
     });
 });
 

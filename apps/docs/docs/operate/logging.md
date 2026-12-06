@@ -98,7 +98,7 @@ federation trust anchors and the clients of the
 [OpenID Provider](oidc-provider.md) and their secrets are recorded with actor, time and changed fields, as are bundle imports, exports,
 exports of single resources as documents (`config_resource_exported`, with kind
 and ID), detach and reattach actions, generated client secrets, cancelled sessions (with the
-reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
+reason), the approvals and rejections of deferred issuance (`deferred_transaction_approved`, `deferred_transaction_rejected`, with the dataset digest and the reason; see [Recorded decisions](../issuance/deferred-issuance.md#recorded-decisions)), legal holds set and lifted (`legal_hold_set`, `legal_hold_lifted`, with the reason), [tenant exports](../reference/tenant-export.md) of either variant (`tenant_exported`, with the variant, before the archive is sent), generated webhook signing secrets (`webhook_endpoint_signing_secret_generated`, without the secret),
 resumed webhook endpoints and redelivered webhook events. Every change of an issued credential's status, requested or automatic,
 is recorded as `credential_status_changed` and every bulk revocation as
 `bulk_revocation_created` ([Reasons and requester](../issuance/revocation.md#reasons-and-requester)). Secrets are not recorded: the API keys of webhook endpoints and
@@ -121,7 +121,8 @@ passwords):
 | Users | `user_created`, `user_updated`, `user_deleted` |
 | Session retention settings | `session_config_updated`, `session_config_reset` |
 | Sessions | `session_deleted` |
-| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted` |
+| Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
+| Status list publication target | `status_list_publication_updated`, `status_list_publication_removed` (the target before and after, its literal secret access key as `<redacted>`); by the system, `status_list_publication_failed` and `status_list_publication_recovered` for the first failed push of a list and the push that ends the failures ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) |
 | KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
 | Secrets of the tenant | `secret_created`, `secret_updated` (with `value` in `changedFields` when the stored value was replaced), `secret_deleted`; the entries hold the source, `uses`, `destinations` and `allowAnyDestination`, never a value |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |

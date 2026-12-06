@@ -8,6 +8,7 @@ import {
   clientControllerUpdateClient,
   type ClientEntity,
   type CreateClientDto,
+  type CreatedClientResponseDto,
   type UpdateClientDto,
 } from '@eudiplo/sdk-core';
 
@@ -25,9 +26,7 @@ export class ApiClientService {
   }
 
   /** Creates the client; the answer carries its generated secret, if the backend made one. */
-  async create(
-    dto: CreateClientDto
-  ): Promise<(ClientEntity & { clientSecret?: string }) | undefined> {
+  async create(dto: CreateClientDto): Promise<CreatedClientResponseDto | undefined> {
     const response = await clientControllerCreateClient({ body: dto });
     return response.data;
   }

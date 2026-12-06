@@ -1,5 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
 import type { AuditLogService } from "../../../audit-log/audit-log.service.js";
@@ -122,6 +122,7 @@ describe("TenantSecretService", () => {
 
     it("stores each field of uses once and dates a new value", async () => {
         vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
         vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
         const { service } = setup();
         const created = await service.create(
@@ -132,7 +133,6 @@ describe("TenantSecretService", () => {
 
         vi.setSystemTime(new Date("2026-12-01T10:00:05.000Z"));
         const replaced = await service.replace("acme", "crm", stored());
-        vi.useRealTimers();
 
         expect(replaced.valueUpdatedAt?.getTime()).toBeGreaterThan(
             created.valueUpdatedAt?.getTime() as number,
@@ -250,7 +250,7 @@ describe("TenantSecretService", () => {
             await expect(
                 service.create("acme", vault("eudiplo/other/crm")),
             ).rejects.toThrow(
-                "source: ${vault:kv/eudiplo/other/crm#token} is refused: no grant of tenant 'acme' covers it as a secret of its own",
+                "source: ${vault:kv/eudiplo/other/crm#token} is refused: it is no reference of tenant 'acme' itself; name a secret below kv/eudiplo/acme/, which is the tenant's own",
             );
         });
 
@@ -272,7 +272,7 @@ describe("TenantSecretService", () => {
 
             await expect(
                 service.create("acme", vault("operator/crm")),
-            ).rejects.toThrow(/covers it as a secret of its own/);
+            ).rejects.toThrow(/it is no reference of tenant 'acme' itself/);
         });
 
         it("refuses a path that would read another secret", async () => {
@@ -285,7 +285,7 @@ describe("TenantSecretService", () => {
             );
         });
 
-        it("refuses every source without a secret policy", async () => {
+        it("refuses every source where none is read", async () => {
             const { service } = setup(new SecretReferences());
 
             await expect(
@@ -294,9 +294,9 @@ describe("TenantSecretService", () => {
                     stored({ source: { type: "env", name: "ACME__TOKEN" } }),
                 ),
             ).rejects.toThrow(
-                "source: ${env:ACME__TOKEN} is refused: this instance has no secret policy, so no secret can be read from a source",
+                "source: ${env:ACME__TOKEN} is refused: secret sources are not read here",
             );
-            // A stored value needs no policy.
+            // A stored value needs no source.
             await service.create("acme", stored());
         });
 

@@ -8,7 +8,7 @@ import {
     SecretReferenceRefusedError,
     SecretUnavailableError,
 } from "../domain/secret-errors.js";
-import type { SecretScope, SecretUse } from "../domain/secret-use.js";
+import type { SecretUse } from "../domain/secret-use.js";
 import type { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource } from "../ports/secret-source.js";
@@ -115,7 +115,7 @@ export class SecretResolver {
     };
 
     constructor(
-        private readonly policy: SecretPolicy,
+        private readonly policy: SecretPolicy<SecretSource>,
         private readonly options: SecretResolverOptions,
     ) {
         this.now = options.now ?? Date.now;
@@ -143,21 +143,17 @@ export class SecretResolver {
     }
 
     /**
-     * Checks that `scope` may define a secret of its own that reads the
+     * Checks that the tenant may define a secret of its own that reads the
      * reference and may be used in `fields`, without reading it.
      *
      * @throws SecretReferenceInvalidError when `text` is no valid reference
-     * @throws SecretReferenceRefusedError when the reference lies outside
-     * the scope's own namespaces, or a kind keeps it from one of the fields
+     * @throws SecretReferenceRefusedError when the reference is not one of
+     * the tenant's own, or a kind keeps it from one of the fields
      */
-    checkOwn(
-        text: string,
-        scope: SecretScope,
-        fields: readonly string[],
-    ): void {
+    checkOwn(text: string, tenantId: string, fields: readonly string[]): void {
         const reason = this.policy.ownRefusal(
             parse(text),
-            scope,
+            tenantId,
             fields,
             this.reserved,
         );
@@ -175,7 +171,7 @@ export class SecretResolver {
     async resolve(text: string, use: SecretUse): Promise<SecretValue> {
         const reference = this.check(text, use);
         // The policy refuses a reference without a source.
-        const source = this.policy.source(reference.source) as SecretSource;
+        const source = this.policy.source(reference.source)!;
         const key = reference.reference;
         const cached = this.cache.get(key);
         const now = this.now();

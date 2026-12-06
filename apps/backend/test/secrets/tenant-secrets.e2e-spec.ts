@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { INestApplication } from "@nestjs/common";
@@ -59,10 +59,6 @@ describe("Secrets of a tenant (/api/secrets)", () => {
 
     beforeAll(async () => {
         folder = mkdtempSync(join(tmpdir(), "eudiplo-tenant-secrets-"));
-        writeFileSync(
-            join(folder, "secret-policy.json"),
-            JSON.stringify({ tenants: { root: { env: ["E2E_ROOT_*"] } } }),
-        );
         process.env.FOLDER = folder;
         process.env.CONFIG_FOLDER = folder;
         process.env.CONFIG_IMPORT_MODE = "disabled";
@@ -311,7 +307,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             .expect(200);
     });
 
-    test("reads a source only under the operator's secret policy", async () => {
+    test("reads only a source of the tenant's own", async () => {
         const env = (id: string, name: string) => ({
             id,
             source: { type: "env", name },
@@ -319,20 +315,30 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             allowAnyDestination: true,
         });
 
-        const granted = await api()
-            .post("/secrets", env("from-env", "E2E_ROOT_SHOP_TOKEN"))
+        const own = await api()
+            .post("/secrets", env("from-env", "EUDIPLO_ROOT__SHOP_TOKEN"))
             .expect(201);
-        expect(granted.body).toMatchObject({
-            source: { type: "env", name: "E2E_ROOT_SHOP_TOKEN" },
+        expect(own.body).toMatchObject({
+            source: { type: "env", name: "EUDIPLO_ROOT__SHOP_TOKEN" },
             valueUpdatedAt: null,
         });
 
         const other = await api().post(
             "/secrets",
-            env("other", "E2E_OTHER_TOKEN"),
+            env("other", "EUDIPLO_OTHER__SHOP_TOKEN"),
         );
         expect(other.status).toBe(400);
-        expect(other.body.message).toContain("no grant of tenant 'root'");
+        expect(other.body.message).toContain(
+            "it is no reference of tenant 'root' itself; name a variable starting with EUDIPLO_ROOT__",
+        );
+
+        // The tenant's keys are kept to the private keys of key chains.
+        const key = await api().post(
+            "/secrets",
+            env("key", "EUDIPLO_ROOT__KEY_SIGNING"),
+        );
+        expect(key.status).toBe(400);
+        expect(key.body.message).toContain("private keys of key chains");
 
         // No Vault source is configured on this instance.
         const vaulted = await api().post("/secrets", {
@@ -396,7 +402,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
 
         const moved = await api()
             .put("/secrets/rotated", {
-                source: { type: "env", name: "E2E_ROOT_SHOP_TOKEN" },
+                source: { type: "env", name: "EUDIPLO_ROOT__SHOP_TOKEN" },
                 uses: [WEBHOOK],
                 allowAnyDestination: true,
             })

@@ -23,6 +23,8 @@ export class ServiceIssuancePolicyLookup implements IssuancePolicyLookup {
                   issuanceMode: policy.rules.issuanceMode,
                   requiredPresentationConfigId:
                       policy.rules.requiredPresentationConfigId,
+                  maxCredentialLifetimeSeconds:
+                      policy.rules.maxCredentialLifetimeSeconds,
               }
             : null;
     }

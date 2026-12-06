@@ -26,6 +26,11 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                     async (_tenantId: string, id: string) =>
                         id === "token-key" ? undefined : `${id} refused`,
                 ),
+                getEntities: vi.fn(async (_tenantId: string, ids: string[]) =>
+                    ids.includes("attestation-key")
+                        ? [{ id: "attestation-key", usageType: "attestation" }]
+                        : [],
+                ),
             },
             issuanceConfigRepo: {
                 getForTenant: vi.fn().mockResolvedValue({
@@ -37,6 +42,7 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                             token: { signingKeyId: "stored-key" },
                         },
                     ],
+                    signedMetadata: { keyChainId: "stored-metadata-key" },
                 }),
                 save,
             },
@@ -71,6 +77,52 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
             ] as any,
         });
         expect(save).toHaveBeenCalled();
+    });
+
+    it("refuses a signedMetadata.keyChainId that names no usable access key chain", async () => {
+        const { issuance, save } = service();
+
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                signedMetadata: { keyChainId: "attestation-key" },
+            }),
+        ).rejects.toThrow(
+            'Key chain "attestation-key" has usage type "attestation"; signedMetadata.keyChainId needs a key chain with usage type "access".',
+        );
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                signedMetadata: { keyChainId: "gone" },
+            }),
+        ).rejects.toThrow('Key chain "gone" does not exist in this tenant.');
+        expect(save).not.toHaveBeenCalled();
+    });
+
+    it("keeps a stored signedMetadata.keyChainId and accepts clearing it", async () => {
+        const { issuance, save } = service();
+
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: {
+                keyChainId: "stored-metadata-key",
+                lifetimeSeconds: 600,
+            },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: null,
+        });
+        // Turning signing off or only changing the lifetime names no key chain.
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: { enabled: false },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: { lifetimeSeconds: 600 },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: null,
+        });
+        expect(save).toHaveBeenCalledTimes(5);
+        expect(save).toHaveBeenLastCalledWith(
+            expect.objectContaining({ signedMetadata: null }),
+        );
     });
 
     it("checks the configuration as stored after the change against the issuance policies in use, except for an import", async () => {

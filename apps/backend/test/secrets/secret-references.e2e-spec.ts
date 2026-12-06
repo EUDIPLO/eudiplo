@@ -1,7 +1,4 @@
 import "reflect-metadata";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import nock from "nock";
 import request from "supertest";
@@ -18,12 +15,12 @@ import {
 import { setupIssuanceTestApp } from "../utils.js";
 
 const receiver = "http://localhost:8788";
-const granted = "${env:E2E_ROOT_SHOP_TOKEN}";
+/** In the root tenant's own variables, which it names without a grant. */
+const granted = "${env:EUDIPLO_ROOT__SHOP_TOKEN}";
 
 describe("Secret references in webhook endpoints, attribute providers and the issuance configuration", () => {
     let app: INestApplication<App>;
     let authToken: string;
-    let configFolder: string;
 
     const api = () => request(app.getHttpServer());
     const post = (path: string, body: unknown) =>
@@ -39,17 +36,9 @@ describe("Secret references in webhook endpoints, attribute providers and the is
     });
 
     beforeAll(async () => {
-        // Not the shared CONFIG_FOLDER: only the secret policy is needed.
-        configFolder = mkdtempSync(join(tmpdir(), "eudiplo-secret-policy-"));
-        writeFileSync(
-            join(configFolder, "secret-policy.json"),
-            JSON.stringify({ tenants: { root: { env: ["E2E_ROOT_*"] } } }),
-        );
-        process.env.E2E_ROOT_SHOP_TOKEN = "value-from-env";
+        process.env.EUDIPLO_ROOT__SHOP_TOKEN = "value-from-env";
         process.env.E2E_OTHER_TOKEN = "not-granted";
-        ({ app, authToken } = await setupIssuanceTestApp({
-            appConfigFolder: configFolder,
-        }));
+        ({ app, authToken } = await setupIssuanceTestApp());
     });
 
     afterEach(() => {
@@ -58,9 +47,8 @@ describe("Secret references in webhook endpoints, attribute providers and the is
 
     afterAll(async () => {
         await app?.close();
-        delete process.env.E2E_ROOT_SHOP_TOKEN;
+        delete process.env.EUDIPLO_ROOT__SHOP_TOKEN;
         delete process.env.E2E_OTHER_TOKEN;
-        rmSync(configFolder, { recursive: true, force: true });
     });
 
     test("stores a granted reference, shows it and sends its value", async () => {
@@ -118,7 +106,7 @@ describe("Secret references in webhook endpoints, attribute providers and the is
         expect(stored.body.auth.config.value).toBe("<redacted>");
     });
 
-    test("refuses references the tenant's policy does not grant", async () => {
+    test("refuses references outside the tenant's own variables", async () => {
         const res = await post(
             "/issuer/webhook-endpoints",
             endpoint("other", "${env:E2E_OTHER_TOKEN}"),

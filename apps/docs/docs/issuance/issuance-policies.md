@@ -51,7 +51,7 @@ Every rule is optional; a rule that is not set restricts nothing.
 | `requiredPresentationConfigId` | list this presentation configuration as an `openid4vp_presentation` step in `iaeActions`, so that the wallet presents it (for example the PID) before issuance ([Interactive authorization](interactive-authorization.md)). The credential request is refused with `credential_request_denied` unless the wallet completed that step with a verified presentation in the session, so an authorization server that skips interactive authorization, or a wallet-initiated flow without `issuer_state`, cannot issue such a credential. A `pre_authorized_code` offer for such a configuration is refused with `400` when it is created |
 | `keyAttestationRequired` | set `config.keyAttestationsRequired` |
 | `acceptedKeyStorageLevels` | require key attestations whose `config.keyAttestationsRequired.key_storage` names one or more of these levels and no other |
-| `maxCredentialLifetimeSeconds` | set `lifeTime` to at most this many seconds |
+| `maxCredentialLifetimeSeconds` | set `lifeTime` to at most this many seconds; an offer's [`credentialLifetimeSeconds`](credential-offers.md#credential-lifetime) is capped by it too |
 | `statusManagementRequired` | set `statusManagement: true`, so that its credentials can be revoked |
 | `issuanceMode` | `deferred`: have an `attributeProviderId`, whose answer defers issuance ([Deferred issuance](deferred-issuance.md)). `immediate`: have no [`approval`](deferred-issuance.md#approve-before-issuance); a credential request that would be deferred is refused with `credential_request_denied`, whether the attribute provider defers or a [`subjectBinding`](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) action `defer` holds it for review. `deferred-with-approval`: have [`approval`](deferred-issuance.md#approve-before-issuance), so every credential waits for a person with `issuance:approve`. The policy does not require the four-eyes rule; set `approval.fourEyes` on the credential configuration |
 
@@ -95,7 +95,7 @@ Every credential issued under a policy carries its OID:
 - **SD-JWT VC:** the claim `credential_policy_oid`, always disclosed;
 - **mDOC:** the data element `credential_policy_oid` in the namespace `dev.eudiplo.policy.1`. The document type's own namespace (such as `org.iso.18013.5.1`) holds only the data elements its specification defines.
 
-`credential_policy_oid` is a name of EUDIPLO: no specification defines a claim for the policy OID, so verifiers have to know it. A credential configuration that references a policy may not define a field with this name, or in the namespace `dev.eudiplo.policy.1`.
+`credential_policy_oid` is a name of EUDIPLO: no specification defines a claim for the policy OID, so verifiers have to know it. The elements a qualified attestation of attributes must carry are mapped in [QEAA profile mapping](../reference/qeaa-profile.md). A credential configuration that references a policy may not define a field with this name, or in the namespace `dev.eudiplo.policy.1`.
 
 The [session](../concepts/sessions.md) records, per credential configuration with a policy, the policy ID, its version and the OID in `issuancePolicies`:
 

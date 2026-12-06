@@ -1,12 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
+import { TenantVariableNamespaceRegistry } from "@eudiplo/config-format/tenant-placeholders.js";
 import { readStringFlag } from "../../../options.js";
 import { redactUrl } from "../../../services/url.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
 import { buildJsonReport, formatTextReport } from "./report.js";
 import { loadTenantConfigSchemas } from "./schemas.js";
+import { type CliSecretPolicy, readSecretPolicy } from "./secret-policy.js";
 import {
-    readTenantTemplates,
+    validateInstanceKms,
     validateTenantDirectory,
     validateTenantsRoot,
 } from "./validator.js";
@@ -58,26 +61,48 @@ export async function validateTenantConfig(
     }
 
     const rootPath = isAbsolute(pathArg) ? pathArg : join(context.cwd, pathArg);
+    // The tenant folders checked: two whose IDs map to one prefix get none,
+    // also for their secret references, as on the backend.
+    const namespaces = new TenantVariableNamespaceRegistry().load(
+        scope === "tenants"
+            ? (await readdir(rootPath, { withFileTypes: true }).catch(() => []))
+                  .filter((entry) => entry.isDirectory())
+                  .map((entry) => entry.name)
+            : [basename(rootPath)],
+    );
     const policyArg = readStringFlag(parsed.flags, "secret-policy");
     // --no-secret-policy matches a backend without secret-policy.json in its
     // CONFIG_FOLDER; no flag reads secret-policy.json of the configuration
     // folder if it exists, as the backend does.
-    const tenantTemplates =
+    const policy =
         parsed.flags["no-secret-policy"] === true
-            ? []
+            ? undefined
             : policyArg
-              ? await readPolicyTemplates(
+              ? await readPolicyFile(
                     isAbsolute(policyArg)
                         ? policyArg
                         : join(context.cwd, policyArg),
+                    namespaces,
+                    context.env,
                 )
-              : await readPolicyTemplates(
+              : await readPolicyFile(
                     join(
                         scope === "tenants" ? rootPath : dirname(rootPath),
                         "secret-policy.json",
                     ),
+                    namespaces,
+                    context.env,
                     context,
                 );
+    // Without a policy file each tenant may still name the variables of its
+    // own prefix, EUDIPLO_<TENANT>__, as the backend allows them.
+    const options = {
+        // As the backend loads the folder from CONFIG_FOLDER.
+        folderVariablePolicy: true,
+        secretPolicy: (
+            policy ?? readSecretPolicy("{}", namespaces, context.env)
+        ).policy,
+    };
     const schemas = await loadTenantConfigSchemas();
     const results =
         scope === "tenant"
@@ -87,14 +112,25 @@ export async function validateTenantConfig(
                       basename(rootPath),
                       schemas,
                       context.env,
-                      // As the backend loads the folder from CONFIG_FOLDER.
-                      { folderVariablePolicy: true, tenantTemplates },
+                      options,
                   ),
               ]
-            : await validateTenantsRoot(rootPath, schemas, context.env, {
-                  folderVariablePolicy: true,
-                  tenantTemplates,
-              });
+            : await validateTenantsRoot(
+                  rootPath,
+                  schemas,
+                  context.env,
+                  options,
+              );
+    // The backend reads the global kms.json with or without a policy file.
+    const instance =
+        scope === "tenants"
+            ? await validateInstanceKms(
+                  rootPath,
+                  context.env,
+                  options.secretPolicy,
+              )
+            : undefined;
+    if (instance) results.push(instance);
 
     context.stdout.write(
         format === "json"
@@ -105,20 +141,28 @@ export async function validateTenantConfig(
 }
 
 /**
- * `templates.tenant` of the secret policy file at `path`. With `context`,
- * the file is the default one: a missing file gives undefined, and the
- * command says which file it used, because the check then depends on a
- * file in the checked tree.
+ * The secret policy file at `path`, read as the backend reads it. With
+ * `context`, the file is the default one: a missing file gives undefined,
+ * and the command says which file it used, because the check then depends
+ * on a file in the checked tree.
  */
-async function readPolicyTemplates(path: string): Promise<string[]>;
-async function readPolicyTemplates(
+async function readPolicyFile(
     path: string,
+    namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
+): Promise<CliSecretPolicy>;
+async function readPolicyFile(
+    path: string,
+    namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
     defaultFor: CommandContext,
-): Promise<string[] | undefined>;
-async function readPolicyTemplates(
+): Promise<CliSecretPolicy | undefined>;
+async function readPolicyFile(
     path: string,
+    namespaces: TenantVariableNamespaces,
+    env: NodeJS.ProcessEnv,
     defaultFor?: CommandContext,
-): Promise<string[] | undefined> {
+): Promise<CliSecretPolicy | undefined> {
     const label = defaultFor ? "Secret policy file" : "--secret-policy";
     let text: string;
     try {
@@ -131,10 +175,10 @@ async function readPolicyTemplates(
         );
     }
     defaultFor?.stderr.write(
-        `Checking placeholders against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
+        `Checking placeholders and secret references against the secret policy ${path} (pass --secret-policy to use another file, or --no-secret-policy to check without one)\n`,
     );
     try {
-        return readTenantTemplates(text);
+        return readSecretPolicy(text, namespaces, env);
     } catch (error) {
         throw new Error(`${label} ${path}: ${(error as Error).message}`);
     }

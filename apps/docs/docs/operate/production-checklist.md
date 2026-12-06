@@ -31,13 +31,23 @@ again after major upgrades. Each item links to the guide that explains it.
       `--template demo`) are deployed.
 - [ ] Secrets in tenant config files are not literal values: credentials of
       webhooks, attribute providers, chained authorization servers, KMS
-      providers and clients are [secret references](secret-references.md) in
-      the tenant's own namespace, other values `${VAR}` placeholders of
-      variables that `templates.tenant` of the secret policy lists
+      providers and clients and private keys of key chains are
+      [secret references](secret-references.md) in the tenant's own
+      namespace (`EUDIPLO_<TENANT>__…` or Vault below
+      `<mount>/eudiplo/<tenant>/`; private keys as `EUDIPLO_<TENANT>__KEY_…`
+      or below `<mount>/eudiplo/<tenant>/keys/`), other values `${VAR}`
+      placeholders of the tenant's own variables
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
-- [ ] `templates.tenant` lists only variables every tenant may read: it
-      applies to all tenant folders, their `kms.json` included
-      ([secret policy](secret-references.md#placeholders-in-tenant-folders)).
+- [ ] A variable `EUDIPLO_<TENANT>__…` and a Vault secret below
+      `<mount>/eudiplo/<tenant>/` hold only values that tenant may read:
+      whoever can write its folder or its `kms.json` can send them to any
+      URL; an operator secret a tenant may only use lies outside
+      `<mount>/eudiplo/` and is a `bound` grant
+      ([a tenant's variables](secret-references.md#a-tenants-variables),
+      [Vault](secret-references.md#vault)).
+- [ ] With Vault references, EUDIPLO's Vault token or AppRole reads only
+      `<mount>/eudiplo/` and the operator secrets the global `kms.json` and
+      the bound grants name.
 
 ## Network and TLS
 
@@ -62,7 +72,8 @@ again after major upgrades. Each item links to the guide that explains it.
       ([Web application firewall](waf.md)).
 - [ ] `OUTBOUND_URL_ALLOW_HTTP` and `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` stay
       `false` (the default since 9.0). Webhooks, attribute providers, metadata,
-      trust lists, status lists, federation entities, the EUDI Hub, external
+      trust lists, status lists, status list publication targets (S3
+      endpoints), federation entities, the EUDI Hub, external
       authorization servers, the upstream provider
       of a chained authorization server and the KMS providers of a tenant
       `kms.json` then need public HTTPS targets; CRLs
@@ -140,7 +151,7 @@ again after major upgrades. Each item links to the guide that explains it.
 
 ## Backups
 
-Back up all of these together; a restore needs every part:
+Back up all of these together; a restore needs every part. The event register is the exception: export it separately and put the current one back after a restore ([Database](database.md#back-up-and-restore)).
 
 | What                         | How                                                                                     |
 | ---------------------------- | --------------------------------------------------------------------------------------- |
@@ -155,6 +166,13 @@ Back up all of these together; a restore needs every part:
       instance.
 - [ ] A backup is taken before every upgrade; migrations cannot be undone
       ([Database](database.md#migrations)).
+- [ ] The event register is exported regularly (`eudiplo events export`) and
+      kept apart from the database backups, and the restore procedure puts the
+      current register back, so a restore does not undo revocations
+      ([Database](database.md#back-up-and-restore)).
+- [ ] `STATUS_LIST_RECONCILE_ON_STARTUP` is not `false`, so the status lists
+      are reconciled with the event register after a restore
+      ([Database](database.md#reconcile-status-lists-after-a-restore)).
 
 ## Operations
 

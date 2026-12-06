@@ -7,4 +7,6 @@ export class CredentialConfigCreate extends OmitType(CredentialConfig, [
     "keyChain",
     "attributeProvider",
     "webhookEndpoint",
+    // Instance state: set by the server, never by the caller.
+    "version",
 ]) {}

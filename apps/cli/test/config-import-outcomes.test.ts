@@ -84,7 +84,10 @@ describe("config plan / import outcomes", () => {
         context = {
             cwd,
             installationMethod: "npm",
-            env: { EUDIPLO_TOKEN: "test-token", PORTAL_SECRET: "s3cr3t-value" },
+            env: {
+                EUDIPLO_TOKEN: "test-token",
+                EUDIPLO_ACME__PORTAL_SECRET: "s3cr3t-value",
+            },
             stdout: {
                 write: (chunk: string) => {
                     output.stdout += chunk;
@@ -307,7 +310,8 @@ describe("config plan / import outcomes", () => {
                 metadata: { generation: 1 },
                 spec: {
                     clientId: "portal",
-                    secret: "${PORTAL_SECRET}",
+                    // Outside a secret field, so the CLI fills it in.
+                    description: "${EUDIPLO_ACME__PORTAL_SECRET}",
                     roles: ["issuance:manage"],
                 },
             }),
@@ -322,14 +326,17 @@ describe("config plan / import outcomes", () => {
 
         const code = await run(
             "import",
-            { "plan-fingerprint": fingerprint, "allow-env": "PORTAL_SECRET" },
+            {
+                "plan-fingerprint": fingerprint,
+                "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+            },
             "acme",
         );
 
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("s3cr3t-value");
         expect(JSON.parse(output.stdout).message).toBe(
-            "secret ${PORTAL_SECRET} was rejected by the store",
+            "secret ${EUDIPLO_ACME__PORTAL_SECRET} was rejected by the store",
         );
     });
 

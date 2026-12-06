@@ -64,6 +64,7 @@ import { fromFormQueryParams } from './return-to-form';
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow">
           <mat-label>Secret</mat-label>
           <mat-select [formControl]="secretRef">
+            <mat-select-trigger>{{ secretRef.value }}</mat-select-trigger>
             @for (secret of options; track secret.id) {
               <mat-option [value]="secret.id">
                 {{ secret.id }}

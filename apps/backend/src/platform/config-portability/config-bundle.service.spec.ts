@@ -1,8 +1,18 @@
+import { generateKeyPairSync } from "node:crypto";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import * as x509 from "@peculiar/x509";
 import { describe, expect, it } from "vitest";
+import { envSource } from "../../../test/secrets/secret-test-sources.js";
 import type { AuthSettings } from "../../auth/auth-settings.js";
+import { SecretPolicy } from "../secrets/application/secret-policy.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
+import {
+    DEFAULT_SECRET_RESOLVER_OPTIONS,
+    SecretResolver,
+} from "../secrets/application/secret-resolver.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
+import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
+import { ConfigMigrationService } from "./config-migration.service.js";
 import { ConfigResourceRegistry } from "./config-resource.registry.js";
 import type {
     ConfigBundleRequirement,
@@ -75,19 +85,21 @@ describe("ConfigBundleService secret handling", () => {
         ).toBe(true);
         const provider = (output as any).providers[0];
         expect(provider.vaultToken).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}",
         );
         expect(provider.authorizeAuthData[0].value).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTHORIZEAUTHDATA_0_VALUE}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTHORIZEAUTHDATA_0_VALUE}",
         );
         expect(provider.auth.clientSecret).toBe(
-            "${env:ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTH_CLIENTSECRET}",
+            "${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_AUTH_CLIENTSECRET}",
         );
         for (const requirement of requirements) {
             expect(requirement.reference).toBe(
                 `\${env:${requirement.placeholder}}`,
             );
-            expect(requirement.placeholder).toMatch(/^ACME__KMSCONFIG_KMS_/);
+            expect(requirement.placeholder).toMatch(
+                /^EUDIPLO_ACME__KMSCONFIG_KMS_/,
+            );
         }
     });
 
@@ -127,19 +139,18 @@ describe("ConfigBundleService secret handling", () => {
             issuer: "https://idp.example",
             clientId: "c",
             clientSecret:
-                "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                "${env:EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
         });
         expect(requirements).toMatchObject([
             {
                 code: "SECRET_REQUIRED",
                 path: "/spec/authorizationServers/1/upstream/clientSecret",
                 placeholder:
-                    "ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET",
+                    "EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET",
                 reference:
-                    "${env:ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
-                message: expect.stringContaining(
-                    "grant ACME__* to the tenant in the secret policy",
-                ),
+                    "${env:EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET}",
+                message:
+                    "Set EUDIPLO_ACME__ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_1_UPSTREAM_CLIENTSECRET in the backend's environment, or replace the reference with the value.",
             },
         ]);
     });
@@ -155,13 +166,13 @@ describe("ConfigBundleService secret handling", () => {
             "without a secret policy, where its text is the secret",
             false,
             "${vault:kv/eudiplo/acme/crm#token}",
-            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
         ],
         [
             "with a policy, for a malformed reference, which may be a literal",
             true,
             "${vault:kv/eudiplo/acme/crm}",
-            "${env:ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}",
         ],
     ])(
         "exports a stored reference %s as expected",
@@ -273,6 +284,7 @@ describe("ConfigBundleService issuance export", () => {
             display: null,
             txCodeMaxAttempts: null,
             walletAttestationStatusCheckMode: null,
+            signedMetadata: null,
         });
 
         for (const field of ["walletProviderTrustLists", "display"]) {
@@ -284,7 +296,14 @@ describe("ConfigBundleService issuance export", () => {
             registrationCertificate: null,
             txCodeMaxAttempts: null,
             walletAttestationStatusCheckMode: null,
+            signedMetadata: null,
         });
+        expect(
+            canonicalEntitySpec.call(service, "IssuanceConfig", {
+                authorizationServers: [{ type: "built-in", id: "built-in" }],
+                signedMetadata: { keyChainId: "access", lifetimeSeconds: 600 },
+            }).signedMetadata,
+        ).toEqual({ keyChainId: "access", lifetimeSeconds: 600 });
         expect(
             canonicalEntitySpec.call(service, "IssuanceConfig", {
                 authorizationServers: [],
@@ -337,6 +356,21 @@ describe("ConfigBundleService issuance export", () => {
                 approval: null,
             }).approval,
         ).toBeUndefined();
+        // disabled only when true; the version is instance state.
+        expect(
+            canonicalEntitySpec.call(service, "CredentialConfig", {
+                ...credentialConfig,
+                disabled: true,
+                version: 3,
+            }),
+        ).toMatchObject({ disabled: true });
+        const enabled = canonicalEntitySpec.call(service, "CredentialConfig", {
+            ...credentialConfig,
+            disabled: false,
+            version: 3,
+        });
+        expect(enabled.disabled).toBeUndefined();
+        expect(enabled).not.toHaveProperty("version");
     });
 });
 
@@ -430,19 +464,21 @@ describe("ConfigBundleService client export", () => {
 
     it("asks for the secret of a Keycloak client, whose secret EUDIPLO does not hold", () => {
         const { spec, requirements } = clientSpec("keycloak");
-        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({
                 code: "CLIENT_SECRET_REQUIRED",
                 resource: { kind: "Client", id: "app" },
                 path: "/spec/secret",
+                message:
+                    "Client secrets are one-way hashed. Set EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET in the backend's environment, replace the reference with a secret, or set secret to !generate during import.",
             }),
         ]);
     });
 
     it("asks for the secret of a built-in client, which is stored as a hash", () => {
         const { spec, requirements } = clientSpec("builtin", "$2b$04$hash");
-        expect(spec.secret).toBe("${env:ACME_SHOP__CLIENT_APP_SECRET}");
+        expect(spec.secret).toBe("${env:EUDIPLO_ACME_SHOP__CLIENT_APP_SECRET}");
         expect(requirements).toEqual([
             expect.objectContaining({ code: "CLIENT_SECRET_REQUIRED" }),
         ]);
@@ -452,5 +488,467 @@ describe("ConfigBundleService client export", () => {
         const { spec, requirements } = clientSpec("builtin");
         expect(spec).not.toHaveProperty("secret");
         expect(requirements).toEqual([]);
+    });
+});
+
+describe("ConfigBundleService plan of secret fields", () => {
+    /**
+     * A plan of one new WebhookEndpoint, with the steps that read the
+     * database replaced: the tenant has no resources yet.
+     */
+    const planDocument = async (
+        kind: string,
+        document: Record<string, unknown>,
+        options: {
+            secrets?: SecretReferences;
+            /** Validate as the backend does, instead of accepting all. */
+            validate?: boolean;
+            exists?: boolean;
+            mode?: "create" | "replace";
+            compareDocument?: () => Promise<{
+                unchanged: boolean;
+                changes: unknown[];
+            }>;
+        } = {},
+    ) => {
+        const registry = new ConfigResourceRegistry();
+        const migrationService = new ConfigMigrationService(registry);
+        const validated: ConfigDocument[] = [];
+        const wholePlaceholders: (ReadonlySet<string> | undefined)[] = [];
+        /** The upgraded documents the plan hands to its later checks. */
+        const upgraded: ConfigDocument[] = [];
+        const realValidation = new ConfigDocumentValidationService(
+            migrationService,
+            { getOrThrow: () => "https://eudiplo.example" } as any,
+        );
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        const members: Record<string, unknown> = {
+            registry,
+            migrationService,
+            secrets:
+                options.secrets ??
+                new SecretReferences({ check: () => undefined } as any),
+            authSettings: { mode: "builtin" },
+            documentValidationService: {
+                validate: (
+                    document: ConfigDocument,
+                    whole: ReadonlySet<string> | undefined,
+                ) => {
+                    validated.push(document);
+                    wholePlaceholders.push(whole);
+                    return options.validate
+                        ? realValidation.validate(document, whole)
+                        : [];
+                },
+                validateRegistrationCertificate: () => [],
+            },
+            ownershipService: {
+                get: async () => ({ ownership: "file-managed", generation: 0 }),
+                listManagedBySourceScope: async () => [],
+            },
+            skipsComparison: () => false,
+            blockDeletingTrustListsInUse: async () => [],
+            blockDeletingKeyChainsInUse: async () => [],
+            assertBundle: () => undefined,
+            configurationRevision: async () => "revision",
+            planAssets: async () => [],
+            systemOwnedKeyChainIds: async () => new Set(),
+            exists: async () => options.exists ?? false,
+            ...(options.compareDocument
+                ? { compareDocument: options.compareDocument }
+                : {}),
+            keyChainAlgorithmIssue: () => undefined,
+            storedAccessCertificate: async () => undefined,
+            validateReferences: async (
+                _tenantId: string,
+                documents: ConfigDocument[],
+            ) => {
+                upgraded.push(...documents);
+                return [];
+            },
+            blockKmsProviderInUse: async () => [],
+            blockTrustListProfileChangesInUse: async () => [],
+            trustAnchorEntityIdsAfter: async () => ({ registered: [] }),
+            blockUnregisteredTrustAnchors: async () => [],
+            blockChangingTrustAnchorsInUse: async () => [],
+            blockIssuancePolicyConflicts: async () => [],
+        };
+        for (const [name, member] of Object.entries(members))
+            Reflect.set(service, name, member);
+        const spec = document.spec as { id: string };
+        const result = await service.plan(
+            "acme",
+            {
+                manifest: {
+                    tenant: "acme",
+                    resources: [{ kind, id: spec.id }],
+                },
+                documents: [document],
+                assets: [],
+            } as any,
+            options.mode ?? "create",
+        );
+        return {
+            item: result.items[0],
+            document: validated[0],
+            upgraded: upgraded[0],
+            wholePlaceholders: wholePlaceholders[0],
+        };
+    };
+
+    const plan = (value: string) =>
+        planDocument("WebhookEndpoint", {
+            $schema: schemaUrl("WebhookEndpoint"),
+            metadata: { generation: 1 },
+            spec: {
+                id: "crm",
+                name: "crm",
+                url: "https://crm.example.com/hook",
+                auth: {
+                    type: "apiKey",
+                    config: { headerName: "x-api-key", value },
+                },
+            },
+        });
+
+    const privateJwk = () =>
+        generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
+            format: "jwk",
+        }) as Record<string, string>;
+
+    const keyChainDocument = (jwk: Record<string, string>) => ({
+        $schema: schemaUrl("KeyChain"),
+        metadata: { generation: 1 },
+        spec: {
+            id: "signing",
+            usageType: "attestation",
+            keySource: { type: "private-jwk", jwk },
+        },
+    });
+
+    /** References to the variables of `env`, under the policy without a file. */
+    const envSecrets = (env: Record<string, string>) =>
+        new SecretReferences(
+            new SecretResolver(
+                SecretPolicy.empty([envSource(env)]),
+                DEFAULT_SECRET_RESOLVER_OPTIONS,
+            ),
+        );
+
+    it("reads a whole ${NAME} in a secret field as the reference ${env:NAME}", async () => {
+        const { item, document } = await plan("${EUDIPLO_ACME__CRM_KEY}");
+        expect(document.spec).toMatchObject({
+            auth: { config: { value: "${env:EUDIPLO_ACME__CRM_KEY}" } },
+        });
+        // A reference is read when it is used: no input is required now.
+        expect(item.issues).toEqual([]);
+        expect(item.action).toBe("create");
+    });
+
+    it("refuses ${NAME:default} in a secret field, which has no default", async () => {
+        const { item, document } = await plan(
+            "${EUDIPLO_ACME__CRM_KEY:fallback}",
+        );
+        expect(document.spec).toMatchObject({
+            auth: { config: { value: "${EUDIPLO_ACME__CRM_KEY:fallback}" } },
+        });
+        expect(item.action).toBe("blocked");
+        expect(item.issues).toContainEqual({
+            severity: "error",
+            code: "SECRET_FIELD_DEFAULT",
+            path: "/spec/auth/config/value",
+            message:
+                "${EUDIPLO_ACME__CRM_KEY} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__CRM_KEY instead of a default, or write the value",
+            resource: { kind: "WebhookEndpoint", id: "crm" },
+        });
+    });
+
+    it("reads a key chain's private key d that is a reference and validates the key it reads", async () => {
+        const jwk = privateJwk();
+        const input = keyChainDocument({
+            ...jwk,
+            d: "${EUDIPLO_ACME__KEY_SIGNING_D}",
+        });
+        const { item, document, upgraded } = await planDocument(
+            "KeyChain",
+            input,
+            {
+                secrets: envSecrets({ EUDIPLO_ACME__KEY_SIGNING_D: jwk.d }),
+                validate: true,
+            },
+        );
+        // Validated as the key it reads.
+        expect(document.spec).toMatchObject({
+            keySource: { jwk: { d: jwk.d } },
+        });
+        expect(item.issues).toEqual([]);
+        expect(item.action).toBe("create");
+        // The upgraded document, as apply reads it, keeps the reference:
+        // the value is read again on apply and is in no plan output.
+        expect(upgraded.spec).toMatchObject({
+            keySource: { jwk: { d: "${env:EUDIPLO_ACME__KEY_SIGNING_D}" } },
+        });
+        expect(JSON.stringify(upgraded)).not.toContain(jwk.d);
+        expect(JSON.stringify(item)).not.toContain(jwk.d);
+        expect(input.spec.keySource.jwk.d).toBe(
+            "${EUDIPLO_ACME__KEY_SIGNING_D}",
+        );
+    });
+
+    it.each([
+        [
+            "${env:OPERATOR_D}",
+            /a key chain's private key is kept among the tenant's keys: name a variable starting with EUDIPLO_ACME__KEY_/,
+        ],
+        [
+            "${EUDIPLO_ACME__SHOP_D}",
+            /a key chain's private key is kept among the tenant's keys/,
+        ],
+        ["${EUDIPLO_ACME__KEY_UNSET_D}", /EUDIPLO_ACME__KEY_UNSET_D/],
+    ])(
+        "refuses a key chain whose private key d %s cannot be read, and reports no invalid key",
+        async (d, reason) => {
+            const jwk = privateJwk();
+            const { item, wholePlaceholders } = await planDocument(
+                "KeyChain",
+                keyChainDocument({ ...jwk, d }),
+                {
+                    secrets: envSecrets({
+                        OPERATOR_D: jwk.d,
+                        EUDIPLO_ACME__SHOP_D: jwk.d,
+                    }),
+                    validate: true,
+                },
+            );
+            expect(item.action).toBe("blocked");
+            expect(item.issues).toEqual([
+                {
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/keySource/jwk/d",
+                    message: expect.stringMatching(reason),
+                    resource: { kind: "KeyChain", id: "signing" },
+                },
+            ]);
+            expect(wholePlaceholders?.has("/keySource/jwk/d")).toBe(true);
+            expect(JSON.stringify(item)).not.toContain(jwk.d);
+        },
+    );
+
+    it("does not refuse an unreadable private key d of a key chain the plan leaves as it is", async () => {
+        const jwk = privateJwk();
+        const { item } = await planDocument(
+            "KeyChain",
+            keyChainDocument({ ...jwk, d: "${env:OPERATOR_D}" }),
+            {
+                secrets: envSecrets({}),
+                exists: true,
+                mode: "replace",
+                compareDocument: async () => ({ unchanged: true, changes: [] }),
+            },
+        );
+        expect(item.action).toBe("unchanged");
+        expect(item.issues).not.toContainEqual(
+            expect.objectContaining({ code: "SECRET_REFERENCE_REFUSED" }),
+        );
+    });
+
+    it("refuses an unreadable private key d of a key chain the plan changes", async () => {
+        const jwk = privateJwk();
+        const { item } = await planDocument(
+            "KeyChain",
+            keyChainDocument({ ...jwk, d: "${env:EUDIPLO_ACME__KEY_UNSET_D}" }),
+            {
+                secrets: envSecrets({}),
+                exists: true,
+                mode: "replace",
+                compareDocument: async () => ({
+                    unchanged: false,
+                    changes: [],
+                }),
+            },
+        );
+        expect(item.action).toBe("blocked");
+        expect(item.issues).toContainEqual(
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/keySource/jwk/d",
+            }),
+        );
+    });
+
+    it("does not refuse or block an unreadable private key d of a key chain create mode skips", async () => {
+        const jwk = privateJwk();
+        const { item } = await planDocument(
+            "KeyChain",
+            keyChainDocument({ ...jwk, d: "${env:EUDIPLO_ACME__KEY_UNSET_D}" }),
+            { secrets: envSecrets({}), exists: true, validate: true },
+        );
+        expect(item.action).toBe("skip");
+        expect(item.issues).not.toContainEqual(
+            expect.objectContaining({ code: "SECRET_REFERENCE_REFUSED" }),
+        );
+        expect(item.issues).toContainEqual(
+            expect.objectContaining({ code: "RESOURCE_EXISTS" }),
+        );
+        expect(
+            item.issues.filter((issue) => issue.severity === "error"),
+        ).toEqual([]);
+    });
+
+    /** A P-256 key with a self-signed certificate, as an internal chain holds. */
+    const keyWithCertificate = async (name: string, ca: boolean) => {
+        const algorithm = {
+            name: "ECDSA",
+            namedCurve: "P-256",
+            hash: "SHA-256",
+        };
+        const keys = (await crypto.subtle.generateKey(algorithm, true, [
+            "sign",
+            "verify",
+        ])) as CryptoKeyPair;
+        const certificate =
+            await x509.X509CertificateGenerator.createSelfSigned(
+                {
+                    serialNumber: "01",
+                    name: `CN=${name}`,
+                    notBefore: new Date(Date.now() - 60_000),
+                    notAfter: new Date(Date.now() + 3_600_000),
+                    keys,
+                    signingAlgorithm: algorithm,
+                    extensions: ca
+                        ? [
+                              new x509.BasicConstraintsExtension(
+                                  true,
+                                  undefined,
+                                  true,
+                              ),
+                          ]
+                        : [],
+                },
+                crypto,
+            );
+        const { kty, crv, x, y, d } = await crypto.subtle.exportKey(
+            "jwk",
+            keys.privateKey,
+        );
+        return {
+            jwk: { kty, crv, x, y, d } as Record<string, string>,
+            pem: certificate.toString("pem"),
+        };
+    };
+
+    const internalChain = (
+        root: Awaited<ReturnType<typeof keyWithCertificate>>,
+        active: Awaited<ReturnType<typeof keyWithCertificate>>,
+        activeD: string,
+    ) => ({
+        $schema: schemaUrl("KeyChain"),
+        metadata: { generation: 1 },
+        spec: {
+            id: "signing",
+            usageType: "attestation",
+            keySource: {
+                type: "private-jwk",
+                jwk: root.jwk,
+                activeJwk: { ...active.jwk, d: activeD },
+            },
+            crt: [root.pem],
+            activeCertificate: `${active.pem}\n${root.pem}`,
+        },
+    });
+
+    it("reports only the refusal for an unreadable activeJwk.d of an internal chain", async () => {
+        const root = await keyWithCertificate("Root CA", true);
+        const active = await keyWithCertificate("Signer", false);
+        const { item } = await planDocument(
+            "KeyChain",
+            internalChain(root, active, "${env:EUDIPLO_ACME__KEY_ACTIVE_D}"),
+            { secrets: envSecrets({}), validate: true },
+        );
+        expect(item.action).toBe("blocked");
+        // No INVALID_PRIVATE_KEY at /spec/keySource/activeJwk and no
+        // certificate check of a key that was not read.
+        expect(item.issues).toEqual([
+            {
+                severity: "error",
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/keySource/activeJwk/d",
+                message: expect.stringMatching(/EUDIPLO_ACME__KEY_ACTIVE_D/),
+                resource: { kind: "KeyChain", id: "signing" },
+            },
+        ]);
+    });
+
+    it("checks the certificate of an internal chain against the activeJwk.d it reads", async () => {
+        const root = await keyWithCertificate("Root CA", true);
+        const active = await keyWithCertificate("Signer", false);
+        const other = await keyWithCertificate("Other", false);
+        const reference = "${env:EUDIPLO_ACME__KEY_ACTIVE_D}";
+        const matching = await planDocument(
+            "KeyChain",
+            internalChain(root, active, reference),
+            {
+                secrets: envSecrets({
+                    EUDIPLO_ACME__KEY_ACTIVE_D: active.jwk.d,
+                }),
+                validate: true,
+            },
+        );
+        expect(matching.item.issues).toEqual([]);
+        expect(matching.item.action).toBe("create");
+        // A key that is not the certificate's: x and y are the active key's,
+        // so the key the reference reads does not import.
+        const mismatched = await planDocument(
+            "KeyChain",
+            internalChain(root, active, reference),
+            {
+                secrets: envSecrets({
+                    EUDIPLO_ACME__KEY_ACTIVE_D: other.jwk.d,
+                }),
+                validate: true,
+            },
+        );
+        expect(mismatched.item.action).toBe("blocked");
+        expect(mismatched.item.issues).toContainEqual(
+            expect.objectContaining({
+                code: "INVALID_PRIVATE_KEY",
+                path: "/spec/keySource/activeJwk",
+            }),
+        );
+        expect(JSON.stringify(mismatched.item)).not.toContain(other.jwk.d);
+    });
+
+    it("reports no invalid key for an unreadable private key d of an internal chain", async () => {
+        const root = privateJwk();
+        const active = privateJwk();
+        const { item } = await planDocument(
+            "KeyChain",
+            {
+                $schema: schemaUrl("KeyChain"),
+                metadata: { generation: 1 },
+                spec: {
+                    id: "signing",
+                    usageType: "attestation",
+                    keySource: {
+                        type: "private-jwk",
+                        jwk: { ...root, d: "${env:OPERATOR_D}" },
+                        activeJwk: active,
+                    },
+                },
+            },
+            { secrets: envSecrets({}), validate: true },
+        );
+        expect(item.issues).toContainEqual(
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/keySource/jwk/d",
+            }),
+        );
+        expect(item.issues).not.toContainEqual(
+            expect.objectContaining({ code: "INVALID_PRIVATE_KEY" }),
+        );
     });
 });

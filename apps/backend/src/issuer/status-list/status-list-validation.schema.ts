@@ -55,4 +55,10 @@ export const STATUS_LIST_VALIDATION_SCHEMA = Joi.object({
             "Comma-separated reason codes a status change (POST /api/session/revoke, revoke by reference, bulk revocation) may carry, lower case with digits and underscores. A request with another reason is rejected with 400. The reason is stored with the status entry and reported in the audit log and the credentials.status_changed event, never in the status list.",
         )
         .meta({ group: "status", order: 70 }),
+    STATUS_LIST_RECONCILE_ON_STARTUP: Joi.boolean()
+        .default(true)
+        .description(
+            "If true (default), every start compares each status list with the latest credential.status_changed event per entry in the event register and re-applies revocations and suspensions a database restore undid, then publishes the list again. Never reinstates a credential. Also available as POST /api/status-lists/reconcile and eudiplo status-lists reconcile.",
+        )
+        .meta({ group: "status", order: 80 }),
 });

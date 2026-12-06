@@ -1,6 +1,10 @@
 import {
+    type PlaceholderScope,
+    settingRefusal,
+} from "@eudiplo/config-format/secret-sources.js";
+import {
     CLOUD_CREDENTIAL_VARIABLES,
-    templateAllowed,
+    tenantVariableAllowed,
     tenantVariableRefusal,
 } from "@eudiplo/config-format/tenant-placeholders.js";
 import type Joi from "joi";
@@ -22,14 +26,10 @@ export { CLOUD_CREDENTIAL_VARIABLES };
 export type ConfigFileScope = "global" | "tenant" | "tenant-kms";
 
 /**
- * Which configuration files may name a variable EUDIPLO declares, set as
- * `.meta({ placeholder })` in its validation schema:
- *
- * - `none` (default): no file. The variable configures EUDIPLO itself.
- * - `global`: global files only.
- * - `any`: every file, also those of tenant folders.
+ * Which configuration files may name a variable EUDIPLO declares; shared
+ * with the CLI.
  */
-export type PlaceholderScope = "none" | "global" | "any";
+export type { PlaceholderScope };
 
 const PLACEHOLDER_SCOPES: readonly PlaceholderScope[] = [
     "none",
@@ -69,7 +69,7 @@ export function declaredScopes(): ReadonlyMap<string, PlaceholderScope> {
 
 /**
  * The variables EUDIPLO itself lets every file of a tenant folder use
- * without an entry in `templates.tenant`: those its schema declares with
+ * besides the tenant's own, `EUDIPLO_<TENANT>__…`: those its schema declares with
  * `placeholder: "any"` (`PUBLIC_URL`).
  */
 export function builtInTenantVariables(): string[] {
@@ -79,20 +79,11 @@ export function builtInTenantVariables(): string[] {
         .sort();
 }
 
-/**
- * Who may not name a setting of EUDIPLO declared with `scope`: everyone
- * (`never`), everyone but the operator's instance-wide files
- * (`instance-only`), or nobody (undefined, also for a variable EUDIPLO does
- * not declare). `${VAR}` placeholders and `${env:…}` references both follow
- * it.
- */
-export function settingRefusal(
-    scope: PlaceholderScope | undefined,
-    forInstance: boolean,
-): "never" | "instance-only" | undefined {
-    if (scope === "none") return "never";
-    if (scope === "global" && !forInstance) return "instance-only";
-    return undefined;
+/** The tenant whose folder holds a file, with the prefix of its variables. */
+export interface TenantVariables {
+    id: string;
+    /** `EUDIPLO_<TENANT>__`, or undefined when the tenant has none. */
+    prefix: string | undefined;
 }
 
 /**
@@ -102,15 +93,14 @@ export function settingRefusal(
  * Variables EUDIPLO declares follow their {@link PlaceholderScope}. Global
  * files may use every other variable: they are the operator's. A file of a
  * tenant folder, its `kms.json` included, may use only the variables
- * {@link builtInTenantVariables} names and those the operator lists in
- * `templates.tenant` of the secret policy (`tenantTemplates`). A secret
- * belongs in a typed secret reference (`${env:…}`, `${vault:…}`), which the
- * secret policy grants instead.
+ * {@link builtInTenantVariables} names and those of its tenant's prefix,
+ * `EUDIPLO_<TENANT>__` (`tenant`). Without `tenant` it may use only the
+ * built-in ones.
  */
 export function refusedConfigVariable(
     name: string,
     scope: ConfigFileScope,
-    tenantTemplates: readonly string[] = [],
+    tenant?: TenantVariables,
 ): string | undefined {
     const declaredScope = declaredScopes().get(name);
     if (declaredScope === "any") return undefined;
@@ -122,6 +112,10 @@ export function refusedConfigVariable(
         return `\${${name}} names a setting of EUDIPLO itself, which only the global kms.json can use`;
     }
     if (declaredScope !== undefined || scope === "global") return undefined;
-    if (templateAllowed(name, tenantTemplates)) return undefined;
-    return tenantVariableRefusal(name);
+    if (tenantVariableAllowed(name, tenant?.prefix)) return undefined;
+    return tenantVariableRefusal(
+        name,
+        tenant?.id ?? "(unknown)",
+        tenant?.prefix,
+    );
 }
