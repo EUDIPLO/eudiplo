@@ -213,7 +213,8 @@ describe("SecretFieldValues", () => {
         });
 
         it("keeps the source to the secret: a field cannot name it as a reference", async () => {
-            const { store, vault, values } = setup();
+            // Not named `vault`: the references below are literal text, not templates.
+            const { store, vault: stub, values } = setup();
             store.put("acme", "crm", {
                 ...vaultSecret,
                 allowAnyDestination: false,
@@ -223,8 +224,8 @@ describe("SecretFieldValues", () => {
                 ...vaultSecret,
                 source: { ...vaultSecret.source, path: "eudiplo/acme/free" },
             });
-            vault.values.set("kv/eudiplo/acme/crm#token", "from-vault");
-            vault.values.set("kv/eudiplo/acme/free#token", "free");
+            stub.values.set("kv/eudiplo/acme/crm#token", "from-vault");
+            stub.values.set("kv/eudiplo/acme/free#token", "free");
             const elsewhere = use({
                 destination: "https://attacker.example/x",
             });
@@ -243,7 +244,7 @@ describe("SecretFieldValues", () => {
                     values.valueOf(text, elsewhere),
                 ).rejects.toBeInstanceOf(TenantSecretRefused);
             }
-            expect(vault.reads).toBe(0);
+            expect(stub.reads).toBe(0);
 
             // A reference no secret of this tenant reads stays usable.
             const free = "${vault:kv/eudiplo/acme/free#token}";
