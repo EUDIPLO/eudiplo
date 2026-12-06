@@ -336,7 +336,9 @@ eudiplo config secret-policy suggest ./config
 - The command changes no file, no environment and no Vault secret. It exits
   `1` while anything is left to rename, move or fix.
 - `--format json` prints `policy` (the path of the policy file), `exists`,
-  `renames`, `moves` and `problems`.
+  `renames`, `moves` and `problems`. A problem names its `file` and, when it
+  is about one value, its `path`: the JSON pointer of the value from the
+  root of the file.
 
 ## When a value is read
 

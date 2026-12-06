@@ -209,7 +209,12 @@ eudiplo config upgrade ./config --check                  # exit 1 if a file need
 ```
 
 The commands exit non-zero on any invalid document, which is enough for a CI
-gate. The backend runs a few checks on top that the schemas cannot express,
+gate. Each error names its file and, when it is about one value, its `path`:
+the JSON pointer of the value from the root of the file as written,
+`/spec/auth/config/value` in a document as in an import plan, and
+`/providers/0/vaultToken` in a bare `kms.json`. A missing property is reported
+at the object that lacks it (`/` for the root). The backend runs a few checks
+on top that the schemas cannot express,
 such as the check of a presentation configuration's registration certificate,
 so an import can still fail on a folder that passed validation. Like the
 backend, the validator resolves `${VAR}` placeholders from its environment and
@@ -224,7 +229,7 @@ IDs map to the same prefix. It does not know the variables that configure
 EUDIPLO itself; the backend refuses those on import. In a
 [secret](secrets.md) of `secrets/`, it fails on each entry of `destinations`
 that is no origin (scheme, host and port only), at
-`spec.destinations.<index>` and with the backend's reason.
+`/spec/destinations/<index>` and with the backend's reason.
 
 The validator also checks every [secret reference](secret-references.md)
 (`${env:…}`, `${vault:…}`, and a whole `${VAR}` in a secret field) against
@@ -232,7 +237,7 @@ the tenant's own variables and Vault secrets and the
 [bound grants](secret-references.md#grants) of the instance's secret policy,
 with the rules of the backend, and reports each reference the backend would
 refuse with its reason, such as
-`auth.config.value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own`.
+`/spec/auth/config/value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own`.
 It takes the Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment,
 as the backend does; without it, every `${vault:…}` reference is refused.
 For a tenant or global `kms.json`, the backend refuses such a reference when

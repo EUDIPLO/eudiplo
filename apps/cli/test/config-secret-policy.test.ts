@@ -39,7 +39,7 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(code).toBe(1);
         expect(output.stdout).toContain("webhook-endpoints/shop.json");
         expect(output.stdout).toContain(
-            "auth.config.value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
+            "/spec/auth/config/value: ${env:SHOP_KEY} is refused: no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
         );
     });
 
@@ -183,6 +183,26 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(output.stdout).not.toContain("not-a-name");
     });
 
+    it("names the path below spec in a global kms.json written as a document", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "kms.json"),
+            document(
+                "KmsConfig",
+                vaultProvider("${vault:kv/operator/kms#token}"),
+            ),
+        );
+        await writePolicy(cwd, {});
+
+        expect(
+            await runCli(["config", "validate", "tenants", cwd], context),
+        ).toBe(1);
+        expect(output.stdout).toContain(
+            "/spec/providers/0/vaultToken: ${vault:kv/operator/kms#token} is refused",
+        );
+    });
+
     it("checks the global kms.json as the instance's, which may name any variable", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");
@@ -197,7 +217,7 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(refused).toBe(1);
         expect(output.stdout).toContain("FAIL instance (global kms.json)");
         expect(output.stdout).toContain(
-            "providers[0].vaultToken: ${vault:kv/operator/kms#token} is refused: the source 'vault' is not configured on this instance",
+            "/providers/0/vaultToken: ${vault:kv/operator/kms#token} is refused: the source 'vault' is not configured on this instance",
         );
         expect(output.stdout).toContain("in the global kms.json.");
 
@@ -485,7 +505,7 @@ describe("eudiplo config secret-policy suggest", () => {
             problems: [
                 {
                     file: "beta/clients/shop.json",
-                    path: "secret",
+                    path: "/spec/secret",
                     message: expect.stringContaining(
                         "a malformed env reference",
                     ),
@@ -560,7 +580,7 @@ describe("eudiplo config secret-policy suggest", () => {
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("Move these");
         expect(output.stdout).toContain(
-            "gamma/webhook-endpoints/shop.json auth.config.value: ${vault:kv/gamma/shop#key} is refused: the source 'vault' is not configured on this instance",
+            "gamma/webhook-endpoints/shop.json /spec/auth/config/value: ${vault:kv/gamma/shop#key} is refused: the source 'vault' is not configured on this instance",
         );
 
         // Nor for a mount SECRET_VAULT_MOUNTS does not list.
@@ -628,7 +648,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/webhook-endpoints/shop.json",
-                path: "auth.config.value",
+                path: "/spec/auth/config/value",
                 message:
                     "${vault:kv/eudiplo/beta/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own",
             },
@@ -666,7 +686,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/clients/shop.json",
-                path: "secret",
+                path: "/spec/secret",
                 message:
                     "${env:SHOP_KEY} is refused: tenant 'acme' may use it only in WebhookEndpoint:auth.config.value, not in Client:secret",
             },
@@ -794,19 +814,19 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(report.problems).toEqual([
             {
                 file: "acme/clients/shop.json",
-                path: "secret",
+                path: "/spec/secret",
                 message:
                     "${vault:kv/eudiplo/acme/keys/root#d} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not Client:secret",
             },
             {
                 file: "acme/key-chains/root.json",
-                path: "keySource.jwk.d",
+                path: "/spec/keySource/jwk/d",
                 message:
                     "${vault:kv/eudiplo/beta/keys/root#d} is refused: a key chain's private key is kept among the tenant's keys: name a secret below kv/eudiplo/acme/keys/",
             },
             {
                 file: "acme/webhook-endpoints/shop.json",
-                path: "auth.config.value",
+                path: "/spec/auth/config/value",
                 message:
                     "${env:EUDIPLO_ACME__KEY_ROOT} is refused: tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d), not WebhookEndpoint:auth.config.value",
             },
@@ -857,7 +877,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(JSON.parse(output.stdout).problems).toEqual([
             {
                 file: "acme/kms.json",
-                path: "providers[0].vaultToken",
+                path: "/providers/0/vaultToken",
                 message: expect.stringContaining(
                     "${EUDIPLO_ACME__TOKEN} in a secret field is read when it is used and has no default",
                 ),
@@ -895,7 +915,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("->");
         expect(output.stdout).toContain(
-            "acme/webhook-endpoints/shop.json auth.config.value: ${env:EUDIPLO_ACME__KMS_TOKEN} is refused: tenant 'acme' keeps it to the fields of KmsConfig",
+            "acme/webhook-endpoints/shop.json /spec/auth/config/value: ${env:EUDIPLO_ACME__KMS_TOKEN} is refused: tenant 'acme' keeps it to the fields of KmsConfig",
         );
     });
 
@@ -914,7 +934,7 @@ describe("eudiplo config secret-policy suggest: what it leaves to the operator",
         expect(code).toBe(1);
         expect(output.stdout).not.toContain("KMS_ID ->");
         expect(output.stdout).toContain(
-            "acme/kms.json providers[0].id: the identifiers of a tenant kms.json cannot hold a placeholder",
+            "acme/kms.json /providers/0/id: the identifiers of a tenant kms.json cannot hold a placeholder",
         );
     });
 

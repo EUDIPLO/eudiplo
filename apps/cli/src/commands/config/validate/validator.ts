@@ -32,7 +32,11 @@ import {
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
-import { readSecretFieldPlaceholders, specOf } from "../secret-fields.js";
+import {
+    filePointer,
+    readSecretFieldPlaceholders,
+    specOf,
+} from "../secret-fields.js";
 import { CLI_VALIDATED_REGISTRY, kindForSchemaFile } from "./registry.js";
 import {
     type FileSecretField,
@@ -346,11 +350,10 @@ async function validateResourceFile(
         type: "tenant",
         tenantId: state.tenantId,
     });
-    const specPath = isConfigDocument(payload) ? "spec." : "";
     for (const issue of read.issues)
         errors.push({
             file: relativeFile,
-            path: `${specPath}${issue.path}`,
+            path: filePointer(payload, issue.at),
             message: issue.message,
         });
     payload = read.payload;
@@ -360,11 +363,17 @@ async function validateResourceFile(
     }
 
     // A bare kms.json, which the backend writes in this form: wrapped and
-    // upgraded as the backend's folder import does (bareFileVersion).
+    // upgraded as the backend's folder import does (bareFileVersion). Its
+    // issues still name paths of the file as written, without `/spec`.
+    const bare = !isConfigDocument(resolved);
+    const asWritten = (path: string) =>
+        bare && (path === "/spec" || path.startsWith("/spec/"))
+            ? path.slice("/spec".length) || "/"
+            : path;
     if (
         kind &&
         acceptsBareConfigFile(kind) &&
-        !isConfigDocument(resolved) &&
+        bare &&
         resolved &&
         typeof resolved === "object" &&
         !Array.isArray(resolved)
@@ -382,7 +391,7 @@ async function validateResourceFile(
                 for (const issue of blocking)
                     errors.push({
                         file: relativeFile,
-                        path: issue.path,
+                        path: asWritten(issue.path),
                         message: issue.message,
                     });
                 return false;
@@ -409,7 +418,7 @@ async function validateResourceFile(
         for (const issue of validate.errors ?? []) {
             errors.push({
                 file: relativeFile,
-                path: formatErrorPath(issue),
+                path: asWritten(formatErrorPath(issue)),
                 message: issue.message ?? "Invalid value",
             });
         }
@@ -425,7 +434,12 @@ async function validateResourceFile(
         const scope = { type: "tenant", tenantId: state.tenantId } as const;
         state.secretFields.push(
             ...secretFieldValues(kind, specOf(resolved), scope).map(
-                (field) => ({ file: relativeFile, field }),
+                (field) => ({
+                    file: relativeFile,
+                    // As the file is written: a bare kms.json has no spec.
+                    path: filePointer(payload, field.at),
+                    field,
+                }),
             ),
         );
         // As the backend, from the file before placeholders are resolved.
@@ -454,22 +468,19 @@ function destinationsAreOrigins(
         valid = false;
         errors.push({
             file,
-            path: `spec.destinations.${index}`,
+            path: filePointer(document, ["destinations", index]),
             message: invalidDestinationsMessage([entry]),
         });
     });
     return valid;
 }
 
-function formatErrorPath(issue: ErrorObject): string | undefined {
-    const path = issue.instancePath.replace(/^\//, "").replaceAll("/", ".");
-    if (path) {
-        return path;
-    }
-    const missingProperty = (
-        issue.params as { missingProperty?: string } | undefined
-    )?.missingProperty;
-    return missingProperty;
+/**
+ * The JSON pointer of the value a schema error is about, as the backend's
+ * validation writes it (validateConfigDocument): `/` for the root.
+ */
+function formatErrorPath(issue: ErrorObject): string {
+    return issue.instancePath || "/";
 }
 
 /**
@@ -567,11 +578,10 @@ export async function validateInstanceKms(
         const read = readSecretFieldPlaceholders("KmsConfig", payload, {
             type: "instance",
         });
-        const specPath = isConfigDocument(payload) ? "spec." : "";
         for (const issue of read.issues)
             errors.push({
                 file,
-                path: `${specPath}${issue.path}`,
+                path: filePointer(payload, issue.at),
                 message: issue.message,
             });
         // Only the references matter here: a placeholder without a value
@@ -580,7 +590,11 @@ export async function validateInstanceKms(
         const resolved = resolveConfigVariables(read.payload, env, "none");
         const fields = secretFieldValues("KmsConfig", specOf(resolved.value), {
             type: "instance",
-        }).map((field) => ({ file, field }));
+        }).map((field) => ({
+            file,
+            path: filePointer(resolved.value, field.at),
+            field,
+        }));
         errors.push(...secretReferenceIssues(fields, secretPolicy, new Set()));
     }
     return {
