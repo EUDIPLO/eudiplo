@@ -1,10 +1,18 @@
-import { ConflictException, Injectable } from "@nestjs/common";
+import {
+    ConflictException,
+    Injectable,
+    Logger,
+    OnApplicationBootstrap,
+} from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
-import { tenantOwnsKmsProvider } from "./kms-tenant-restrictions.js";
+import {
+    kmsProviderNotAssignedMessage,
+    tenantOwnsKmsProvider,
+} from "./kms-tenant-restrictions.js";
 
 type TenantKmsFile = Pick<KmsConfig, "providers"> | null | undefined;
 
@@ -18,7 +26,9 @@ type TenantKmsFile = Pick<KmsConfig, "providers"> | null | undefined;
  * freely on such a provider.
  */
 @Injectable()
-export class KmsKeyOwnershipService {
+export class KmsKeyOwnershipService implements OnApplicationBootstrap {
+    private readonly logger = new Logger(KmsKeyOwnershipService.name);
+
     constructor(
         @InjectRepository(KeyChainEntity)
         private readonly keyChains: Repository<KeyChainEntity>,
@@ -26,6 +36,42 @@ export class KmsKeyOwnershipService {
     ) {}
 
     private readonly locks = new Map<string, Promise<unknown>>();
+
+    async onApplicationBootstrap(): Promise<void> {
+        await this.reportUnassignedKeyChains();
+    }
+
+    /**
+     * Log, once per key chain, every key chain on a provider of the global
+     * `kms.json` whose `tenants` do not list the key chain's tenant, for
+     * example after the operator removed the tenant from them. The keys of
+     * such a key chain cannot be used until the tenant is listed again;
+     * nothing is deleted.
+     */
+    async reportUnassignedKeyChains(): Promise<void> {
+        const restricted = this.kmsConfigService
+            .getConfig()
+            .providers.filter((provider) => provider.tenants !== undefined)
+            .map((provider) => provider.id);
+        if (restricted.length === 0) return;
+        const keyChains = await this.keyChains.find({
+            where: { kmsProvider: In(restricted) },
+            select: { id: true, tenantId: true, kmsProvider: true },
+            order: { tenantId: "ASC", id: "ASC" },
+        });
+        for (const keyChain of keyChains) {
+            if (
+                this.kmsConfigService.isUnassignedCatalogueProvider(
+                    keyChain.kmsProvider,
+                    keyChain.tenantId,
+                )
+            ) {
+                this.logger.warn(
+                    `Key chain '${keyChain.id}': ${kmsProviderNotAssignedMessage(keyChain.kmsProvider, keyChain.tenantId)}`,
+                );
+            }
+        }
+    }
 
     /**
      * Run `task` alone among the tasks of the tenant in this process that
@@ -112,8 +158,10 @@ export class KmsKeyOwnershipService {
         tenantFile: TenantKmsFile = this.storedFile(tenantId),
     ): Promise<string | undefined> {
         if (tenantOwnsKmsProvider(tenantFile, providerId)) return undefined;
+        // A provider of the global file the tenant is not assigned to is
+        // left to the check that reports an unknown provider.
         const shared = this.kmsConfigService
-            .getConfig()
+            .getCatalogue(tenantId)
             .providers.some((provider) => provider.id === providerId);
         const inTenantFile = (tenantFile?.providers ?? []).some(
             (provider) => provider.id === providerId,
@@ -149,7 +197,7 @@ export class KmsKeyOwnershipService {
         next: TenantKmsFile,
     ): Promise<string | undefined> {
         const stored = this.storedFile(tenantId);
-        const global = this.kmsConfigService.getConfig().providers;
+        const global = this.kmsConfigService.getCatalogue(tenantId).providers;
         const lost = (stored?.providers ?? [])
             .map((provider) => provider.id)
             .filter((id) => {

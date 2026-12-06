@@ -2165,6 +2165,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             }
                         },
                         required: [
@@ -2246,6 +2261,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             },
                             vaultUrl: {
                                 anyOf: [
@@ -2361,6 +2391,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             },
                             region: {
                                 anyOf: [
@@ -2491,6 +2536,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             },
                             library: {
                                 anyOf: [
@@ -2624,6 +2684,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             },
                             baseUrl: {
                                 anyOf: [
@@ -2968,6 +3043,21 @@ export const KmsConfigDtoSchema = {
                                     'ES384',
                                     'ES512'
                                 ]
+                            },
+                            tenants: {
+                                description: 'Only in the global kms.json (the operator\'s KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.',
+                                examples: [
+                                    [
+                                        'tenant-a',
+                                        'tenant-b'
+                                    ]
+                                ],
+                                minItems: 1,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$'
+                                }
                             },
                             baseUrl: {
                                 anyOf: [

@@ -120,9 +120,71 @@ The schema is strict, so unknown fields are rejected.
 `eudiplo init` and `eudiplo demo` write it as a `KmsConfig` document with this
 content in `spec` ([file forms](../reference/kms-config.md)).
 
-**Checkpoint:** `GET /api/key-chain/providers` lists the providers and the
-default; `GET /api/key-chain/providers/health` reports `ok` for each, and
+**Checkpoint:** `GET /api/key-chain/providers` lists the providers the
+tenant may use and the default; `GET /api/key-chain/providers/health` reports `ok` for each, and
 `eudiplo doctor` includes the same check.
+
+### Assign providers to tenants
+
+The global `kms.json` is your KMS catalogue: by default every tenant may use
+each of its providers. To give a provider, such as an HSM or the AWS identity
+of the instance, to some tenants only, list their IDs in `tenants`:
+
+```json title="kms.json"
+{
+    "providers": [
+        { "id": "db", "type": "db" },
+        {
+            "id": "hsm",
+            "type": "pkcs11",
+            "library": "/usr/lib/softhsm/libsofthsm2.so",
+            "slot": "${PKCS11_SLOT}",
+            "pin": "${PKCS11_PIN}",
+            "tenants": ["acme", "globex"]
+        }
+    ]
+}
+```
+
+A tenant that `tenants` does not list does not see the provider: not in
+`GET /api/key-chain/providers` and `…/providers/health` (so not in
+`eudiplo doctor` either), not in `effectiveConfig` of
+`GET /api/key-chain/providers/config`, and not for its key operations. Creating
+or importing a key chain on it, also from a configuration bundle, fails as on
+an unknown provider (`400`, same message), so a tenant does not learn which
+providers other tenants have. No response to a tenant contains
+`tenants`. Calls without a tenant, such as the startup, see every provider.
+Without `tenants`, every tenant may use the provider, so a `kms.json` of 10.x
+keeps working as before.
+
+- `tenants` is a non-empty list of tenant IDs (lowercase letters, digits, `-`
+  and `_`, as `POST /api/tenant` requires). A tenant created before 10.0 whose
+  ID does not match cannot be listed, so it only gets providers without
+  `tenants`.
+- A `db` provider takes no `tenants`: its keys are stored with their key chain.
+- The default provider, `defaultProvider` or else the provider with the ID
+  `db`, must be usable by every tenant. A global file whose default provider
+  has `tenants` stops the startup with a message that names the provider.
+- Only the global file sets `tenants`. `PUT /api/key-chain/providers/config`
+  and a configuration bundle with a `KmsConfig` document that sets it are
+  refused with `400` (`KMS_SETTING_REFUSED` in a plan). A stored tenant file
+  that sets it is not loaded: the tenant's key operations and
+  `GET /api/key-chain/providers/config` answer `400` with the reason, and the
+  startup logs the file
+  ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
+- A provider of a tenant's own `kms.json` with the same `id` as a provider the
+  tenant is not assigned to stays the tenant's own provider.
+
+The file is read at startup, so a change to `tenants` applies after a
+restart. When you remove a tenant from `tenants` while it has key chains on
+the provider, nothing is deleted: the startup logs each such key chain as a
+warning, and its key operations, such as signing or a certificate signing
+request, fail with `400` and a message that names the provider and says the
+tenant is not assigned to it. Add the tenant again to use them, or delete the
+key chains. `eudiplo config validate tenants` checks `tenants` in the global
+file (a non-empty list of tenant IDs, none on a `db` or the default
+provider), refuses it in a tenant `kms.json`, and warns about an ID that has
+no tenant folder in the validated folder.
 
 ## Provider notes
 
@@ -240,9 +302,12 @@ target provider and switch the configurations that reference it.
 
 A tenant can add or override providers without touching the global file. Its
 `kms.json` is stored at `<CONFIG_FOLDER>/<tenant-id>/kms.json` and merged over
-the global one: providers with the same `id` replace the global entry, and the
-tenant's `defaultProvider` wins. A tenant created before 10.0 whose ID is no
-folder name has no tenant file and always uses the global configuration; `PUT`
+the providers of the global one that are
+[assigned to the tenant](#assign-providers-to-tenants): providers with the
+same `id` replace the global entry, and the tenant's `defaultProvider` wins.
+A tenant file cannot set `tenants`. A tenant created before 10.0 whose ID is no
+folder name has no tenant file and always uses the providers of the global
+file assigned to it; `PUT`
 and `DELETE` below answer `400` for it
 ([upgrade guide](../upgrade/9.x-to-10.0.md#tenants-ids-must-be-a-folder-name)).
 The backend reads a tenant file again whenever the file changed, so a file you
@@ -267,7 +332,8 @@ finish on the earlier connections, which are then closed (for PKCS#11: the
 session); one that still runs after that fails and can be retried. With
 several backend replicas, mount the same `CONFIG_FOLDER` volume into all of them: a tenant file exists
 only where it was written, and a replica that does not see it would use the
-global provider with the same `id` for the tenant's key chains.
+global provider with the same `id` for the tenant's key chains, or fail them
+as on an unknown provider when the tenant is not assigned to that provider.
 
 Manage it through the API (role `keys:export`, which `tenant:admin` and
 `tenants:manage` include, because the configuration contains provider
@@ -278,7 +344,7 @@ credentials):
 | `GET /api/key-chain/providers/config`       | `tenantConfig` (the tenant file or `null`) and `effectiveConfig` (merged) |
 | `GET /api/key-chain/providers/config/stored` | The stored tenant file, also one that is not loaded: `stored`, `tenantConfig` and `refusedReason` ([below](#a-tenant-file-that-is-not-loaded)) |
 | `PUT /api/key-chain/providers/config`       | Validate and write the tenant file, body as in `kms.json`                 |
-| `DELETE /api/key-chain/providers/config`    | Remove the tenant file; the global configuration applies again. `409` while key chains use a provider of its own ([shared providers](#keys-of-a-provider-that-tenants-share)) |
+| `DELETE /api/key-chain/providers/config`    | Remove the tenant file; the providers of the global file assigned to the tenant apply again. `409` while key chains use a provider of its own ([shared providers](#keys-of-a-provider-that-tenants-share)) |
 
 The API never returns credentials (`vaultToken`, `secretAccessKey`, `pin`,
 `auth.token`, `auth.clientSecret`, `clientSecret`, `sad` and
@@ -326,8 +392,9 @@ variable outside a credential that is unset or not the tenant's
 ([below](#placeholders-in-a-tenant-kmsjson)), a default in a credential, a host file that is not listed
 or an `aws-kms` provider without credentials
 ([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
-outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), or a path
-that leaves `baseUrl`. `GET /api/key-chain/providers/config` then keeps
+outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), a path
+that leaves `baseUrl`, or `tenants` on a provider
+([assign providers to tenants](#assign-providers-to-tenants)). `GET /api/key-chain/providers/config` then keeps
 answering `400`. `GET /api/key-chain/providers/config/stored` answers `200`
 with `stored: true`, the reason in `refusedReason` and the file in
 `tenantConfig`, redacted like `tenantConfig` above (`null` for a file that is
@@ -578,7 +645,9 @@ that provider. A provider is shared when several tenants reach its keys with
 the same credentials:
 
 - every provider of the global `kms.json`, except a `db` provider, whose keys
-  are stored with their key chain;
+  are stored with their key chain. This holds also for a provider whose
+  [`tenants`](#assign-providers-to-tenants) list a single tenant, since you can
+  add others; a tenant it does not list cannot reach its keys at all;
 - a provider of a tenant `kms.json` that uses the instance's AWS identity
   (`aws-kms` without credentials), the client certificate of mTLS files, a
   value from a `${VAR}` placeholder, or a secret reference (which may name an

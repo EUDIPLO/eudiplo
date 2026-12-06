@@ -47,10 +47,7 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         const ref = this.refFromEntity(keyChain);
 
         return async (data: string): Promise<string> => {
@@ -73,10 +70,7 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         const ref = this.refFromEntity(keyChain);
 
         const { b64: _b64, ...compatibleHeader } = header;
@@ -111,10 +105,7 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         const ref = this.refFromEntity(keyChain);
 
         return adapter.sign(ref, data, alg);
@@ -132,10 +123,7 @@ export class KeyChainSigningService {
         subject?: x509.Name,
     ): Promise<string> {
         const keyChain = await this.getKeyChain(tenantId, keyId);
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         const ref = this.refFromEntity(keyChain);
         const publicKey = await importPublicCryptoKey(ref.publicJwk, ref.alg);
         const signingKey = makeKmsSigningKey(adapter, ref, ref.alg);
@@ -221,10 +209,7 @@ export class KeyChainSigningService {
     }
 
     private refFromEntity(keyChain: KeyChainEntity): KmsKeyRef {
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         return this.refForStoredKey(
             adapter,
             keyChain.activeJwk,

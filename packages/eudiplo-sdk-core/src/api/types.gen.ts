@@ -933,6 +933,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
     } | {
         /**
          * Unique identifier for this provider instance. Used when generating keys to specify which provider to use.
@@ -954,6 +958,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
         /**
          * URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders.
          */
@@ -983,6 +991,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
         /**
          * AWS region for KMS. Supports ${ENV_VAR} placeholders.
          */
@@ -1016,6 +1028,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
         /**
          * Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders.
          */
@@ -1053,6 +1069,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
         /**
          * Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders.
          */
@@ -1146,6 +1166,10 @@ export type KmsConfigDto = {
          * Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.
          */
         defaultAlgorithm?: 'ES256' | 'ES384' | 'ES512';
+        /**
+         * Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.
+         */
+        tenants?: Array<string>;
         /**
          * Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders.
          */

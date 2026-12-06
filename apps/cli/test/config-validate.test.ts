@@ -707,6 +707,43 @@ describe("eudiplo config validate tenant(s)", () => {
         }
     });
 
+    it("refuses tenants in a tenant kms.json", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeFile(
+            join(tenantDir, "kms.json"),
+            JSON.stringify({
+                providers: [
+                    {
+                        id: "own",
+                        type: "vault",
+                        vaultUrl: "https://vault.example",
+                        vaultToken: "token",
+                        tenants: ["root"],
+                    },
+                ],
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        expect(tenant.errors).toEqual([
+            {
+                file: "kms.json",
+                path: "spec.providers.0.tenants",
+                message: expect.stringContaining(
+                    "tenants is a setting of the global kms.json",
+                ),
+            },
+        ]);
+    });
+
     it("reads $${ in a kms.json as a $ and a placeholder, which has no escaped form", async () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");
@@ -1555,6 +1592,67 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stderr).toContain(
             "SECRET_VAULT_MOUNTS: 'kv' is no KV mount; write <mount>:<version>",
         );
+    });
+
+    it("accepts tenants in the global kms.json and warns about one without a folder", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenantInfo(join(cwd, "acme"), { name: "Acme" });
+        const hsm = {
+            id: "hsm",
+            type: "vault",
+            vaultUrl: "https://vault.example",
+            vaultToken: "${OPERATOR_VAULT_TOKEN}",
+            tenants: ["acme", "missing"],
+        };
+        const write = (spec: unknown) =>
+            writeFile(join(cwd, "kms.json"), JSON.stringify(spec));
+        const run = async () => {
+            output.stdout = "";
+            const code = await runCli(
+                ["config", "validate", "tenants", cwd, "--format", "json"],
+                context,
+            );
+            const { instance } = JSON.parse(output.stdout);
+            return { code, instance };
+        };
+
+        await write({ providers: [{ id: "db", type: "db" }, hsm] });
+        const accepted = await run();
+        expect(accepted.code).toBe(0);
+        expect(accepted.instance.errors).toEqual([]);
+        expect(accepted.instance.warnings).toEqual([
+            {
+                file: "kms.json",
+                message: expect.stringContaining(
+                    "providers[1] ('hsm').tenants names 'missing', which is no tenant folder",
+                ),
+            },
+        ]);
+
+        await write({ providers: [{ ...hsm, tenants: ["Acme"] }] });
+        const invalidId = await run();
+        expect(invalidId.code).toBe(1);
+        expect(invalidId.instance.errors).toEqual([
+            expect.objectContaining({
+                path: "providers.0.tenants",
+                message: expect.stringContaining(
+                    "tenants must be a non-empty list of tenant IDs",
+                ),
+            }),
+        ]);
+
+        await write({ defaultProvider: "hsm", providers: [hsm] });
+        const refused = await run();
+        expect(refused.code).toBe(1);
+        expect(refused.instance.errors).toEqual([
+            {
+                file: "kms.json",
+                path: "providers.0.tenants",
+                message: expect.stringContaining(
+                    "('hsm') is the default provider and must be usable by every tenant",
+                ),
+            },
+        ]);
     });
 
     it("checks the global kms.json with or without a policy file, as the instance's", async () => {

@@ -14,6 +14,10 @@ import {
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
+    kmsCatalogueIssues,
+    kmsTenantFileTenantsIssues,
+} from "@eudiplo/config-format/kms-catalogue.js";
+import {
     invalidDestinationsMessage,
     readDestinations,
 } from "@eudiplo/config-format/secret-destinations.js";
@@ -443,6 +447,17 @@ async function validateResourceFile(
         !destinationsAreOrigins(resolved, relativeFile, errors)
     )
         return false;
+    if (kind === "KmsConfig") {
+        // As the backend: only the global kms.json assigns providers.
+        const refused = kmsTenantFileTenantsIssues(specOf(resolved));
+        for (const issue of refused)
+            errors.push({
+                file: relativeFile,
+                path: `spec.${issue.path.join(".")}`,
+                message: issue.message,
+            });
+        if (refused.length > 0) return false;
+    }
 
     if (state.secretPolicy) {
         const scope = { type: "tenant", tenantId: state.tenantId } as const;
@@ -591,8 +606,9 @@ function resolvePlaceholders(
  * it may name any variable and any key of a listed Vault mount
  * (SECRET_VAULT_MOUNTS), so what remains are malformed references, Vault
  * references without a listed mount, and credentials with a default. Its
- * other `${VAR}` placeholders are resolved from `env`; the file itself is
- * not validated further.
+ * other `${VAR}` placeholders are resolved from `env`. Of the rest of the
+ * file, only its `tenants` are checked (kmsCatalogueIssues), with a warning
+ * for each entry that names no tenant folder.
  *
  * @returns undefined when the folder has no global kms.json
  */
@@ -611,6 +627,7 @@ export async function validateInstanceKms(
         throw error;
     }
     const errors: ValidationIssue[] = [];
+    const warnings: ValidationIssue[] = [];
     let payload: unknown;
     try {
         payload = JSON.parse(raw);
@@ -644,6 +661,21 @@ export async function validateInstanceKms(
             field,
         }));
         errors.push(...secretReferenceIssues(fields, secretPolicy, new Set()));
+        const spec = specOf(read.payload);
+        for (const issue of kmsCatalogueIssues(spec))
+            errors.push({
+                file,
+                path: `${specPath}${issue.path.join(".")}`,
+                message: issue.message,
+            });
+        warnings.push(
+            ...(await unknownCatalogueTenants(rootPath, spec)).map(
+                ({ index, providerId, tenantId }) => ({
+                    file,
+                    message: `providers[${index}] ('${providerId}').tenants names '${tenantId}', which is no tenant folder of this configuration folder. The provider is only given to a tenant with this ID, which the folder does not create.`,
+                }),
+            ),
+        );
     }
     return {
         id: "instance",
@@ -651,7 +683,33 @@ export async function validateInstanceKms(
         valid: errors.length === 0,
         files: 1,
         errors,
-        warnings: [],
+        warnings,
         resourceCounts: {},
     };
+}
+
+/**
+ * The entries of `tenants` in the global `kms.json` that name no tenant
+ * folder of the configuration folder. A tenant may also be created through
+ * the API, so this is a warning.
+ */
+async function unknownCatalogueTenants(
+    rootPath: string,
+    spec: unknown,
+): Promise<{ index: number; providerId: string; tenantId: string }[]> {
+    const providers = (spec as { providers?: unknown } | null)?.providers;
+    if (!Array.isArray(providers)) return [];
+    const folders = new Set(await discoverTenantDirectories(rootPath));
+    return providers.flatMap((provider, index) => {
+        const { id, tenants } = (provider ?? {}) as {
+            id?: unknown;
+            tenants?: unknown;
+        };
+        if (!Array.isArray(tenants)) return [];
+        return tenants.flatMap((tenantId) =>
+            typeof tenantId === "string" && !folders.has(tenantId)
+                ? [{ index, providerId: String(id), tenantId }]
+                : [],
+        );
+    });
 }

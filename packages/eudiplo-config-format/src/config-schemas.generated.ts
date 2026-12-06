@@ -13994,6 +13994,1307 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json",
+    "title": "KmsConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "$ref": "#/$defs/KmsConfigDto"
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "KmsConfigDto": {
+        "type": "object",
+        "properties": {
+          "defaultProvider": {
+            "description": "ID of the default KMS provider. Defaults to \"db\" if not set.",
+            "examples": [
+              "main-vault"
+            ],
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "string",
+                "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+              }
+            ]
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "db",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "db"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "vault",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "vault"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    },
+                    "vaultUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "URL of the HashiCorp Vault instance. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${VAULT_URL}"
+                      ]
+                    },
+                    "vaultToken": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${VAULT_TOKEN}"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "vaultUrl",
+                    "vaultToken"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "aws-kms",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "aws-kms"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    },
+                    "region": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "AWS region for KMS. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${AWS_REGION}"
+                      ]
+                    },
+                    "accessKeyId": {
+                      "description": "AWS access key ID. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${AWS_ACCESS_KEY_ID}"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "secretAccessKey": {
+                      "description": "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${AWS_SECRET_ACCESS_KEY}"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "region"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "pkcs11",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "pkcs11"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    },
+                    "library": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${PKCS11_LIBRARY}"
+                      ]
+                    },
+                    "slot": {
+                      "description": "Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${PKCS11_SLOT}"
+                      ],
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    },
+                    "pin": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${PKCS11_PIN}"
+                      ]
+                    },
+                    "readOnly": {
+                      "description": "Open the PKCS#11 session in read-only mode. Defaults to false.",
+                      "examples": [
+                        false
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "library",
+                    "slot",
+                    "pin"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "http",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "http"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    },
+                    "baseUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Base URL of the remote KMS microservice (no trailing slash). Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${KMS_SERVICE_URL}"
+                      ]
+                    },
+                    "auth": {
+                      "description": "Authentication method for the remote KMS service. Supports bearer token, OAuth 2.0 client credentials, and mutual TLS. Omit (or set type to \"none\") for unauthenticated services.",
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "none",
+                              "description": "No authentication — suitable for services on a trusted private network.",
+                              "examples": [
+                                "none"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "bearer",
+                              "description": "Static Bearer token sent as Authorization: Bearer <token>.",
+                              "examples": [
+                                "bearer"
+                              ]
+                            },
+                            "token": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "Bearer token value. Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "${KMS_API_KEY}"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "token"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "oauth2-client-credentials",
+                              "description": "OAuth 2.0 Client Credentials — EUDIPLO fetches and caches short-lived tokens.",
+                              "examples": [
+                                "oauth2-client-credentials"
+                              ]
+                            },
+                            "tokenUrl": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "uri"
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "Token endpoint URL (e.g. Keycloak, Entra ID). Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "${IAM_TOKEN_URL}"
+                              ]
+                            },
+                            "clientId": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "OAuth 2.0 client ID. Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "${KMS_CLIENT_ID}"
+                              ]
+                            },
+                            "clientSecret": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "${KMS_CLIENT_SECRET}"
+                              ]
+                            },
+                            "scope": {
+                              "description": "Space-separated list of OAuth 2.0 scopes to request. Optional.",
+                              "examples": [
+                                "kms:sign kms:admin"
+                              ],
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "tokenUrl",
+                            "clientId",
+                            "clientSecret"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "const": "mtls",
+                              "description": "Mutual TLS — EUDIPLO presents a client certificate on every connection.",
+                              "examples": [
+                                "mtls"
+                              ]
+                            },
+                            "certFile": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "Absolute path to the PEM-encoded client certificate file. Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "/etc/certs/eudiplo.crt"
+                              ]
+                            },
+                            "keyFile": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ],
+                              "description": "Absolute path to the PEM-encoded private key file for the client certificate. Supports ${ENV_VAR} placeholders.",
+                              "examples": [
+                                "/etc/certs/eudiplo.key"
+                              ]
+                            },
+                            "caFile": {
+                              "description": "Absolute path to the PEM-encoded CA bundle to trust for the remote server's certificate. Omit to use the system CA store.",
+                              "examples": [
+                                "/etc/certs/ca.crt"
+                              ],
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "certFile",
+                            "keyFile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "keysPath": {
+                      "description": "Path prefix for key endpoints on the remote service. Defaults to /keys.",
+                      "examples": [
+                        "/v1/keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "healthPath": {
+                      "description": "Path for the health check endpoint on the remote service. Defaults to /health.",
+                      "examples": [
+                        "/health"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "canImport": {
+                      "description": "Whether the remote service supports key import via POST {keysPath}/{kid}/import. Defaults to false.",
+                      "examples": [
+                        false
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "baseUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Unique identifier for this provider instance. Used when generating keys to specify which provider to use.",
+                      "examples": [
+                        "main-vault"
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "csc",
+                      "description": "Type of the KMS provider.",
+                      "examples": [
+                        "csc"
+                      ]
+                    },
+                    "description": {
+                      "description": "Human-readable description of this provider instance.",
+                      "examples": [
+                        "Production HashiCorp Vault for signing keys"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "algorithms": {
+                      "description": "Signing algorithms new key chains of this provider may use: ES256 (P-256), ES384 (P-384), ES512 (P-521). Defaults to all three for db, vault and aws-kms. For pkcs11, http and csc, whose backends may not support every curve, it defaults to defaultAlgorithm (ES256 unless set). Existing keys keep signing with their own algorithm.",
+                      "examples": [
+                        [
+                          "ES256",
+                          "ES384"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ES256",
+                          "ES384",
+                          "ES512"
+                        ]
+                      }
+                    },
+                    "defaultAlgorithm": {
+                      "description": "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
+                      "examples": [
+                        "ES256"
+                      ],
+                      "type": "string",
+                      "enum": [
+                        "ES256",
+                        "ES384",
+                        "ES512"
+                      ]
+                    },
+                    "tenants": {
+                      "description": "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+                      "examples": [
+                        [
+                          "tenant-a",
+                          "tenant-b"
+                        ]
+                      ],
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+                      }
+                    },
+                    "baseUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "Base URL of the CSC service (without trailing slash). Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${CSC_URL}"
+                      ]
+                    },
+                    "tokenUrl": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "OAuth2 token endpoint URL for client-credentials flow. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${CSC_TOKEN_URL}"
+                      ]
+                    },
+                    "clientId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "OAuth2 client ID. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${CSC_CLIENT_ID}"
+                      ]
+                    },
+                    "clientSecret": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ],
+                      "description": "OAuth2 client secret. Supports ${ENV_VAR} placeholders.",
+                      "examples": [
+                        "${CSC_CLIENT_SECRET}"
+                      ]
+                    },
+                    "scope": {
+                      "description": "OAuth2 scope to request during token acquisition.",
+                      "examples": [
+                        "service"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "credentialId": {
+                      "description": "Default CSC credential ID. If omitted, the adapter calls credentials/list and picks the first entry.",
+                      "examples": [
+                        "[INTESIQCSEALEC]_SEAL_351_SIGN_1781018892758"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "userId": {
+                      "description": "Optional CSC user ID used in credentials/list requests.",
+                      "examples": [
+                        "eudiplo_user"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "apiPath": {
+                      "description": "CSC API path prefix appended to baseUrl. Defaults to /csc/v2.",
+                      "examples": [
+                        "/csc/v2"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "hashAlgorithmOid": {
+                      "description": "Hash algorithm OID for signatures/signHash and credentials/authorize. Defaults to SHA-256 OID.",
+                      "examples": [
+                        "2.16.840.1.101.3.4.2.1"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "signAlgorithmOid": {
+                      "description": "Signature algorithm OID for signatures/signHash. Defaults to ecdsa-with-SHA256 OID.",
+                      "examples": [
+                        "1.2.840.10045.4.3.2"
+                      ],
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "sad": {
+                      "description": "Static SAD token. If set, the adapter sends it directly in signatures/signHash requests.",
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                        }
+                      ]
+                    },
+                    "useAuthorizeEndpoint": {
+                      "description": "When true and no static SAD is provided, the adapter calls credentials/authorize to obtain SAD before signatures/signHash.",
+                      "examples": [
+                        false
+                      ],
+                      "type": "boolean"
+                    },
+                    "authorizeAuthData": {
+                      "description": "Optional authData array passed to credentials/authorize (e.g., PIN/OTP factors).",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                              }
+                            ],
+                            "description": "Authentication factor identifier expected by the CSC provider (e.g., PIN, OTP).",
+                            "examples": [
+                              "PIN"
+                            ]
+                          },
+                          "value": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                              }
+                            ],
+                            "description": "Authentication factor value sent to CSC credentials/authorize.",
+                            "examples": [
+                              "123456"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "type",
+                    "baseUrl",
+                    "tokenUrl",
+                    "clientId",
+                    "clientSecret"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "description": "List of KMS provider configurations. Each provider must have a unique id and a type.",
+            "examples": [
+              [
+                {
+                  "id": "db",
+                  "type": "db",
+                  "description": "Default database provider"
+                },
+                {
+                  "id": "main-vault",
+                  "type": "vault",
+                  "description": "Production Vault",
+                  "vaultUrl": "${VAULT_URL}",
+                  "vaultToken": "${VAULT_TOKEN}"
+                },
+                {
+                  "id": "aws",
+                  "type": "aws-kms",
+                  "description": "AWS KMS",
+                  "region": "${AWS_REGION}"
+                }
+              ]
+            ]
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "additionalProperties": false,
+        "title": "KmsConfigDto"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v3/PresentationConfigFile.schema.json",
     "title": "PresentationConfigFile",
     "type": "object",

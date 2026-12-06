@@ -1078,10 +1078,7 @@ export class KeyChainService {
     ): Promise<void> {
         // Best-effort: ask the adapter to clean up external key material.
         try {
-            const adapter = this.kmsRegistry.resolve(
-                keyChain.kmsProvider,
-                keyChain.tenantId,
-            );
+            const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
             if (adapter.capabilities.canDelete) {
                 await adapter.deleteKey(this.refFromEntity(keyChain));
             }
@@ -1133,10 +1130,7 @@ export class KeyChainService {
         const previousJwk = keyChain.activeJwk;
         const previousCertificate = keyChain.activeCertificate;
 
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
         // Keep the curve: certificates, metadata and wallets expect it.
         const newMat = await adapter.generateKey({
             // Random, so key chains with the same ID in other tenants never
@@ -1431,7 +1425,7 @@ export class KeyChainService {
      */
     private refFromEntity(keyChain: KeyChainEntity): KmsKeyRef {
         return this.refForStoredKey(
-            this.kmsRegistry.resolve(keyChain.kmsProvider, keyChain.tenantId),
+            this.kmsRegistry.resolveForKeyChain(keyChain),
             keyChain.activeJwk,
             keyChain.externalKeyId ?? undefined,
         );
@@ -1478,12 +1472,7 @@ export class KeyChainService {
             return false;
         }
         try {
-            return (
-                this.kmsRegistry.resolve(
-                    keyChain.kmsProvider,
-                    keyChain.tenantId,
-                ).type === "db"
-            );
+            return this.kmsRegistry.resolveForKeyChain(keyChain).type === "db";
         } catch {
             return false;
         }

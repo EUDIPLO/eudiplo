@@ -37,7 +37,10 @@ function serviceWith(adapter: DbKmsAdapter) {
             Object.assign(rows.get(id)!, changes);
         },
     };
-    service.kmsRegistry = { resolve: () => adapter };
+    service.kmsRegistry = {
+        resolve: () => adapter,
+        resolveForKeyChain: () => adapter,
+    };
     service.certBuilder = new CertificateBuilderService();
     return { service: service as KeyChainService, rows };
 }
