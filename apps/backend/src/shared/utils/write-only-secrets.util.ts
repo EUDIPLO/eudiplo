@@ -210,7 +210,8 @@ export function restoreApiKey<
 interface AuthorizationServerLike {
     id?: string;
     type?: string;
-    upstream?: { issuer?: string; clientSecret?: string };
+    /** A value, the marker, or `{ secretRef }`. */
+    upstream?: { issuer?: string; clientSecret?: unknown };
 }
 
 /**

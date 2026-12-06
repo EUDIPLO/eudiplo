@@ -50,7 +50,7 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 7,
+        version: 8,
     },
     CredentialConfig: {
         slug: "credential-config",
@@ -160,6 +160,20 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
     });
 }
 
+/** Whether the upstream client secret of an authorization server names a secret. */
+function namesUpstreamSecret(spec: Record<string, unknown>): boolean {
+    const servers = Array.isArray(spec.authorizationServers)
+        ? spec.authorizationServers
+        : [];
+    return servers.some((server) => {
+        const secret = (server as { upstream?: { clientSecret?: unknown } })
+            ?.upstream?.clientSecret;
+        return (
+            typeof secret === "object" && secret !== null && "secretRef" in secret
+        );
+    });
+}
+
 /** Whether the API key of a webhook endpoint or attribute provider names a secret. */
 function namesSecret(spec: Record<string, unknown>): boolean {
     const value = (spec.auth as { config?: { value?: unknown } } | undefined)
@@ -217,6 +231,7 @@ export function bareFileVersion(
     if (kind === "WebhookEndpoint")
         return "events" in spec || namesSecret(spec) ? 2 : 1;
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
+    if (kind === "IssuanceConfig") return namesUpstreamSecret(spec) ? 8 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
         if ("scheme" in spec || "profile" in spec) return 3;
@@ -1057,6 +1072,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
     issuanceConfigV4ToV5,
     issuanceConfigV5ToV6,
     issuanceConfigV6ToV7,
+    {
+        id: "issuance-config-v8-secret-ref",
+        kind: "IssuanceConfig",
+        from: 7,
+        to: 8,
+        // v8 only lets the upstream client secret of a chained authorization
+        // server name a secret of the tenant (`{ "secretRef": … }`): a v7
+        // spec is a valid v8 spec.
+        migrate: (spec) => ({ spec }),
+    },
     {
         id: "client-v2-read-and-status-roles",
         kind: "Client",

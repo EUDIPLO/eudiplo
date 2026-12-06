@@ -35,7 +35,7 @@ import { fromFormQueryParams } from './return-to-form';
     <mat-radio-group
       [formControl]="valueSource"
       class="key-sources"
-      aria-label="How the API key is given"
+      [attr.aria-label]="sourceLabel"
     >
       <mat-radio-button value="value">Enter a value</mat-radio-button>
       <mat-radio-button value="secret">Use a secret</mat-radio-button>
@@ -53,9 +53,9 @@ import { fromFormQueryParams } from './return-to-form';
         />
         <mat-icon matSuffix aria-hidden="true">lock</mat-icon>
         @if (loadedStoredValue) {
-          <mat-hint>Kept unless you enter a new key; enter it again for a new URL.</mat-hint>
+          <mat-hint>{{ keptHint }}</mat-hint>
         } @else {
-          <mat-hint>Stored encrypted. It is never shown again.</mat-hint>
+          <mat-hint>{{ valueHint }}</mat-hint>
         }
         <mat-error>{{ headerValueError }}</mat-error>
       </mat-form-field>
@@ -79,7 +79,7 @@ import { fromFormQueryParams } from './return-to-form';
             }
           </mat-select>
           @if (chosen?.allowAnyDestination) {
-            <mat-hint>Sent to any address, including this URL.</mat-hint>
+            <mat-hint>{{ anyDestinationHint }}</mat-hint>
           } @else if (chosen?.destinations?.length) {
             <mat-hint>Sent only to {{ chosen?.destinations?.join(', ') }}.</mat-hint>
           } @else {
@@ -116,6 +116,9 @@ import { fromFormQueryParams } from './return-to-form';
         >
         that {{ fieldLabel }} may use. Back here, the list reloads.
       </p>
+      @if (secretHint) {
+        <p class="hint">{{ secretHint }}</p>
+      }
     } @else if (secretsLoading) {
       <p class="hint"><output>Loading secrets…</output></p>
     } @else {
@@ -127,13 +130,16 @@ import { fromFormQueryParams } from './return-to-form';
       }
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>Secret ID</mat-label>
-        <input matInput [formControl]="secretRef" placeholder="crm-api-key" />
+        <input matInput [formControl]="secretRef" [placeholder]="idPlaceholder" />
         <mat-hint
           >The ID of a secret that {{ fieldLabel }} may use. Someone with the secrets:manage role
           defines secrets.</mat-hint
         >
         <mat-error>{{ secretRefError }}</mat-error>
       </mat-form-field>
+      @if (secretHint) {
+        <p class="hint">{{ secretHint }}</p>
+      }
     }
   `,
   styleUrl: './api-key-value-fields.component.scss',
@@ -163,6 +169,18 @@ export class ApiKeyValueFieldsComponent {
   @Input() field = '';
   /** Label of the value field, in the case of its neighbours, such as "Header value". */
   @Input() valueLabel = 'Header value';
+  /** Hint under a new value. */
+  @Input() valueHint = 'Stored encrypted. It is never shown again.';
+  /** Hint under a stored value, which the field keeps. */
+  @Input() keptHint = 'Kept unless you enter a new key; enter it again for a new URL.';
+  /** Further hint for a secret, such as which origins it must list. */
+  @Input() secretHint = '';
+  /** Name of the choice between a value and a secret. */
+  @Input() sourceLabel = 'How the API key is given';
+  /** Hint under a chosen secret that may go to any address. */
+  @Input() anyDestinationHint = 'Sent to any address, including this URL.';
+  /** Placeholder of the secret ID field. */
+  @Input() idPlaceholder = 'crm-api-key';
   /** Loads the secrets again. */
   @Output() readonly retry = new EventEmitter<void>();
   /** The user opened the secret create page in a new tab; the form reloads on return. */

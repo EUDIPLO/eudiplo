@@ -189,7 +189,7 @@ describe('SecretShowComponent', () => {
 
     const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
     expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
-      'No webhook endpoint or attribute provider names this secret.'
+      'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
     );
   });
 });

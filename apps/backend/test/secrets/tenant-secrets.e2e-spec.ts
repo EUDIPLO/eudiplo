@@ -503,6 +503,87 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         await api().delete("/secrets/hook-key").expect(204);
     });
 
+    test("the upstream client secret of the issuance configuration names a secret", async () => {
+        const FIELD =
+            "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
+        await api()
+            .post(
+                "/secrets",
+                stored("idp-secret", {
+                    uses: [FIELD],
+                    destinations: ["https://idp.example"],
+                }),
+            )
+            .expect(201);
+        const config = (issuer: string, secretRef = "idp-secret") => ({
+            authorizationServers: [
+                {
+                    id: "chained-auth",
+                    type: "chained",
+                    enabled: true,
+                    upstream: {
+                        issuer,
+                        clientId: "eudiplo",
+                        clientSecret: { secretRef },
+                    },
+                },
+            ],
+        });
+
+        // Only for the issuer the secret lists, and only a secret that exists.
+        const elsewhere = await api().post(
+            "/issuer/config",
+            config("https://other.example"),
+        );
+        expect(elsewhere.status).toBe(400);
+        expect(elsewhere.body.message).toContain(
+            "authorizationServers[0].upstream.clientSecret: secret 'idp-secret' is refused: it may be sent only to https://idp.example",
+        );
+        const unknown = await api().post(
+            "/issuer/config",
+            config("https://idp.example", "nope"),
+        );
+        expect(unknown.status).toBe(400);
+        expect(unknown.body.message).toContain(
+            "the tenant has no secret 'nope'",
+        );
+        // A secret for another field is no upstream client secret.
+        await api().post("/secrets", stored("hook-only")).expect(201);
+        const otherField = await api().post(
+            "/issuer/config",
+            config("https://idp.example", "hook-only"),
+        );
+        expect(otherField.status).toBe(400);
+        expect(otherField.body.message).toContain(
+            `its uses do not list ${FIELD}`,
+        );
+
+        const saved = await api().post(
+            "/issuer/config",
+            config("https://idp.example"),
+        );
+        expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+        expect(
+            saved.body.authorizationServers[0].upstream.clientSecret,
+        ).toEqual({ secretRef: "idp-secret" });
+        const read = await api().get("/issuer/config").expect(200);
+        expect(read.body.authorizationServers[0].upstream.clientSecret).toEqual(
+            { secretRef: "idp-secret" },
+        );
+
+        const used = await api().get("/secrets/idp-secret").expect(200);
+        expect(used.body.usedBy).toEqual([
+            "authorization server 'chained-auth' of the issuance configuration",
+        ]);
+        await api().delete("/secrets/idp-secret").expect(409);
+        await api()
+            .post("/issuer/config", {
+                authorizationServers: [{ id: "issuer", type: "built-in" }],
+            })
+            .expect(201);
+        await api().delete("/secrets/idp-secret").expect(204);
+    });
+
     test("an export keeps the ID of a named secret, and its bundle plans the entry as unchanged", async () => {
         const config = app.get(ConfigService);
         const admin = await utils.getToken(

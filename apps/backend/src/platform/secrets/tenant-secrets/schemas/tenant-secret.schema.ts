@@ -90,7 +90,7 @@ const spec = {
         .min(1)
         .max(SECRET_FIELDS.length)
         .describe(
-            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.',
+            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.',
         ),
     destinations: z
         .array(z.string().min(1).max(2048))

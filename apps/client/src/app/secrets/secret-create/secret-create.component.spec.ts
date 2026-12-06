@@ -494,7 +494,7 @@ describe('SecretCreateComponent', () => {
     expect(component.narrowsUse).toBe(true);
     component.onSubmit();
     expect(confirm).toHaveBeenCalledWith(
-      "webhook endpoint 'shop' names this secret. This change limits the fields or addresses the secret may be used for, so it may stop sending its API key. Continue?"
+      "webhook endpoint 'shop' names this secret. This change limits the fields or addresses the secret may be used for, so it may stop sending the secret's value. Continue?"
     );
     expect(replace).not.toHaveBeenCalled();
 
@@ -508,7 +508,7 @@ describe('SecretCreateComponent', () => {
     const { page, component } = await renderEdit({ ...stored, usedBy: [] }, { replace });
     const confirm = vi.spyOn(window, 'confirm');
     expect(page.querySelector('.used-by')?.textContent).toContain(
-      'No webhook endpoint or attribute provider names this secret.'
+      'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
     );
 
     component.destinations.at(0).setValue('https://other.example');

@@ -179,6 +179,30 @@ describe("an API key that names a secret of the tenant", () => {
         ).toThrow(SecretNotStoredError);
     });
 
+    it("is kept as written for an upstream client secret, also when the issuer changes", () => {
+        const server = (issuer: string) => ({
+            type: "chained",
+            id: "idp",
+            upstream: {
+                issuer,
+                clientId: "c",
+                clientSecret: { secretRef: "idp" },
+            },
+        });
+        expect(
+            redactSecrets(
+                { authorizationServers: [server("https://idp.example")] },
+                "authorizationServers.*.upstream.clientSecret",
+            ),
+        ).toEqual({ authorizationServers: [server("https://idp.example")] });
+        expect(() =>
+            assertUpstreamSecretsKeptOnlyForSameIssuer(
+                [server("https://new.example")] as never,
+                [server("https://idp.example")] as never,
+            ),
+        ).not.toThrow();
+    });
+
     it("may follow the entry to a new URL: the secret says where it may go", () => {
         expect(() =>
             assertApiKeyKeptOnlyForSameUrl(

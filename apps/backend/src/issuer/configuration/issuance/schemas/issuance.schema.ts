@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretRefSchema } from "../../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { trustMarkType } from "../../../../trust/domain/trust-mark.js";
 import { RevocationCheckMode } from "../../../../trust/types.js";
 import {
@@ -42,11 +43,10 @@ const UpstreamOidcConfigSchema = z
             .min(1)
             .describe("Client id for upstream OIDC authentication."),
         clientSecret: z
-            .string()
-            .min(1)
+            .union([z.string().min(1), SecretRefSchema])
             .optional()
             .describe(
-                "Optional client secret for upstream OIDC authentication.",
+                'Optional client secret for upstream OIDC authentication, or `{ "secretRef": "<id>" }` to use a secret of the tenant.',
             ),
         scopes: z
             .array(z.string().min(1))

@@ -1973,7 +1973,7 @@ export type CreateSecretDto = {
      */
     description?: string | null;
     /**
-     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.
      */
     uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
     /**
@@ -2029,7 +2029,7 @@ export type UpdateSecretDto = {
      */
     description?: string | null;
     /**
-     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.
      */
     uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
     /**
@@ -6387,9 +6387,14 @@ export type UpstreamOidcConfig = {
      */
     clientId: string;
     /**
-     * The client secret for confidential clients
+     * The client secret for confidential clients: a value, or `{ "secretRef": "<id>" }` for a secret of the tenant
      */
-    clientSecret?: string;
+    clientSecret?: string | {
+        /**
+         * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+         */
+        secretRef: string;
+    };
     /**
      * Scopes to request from the upstream provider
      */
@@ -6411,7 +6416,12 @@ export type ChainedAuthorizationServerConfig = {
     upstream: UpstreamOidcConfig & {
         issuer?: string;
         clientId?: string;
-        clientSecret?: string;
+        clientSecret?: string | {
+            /**
+             * ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.
+             */
+            secretRef: string;
+        };
         scopes?: Array<string>;
     };
     /**
@@ -9434,7 +9444,7 @@ export type TenantSecretControllerDeleteErrors = {
      */
     404: unknown;
     /**
-     * A webhook endpoint or attribute provider of the tenant names the secret. The message lists them.
+     * A webhook endpoint, attribute provider or authorization server of the tenant names the secret. The message lists them.
      */
     409: unknown;
 };

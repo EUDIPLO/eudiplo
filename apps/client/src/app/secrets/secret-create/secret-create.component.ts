@@ -242,7 +242,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
 
   /**
    * Whether the change takes away a field, an origin or any address while entries name the
-   * secret, which may then stop sending their API key.
+   * secret, which may then stop sending its value.
    */
   get narrowsUse(): boolean {
     if (!this.loaded || this.usedBy.length === 0) return false;
@@ -443,7 +443,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     if (
       this.narrowsUse &&
       !confirm(
-        `${usedBy.join(', ')} ${usedBy.length === 1 ? 'names' : 'name'} this secret. This change limits the fields or addresses the secret may be used for, so ${usedBy.length === 1 ? 'it' : 'they'} may stop sending ${usedBy.length === 1 ? 'its' : 'their'} API key. Continue?`
+        `${usedBy.join(', ')} ${usedBy.length === 1 ? 'names' : 'name'} this secret. This change limits the fields or addresses the secret may be used for, so ${usedBy.length === 1 ? 'it' : 'they'} may stop sending the secret's value. Continue?`
       )
     ) {
       return;

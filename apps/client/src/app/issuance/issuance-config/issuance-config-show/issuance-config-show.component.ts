@@ -38,6 +38,18 @@ import { copyToClipboard } from '../../../utils/copy-to-clipboard';
 import { LoadErrorComponent } from '../../../common/load-error.component';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
+import { getApiKeySecretRef } from '../../../common/auth-display.util';
+import { SECRET_ROLES } from '../../../secrets/secret.service';
+
+/** How the show page names the upstream client secret of a chained server. */
+function upstreamClientSecret(server: {
+  upstream?: { clientSecret?: unknown };
+}): AuthorizationServerRow['clientSecret'] {
+  const value = server.upstream?.clientSecret;
+  const secretRef = getApiKeySecretRef({ type: 'apiKey', config: { value: value as never } });
+  if (secretRef) return { secretRef };
+  return typeof value === 'string' && value ? 'stored' : undefined;
+}
 
 interface ChainedAuthorizationServerView {
   enabled: boolean;
@@ -65,6 +77,11 @@ interface AuthorizationServerRow {
   tokenLifetime: number;
   refresh: string;
   details: string;
+  /**
+   * The upstream client secret of a chained server: the secret it names, or a stored value.
+   * Unset for a public client and the other server types.
+   */
+  clientSecret?: { secretRef: string } | 'stored';
 }
 
 @Component({
@@ -127,6 +144,11 @@ export class IssuanceConfigShowComponent implements OnInit {
     const settings = this.registrationCertificateConfig;
     if (!settings?.enabled || !settings.jwt) return undefined;
     return `This replaces the issuer registration certificate. A certificate from the EUDI Hub is not renewed automatically; request a new one before it expires and after the credential types change.\n\nRequest a registration certificate from the EUDI Hub?`;
+  }
+
+  /** Whether the caller can open the secret a chained server names as its client secret. */
+  get canOpenSecrets(): boolean {
+    return this.jwtService.hasRole(SECRET_ROLES);
   }
 
   /** Requesting a registration certificate from the EUDI Hub needs both roles. */
@@ -303,7 +325,21 @@ export class IssuanceConfigShowComponent implements OnInit {
     }
   }
 
+  /**
+   * The rows of the authorization server table, built once per loaded config. The table renders
+   * its rows again for a new array, which would replace a link while it is clicked.
+   */
   get authorizationServerRows(): AuthorizationServerRow[] {
+    if (this.rowsConfig !== this.config || !this.rows) {
+      this.rowsConfig = this.config;
+      this.rows = this.buildAuthorizationServerRows();
+    }
+    return this.rows;
+  }
+  private rowsConfig?: IssuanceConfig;
+  private rows?: AuthorizationServerRow[];
+
+  private buildAuthorizationServerRows(): AuthorizationServerRow[] {
     const servers = ((this.config as any)?.authorizationServers ?? []) as any[];
     const rows = servers
       .filter((server) => {
@@ -352,6 +388,7 @@ export class IssuanceConfigShowComponent implements OnInit {
             : isOid4vp
               ? `presentation=${server.presentationConfigId || server.oid4vp?.presentationConfigId || 'n/a'}`
               : `issuer=${server.upstream?.issuer || 'n/a'}, client=${server.upstream?.clientId || 'n/a'}`,
+          clientSecret: server?.type === 'chained' ? upstreamClientSecret(server) : undefined,
         };
       });
 

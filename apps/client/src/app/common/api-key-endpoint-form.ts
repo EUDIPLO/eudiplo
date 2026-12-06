@@ -34,15 +34,8 @@ import {
   type LooseAuth,
   toAuthFormValue,
 } from './auth-display.util';
-import { JwtService } from '../services/jwt.service';
-import {
-  type Secret,
-  SECRET_ID_PATTERN,
-  type SecretField,
-  secretFieldLabel,
-  secretUseRefusal,
-} from '../secrets/secret-form';
-import { SECRET_ROLES, SecretService } from '../secrets/secret.service';
+import type { Secret, SecretField } from '../secrets/secret-form';
+import { SecretPicker } from '../secrets/secret-picker';
 import type { PageWithUnsavedChanges } from '../services/unsaved-changes.service';
 import { focusAfterRenderIfLost } from './focus-if-lost.util';
 import { jsonViewUnavailableReason } from './json-view';
@@ -124,19 +117,36 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   /** The field whose secrets this endpoint may name as its API key. */
   abstract readonly secretField: SecretField;
 
-  /** Whether the caller may list the tenant's secrets; without it, the form takes an ID. */
-  readonly canListSecrets = inject(JwtService).hasRole(SECRET_ROLES);
-  /** The tenant's secrets, once loaded; undefined while they load or could not be loaded. */
-  secrets: Secret[] | undefined;
-  /** While the secrets load. */
-  secretsLoading = false;
-  /** Set when the secrets could not be loaded; the form then takes the ID as text. */
-  secretsError = '';
+  /** The tenant's secrets the API key may name. */
+  readonly secretPicker = new SecretPicker(
+    () => this.secretField,
+    () => this.form.controls.authSecretRef.updateValueAndValidity({ emitEvent: false })
+  );
   /** Whether the loaded endpoint has a stored API key value, which an empty field keeps. */
   loadedStoredValue = false;
+  /** Whether the caller may list the tenant's secrets; without it, the form takes an ID. */
+  get canListSecrets(): boolean {
+    return this.secretPicker.canList;
+  }
+  /** The tenant's secrets, once loaded; undefined while they load or could not be loaded. */
+  get secrets(): Secret[] | undefined {
+    return this.secretPicker.secrets;
+  }
+  /** While the secrets load. */
+  get secretsLoading(): boolean {
+    return this.secretPicker.loading;
+  }
+  /** Set when the secrets could not be loaded; the form then takes the ID as text. */
+  get secretsError(): string {
+    return this.secretPicker.error;
+  }
   /** Set when the user opened the secret create page in a new tab; returning reloads the list. */
-  creatingSecret = false;
-  private readonly secretService = inject(SecretService);
+  get creatingSecret(): boolean {
+    return this.secretPicker.creating;
+  }
+  set creatingSecret(creating: boolean) {
+    this.secretPicker.creating = creating;
+  }
 
   /** Holds the fields; Save focuses the first invalid one. */
   @ViewChild('formElement', { read: ElementRef })
@@ -166,7 +176,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   }
 
   ngOnInit(): void {
-    if (this.canListSecrets) this.loadSecrets();
+    this.secretPicker.init();
     const id = this.route.snapshot.paramMap.get('id');
     if (id) {
       this.create = false;
@@ -214,29 +224,12 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   /** After creating a secret in another tab, the user comes back to this one. */
   @HostListener('window:focus')
   onWindowFocus(): void {
-    if (!this.creatingSecret || !this.canListSecrets) return;
-    this.creatingSecret = false;
-    this.loadSecrets();
+    this.secretPicker.returned();
   }
 
   /** Loads the tenant's secrets for the select; after a failure the form takes an ID. */
   loadSecrets(): void {
-    this.secretsLoading = true;
-    this.secretsError = '';
-    this.secretService
-      .getAll()
-      .then(
-        (secrets) => {
-          this.secrets = secrets;
-          this.form.controls.authSecretRef.updateValueAndValidity({ emitEvent: false });
-        },
-        (error) => {
-          console.error('Load error:', error);
-          this.secrets = undefined;
-          this.secretsError = getApiErrorMessage(error, 'Failed to load the secrets');
-        }
-      )
-      .finally(() => (this.secretsLoading = false));
+    this.secretPicker.load();
   }
 
   /** Whether the endpoint sends an API key, given as a value or as a secret. */
@@ -247,7 +240,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
 
   /** The name of the field, such as "Webhook endpoint: API key". */
   get secretFieldLabel(): string {
-    return secretFieldLabel(this.secretField);
+    return this.secretPicker.fieldLabel;
   }
 
   /** Whether the form offers the secrets in a select: they could be listed. */
@@ -257,52 +250,31 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
 
   /** The secrets this form's field may use, the choices of the select. */
   get secretOptions(): Secret[] {
-    return (this.secrets ?? []).filter((secret) =>
-      (secret.uses as readonly string[]).includes(this.secretField)
-    );
+    return this.secretPicker.options;
   }
 
   /** The chosen secret when it is listed, whether the field may use it or not. */
   get chosenSecret(): Secret | undefined {
-    const id = this.form.controls.authSecretRef.value.trim();
-    return this.secrets?.find((secret) => secret.id === id);
+    return this.secretPicker.chosen(this.form.controls.authSecretRef.value);
   }
 
-  /**
-   * The chosen ID when the select has no option for it, such as a secret the field may no longer
-   * use or that no longer exists; it stays selectable and says why.
-   */
+  /** The chosen ID when the select has no option for it, with the reason. */
   get unlistedSecretRef(): { id: string; reason: string } | undefined {
-    const id = this.form.controls.authSecretRef.value.trim();
-    if (!id || !this.secrets || this.secretOptions.some((secret) => secret.id === id)) {
-      return undefined;
-    }
-    return { id, reason: this.chosenSecret ? 'may not be used by this field' : 'not found' };
+    return this.secretPicker.unlisted(this.form.controls.authSecretRef.value);
   }
 
   /** Why the backend would refuse the chosen secret, as far as the loaded list tells. */
   private secretRefErrors(value: string): ValidationErrors | null {
     if (!this.form || !this.usesApiKey('secret')) return null;
-    const id = value.trim();
-    if (!id) return { required: true };
-    if (!SECRET_ID_PATTERN.test(id)) return { pattern: true };
-    if (!this.secrets) return null;
-    const secret = this.secrets.find((candidate) => candidate.id === id);
-    if (!secret) return { refused: `Secret "${id}" does not exist in this tenant` };
-    const refusal = secretUseRefusal(secret, this.secretField, this.form.controls.url.value ?? '');
-    return refusal ? { refused: refusal } : null;
+    return this.secretPicker.errors(value, this.form.controls.url.value ?? '');
   }
 
   /** Message under the secret field: what is wrong with the ID or the chosen secret. */
   get secretRefError(): string {
-    const control = this.form.controls.authSecretRef;
-    const own = control.getError('refused') as string | undefined;
-    const local = control.hasError('required')
-      ? 'Choose the secret'
-      : control.hasError('pattern')
-        ? 'Use lowercase letters, digits, _ and -, starting with a letter or digit'
-        : (own ?? '');
-    return this.fieldError('authSecretRef', local);
+    return this.fieldError(
+      'authSecretRef',
+      SecretPicker.errorMessage(this.form.controls.authSecretRef)
+    );
   }
 
   /** Message under the API key value: required unless a stored value is kept. */

@@ -12,7 +12,7 @@ const fieldLabels: Record<SecretField, string> = {
   'WebhookEndpoint:auth.config.value': 'Webhook endpoint: API key',
   'AttributeProvider:auth.config.value': 'Attribute provider: API key',
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret':
-    'Issuer settings: client secret at an upstream authorization server',
+    'Chained authorization server: upstream client secret',
   'Client:secret': 'API client: client secret',
   'KmsConfig:providers.*.vaultToken': 'KMS provider (Vault): token',
   'KmsConfig:providers.*.secretAccessKey': 'KMS provider (AWS KMS): secret access key',
@@ -60,7 +60,7 @@ export const VAULT_KEY_PATTERN = /^[A-Za-z0-9._-]+$/;
  * Shown on every secrets page: which fields can name a secret now, and that the others cannot yet.
  */
 export const SECRET_USE_NOTICE =
-  'Webhook endpoints and attribute providers can name a secret as their API key. EUDIPLO then checks the fields and origins of the secret. The other fields cannot name a secret yet.';
+  'Webhook endpoints and attribute providers can name a secret as their API key, and a chained authorization server as its upstream client secret. EUDIPLO then checks the fields and origins of the secret. An API client secret and KMS provider credentials cannot name a secret yet.';
 
 /**
  * The origin `text` names, normalized (`https://CRM.example:443` gives `https://crm.example`),

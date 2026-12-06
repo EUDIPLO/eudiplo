@@ -4656,7 +4656,7 @@ export const CreateSecretDtoSchema = {
                     'KmsConfig:providers.*.authorizeAuthData.*.value'
                 ]
             },
-            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.'
+            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.'
         },
         destinations: {
             anyOf: [
@@ -4814,7 +4814,7 @@ export const UpdateSecretDtoSchema = {
                     'KmsConfig:providers.*.authorizeAuthData.*.value'
                 ]
             },
-            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint or attribute provider names the secret as `{ "secretRef": "<id>" }` only when its field is listed; the other fields can be listed but cannot name a secret.'
+            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.'
         },
         destinations: {
             anyOf: [
@@ -13777,8 +13777,43 @@ export const UpstreamOidcConfigSchema = {
             example: 'eudiplo-chained-as'
         },
         clientSecret: {
-            type: 'string',
-            description: 'The client secret for confidential clients'
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        secretRef: {
+                            type: 'string',
+                            pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
+                            description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
+                        }
+                    },
+                    required: [
+                        'secretRef'
+                    ],
+                    additionalProperties: false,
+                    description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
+                }
+            ],
+            description: 'The client secret for confidential clients: a value, or `{ "secretRef": "<id>" }` for a secret of the tenant',
+            oneOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        secretRef: {
+                            type: 'string'
+                        }
+                    },
+                    required: [
+                        'secretRef'
+                    ]
+                }
+            ]
         },
         scopes: {
             items: {
@@ -13825,7 +13860,26 @@ export const ChainedAuthorizationServerConfigSchema = {
                     type: 'string'
                 },
                 clientSecret: {
-                    type: 'string'
+                    anyOf: [
+                        {
+                            type: 'string'
+                        },
+                        {
+                            type: 'object',
+                            properties: {
+                                secretRef: {
+                                    type: 'string',
+                                    pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
+                                    description: 'ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination.'
+                                }
+                            },
+                            required: [
+                                'secretRef'
+                            ],
+                            additionalProperties: false,
+                            description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
+                        }
+                    ]
                 },
                 scopes: {
                     type: 'array',

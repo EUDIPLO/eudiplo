@@ -50,7 +50,8 @@ writes it, v2, whose upgrade then stops at the v2 → v3 step with the
 required inputs of TrustList v3; one with `scheme` or `profile`, as the export
 of 11.0 writes it, becomes v3; a webhook endpoint file with `events` or an
 API key that names a secret (`secretRef`) becomes v2, and so does an attribute
-provider file whose API key names a secret. The upgrade leaves a bare `kms.json` as it is.
+provider file whose API key names a secret; an issuance configuration file
+whose upstream client secret names a secret becomes v8. The upgrade leaves a bare `kms.json` as it is.
 `eudiplo config validate` refuses the other bare files with the backend's
 message.
 `GET /api/config-bundles/resources/:kind/:id/document` and the Web Client's
@@ -70,7 +71,7 @@ rejects versions newer than its own.
 | `KmsConfig`          | `KmsConfigFile`               | 2               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 4               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 7               | yes       |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 8               | yes       |
 | `CredentialConfig`   | `CredentialConfigFile`        | 8               |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
@@ -203,6 +204,12 @@ The v6 to v7 step drops both. In `generate` mode, which was the default, a
 published. An enabled certificate in `generate` mode then without `jwt` gets the
 warning `ISSUER_REGISTRATION_CERTIFICATE_NOT_GENERATED`. 9.x cannot read v7
 files.
+
+**IssuanceConfig v8** comes with EUDIPLO 11.0. The upstream client secret of
+a chained authorization server can name a
+[secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field)
+(`"clientSecret": { "secretRef": "<id>" }`). A v7 document is migrated
+unchanged. 10.x cannot read v8 files.
 
 **CredentialConfig v2** came with EUDIPLO 10.0. It accepts `x509` as
 `frameworkType` of `schemaMeta.trustedAuthorities` entries, with the root
@@ -432,7 +439,7 @@ exception ([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint or attribute provider that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) (the secret itself is not exported); a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint, attribute provider or upstream client secret that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) (the secret itself is not exported); a stored value as the reference `${env:<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment and grant `<TENANT>__*` to the tenant in the secret policy (`tenants.<id>.env`), or replace the reference with the value; `templates.tenant` is not needed. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:<TENANT>__CLIENT_<ID>_SECRET}`          | `CLIENT_SECRET_REQUIRED` | Set the variable and grant it as above, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |

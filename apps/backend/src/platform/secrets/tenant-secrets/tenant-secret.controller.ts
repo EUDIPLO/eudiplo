@@ -154,7 +154,7 @@ export class TenantSecretController {
     @ApiResponse({
         status: 409,
         description:
-            "A webhook endpoint or attribute provider of the tenant names the secret. The message lists them.",
+            "A webhook endpoint, attribute provider or authorization server of the tenant names the secret. The message lists them.",
     })
     @HttpCode(204)
     delete(

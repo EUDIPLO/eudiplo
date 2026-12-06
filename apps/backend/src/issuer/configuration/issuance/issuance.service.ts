@@ -22,7 +22,19 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../../../platform/secrets/application/secret-references.js";
-import { assertSecretFieldAllowed } from "../../../platform/secrets/secret-reference-request.js";
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../../../platform/secrets/domain/secret-field-value.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import { assertSecretFieldValueAllowed } from "../../../platform/secrets/tenant-secrets/secret-field-request.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import { FilesService } from "../../../storage/files.service.js";
 import { unregisteredTrustAnchorsMessage } from "../../../trust/federation-trust-anchor/domain/federation-trust-anchor-errors.js";
@@ -85,7 +97,14 @@ export class IssuanceService {
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
         private readonly issuancePolicies: IssuancePolicyService,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        @Inject(SECRET_USAGE)
+        secretUsage: SecretUsage,
     ) {
+        secretUsage.register((tenantId, secretId) =>
+            this.authorizationServersNaming(tenantId, secretId),
+        );
         this.configImportOrchestrator.register(
             "issuance",
             ImportPhase.CONFIGURATION,
@@ -127,7 +146,7 @@ export class IssuanceService {
                         );
                     }
                     // Likewise for a refused upstream secret reference.
-                    this.assertUpstreamSecretReferences(
+                    await this.assertUpstreamSecretReferences(
                         tid,
                         data.authorizationServers ?? [],
                     );
@@ -170,6 +189,38 @@ export class IssuanceService {
                 return display;
             }),
         );
+    }
+
+    /**
+     * The chained authorization servers of the tenant whose upstream client
+     * secret names the secret, as the secret's users are listed.
+     */
+    async authorizationServersNaming(
+        tenantId: string,
+        secretId: string,
+    ): Promise<string[]> {
+        let config: IssuanceConfig;
+        try {
+            config = await this.getIssuanceConfiguration(tenantId);
+        } catch (error) {
+            // A tenant without an issuance configuration names no secret.
+            if (!(error instanceof IssuanceConfigurationNotFound)) throw error;
+            return [];
+        }
+        const servers = (config.authorizationServers ?? []) as Array<{
+            id: string;
+            upstream?: { clientSecret?: unknown };
+        }>;
+        return servers
+            .filter(
+                (server) =>
+                    isSecretRef(server.upstream?.clientSecret) &&
+                    server.upstream.clientSecret.secretRef === secretId,
+            )
+            .map(
+                (server) =>
+                    `authorization server '${server.id}' of the issuance configuration`,
+            );
     }
 
     /**
@@ -399,7 +450,7 @@ export class IssuanceService {
         // are not refused for a reference the policy no longer grants; then
         // every server is checked, so a changed issuer is checked again.
         if (hasIncomingAuthorizationServers)
-            this.assertUpstreamSecretReferences(
+            await this.assertUpstreamSecretReferences(
                 tenantId,
                 configuredAuthorizationServers,
             );
@@ -450,22 +501,23 @@ export class IssuanceService {
     }
 
     /**
-     * Refuses an upstream client secret that is a secret reference the
-     * tenant's secret policy does not let this server name for its upstream
-     * issuer. A literal secret passes.
+     * Refuses an upstream client secret that names a secret of the tenant
+     * which this field may not use for the upstream issuer, or that is a
+     * secret reference the secret policy does not let this server name for
+     * it. A literal secret passes.
      */
-    private assertUpstreamSecretReferences(
+    private async assertUpstreamSecretReferences(
         tenantId: string,
         servers: Array<{
             type?: string;
-            upstream?: { issuer?: string; clientSecret?: string };
+            upstream?: { issuer?: string; clientSecret?: SecretFieldValue };
         }>,
-    ): void {
-        servers.forEach((server, index) => {
+    ): Promise<void> {
+        for (const [index, server] of servers.entries()) {
             const secret = server.upstream?.clientSecret;
-            if (server.type !== "chained" || !secret) return;
-            assertSecretFieldAllowed(
-                this.secrets,
+            if (server.type !== "chained" || !secret) continue;
+            await assertSecretFieldValueAllowed(
+                this.secretValues,
                 secret,
                 upstreamClientSecretUse(
                     tenantId,
@@ -473,7 +525,7 @@ export class IssuanceService {
                 ),
                 `authorizationServers[${index}].upstream.clientSecret`,
             );
-        });
+        }
     }
 
     /**
@@ -538,12 +590,14 @@ export class IssuanceService {
         const authorizationServers = config.authorizationServers?.map(
             (server) => {
                 const { upstream } = server as typeof server & {
-                    upstream?: { clientSecret?: string };
+                    upstream?: { clientSecret?: SecretFieldValue };
                 };
                 return {
                     ...server,
-                    // Upstream client secret of chained servers.
-                    ...(upstream?.clientSecret &&
+                    // Upstream client secret of chained servers; the ID
+                    // of a secret and a reference are no secrets.
+                    ...(typeof upstream?.clientSecret === "string" &&
+                        upstream.clientSecret &&
                         !this.secrets.isShown(upstream.clientSecret) && {
                             upstream: {
                                 ...upstream,

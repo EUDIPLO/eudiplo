@@ -104,7 +104,7 @@ describe("portable schema identity and migrations", () => {
         expect(result.migrations).toEqual(["rename-name"]);
     });
 
-    it("upgrades a v1 issuance configuration to v7 unchanged", () => {
+    it("upgrades a v1 issuance configuration to v8 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("IssuanceConfig", 1),
             metadata: { generation: 2 },
@@ -122,8 +122,9 @@ describe("portable schema identity and migrations", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-secret-ref",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -1624,6 +1625,50 @@ describe("portable schema identity and migrations", () => {
         expect(again.migrations).toEqual([]);
     });
 
+    it("accepts an upstream client secret that names a secret only from IssuanceConfig v8 on", () => {
+        const spec = (clientSecret: unknown) => ({
+            authorizationServers: [
+                {
+                    type: "chained",
+                    id: "idp",
+                    upstream: {
+                        issuer: "https://idp.example",
+                        clientId: "eudiplo",
+                        clientSecret,
+                    },
+                },
+            ],
+        });
+        const issues = (version: number, value: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuanceConfig", version),
+                    metadata: { generation: 1 },
+                    spec: value,
+                }),
+            );
+        const named = spec({ secretRef: "idp-secret" });
+        expect(issues(8, named)).toEqual([]);
+        expect(issues(7, named).length).toBeGreaterThan(0);
+        expect(issues(8, spec({ secretRef: "Not An ID" })).length).toBeGreaterThan(0);
+        expect(bareFileVersion("IssuanceConfig", named)).toBe(8);
+        expect(bareFileVersion("IssuanceConfig", spec("literal"))).toBe(1);
+
+        const v7 = {
+            $schema: schemaUrl("IssuanceConfig", 7),
+            metadata: { generation: 1 },
+            spec: spec("literal"),
+        };
+        expect(issues(7, spec("literal"))).toEqual([]);
+        const result = migrateDocument(v7, validateConfigDocument);
+        expect(result.migrations).toEqual(["issuance-config-v8-secret-ref"]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
+        expect(result.document.spec).toEqual(spec("literal"));
+        expect(result.issues).toEqual([]);
+        const again = migrateDocument(result.document, validateConfigDocument);
+        expect(again.migrations).toEqual([]);
+    });
+
     it("accepts the events of a webhook endpoint only from WebhookEndpoint v2 on", () => {
         const spec = {
             id: "orders",
@@ -1825,6 +1870,7 @@ describe("IssuanceConfig v4 to v5", () => {
             "issuance-config-v5-federation-entity",
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-secret-ref",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec).toEqual(v4(entityId).spec);
@@ -1872,6 +1918,7 @@ describe("IssuanceConfig v5 to v6", () => {
         expect(result.migrations).toEqual([
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-secret-ref",
         ]);
         expect(result.issues).toEqual([
             expect.objectContaining({
@@ -1880,7 +1927,7 @@ describe("IssuanceConfig v5 to v6", () => {
                 path: "/spec/signingKeyId",
             }),
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 7));
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
         expect(result.document.spec).toEqual(v5().spec);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
@@ -2659,6 +2706,7 @@ describe("IssuanceConfig v6 to v7", () => {
 
         expect(result.migrations).toEqual([
             "issuance-config-v7-registration-certificate-import-only",
+            "issuance-config-v8-secret-ref",
         ]);
         expect(result.issues).toEqual([]);
         expect(result.document.spec.registrationCertificate).toEqual({

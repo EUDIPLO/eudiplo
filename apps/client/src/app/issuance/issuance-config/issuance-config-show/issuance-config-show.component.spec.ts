@@ -7,6 +7,7 @@ import { IssuanceConfigShowComponent } from './issuance-config-show.component';
 import { renderDownloadButton } from '../../../config-portability/config-document.testing';
 import { IssuanceConfigService } from '../issuance-config.service';
 import { effectiveRoles } from '../../../services/role-grants';
+import { grantRoles } from '../../../common/role-lock.testing';
 
 describe('IssuanceConfigShowComponent', () => {
   let component: IssuanceConfigShowComponent;
@@ -37,6 +38,15 @@ describe('IssuanceConfigShowComponent', () => {
     expect(component.authorizationServerRows.map((row) => row.tokenLifetime)).toEqual([
       300, 3600, 900,
     ]);
+  });
+
+  it('keeps the rows of a loaded config, so the table does not render them again', () => {
+    component.config = { authorizationServers: [{ type: 'built-in', id: 'a' }] } as any;
+    const rows = component.authorizationServerRows;
+    expect(component.authorizationServerRows).toBe(rows);
+    component.config = { authorizationServers: [{ type: 'built-in', id: 'b' }] } as any;
+    expect(component.authorizationServerRows).not.toBe(rows);
+    expect(component.authorizationServerRows[0].id).toBe('b');
   });
 
   it('shows the status check mode that applies per authorization server', () => {
@@ -85,6 +95,67 @@ describe('IssuanceConfigShowComponent page', () => {
       expect.arrayContaining(['edit Edit', 'Use guided setup', 'Create a credential config'])
     );
   });
+
+  it.each<[string, string[], boolean]>([
+    ['callers who manage secrets', ['secrets:manage', 'issuance:read'], true],
+    ['other callers', ['issuance:read'], false],
+  ])(
+    'names the secret of a chained server as its client secret, linked for %s',
+    async (_, roles, linked) => {
+      grantRoles(roles);
+      const fixture = await render(
+        vi.fn().mockResolvedValue({
+          display: [{ name: 'Example Issuer', locale: 'en' }],
+          authorizationServers: [
+            {
+              type: 'chained',
+              id: 'idp',
+              label: 'IdP',
+              upstream: {
+                issuer: 'https://idp.example',
+                clientId: 'eudiplo',
+                clientSecret: { secretRef: 'idp-secret' },
+              },
+            },
+            {
+              type: 'chained',
+              id: 'stored',
+              upstream: { issuer: 'https://b.example', clientId: 'b', clientSecret: '<redacted>' },
+            },
+            {
+              type: 'chained',
+              id: 'public',
+              upstream: { issuer: 'https://c.example', clientId: 'c' },
+            },
+          ],
+        })
+      );
+      await vi.waitFor(() => expect(fixture.componentInstance.config).toBeTruthy());
+      const component = fixture.componentInstance;
+      // The authorization servers are on the second tab.
+      component.selectedTab = 1;
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component.authorizationServerRows.map((row) => row.clientSecret)).toEqual([
+        { secretRef: 'idp-secret' },
+        'stored',
+        undefined,
+      ]);
+      const entries = [
+        ...(fixture.nativeElement as HTMLElement).querySelectorAll('.client-secret-ref'),
+      ];
+      expect(entries.map((entry) => entry.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+        'Client secret: idp-secret',
+        'Client secret: stored value',
+      ]);
+      expect(entries[0].querySelector('a')?.getAttribute('href') ?? null).toBe(
+        linked ? '/secrets/idp-secret' : null
+      );
+      vi.restoreAllMocks();
+      TestBed.resetTestingModule();
+    }
+  );
 
   it('shows a spinner while loading and the reason with Retry when loading fails', async () => {
     let fail: (error: unknown) => void = () => undefined;

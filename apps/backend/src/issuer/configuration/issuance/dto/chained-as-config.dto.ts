@@ -1,13 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
+import type { SecretFieldValue } from "../../../../platform/secrets/domain/secret-field-value.js";
+import { SecretRefSchema } from "../../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { RevocationCheckMode } from "../../../../trust/types.js";
 
 export const UpstreamOidcConfigSchema = z
     .object({
         issuer: z.string(),
         clientId: z.string(),
-        clientSecret: z.string().optional(),
+        clientSecret: z.union([z.string(), SecretRefSchema]).optional(),
         scopes: z.array(z.string()).optional(),
     })
     .strict();
@@ -75,9 +77,18 @@ export class UpstreamOidcConfig extends createZodDto(UpstreamOidcConfigSchema) {
      * Optional for public clients using PKCE only.
      */
     @ApiPropertyOptional({
-        description: "The client secret for confidential clients",
+        description:
+            'The client secret for confidential clients: a value, or `{ "secretRef": "<id>" }` for a secret of the tenant',
+        oneOf: [
+            { type: "string" },
+            {
+                type: "object",
+                properties: { secretRef: { type: "string" } },
+                required: ["secretRef"],
+            },
+        ],
     })
-    clientSecret?: string;
+    clientSecret?: SecretFieldValue;
 
     /**
      * The scopes to request from the upstream provider.

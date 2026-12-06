@@ -8,9 +8,9 @@ import SchemaReference from "@site/src/components/SchemaReference";
 
 Define a tenant's secrets as resources of their own with `/api/secrets` or
 the **Secrets** page of the Web Client: where a value comes from, which
-fields may use it and which origins it may be sent to. A webhook endpoint or
-attribute provider then names the secret by its ID instead of holding the
-API key. The role is `secrets:manage`, which `tenant:admin` includes.
+fields may use it and which origins it may be sent to. A webhook endpoint, an
+attribute provider or a chained authorization server then names the secret by
+its ID instead of holding the value. The role is `secrets:manage`, which `tenant:admin` includes.
 
 ## Create a secret
 
@@ -59,7 +59,8 @@ Creating or replacing a secret checks the source and does not read it.
 
 ## Use a secret in a field
 
-The API key of a webhook endpoint or an attribute provider can name a secret:
+The API key of a webhook endpoint or an attribute provider, and the upstream
+client secret of a chained authorization server, can name a secret:
 
 ```json
 {
@@ -75,17 +76,21 @@ The API key of a webhook endpoint or an attribute provider can name a secret:
 
 | Kind | Field to list in `uses` |
 | ---- | ----------------------- |
-| Webhook endpoint | `WebhookEndpoint:auth.config.value` |
-| Attribute provider | `AttributeProvider:auth.config.value` |
+| Webhook endpoint (`auth.config.value`) | `WebhookEndpoint:auth.config.value` |
+| Attribute provider (`auth.config.value`) | `AttributeProvider:auth.config.value` |
+| Issuance configuration (`authorizationServers[].upstream.clientSecret` of a `chained` server) | `IssuanceConfig:authorizationServers.*.upstream.clientSecret` |
 
 - The secret must be one of the same tenant whose `uses` list the field, and
-  the origin of the entry's `url` must be one of its `destinations`.
+  the origin of the entry's `url` must be one of its `destinations`. For an
+  upstream client secret that is the origin of `upstream.issuer` and, when
+  the secret is sent, also of the token endpoint the issuer's discovery
+  document names: list both when they differ.
 - A secret with `"allowAnyDestination": true` instead of `destinations` goes
-  to any address the outbound URL policy allows. Whoever may write a webhook
-  endpoint or attribute provider then decides where its value is sent, so use
-  it only for a value all of them may know.
+  to any address the outbound URL policy allows. Whoever may write a field
+  that names the secret then decides where its value is sent, so use it only
+  for a value all of them may know.
 - EUDIPLO checks this when the entry is created or changed, also when only
-  its `url` changes, and answers `400` with the reason. It checks again each
+  its `url` or `upstream.issuer` changes, and answers `400` with the reason. It checks again each
   time it sends a request, together with the secret policy for a secret that
   is read from a source; a request whose secret is refused or has no value is
   not sent ([when a value is read](secret-references.md#when-a-value-is-read)).
@@ -94,12 +99,11 @@ The API key of a webhook endpoint or an attribute provider can name a secret:
 - Whoever may write the entry chooses among the secrets whose `uses` list
   its field; `secrets:manage` decides which those are and where they may go.
   Listing secrets needs `secrets:manage` too, so tell the people who
-  configure endpoints the ID to use. A refused `secretRef` is answered with
+  configure these fields the ID to use. A refused `secretRef` is answered with
   the reason, which names the origins the secret allows.
 - A webhook defined in a session request cannot name a secret.
-- The other values `uses` accepts (the upstream client secret of the issuance
-  configuration, a client secret, KMS provider credentials) can be listed,
-  but those fields cannot name a secret.
+- The other values `uses` accepts (a client secret, KMS provider
+  credentials) can be listed, but those fields cannot name a secret.
 - A configuration file, bundle or export holds the `secretRef`, not the
   secret: define a secret with the same ID in the tenant before you import
   the entry.
@@ -109,7 +113,8 @@ The API key of a webhook endpoint or an attribute provider can name a secret:
 `GET /api/secrets` and `GET /api/secrets/{id}` return the source, `uses`,
 `destinations`, `allowAnyDestination` and, for a stored value, when it was
 last written (`valueUpdatedAt`). `GET /api/secrets/{id}` also lists the
-webhook endpoints and attribute providers that name the secret (`usedBy`).
+webhook endpoints, attribute providers and authorization servers that name
+the secret (`usedBy`).
 Changing `uses` or `destinations` is not refused while they name it: an entry
 the secret no longer allows stops sending its requests. A value is never returned, by any request, and the
 [audit log](logging.md#audit-log) records that a value was replaced, never the
@@ -130,8 +135,8 @@ removed.
   with `409`. Read the secret again and repeat the change.
 
 `DELETE /api/secrets/{id}` removes the secret and its stored value. While a
-webhook endpoint or attribute provider names the secret, it answers `409` and
-lists them; change these first.
+webhook endpoint, attribute provider or authorization server names the
+secret, it answers `409` and lists them; change these first.
 
 ## Who gets the role
 

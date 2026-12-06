@@ -1,14 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
-import {
-    SecretReferenceInvalidError,
-    SecretReferenceRefusedError,
-} from "../platform/secrets/domain/secret-errors.js";
 import type { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
-import {
-    TenantSecretRefused,
-    TenantSecretUnknown,
-} from "../platform/secrets/tenant-secrets/domain/tenant-secret.js";
+import { assertSecretFieldValueAllowed } from "../platform/secrets/tenant-secrets/secret-field-request.js";
 import {
     type StoredWebhook,
     type StoredWebhookAuth,
@@ -33,23 +26,12 @@ export async function assertStoredWebhookSecret(
     entry: { url: string; auth?: StoredWebhookAuth },
 ): Promise<void> {
     if (entry.auth?.type !== "apiKey") return;
-    try {
-        await secrets.assertAllowed(
-            entry.auth.config.value,
-            storedWebhookSecretUse({ kind, tenantId }, entry.url),
-        );
-    } catch (error) {
-        if (
-            error instanceof TenantSecretUnknown ||
-            error instanceof TenantSecretRefused ||
-            error instanceof SecretReferenceRefusedError ||
-            error instanceof SecretReferenceInvalidError
-        )
-            throw new BadRequestException(
-                `auth.config.value: ${error.message}`,
-            );
-        throw error;
-    }
+    await assertSecretFieldValueAllowed(
+        secrets,
+        entry.auth.config.value,
+        storedWebhookSecretUse({ kind, tenantId }, entry.url),
+        "auth.config.value",
+    );
 }
 
 /**
