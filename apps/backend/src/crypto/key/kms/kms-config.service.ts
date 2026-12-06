@@ -372,13 +372,13 @@ export class KmsConfigService {
                 source,
                 (name) => refusedConfigVariable(name, "global"),
             );
-        } catch (caught) {
+        } catch (error_) {
             // The schema's issues in the message, which the startup shows.
-            const issues = validationIssuesOf(caught);
+            const issues = validationIssuesOf(error_);
             const err =
                 issues.length > 0
                     ? kmsConfigIssuesException(source, issues)
-                    : caught;
+                    : error_;
             this.logger.warn(
                 `Failed to read global kms.json at ${globalPath}: ${
                     err instanceof Error ? err.message : String(err)
