@@ -80,45 +80,6 @@ export function sourceReference(
 }
 
 /**
- * The origin `text` names, as `URL` writes it (lowercase host, no default
- * port), or undefined when it names more than an origin: a path, a query,
- * a fragment or credentials.
- */
-function originOf(text: string): string | undefined {
-    let url: URL;
-    try {
-        url = new URL(text);
-    } catch {
-        return undefined;
-    }
-    const onlyOrigin =
-        (url.protocol === "https:" || url.protocol === "http:") &&
-        url.pathname === "/" &&
-        url.username === "" &&
-        url.password === "" &&
-        // Also an empty query or fragment, which URL reads as none.
-        !/[?#]/.test(text);
-    return onlyOrigin ? url.origin : undefined;
-}
-
-/**
- * `destinations` as origins without duplicates, or the entries that are no
- * origin (scheme, host and port only, `http` or `https`).
- */
-export function readDestinations(
-    destinations: readonly string[],
-): { origins: string[] } | { invalid: string[] } {
-    const origins = new Set<string>();
-    const invalid: string[] = [];
-    for (const destination of destinations) {
-        const origin = originOf(destination);
-        if (origin === undefined) invalid.push(destination);
-        else origins.add(origin);
-    }
-    return invalid.length > 0 ? { invalid } : { origins: [...origins] };
-}
-
-/**
  * Whether `next` lets the value go where `stored` did not: a field more, an
  * origin more, or any address where the origins were limited before.
  */

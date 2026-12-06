@@ -835,111 +835,129 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         });
     });
 
-    test("a bundle carries secrets: exported without the value, applied before what names them", async () => {
-        const config = app.get(ConfigService);
-        const tokenOf = (tenant: string) =>
-            utils.getToken(
+    describe("a bundle carries secrets", () => {
+        const UPSTREAM =
+            "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
+        /** The variable the export names for the stored value. */
+        const VARIABLE =
+            "EUDIPLO_SECRETS_BUNDLE_A__SECRET_BUNDLE_KEY_SOURCE_VALUE";
+        const tokenOf = (tenant: string) => {
+            const config = app.get(ConfigService);
+            return utils.getToken(
                 app,
                 config.getOrThrow<string>("AUTH_CLIENT_ID"),
                 config.getOrThrow<string>("AUTH_CLIENT_SECRET"),
                 tenant,
                 [Role.TenantAdmin],
             );
-        const source = await tokenOf("secrets-bundle-a");
-        await api(source)
-            .post(
-                "/secrets",
-                stored("bundle-key", {
-                    uses: [PROVIDER],
-                    destinations: ["https://crm.example"],
-                }),
-            )
-            .expect(201);
-        await api(source)
-            .post("/issuer/attribute-providers", {
-                id: "bundled",
-                name: "Bundled",
-                url: "https://crm.example/claims",
-                auth: {
-                    type: "apiKey",
-                    config: {
-                        headerName: "x-api-key",
-                        value: { secretRef: "bundle-key" },
-                    },
-                },
-            })
-            .expect(201);
-
-        const exported = (
-            await api(source).get("/config-bundles/export").expect(200)
-        ).body;
+        };
+        /** The export of tenant secrets-bundle-a: a secret and a provider. */
+        let exported: {
+            manifest: { resources: any[]; requirements: any[] };
+            documents: any[];
+        };
         const of = (kind: string, id: string) =>
             exported.documents.find(
                 (entry: { $schema: string; spec: { id?: string } }) =>
                     entry.$schema.includes(`/${kind}ConfigFile`) &&
                     entry.spec.id === id,
             );
-        const secret = of("Secret", "bundle-key");
-        const variable =
-            "EUDIPLO_SECRETS_BUNDLE_A__SECRET_BUNDLE_KEY_SOURCE_VALUE";
-        expect(secret.$schema).toContain("/v1/");
-        expect(secret.spec).toEqual({
-            id: "bundle-key",
-            description: null,
-            uses: [PROVIDER],
-            destinations: ["https://crm.example"],
-            allowAnyDestination: false,
-            source: { type: "stored", value: `\${env:${variable}}` },
-        });
-        expect(
-            exported.manifest.requirements.filter(
-                (requirement: { resource: { kind: string } }) =>
-                    requirement.resource.kind === "Secret",
-            ),
-        ).toEqual([
-            expect.objectContaining({
-                code: "SECRET_REQUIRED",
-                path: "/spec/source/value",
-                placeholder: variable,
-            }),
-        ]);
-        expect(JSON.stringify(exported)).not.toContain(VALUE);
 
-        // Another tenant: only the secret and what names it.
-        const target = await tokenOf("secrets-bundle-b");
-        // Both documents ask to be managed by this bundle, so that replace
-        // mode removes what a later bundle leaves out.
-        const managed = (document: { metadata: object }) => ({
-            ...document,
-            metadata: { ...document.metadata, ownership: "file-managed" },
+        beforeAll(async () => {
+            const source = await tokenOf("secrets-bundle-a");
+            await api(source)
+                .post(
+                    "/secrets",
+                    stored("bundle-key", {
+                        uses: [PROVIDER],
+                        destinations: ["https://crm.example"],
+                    }),
+                )
+                .expect(201);
+            await api(source)
+                .post("/issuer/attribute-providers", {
+                    id: "bundled",
+                    name: "Bundled",
+                    url: "https://crm.example/claims",
+                    auth: {
+                        type: "apiKey",
+                        config: {
+                            headerName: "x-api-key",
+                            value: { secretRef: "bundle-key" },
+                        },
+                    },
+                })
+                .expect(201);
+            exported = (
+                await api(source).get("/config-bundles/export").expect(200)
+            ).body;
         });
-        const bundle = (
-            value?: string,
-            withSecret = true,
-            uses: string[] = secret.spec.uses,
-            patch: Record<string, unknown> = {},
-            withProvider = true,
-        ) => {
+
+        interface BundleOptions {
+            /** The stored value; left out, the document gives none. */
+            value?: string;
+            /** In place of a stored source with `value`. */
+            source?: Record<string, unknown>;
+            uses?: string[];
+            /** Fields of the secret's spec to change. */
+            patch?: Record<string, unknown>;
+            /** Fields of the provider's spec to change. */
+            providerPatch?: Record<string, unknown>;
+            /** Whether the bundle has the secret document; default true. */
+            secret?: boolean;
+            /** Whether the bundle has the provider document; default true. */
+            provider?: boolean;
+            /**
+             * Whether the documents ask to be managed by the bundle, so that
+             * replace mode removes what a later bundle leaves out; default
+             * true.
+             */
+            managed?: boolean;
+        }
+        /** The exported secret and provider, changed as `options` say. */
+        const bundle = (options: BundleOptions = {}) => {
+            const secret = of("Secret", "bundle-key");
+            const managed = (document: { metadata: object }) =>
+                options.managed === false
+                    ? document
+                    : {
+                          ...document,
+                          metadata: {
+                              ...document.metadata,
+                              ownership: "file-managed",
+                          },
+                      };
+            const provider = of("AttributeProvider", "bundled");
             const documents = [
-                ...(withSecret
-                    ? [
+                ...(options.secret === false
+                    ? []
+                    : [
                           managed({
                               ...secret,
                               spec: {
                                   ...secret.spec,
-                                  uses,
-                                  ...patch,
-                                  source: {
+                                  uses: options.uses ?? secret.spec.uses,
+                                  ...options.patch,
+                                  source: options.source ?? {
                                       type: "stored",
-                                      ...(value === undefined ? {} : { value }),
+                                      ...(options.value === undefined
+                                          ? {}
+                                          : { value: options.value }),
                                   },
                               },
                           }),
-                      ]
-                    : []),
-                ...(withProvider
-                    ? [managed(of("AttributeProvider", "bundled"))]
-                    : []),
+                      ]),
+                ...(options.provider === false
+                    ? []
+                    : [
+                          managed({
+                              ...provider,
+                              spec: {
+                                  ...provider.spec,
+                                  ...options.providerPatch,
+                              },
+                          }),
+                      ]),
             ];
             const kindOf = (document: { $schema: string }) =>
                 document.$schema.includes("/Secret")
@@ -965,8 +983,9 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 assets: [],
             };
         };
-        const plan = async (body: object, mode = "upsert") => {
-            const response = await api(target).post(
+        /** The plan of `body` for the tenant of `token`, in short. */
+        const plan = async (token: string, body: object, mode = "upsert") => {
+            const response = await api(token).post(
                 `/config-bundles/plan?mode=${mode}`,
                 body,
             );
@@ -993,122 +1012,490 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                         resource: { kind: string };
                     }) => `${issue.code} ${issue.resource.kind} ${issue.path}`,
                 ),
+                messages: response.body.issues.map(
+                    (issue: { message: string }) => issue.message,
+                ),
             };
         };
+        /** Applies `body` with the fingerprint of a plan made just before. */
+        const apply = async (token: string, body: object, mode = "upsert") => {
+            const planned = await plan(token, body, mode);
+            expect(planned.applicable, planned.issues.join("; ")).toBe(true);
+            const response = await api(token).post(
+                `/config-bundles/import?mode=${mode}${mode === "replace" ? "&confirmReplace=true" : ""}&planFingerprint=${planned.fingerprint}`,
+                body,
+            );
+            expect(response.status, JSON.stringify(response.body)).toBe(201);
+        };
 
-        // The exported reference is a variable of the first tenant.
-        const foreign = await plan(bundle(secret.spec.source.value));
-        expect(foreign.actions.Secret).toBe("blocked");
-        expect(foreign.issues).toContain(
-            "SECRET_REFERENCE_REFUSED Secret /spec/source/value",
-        );
-        // A new stored secret needs its value.
-        const empty = await plan(bundle());
-        expect(empty.actions.Secret).toBe("blocked");
-        expect(empty.issues).toContain(
-            "SECRET_VALUE_REQUIRED Secret /spec/source/value",
-        );
-        // A secret document the plan blocks defines nothing: the provider
-        // that names it is blocked with it.
-        expect(empty.actions.AttributeProvider).toBe("blocked");
-        expect(empty.issues).toContain(
-            "NAMED_SECRET_REFUSED AttributeProvider /spec/auth/config/value",
-        );
-        // What the secret service would refuse is reported, not stored.
-        const noOrigin = await plan(
-            bundle("moved-value-4711", true, secret.spec.uses, {
-                destinations: ["https://crm.example/path"],
-            }),
-        );
-        expect(noOrigin.actions.Secret).toBe("blocked");
-        expect(noOrigin.issues).toContain("SECRET_REFUSED Secret /spec");
-        // A secret of the bundle that is not meant for the field blocks
-        // the entry that names it.
-        const wrongUse = await plan(
-            bundle("moved-value-4711", true, [WEBHOOK]),
-        );
-        expect(wrongUse.actions).toEqual({
-            Secret: "create",
-            AttributeProvider: "blocked",
+        test("exports a stored secret without the value, as a variable to set", () => {
+            const secret = of("Secret", "bundle-key");
+            expect(secret.$schema).toContain("/v1/");
+            expect(secret.spec).toEqual({
+                id: "bundle-key",
+                description: null,
+                uses: [PROVIDER],
+                destinations: ["https://crm.example"],
+                allowAnyDestination: false,
+                source: { type: "stored", value: `\${env:${VARIABLE}}` },
+            });
+            expect(
+                exported.manifest.requirements.filter(
+                    (requirement: { resource: { kind: string } }) =>
+                        requirement.resource.kind === "Secret",
+                ),
+            ).toEqual([
+                expect.objectContaining({
+                    code: "SECRET_REQUIRED",
+                    path: "/spec/source/value",
+                    placeholder: VARIABLE,
+                }),
+            ]);
+            expect(JSON.stringify(exported)).not.toContain(VALUE);
         });
-        expect(wrongUse.issues).toEqual([
-            "NAMED_SECRET_REFUSED AttributeProvider /spec/auth/config/value",
-        ]);
 
-        // With the value, the secret is created before the provider that
-        // names it, which the plan therefore does not refuse.
-        const first = await plan(bundle("moved-value-4711"));
-        expect(first).toMatchObject({
-            applicable: true,
-            actions: { Secret: "create", AttributeProvider: "create" },
-            codes: [],
-        });
-        await api(target)
-            .post(
-                `/config-bundles/import?mode=upsert&planFingerprint=${first.fingerprint}`,
-                bundle("moved-value-4711"),
-            )
-            .expect(201);
-        const imported = await api(target)
-            .get("/secrets/bundle-key")
-            .expect(200);
-        expect(imported.body).toMatchObject({
-            source: { type: "stored" },
-            uses: [PROVIDER],
-            destinations: ["https://crm.example"],
-            usedBy: [expect.objectContaining({ id: "bundled" })],
-        });
-        expect(JSON.stringify(imported.body)).not.toContain("moved-value");
+        test("exports an env or Vault source as written and allowAnyDestination, with nothing to set", async () => {
+            const tenant = "secrets-bundle-sources";
+            const token = await tokenOf(tenant);
+            await api(token)
+                .post("/secrets", {
+                    id: "from-env",
+                    source: {
+                        type: "env",
+                        name: "EUDIPLO_SECRETS_BUNDLE_SOURCES__CRM",
+                    },
+                    uses: [WEBHOOK],
+                    destinations: ["https://crm.example"],
+                })
+                .expect(201);
+            // No Vault source is configured on this instance, so the secret
+            // is stored as one that was created where it is.
+            const vault = {
+                type: "vault",
+                mount: "kv",
+                path: "eudiplo/secrets-bundle-sources/crm",
+                key: "token",
+                version: 2,
+            } as const;
+            const now = new Date();
+            await app
+                .get(DataSource)
+                .getRepository(TenantSecretEntity)
+                .insert({
+                    id: "from-vault",
+                    tenantId: tenant,
+                    description: null,
+                    source: vault,
+                    uses: [WEBHOOK],
+                    destinations: ["https://crm.example"],
+                    allowAnyDestination: false,
+                    valueUpdatedAt: null,
+                    revision: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                });
+            await api(token).post("/secrets", stored("anywhere")).expect(201);
 
-        // The same value again, and no value at all, change nothing.
-        expect((await plan(bundle("moved-value-4711"))).actions).toEqual({
-            Secret: "unchanged",
-            AttributeProvider: "unchanged",
+            const { body } = await api(token)
+                .get("/config-bundles/export")
+                .expect(200);
+            const specOf = (id: string) =>
+                body.documents.find(
+                    (entry: { $schema: string; spec: { id?: string } }) =>
+                        entry.$schema.includes("/SecretConfigFile") &&
+                        entry.spec.id === id,
+                ).spec;
+            expect(specOf("from-env")).toEqual({
+                id: "from-env",
+                description: null,
+                uses: [WEBHOOK],
+                destinations: ["https://crm.example"],
+                allowAnyDestination: false,
+                source: {
+                    type: "env",
+                    name: "EUDIPLO_SECRETS_BUNDLE_SOURCES__CRM",
+                },
+            });
+            expect(specOf("from-vault").source).toEqual(vault);
+            expect(specOf("anywhere")).toMatchObject({
+                destinations: null,
+                allowAnyDestination: true,
+                source: {
+                    type: "stored",
+                    value: "${env:EUDIPLO_SECRETS_BUNDLE_SOURCES__SECRET_ANYWHERE_SOURCE_VALUE}",
+                },
+            });
+            expect(
+                body.manifest.requirements
+                    .filter(
+                        (requirement: { resource: { kind: string } }) =>
+                            requirement.resource.kind === "Secret",
+                    )
+                    .map(
+                        (requirement: { resource: { id: string } }) =>
+                            requirement.resource.id,
+                    ),
+            ).toEqual(["anywhere"]);
+            expect(JSON.stringify(body)).not.toContain(VALUE);
         });
-        expect((await plan(bundle())).actions.Secret).toBe("unchanged");
-        // Another value is a change; a reach that widens needs the value.
-        const changed = await plan(bundle("another-value"));
-        expect(changed.actions.Secret).toBe("update");
-        // Applying it replaces the stored value of the secret that exists.
-        await api(target)
-            .post(
-                `/config-bundles/import?mode=upsert&planFingerprint=${changed.fingerprint}`,
-                bundle("another-value"),
-            )
-            .expect(201);
-        expect((await plan(bundle("another-value"))).actions.Secret).toBe(
-            "unchanged",
-        );
-        expect((await plan(bundle("moved-value-4711"))).actions.Secret).toBe(
-            "update",
-        );
-        const widened = bundle(undefined, true, [PROVIDER, WEBHOOK]);
-        const needsValue = await plan(widened);
-        expect(needsValue.actions.Secret).toBe("blocked");
-        expect(needsValue.codes).toContain("SECRET_VALUE_REQUIRED");
 
-        // Replace mode deletes a secret the bundle leaves out, but not
-        // while the provider, which the bundle keeps, still names it.
-        const kept = await plan(bundle(undefined, false), "replace");
-        expect(kept.actions.Secret).toBe("blocked");
-        expect(kept.issues).toEqual(["SECRET_IN_USE Secret /metadata/id"]);
-        // Without the provider too, both go: the provider first.
-        const neither = bundle(undefined, false, undefined, {}, false);
-        const removal = await plan(neither, "replace");
-        expect(removal).toMatchObject({
-            applicable: true,
-            actions: { Secret: "delete", AttributeProvider: "delete" },
-            codes: [],
+        test("plans what the secret service or a field that names the secret would refuse", async () => {
+            const target = await tokenOf("secrets-bundle-plan");
+            const secret = of("Secret", "bundle-key");
+
+            // The exported reference is a variable of the first tenant.
+            const foreign = await plan(
+                target,
+                bundle({ value: secret.spec.source.value }),
+            );
+            expect(foreign.actions.Secret).toBe("blocked");
+            expect(foreign.issues).toContain(
+                "SECRET_REFERENCE_REFUSED Secret /spec/source/value",
+            );
+            // A new stored secret needs its value.
+            const empty = await plan(target, bundle());
+            expect(empty.actions.Secret).toBe("blocked");
+            expect(empty.issues).toContain(
+                "SECRET_VALUE_REQUIRED Secret /spec/source/value",
+            );
+            // A secret document the plan blocks defines nothing: the provider
+            // that names it is blocked with it.
+            expect(empty.actions.AttributeProvider).toBe("blocked");
+            expect(empty.issues).toContain(
+                "NAMED_SECRET_REFUSED AttributeProvider /spec/auth/config/value",
+            );
+            // What the secret service would refuse is reported, not stored.
+            const noOrigin = await plan(
+                target,
+                bundle({
+                    value: "moved-value-4711",
+                    patch: { destinations: ["https://crm.example/path"] },
+                }),
+            );
+            expect(noOrigin.actions.Secret).toBe("blocked");
+            expect(noOrigin.issues).toContain("SECRET_REFUSED Secret /spec");
+            // A secret of the bundle that is not meant for the field blocks
+            // the entry that names it.
+            const wrongUse = await plan(
+                target,
+                bundle({ value: "moved-value-4711", uses: [WEBHOOK] }),
+            );
+            expect(wrongUse.actions).toEqual({
+                Secret: "create",
+                AttributeProvider: "blocked",
+            });
+            expect(wrongUse.issues).toEqual([
+                "NAMED_SECRET_REFUSED AttributeProvider /spec/auth/config/value",
+            ]);
         });
-        const removed = await api(target).post(
-            `/config-bundles/import?mode=replace&confirmReplace=true&planFingerprint=${removal.fingerprint}`,
-            neither,
-        );
-        expect(removed.status, JSON.stringify(removed.body)).toBe(201);
-        await api(target).get("/secrets/bundle-key").expect(404);
-        await api(target)
-            .get("/issuer/attribute-providers/bundled")
-            .expect(404);
+
+        test("judges a field by the stored secret when the plan skips the bundle's secret", async () => {
+            const narrowed = {
+                uses: [WEBHOOK],
+                destinations: ["https://crm.example"],
+            };
+            /** The provider is judged by the stored, narrower secret. */
+            const blockedByStored = {
+                actions: { Secret: "skip", AttributeProvider: "blocked" },
+                issues: expect.arrayContaining([
+                    "NAMED_SECRET_REFUSED AttributeProvider /spec/auth/config/value",
+                ]),
+                messages: expect.arrayContaining([
+                    expect.stringContaining(`its uses do not list ${PROVIDER}`),
+                ]),
+            };
+
+            // Create mode leaves a secret the tenant has as it is.
+            const existing = await tokenOf("secrets-bundle-create");
+            await api(existing)
+                .post("/secrets", stored("bundle-key", narrowed))
+                .expect(201);
+            const created = await plan(
+                existing,
+                bundle({ value: "moved-value-4711" }),
+                "create",
+            );
+            expect(created).toMatchObject(blockedByStored);
+
+            // An import leaves a detached secret as it is.
+            const detached = await tokenOf("secrets-bundle-detached");
+            await apply(detached, bundle({ value: "moved-value-4711" }));
+            await api(detached)
+                .post("/config-bundles/resources/Secret/bundle-key/detach", {})
+                .expect(201);
+            await api(detached)
+                .put("/secrets/bundle-key", {
+                    ...stored("bundle-key", narrowed),
+                    id: undefined,
+                })
+                .expect(200);
+            // The provider changes, so the plan checks what it names.
+            const changed = await plan(
+                detached,
+                bundle({
+                    value: "moved-value-4711",
+                    providerPatch: { name: "Renamed" },
+                }),
+            );
+            expect(changed).toMatchObject(blockedByStored);
+        });
+
+        test("applies the secret before what names it, replaces its value and deletes it", async () => {
+            const target = await tokenOf("secrets-bundle-b");
+
+            // With the value, the secret is created before the provider that
+            // names it, which the plan therefore does not refuse.
+            const first = await plan(
+                target,
+                bundle({ value: "moved-value-4711" }),
+            );
+            expect(first).toMatchObject({
+                applicable: true,
+                actions: { Secret: "create", AttributeProvider: "create" },
+                codes: [],
+            });
+            await apply(target, bundle({ value: "moved-value-4711" }));
+            const imported = await api(target)
+                .get("/secrets/bundle-key")
+                .expect(200);
+            expect(imported.body).toMatchObject({
+                source: { type: "stored" },
+                uses: [PROVIDER],
+                destinations: ["https://crm.example"],
+                usedBy: [expect.objectContaining({ id: "bundled" })],
+            });
+            expect(JSON.stringify(imported.body)).not.toContain("moved-value");
+
+            // The same value again, and no value at all, change nothing.
+            expect(
+                (await plan(target, bundle({ value: "moved-value-4711" })))
+                    .actions,
+            ).toEqual({ Secret: "unchanged", AttributeProvider: "unchanged" });
+            expect((await plan(target, bundle())).actions.Secret).toBe(
+                "unchanged",
+            );
+            // Another value is a change; a reach that widens needs the value.
+            expect(
+                (await plan(target, bundle({ value: "another-value" }))).actions
+                    .Secret,
+            ).toBe("update");
+            // Applying it replaces the stored value of the secret that exists.
+            await apply(target, bundle({ value: "another-value" }));
+            expect(
+                (await plan(target, bundle({ value: "another-value" }))).actions
+                    .Secret,
+            ).toBe("unchanged");
+            expect(
+                (await plan(target, bundle({ value: "moved-value-4711" })))
+                    .actions.Secret,
+            ).toBe("update");
+            const needsValue = await plan(
+                target,
+                bundle({ uses: [PROVIDER, WEBHOOK] }),
+            );
+            expect(needsValue.actions.Secret).toBe("blocked");
+            expect(needsValue.codes).toContain("SECRET_VALUE_REQUIRED");
+
+            // Replace mode deletes a secret the bundle leaves out, but not
+            // while the provider, which the bundle keeps, still names it.
+            const kept = await plan(
+                target,
+                bundle({ secret: false }),
+                "replace",
+            );
+            expect(kept.actions.Secret).toBe("blocked");
+            expect(kept.issues).toEqual(["SECRET_IN_USE Secret /metadata/id"]);
+            // Without the provider too, both go: the provider first.
+            const neither = bundle({ secret: false, provider: false });
+            expect(await plan(target, neither, "replace")).toMatchObject({
+                applicable: true,
+                actions: { Secret: "delete", AttributeProvider: "delete" },
+                codes: [],
+            });
+            await apply(target, neither, "replace");
+            await api(target).get("/secrets/bundle-key").expect(404);
+            await api(target)
+                .get("/issuer/attribute-providers/bundled")
+                .expect(404);
+        });
+
+        test("changes the source type of a secret through an import", async () => {
+            const target = await tokenOf("secrets-bundle-source");
+            await apply(target, bundle({ value: "moved-value-4711" }));
+            const env = {
+                type: "env",
+                name: "EUDIPLO_SECRETS_BUNDLE_SOURCE__CRM",
+            };
+
+            const toEnv = await plan(target, bundle({ source: env }));
+            expect(toEnv).toMatchObject({
+                applicable: true,
+                actions: { Secret: "update", AttributeProvider: "unchanged" },
+            });
+            await apply(target, bundle({ source: env }));
+            const read = await api(target)
+                .get("/secrets/bundle-key")
+                .expect(200);
+            expect(read.body).toMatchObject({
+                source: env,
+                valueUpdatedAt: null,
+            });
+
+            // Back to a stored source, which has no value to keep.
+            const back = await plan(target, bundle());
+            expect(back.actions.Secret).toBe("blocked");
+            expect(back.issues).toContain(
+                "SECRET_VALUE_REQUIRED Secret /spec/source/value",
+            );
+        });
+
+        test("replace mode keeps a secret that a resource the import leaves as it is names", async () => {
+            const target = await tokenOf("secrets-bundle-in-use");
+            const neither = bundle({ secret: false, provider: false });
+            await apply(
+                target,
+                bundle({
+                    value: "moved-value-4711",
+                    uses: [PROVIDER, WEBHOOK, UPSTREAM],
+                }),
+            );
+
+            // A webhook endpoint created over the API, not part of the bundle.
+            await api(target)
+                .post("/issuer/webhook-endpoints", {
+                    id: "unmanaged",
+                    name: "Unmanaged",
+                    url: "https://crm.example/hook",
+                    auth: {
+                        type: "apiKey",
+                        config: {
+                            headerName: "x-api-key",
+                            value: { secretRef: "bundle-key" },
+                        },
+                    },
+                })
+                .expect(201);
+            const byEndpoint = await plan(target, neither, "replace");
+            expect(byEndpoint.actions.Secret).toBe("blocked");
+            expect(byEndpoint.issues).toEqual([
+                "SECRET_IN_USE Secret /metadata/id",
+            ]);
+            expect(byEndpoint.messages[0]).toContain(
+                "webhook endpoint 'unmanaged'",
+            );
+            await api(target)
+                .delete("/issuer/webhook-endpoints/unmanaged")
+                .expect(204);
+
+            // The upstream client secret of a chained authorization server.
+            await api(target)
+                .post("/issuer/config", {
+                    authorizationServers: [
+                        {
+                            id: "chained-auth",
+                            type: "chained",
+                            enabled: true,
+                            upstream: {
+                                issuer: "https://crm.example",
+                                clientId: "eudiplo",
+                                clientSecret: { secretRef: "bundle-key" },
+                            },
+                        },
+                    ],
+                })
+                .expect(201);
+            const byIssuance = await plan(target, neither, "replace");
+            expect(byIssuance.actions.Secret).toBe("blocked");
+            expect(byIssuance.issues).toEqual([
+                "SECRET_IN_USE Secret /metadata/id",
+            ]);
+            expect(byIssuance.messages[0]).toContain(
+                "authorization server 'chained-auth' of the issuance configuration",
+            );
+        });
+
+        test("refuses an import whose plan predates a change of the secret", async () => {
+            const target = await tokenOf("secrets-bundle-stale");
+            // Created over the API, so that it can be changed over the API.
+            await api(target)
+                .post(
+                    "/secrets",
+                    stored("bundle-key", {
+                        uses: [PROVIDER],
+                        destinations: ["https://crm.example"],
+                    }),
+                )
+                .expect(201);
+            const body = bundle({
+                value: "moved-value-4711",
+                provider: false,
+                managed: false,
+            });
+            const planned = await plan(target, body);
+            expect(planned.actions).toEqual({ Secret: "update" });
+
+            await api(target)
+                .put("/secrets/bundle-key", {
+                    ...stored("bundle-key", {
+                        uses: [PROVIDER],
+                        destinations: ["https://crm.example"],
+                    }),
+                    id: undefined,
+                    description: "Changed in between",
+                })
+                .expect(200);
+            const stale = await api(target).post(
+                `/config-bundles/import?mode=upsert&planFingerprint=${planned.fingerprint}`,
+                body,
+            );
+            expect(stale.status).toBe(409);
+            expect(stale.body.code).toBe("CONFIG_PLAN_STALE");
+            const kept = await api(target)
+                .get("/secrets/bundle-key")
+                .expect(200);
+            expect(kept.body.description).toBe("Changed in between");
+        });
+
+        test("lists and exports secrets for secrets:manage, not for another role", async () => {
+            const tenant = "secrets-bundle-a";
+            const admin = await tokenOf(tenant);
+            const manager = await utils.clientToken(
+                app,
+                admin,
+                "secret-documents",
+                [Role.Secrets],
+            );
+            const issuer = await utils.clientToken(
+                app,
+                admin,
+                "issuance-documents",
+                [Role.Issuances],
+            );
+
+            const listed = await api(manager)
+                .get("/config-bundles/resources/Secret")
+                .expect(200);
+            expect(
+                listed.body.map(
+                    (entry: { resourceId: string }) => entry.resourceId,
+                ),
+            ).toEqual(["bundle-key"]);
+            const document = await api(manager)
+                .get("/config-bundles/resources/Secret/bundle-key/document")
+                .expect(200);
+            expect(document.body.spec.source).toEqual({
+                type: "stored",
+                value: `\${env:${VARIABLE}}`,
+            });
+            expect(JSON.stringify(document.body)).not.toContain(VALUE);
+
+            await api(issuer)
+                .get("/config-bundles/resources/Secret")
+                .expect(403);
+            await api(issuer)
+                .get("/config-bundles/resources/Secret/bundle-key/document")
+                .expect(403);
+        });
     });
 
     test("deletes a secret", async () => {

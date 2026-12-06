@@ -1,5 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "@eudiplo/config-format/secret-destinations.js";
+import {
     BadRequestException,
     Inject,
     Injectable,
@@ -23,7 +27,6 @@ import {
 import { SECRET_USAGE, type SecretUsage } from "./application/secret-usage.js";
 import type { SecretUser } from "./domain/secret-user.js";
 import {
-    readDestinations,
     sourceReference,
     type TenantSecret,
     TenantSecretInUse,
@@ -263,7 +266,7 @@ export class TenantSecretService {
             const read = readDestinations(input.destinations);
             if ("invalid" in read)
                 throw new BadRequestException(
-                    `destinations: ${read.invalid.map((entry) => `'${entry}'`).join(", ")} is no origin; write scheme, host and port only, for example https://crm.example`,
+                    `destinations: ${invalidDestinationsMessage(read.invalid)}`,
                 );
             destinations = read.origins;
         }

@@ -162,8 +162,10 @@ import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 import { type NamedSecretUse, namedSecretUses } from "./named-secret-uses.js";
 import {
     normalizedSecretSpec,
+    type SecretDocumentSpec,
     secretDocumentValue,
     secretSpec,
+    storedSourceValue,
 } from "./secret-document.js";
 import { SecretFieldReferenceError } from "./secret-field-reference.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
@@ -3216,7 +3218,7 @@ export class ConfigBundleService {
                     item.kind === document.kind &&
                     item.id === resourceId(document),
             );
-        const written = new Map<string, Record<string, any>>();
+        const written = new Map<string, SecretDocumentSpec>();
         for (const document of documents) {
             const action = itemOf(document)?.action;
             if (
@@ -3269,12 +3271,12 @@ export class ConfigBundleService {
      */
     private async namedSecretRefusal(
         named: NamedSecretUse,
-        planned: Record<string, any> | undefined,
+        planned: SecretDocumentSpec | undefined,
     ): Promise<string | undefined> {
         const id = named.value.secretRef;
         if (planned) {
             const refusal = useRefusal(
-                planned as Parameters<typeof useRefusal>[0],
+                planned,
                 named.use.field,
                 named.use.destination,
             );
@@ -3297,15 +3299,14 @@ export class ConfigBundleService {
      * The value a secret document gives for a stored secret, for the issue
      * and the comparison of a plan; the resolver keeps a value it read, so
      * its source is asked once. A reference that cannot be read is a
-     * refusal.
+     * refusal; a document without a stored value gives undefined.
      */
     private async readSecretValue(
         tenantId: string,
         document: ConfigDocument,
-    ): Promise<{ value: string } | { refusal: string }> {
-        const value = (document.spec as { source?: { value?: unknown } }).source
-            ?.value;
-        if (typeof value !== "string") return { refusal: "no value" };
+    ): Promise<{ value: string } | { refusal: string } | undefined> {
+        const value = storedSourceValue(document.spec);
+        if (value === undefined) return undefined;
         try {
             return {
                 value: await secretDocumentValue(
@@ -3336,22 +3337,17 @@ export class ConfigBundleService {
         if (document.kind !== "Secret") return [];
         const resource = { kind: document.kind, id: resourceId(document) };
         const spec = document.spec as unknown as UpdateSecret;
-        if (
-            spec.source?.type === "stored" &&
-            typeof spec.source.value === "string"
-        ) {
-            const read = await this.readSecretValue(tenantId, document);
-            if ("refusal" in read)
-                return [
-                    {
-                        severity: "error",
-                        code: "SECRET_REFERENCE_REFUSED",
-                        path: "/spec/source/value",
-                        message: read.refusal,
-                        resource,
-                    },
-                ];
-        }
+        const read = await this.readSecretValue(tenantId, document);
+        if (read && "refusal" in read)
+            return [
+                {
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/source/value",
+                    message: read.refusal,
+                    resource,
+                },
+            ];
         const refusal = await this.tenantSecrets.refusal(
             tenantId,
             resource.id,
@@ -3653,6 +3649,7 @@ export class ConfigBundleService {
                     // cannot be read is a change, which the plan blocks.
                     const read = await this.readSecretValue(tenantId, document);
                     if (
+                        read &&
                         "value" in read &&
                         (await this.tenantSecrets.hasValue(
                             tenantId,

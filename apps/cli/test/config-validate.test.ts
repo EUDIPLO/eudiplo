@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -6,6 +6,11 @@ import {
     type ConfigResourceKind,
     schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
+import { invalidDestinationsMessage } from "@eudiplo/config-format/secret-destinations.js";
+import {
+    TENANT_FOLDER_IMAGES,
+    TENANT_FOLDER_RESOURCES,
+} from "@eudiplo/config-format/tenant-folder.js";
 import { describe, expect, it } from "vitest";
 import { runCli } from "../src/runtime.js";
 import type { CommandContext } from "../src/types.js";
@@ -37,6 +42,41 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(code).toBe(1);
         expect(output.stdout).toContain("PASS root");
         expect(output.stdout).toContain("FAIL partner-a");
+    });
+
+    it("creates a tenant folder with a directory for every resource kind, secrets included", async () => {
+        const { context, cwd } = await createContext();
+
+        expect(
+            await runCli(
+                [
+                    "config",
+                    "tenant",
+                    "create",
+                    "acme",
+                    "--config-directory",
+                    cwd,
+                ],
+                context,
+            ),
+        ).toBe(0);
+
+        const tenantDir = join(cwd, "acme");
+        const directories = TENANT_FOLDER_RESOURCES.flatMap((resource) =>
+            "directory" in resource ? [resource.directory] : [],
+        );
+        expect(directories).toEqual(
+            expect.arrayContaining([
+                "secrets",
+                "issuance/policies",
+                "federation-trust-anchors",
+            ]),
+        );
+        for (const directory of [...directories, TENANT_FOLDER_IMAGES])
+            expect(
+                (await stat(join(tenantDir, directory))).isDirectory(),
+                directory,
+            ).toBe(true);
     });
 
     it("reports usage when no path is given", async () => {
@@ -219,6 +259,59 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(output.stdout).toContain(
             "Missing required tenant metadata file",
         );
+    });
+
+    it("passes for a valid secret document and counts it as a secret", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "acme");
+        await writeTenantInfo(tenantDir, { name: "Acme" });
+        await writeResource(tenantDir, "secrets", "crm.json", CRM_SECRET);
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir],
+            context,
+        );
+
+        expect(output.stdout).toContain("PASS acme");
+        expect(output.stdout).toContain("1 secret");
+        expect(code).toBe(0);
+    });
+
+    it("reports a secret document with a path in destinations or another tenant's variable, with its file and path", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.EUDIPLO_BETA__CRM = "crm-key-value";
+        const tenantDir = join(cwd, "acme");
+        await writeTenantInfo(tenantDir, { name: "Acme" });
+        await writeResource(tenantDir, "secrets", "crm.json", {
+            ...CRM_SECRET,
+            destinations: ["https://crm.example", "https://crm.example/api"],
+        });
+        await writeResource(tenantDir, "secrets", "erp.json", {
+            ...CRM_SECRET,
+            id: "erp",
+            source: { type: "stored", value: "${EUDIPLO_BETA__CRM}" },
+        });
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        expect(
+            tenant.errors.map(
+                (error: { file: string; path: string }) =>
+                    `${error.file} ${error.path}`,
+            ),
+        ).toEqual([
+            "secrets/crm.json spec.destinations.1",
+            "secrets/erp.json source.value",
+        ]);
+        expect(tenant.errors[0].message).toBe(
+            invalidDestinationsMessage(["https://crm.example/api"]),
+        );
+        expect(output.stdout).not.toContain("crm-key-value");
     });
 
     it("collects schema errors with file and readable path", async () => {
@@ -1534,6 +1627,14 @@ const FOLDER_KINDS: Record<string, ConfigResourceKind> = {
     "federation-trust-anchors": "FederationTrustAnchor",
     "webhook-endpoints": "WebhookEndpoint",
     "key-chains": "KeyChain",
+    secrets: "Secret",
+};
+
+const CRM_SECRET = {
+    id: "crm",
+    uses: ["WebhookEndpoint:auth.config.value"],
+    destinations: ["https://crm.example"],
+    source: { type: "stored", value: "crm-api-key" },
 };
 
 /** A bound grant of an operator secret to tenant root's webhook API key. */
