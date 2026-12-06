@@ -482,7 +482,8 @@ ZIP entries not listed in the manifest are rejected. A ZIP may have at most
 
 Bundle exports (`GET /api/config-bundles/export`) never contain secret values
 or database-held private keys. The document of a single key chain is the one
-exception ([single resources](#single-resources)).
+exception, when the operator sets `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
+([single resources](#single-resources)).
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
@@ -538,7 +539,9 @@ A `private-jwk` key source takes one of two forms:
   [`POST /api/key-chain/import`](../trust/keys-and-certificates.md#import-a-key-and-certificate)
   and accepts only that request's fields; the plan blocks the resource when
   `d` is missing or does not belong to `x` and `y`. To restore an exported internal
-  chain, put its root CA key from `GET /api/key-chain/{id}/export` into `jwk`,
+  chain, put its root CA key from `GET /api/key-chain/{id}/export`, which
+  needs `KEY_CHAIN_PRIVATE_KEY_EXPORT=true` on the exporting instance
+  ([export a key chain](../trust/keys-and-certificates.md#export-a-key-chain)), into `jwk`,
   remove `activeCertificate` and keep `"type": "internalChain"`: EUDIPLO keeps
   the root CA certificate and creates a new signing key under it. Without
   `type` and rotation, the root CA key itself becomes the signing key.
@@ -550,8 +553,9 @@ A `private-jwk` key source takes one of two forms:
   and `kmsProvider` must be `db` or left out; the plan blocks the resource
   otherwise. Bundle exports and `GET /api/key-chain/{id}/export` never contain
   the signing key of an internal chain
-  ([key chain export](../trust/keys-and-certificates.md#import-a-key-and-certificate));
+  ([key chain export](../trust/keys-and-certificates.md#export-a-key-chain));
   `GET /api/config-bundles/resources/KeyChain/{id}/document` writes this form
+  when the operator sets `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
   ([single resources](#single-resources)).
 
 **Placeholders.** Any string value can be `${VAR}` or `${VAR:default}`
@@ -794,7 +798,11 @@ a document in the current format version: the content of its file in a
 [tenant folder](#tenant-folder-layout) or a bundle. Save it as
 `<directory>/<id>.json` (for the singletons `info.json`, `kms.json`,
 `key-chain-defaults.json` and `issuance/issuance.json`) and, once its `${…}`
-placeholders are set, the next import plans it as `unchanged`. The singletons use their fixed IDs `tenant`, `kms`, `defaults`
+placeholders are set, the next import plans it as `unchanged`. A `KeyChain`
+document of a `db` key chain written without `KEY_CHAIN_PRIVATE_KEY_EXPORT`
+is the exception: its `keySource` is `required`, so the plan asks for the key
+(`PRIVATE_KEY_REQUIRED`) until you give it one, `private-jwk` with `d` as a
+secret reference or `regenerate`. The singletons use their fixed IDs `tenant`, `kms`, `defaults`
 and `issuance`; the tenant's encryption key chain is not configuration and
 answers `404`. The **Download configuration** buttons of the Web Client save
 this document as `<id>.json`, and the import of **Settings > Config
@@ -805,9 +813,11 @@ Secrets are secret references as in a bundle export
 tenant's own and need no grant, or replace them with the values. The Web Client names them after the download.
 Image references name
 the file, which has to be in the folder's `images/` or already stored on the
-target instance. Unlike a bundle, a `KeyChain` document of a key held in the
-database keeps its private keys as `keySource: { "type": "private-jwk" }`,
-for an internal chain with the signing key in `activeJwk`, so its import
-restores the same keys. A `KeyChain` document therefore needs `keys:export`,
-which `tenant:admin` includes; the other kinds also accept the roles in the
-table above.
+target instance. A `KeyChain` document of a key held in the database has
+`keySource: { "type": "required", "publicJwk": … }`, as in a bundle, so its
+import asks for the key. When the operator sets
+`KEY_CHAIN_PRIVATE_KEY_EXPORT=true`, it keeps the private keys instead as
+`keySource: { "type": "private-jwk" }`, for an internal chain with the
+signing key in `activeJwk`, so its import restores the same keys. A
+`KeyChain` document needs `keys:export`, which `tenant:admin` includes; the
+other kinds also accept the roles in the table above.

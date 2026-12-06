@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { EncryptionService } from "../../src/crypto/encryption/encryption.service.js";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import { MDL_DOCUMENT_SIGNER_EKU } from "../../src/crypto/key/domain/signing-certificate-profile.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
@@ -48,6 +49,8 @@ describe("Key Chain — Import (e2e)", () => {
             clientSecret,
             tenantAdminTenantId,
         );
+        // Most tests here export private keys; the default is tested below.
+        configService.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
     });
 
     const privateKey = {
@@ -74,6 +77,7 @@ describe("Key Chain — Import (e2e)", () => {
     }
 
     afterAll(async () => {
+        app?.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
         await app?.close();
     });
 
@@ -159,6 +163,27 @@ describe("Key Chain — Import (e2e)", () => {
                 .expect(403);
 
             expect(JSON.stringify(response.body)).not.toContain(privateKey.d);
+        });
+
+        test("refuses the private key without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+            const keyId = await importKeyChain(tenantAdminToken);
+            const settings = app.get(ConfigService);
+            settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
+            try {
+                const response = await request(app.getHttpServer())
+                    .get(`/key-chain/${keyId}/export`)
+                    .set("Authorization", `Bearer ${tenantAdminToken}`)
+                    .expect(403);
+
+                expect(response.body.message).toContain(
+                    "KEY_CHAIN_PRIVATE_KEY_EXPORT=true",
+                );
+                expect(JSON.stringify(response.body)).not.toContain(
+                    privateKey.d,
+                );
+            } finally {
+                settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
+            }
         });
 
         test("returns the private key to tenant administrators", async () => {

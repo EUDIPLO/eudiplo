@@ -4,6 +4,12 @@ import * as x509 from "@peculiar/x509";
 import { describe, expect, it, vi } from "vitest";
 import { envSource } from "../../../test/secrets/secret-test-sources.js";
 import type { AuthSettings } from "../../auth/auth-settings.js";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../crypto/key/domain/private-key-export.js";
+import {
+    KeyChainEntity,
+    KeyUsage,
+} from "../../crypto/key/entities/key-chain.entity.js";
+import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { SecretPolicy } from "../secrets/application/secret-policy.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import {
@@ -492,6 +498,90 @@ describe("ConfigBundleService client export", () => {
         const { spec, requirements } = clientSpec("builtin");
         expect(spec).not.toHaveProperty("secret");
         expect(requirements).toEqual([]);
+    });
+});
+
+describe("ConfigBundleService key chain document export", () => {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = {
+        ...privateKey.export({ format: "jwk" }),
+        kid: "key",
+        alg: "ES256",
+    };
+
+    /** The `keySource` of the exported document of a database-held key chain. */
+    const exportedKeySource = async (
+        privateKeyExport: unknown,
+        internal: Partial<KeyChainEntity> = {},
+    ) => {
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        Reflect.set(service, "repos", {
+            keyChains: {
+                findOneBy: async () =>
+                    Object.assign(new KeyChainEntity(), {
+                        id: "key",
+                        tenantId: "tenant",
+                        usage: KeyUsage.Sign,
+                        usageType: KeyUsageType.Attestation,
+                        kmsProvider: "db",
+                        activeJwk: jwk,
+                        activeCertificate: "",
+                        rotationEnabled: false,
+                        ...internal,
+                    }),
+            },
+        });
+        Reflect.set(service, "configService", {
+            get: (name: string) =>
+                name === KEY_CHAIN_PRIVATE_KEY_EXPORT
+                    ? privateKeyExport
+                    : undefined,
+        });
+        const spec = (await (
+            Reflect.get(service, "exportSpec") as (
+                tenantId: string,
+                kind: ConfigResourceKind,
+                id: string,
+            ) => Promise<Record<string, unknown> | undefined>
+        ).call(service, "tenant", "KeyChain", "key")) as Record<
+            string,
+            unknown
+        >;
+        return spec.keySource as Record<string, unknown>;
+    };
+
+    it("asks for the private key without KEY_CHAIN_PRIVATE_KEY_EXPORT, as a bundle does", async () => {
+        const keySource = await exportedKeySource(false);
+        expect(keySource).toEqual({
+            type: "required",
+            publicJwk: expect.objectContaining({ x: jwk.x, y: jwk.y }),
+        });
+        expect(keySource.publicJwk).not.toHaveProperty("d");
+    });
+
+    it("asks only for the root key of an internal chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const rootJwk = {
+            ...generateKeyPairSync("ec", {
+                namedCurve: "P-256",
+            }).privateKey.export({ format: "jwk" }),
+            kid: "root",
+        };
+        const keySource = await exportedKeySource(false, {
+            rootJwk,
+            rootCertificate: "root",
+        } as Partial<KeyChainEntity>);
+        expect(keySource).toEqual({
+            type: "required",
+            publicJwk: expect.objectContaining({ x: rootJwk.x, y: rootJwk.y }),
+        });
+        expect(JSON.stringify(keySource)).not.toMatch(/"d":|activeJwk/);
+    });
+
+    it("keeps the private key with KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const keySource = await exportedKeySource(true);
+        expect(keySource).toEqual({ type: "private-jwk", jwk });
     });
 });
 

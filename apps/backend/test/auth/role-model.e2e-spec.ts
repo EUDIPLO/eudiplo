@@ -4,6 +4,7 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import { IssuanceService } from "../../src/issuer/configuration/issuance/issuance.service.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import {
@@ -53,6 +54,8 @@ describe("Role model (e2e)", () => {
         ({ app, authToken: adminToken } = await setupIssuanceTestApp({
             extraRoles: [Role.TenantAdmin],
         }));
+        // The keys:export tests export a key chain held in the database.
+        app.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
         const keyChains = await as(adminToken).get("/key-chain").expect(200);
         keyChainId = keyChains.body[0].id;
         openIssuance = (
@@ -75,6 +78,7 @@ describe("Role model (e2e)", () => {
     });
 
     afterAll(async () => {
+        app?.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
         await app?.close();
     });
 

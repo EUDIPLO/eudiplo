@@ -8,6 +8,7 @@ import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 import { documentsBundle } from "../shared/config-bundle.js";
 import { TEST_TRUST_LIST_SCHEME } from "../trust-list/trust-list-scheme.fixture.js";
@@ -106,6 +107,8 @@ describe("placeholder text in configuration stored through the API", () => {
         await app.init();
 
         const config = app.get(ConfigService);
+        // A key chain export carries the private key only with this setting.
+        config.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
         const bootstrap = await request(http())
             .post("/api/oauth2/token")
             .send({
@@ -142,6 +145,7 @@ describe("placeholder text in configuration stored through the API", () => {
     }, 30_000);
 
     afterAll(async () => {
+        app?.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
         await app?.close();
         rmSync(runtimeFolder, { recursive: true, force: true });
         for (const [key, value] of Object.entries(before)) {
