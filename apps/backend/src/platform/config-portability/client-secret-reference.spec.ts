@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+    secretSourceOwners,
+    stubSecretReferences,
+} from "../../../test/secrets/secret-test-sources.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import {
     SecretMissingError,
@@ -47,6 +51,26 @@ describe("clientSecretValue", () => {
             scope: { type: "tenant", tenantId: "acme" },
             field: CLIENT_SECRET_FIELD,
         });
+    });
+
+    it("refuses a reference to the source of a secret of the tenant", async () => {
+        const { secrets, vault } = stubSecretReferences();
+        vault.values.set("kv/eudiplo/acme/shop#secret", "from-vault");
+        secrets.trackSources(
+            secretSourceOwners({
+                acme: { shop: "${vault:kv/eudiplo/acme/shop#secret}" },
+            }),
+        );
+
+        await expect(
+            clientSecretValue(
+                secrets,
+                "acme",
+                "shop",
+                "${vault:kv/eudiplo/acme/shop#secret}",
+            ),
+        ).rejects.toThrow(/^Client 'shop': .*\{ "secretRef": "shop" \}/);
+        expect(vault.reads).toBe(0);
     });
 
     it("refuses a reference without a policy instead of keeping its text as the secret", async () => {

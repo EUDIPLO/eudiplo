@@ -167,6 +167,126 @@ describe("eudiplo config validate: secret references against the secret policy",
         expect(output.stdout).not.toContain("kms.json\n");
     });
 
+    it("keeps the source of a secret document to the secret, as the backend does", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "acme", "secrets", "shop-key.json"),
+            document("Secret", {
+                id: "shop-key",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                destinations: ["https://shop.example"],
+                source: { type: "env", name: "EUDIPLO_ACME__SHOP_KEY" },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+        await writeClient(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const refusal =
+            '${env:EUDIPLO_ACME__SHOP_KEY} is refused: it reads the source of the tenant\'s secret \'shop-key\', which a field can use only by naming the secret: { "secretRef": "shop-key" }';
+        expect(output.stdout).toContain(`webhook-endpoints/shop.json`);
+        expect(output.stdout).toContain(`clients/shop.json`);
+        expect(output.stdout.split(refusal)).toHaveLength(3);
+    });
+
+    it("keeps a Vault source of a secret document to the secret in every version, not the key next to it", async () => {
+        const { context, output, cwd } = await createContext();
+        context.env.SECRET_VAULT_MOUNTS = "kv:2";
+        await writeTenant(cwd, "acme");
+        await writeJson(
+            join(cwd, "acme", "secrets", "crm.json"),
+            document("Secret", {
+                id: "crm",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                allowAnyDestination: true,
+                source: {
+                    type: "vault",
+                    mount: "kv",
+                    path: "eudiplo/acme/crm",
+                    key: "token",
+                },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/acme/crm#token@2}");
+
+        const refused = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(refused).toBe(1);
+        expect(output.stdout).toContain(
+            '${vault:kv/eudiplo/acme/crm#token@2} is refused: it reads the source of the tenant\'s secret \'crm\', which a field can use only by naming the secret: { "secretRef": "crm" }',
+        );
+
+        await writeWebhook(cwd, "acme", "${vault:kv/eudiplo/acme/crm#other}");
+        output.stdout = "";
+        const passed = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(output.stdout).toContain("PASS acme");
+        expect(passed).toBe(0);
+    });
+
+    it("refuses a secret document that reads a source of kms.json, as the backend does", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeTenantKms(cwd, "acme", "${env:EUDIPLO_ACME__KMS_TOKEN}");
+        await writeJson(
+            join(cwd, "acme", "secrets", "kms.json"),
+            document("Secret", {
+                id: "kms",
+                uses: ["KmsConfig:providers.*.vaultToken"],
+                allowAnyDestination: true,
+                source: { type: "env", name: "EUDIPLO_ACME__KMS_TOKEN" },
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(output.stdout).toContain("secrets/kms.json");
+        expect(output.stdout).toContain(
+            "keeps it to the fields of KmsConfig, not Secret:source",
+        );
+    });
+
+    it("checks each tenant folder against its own secret documents only", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenant(cwd, "acme");
+        await writeTenant(cwd, "beta");
+        await writeJson(
+            join(cwd, "beta", "secrets", "shop-key.json"),
+            document("Secret", {
+                id: "shop-key",
+                uses: ["WebhookEndpoint:auth.config.value"],
+                allowAnyDestination: true,
+                source: { type: "env", name: "EUDIPLO_BETA__SHOP_KEY" },
+            }),
+        );
+        await writeWebhook(cwd, "acme", "${env:EUDIPLO_ACME__SHOP_KEY}");
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd],
+            context,
+        );
+
+        expect(output.stdout).toContain("PASS acme");
+        expect(output.stdout).toContain("PASS beta");
+        expect(code).toBe(0);
+    });
+
     it("reports a malformed reference without its text", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenant(cwd, "acme");

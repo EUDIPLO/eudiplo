@@ -5,6 +5,8 @@ import {
     type SecretUse,
     TENANT_VAULT_ROOT,
     tenantVaultPath,
+    secretIdentity,
+    secretSourceIdentity,
 } from "./secret-policy.js";
 import {
     EnvSecretRules,
@@ -589,5 +591,34 @@ describe("the tenant's key namespace", () => {
             "WebhookEndpoint:auth.config.value",
         ])
             expect(issuesOf(grantOf(field))).toEqual([]);
+    });
+});
+
+describe("secretSourceIdentity", () => {
+    const identityOf = (text: string) => {
+        const parsed = parseSecretReference(text);
+        if (!parsed?.ok) throw new Error(text);
+        return secretIdentity(parsed.reference);
+    };
+
+    it("matches the identity of the reference the source reads", () => {
+        expect(
+            secretSourceIdentity({ type: "env", name: "EUDIPLO_ACME__TOKEN" }),
+        ).toBe(identityOf("${env:EUDIPLO_ACME__TOKEN}"));
+        expect(
+            secretSourceIdentity({
+                type: "vault",
+                mount: "kv",
+                path: "eudiplo/acme/crm",
+                key: "token",
+                version: 3,
+            }),
+        ).toBe(identityOf("${vault:kv/eudiplo/acme/crm#token@1}"));
+    });
+
+    it("is undefined for a stored secret and a source of another shape", () => {
+        expect(secretSourceIdentity({ type: "stored" })).toBeUndefined();
+        expect(secretSourceIdentity({ type: "env" })).toBeUndefined();
+        expect(secretSourceIdentity(undefined)).toBeUndefined();
     });
 });

@@ -12,6 +12,7 @@ import {
     TenantSecretUnknown,
 } from "../domain/tenant-secret.js";
 import { SecretFieldValues } from "./secret-field-values.js";
+import { TenantSecretSourceOwners } from "./tenant-secret-source-owners.js";
 
 const WEBHOOK = "WebhookEndpoint:auth.config.value" as const;
 const PROVIDER = "AttributeProvider:auth.config.value" as const;
@@ -26,6 +27,8 @@ const ref = { secretRef: "crm" };
 function setup(extraPolicy: Record<string, unknown> = {}) {
     const store = memorySecretStore();
     const { secrets, vault } = stubSecretReferences(extraPolicy);
+    // As TenantSecretModule does.
+    secrets.trackSources(new TenantSecretSourceOwners(store.repo));
     return {
         store,
         vault,
@@ -238,11 +241,11 @@ describe("SecretFieldValues", () => {
                 await expect(
                     values.assertAllowed(text, elsewhere),
                 ).rejects.toThrow(
-                    `secret 'crm' is refused: it reads ${text}, which a field can use only by naming the secret: { "secretRef": "crm" }`,
+                    `${text} is refused: it reads the source of the tenant's secret 'crm', which a field can use only by naming the secret: { "secretRef": "crm" }`,
                 );
                 await expect(
                     values.valueOf(text, elsewhere),
-                ).rejects.toBeInstanceOf(TenantSecretRefused);
+                ).rejects.toBeInstanceOf(SecretReferenceRefusedError);
             }
             expect(stub.reads).toBe(0);
 

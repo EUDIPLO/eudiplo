@@ -3,6 +3,7 @@ import { SecretReferenceRefusedError } from "../domain/secret-errors.js";
 import type { SecretUse } from "../domain/secret-use.js";
 import { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
+import type { SecretSourceOwners } from "../ports/secret-source-owners.js";
 import type { SecretResolver } from "./secret-resolver.js";
 
 export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
@@ -16,6 +17,11 @@ export const SECRET_REFERENCES = Symbol("SECRET_REFERENCES");
  * policy that lets each tenant name its own variables, `EUDIPLO_<TENANT>__…`.
  * Constructed without a resolver, as in tests, every value is a literal,
  * also text that looks like a reference.
+ *
+ * For a tenant, a reference that reads the source of one of the tenant's
+ * secrets is refused in every field ({@link trackSources}): a field uses
+ * such a value only by naming the secret (`{ "secretRef": "<id>" }`), whose
+ * `uses` and `destinations` then decide where it goes.
  */
 export class SecretReferences {
     constructor(private readonly resolver?: SecretResolver) {}
@@ -32,6 +38,15 @@ export class SecretReferences {
      */
     reserve(reservations: SecretReservations): void {
         this.resolver?.reserve(reservations);
+    }
+
+    /**
+     * Has every later check and read for a tenant also refuse a reference
+     * that reads the source of one of the tenant's secrets, which `owners`
+     * looks up at that moment. The instance has no such secrets.
+     */
+    trackSources(owners: SecretSourceOwners): void {
+        this.resolver?.trackSources(owners);
     }
 
     /**
@@ -57,11 +72,12 @@ export class SecretReferences {
      * passes.
      *
      * @throws SecretReferenceInvalidError when it is a malformed reference
-     * @throws SecretReferenceRefusedError when the policy refuses it for `use`
+     * @throws SecretReferenceRefusedError when the policy refuses it for
+     * `use`, or it reads the source of one of the tenant's secrets
      */
-    assertAllowed(value: string, use: SecretUse): void {
+    async assertAllowed(value: string, use: SecretUse): Promise<void> {
         if (this.resolver && this.isReference(value))
-            this.resolver.check(value, use);
+            await this.resolver.check(value, use);
     }
 
     /**
@@ -89,19 +105,13 @@ export class SecretReferences {
     /**
      * The value of the reference `text` for a secret the tenant of
      * `use.scope` defined itself: checked as {@link assertOwn} for the field
-     * of `use`, then read.
+     * of `use`, then read. The one read of a secret's source that is not
+     * refused for being that source.
      *
-     * @throws what {@link assertOwn} and {@link SecretResolver.resolve} throw
+     * @throws what {@link SecretResolver.resolveOwn} throws
      */
     async valueOfOwn(text: string, use: SecretUse): Promise<SecretValue> {
-        const resolver = this.ownResolver(text);
-        if (use.scope.type !== "tenant")
-            throw new SecretReferenceRefusedError(
-                text,
-                "only a tenant defines secrets of its own",
-            );
-        resolver.checkOwn(text, use.scope.tenantId, [use.field]);
-        return resolver.resolve(text, use);
+        return this.ownResolver(text).resolveOwn(text, use);
     }
 
     /**

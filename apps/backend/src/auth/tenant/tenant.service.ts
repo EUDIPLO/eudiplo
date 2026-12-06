@@ -199,7 +199,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
                 return false;
             }
 
-            this.assertStatusListPublication(
+            await this.assertStatusListPublication(
                 tenantId,
                 validationResult.data.statusListPublication,
             );
@@ -285,7 +285,7 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         }
 
         try {
-            this.assertStatusListPublication(
+            await this.assertStatusListPublication(
                 tenantId,
                 validationResult.data.statusListPublication,
             );
@@ -587,12 +587,12 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
      *
      * @throws BadRequestException naming the field
      */
-    private assertStatusListPublication(
+    private async assertStatusListPublication(
         tenantId: string,
         target: StatusListPublication | undefined,
-    ): void {
+    ): Promise<void> {
         if (target)
-            assertStatusListPublicationTarget(
+            await assertStatusListPublicationTarget(
                 this.secrets,
                 this.outboundUrlPolicy,
                 tenantId,

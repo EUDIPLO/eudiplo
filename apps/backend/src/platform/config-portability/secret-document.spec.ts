@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { stubSecretReferences } from "../../../test/secrets/secret-test-sources.js";
+import {
+    secretSourceOwners,
+    stubSecretReferences,
+} from "../../../test/secrets/secret-test-sources.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import {
     normalizedSecretSpec,
@@ -117,6 +120,26 @@ describe("secretDocumentValue", () => {
                 "${vault:kv/eudiplo/other/crm#token}",
             ),
         ).rejects.toThrow(/^Secret 'crm': /);
+    });
+
+    it("refuses the source of another secret of the tenant, which only that secret reads", async () => {
+        const { secrets, vault } = stubSecretReferences();
+        vault.values.set("kv/eudiplo/acme/crm#token", "from-vault");
+        secrets.trackSources(
+            secretSourceOwners({
+                acme: { "crm-vault": "${vault:kv/eudiplo/acme/crm#token}" },
+            }),
+        );
+
+        await expect(
+            secretDocumentValue(
+                secrets,
+                "acme",
+                "crm",
+                "${vault:kv/eudiplo/acme/crm#token}",
+            ),
+        ).rejects.toThrow(/^Secret 'crm': .*\{ "secretRef": "crm-vault" \}/);
+        expect(vault.reads).toBe(0);
     });
 
     it("takes the text as the value where no reference is read", async () => {

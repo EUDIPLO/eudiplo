@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { stubSecretReferences } from "../../../test/secrets/secret-test-sources.js";
 import { SecretReferences } from "../../platform/secrets/application/secret-references.js";
 import type { SecretResolver } from "../../platform/secrets/application/secret-resolver.js";
 import { SecretReferenceRefusedError } from "../../platform/secrets/domain/secret-errors.js";
@@ -82,28 +83,28 @@ describe("status list publication target", () => {
         ).toBe("secret");
     });
 
-    test("checks the endpoint against the outbound URL policy", () => {
-        expect(() =>
+    test("checks the endpoint against the outbound URL policy", async () => {
+        await expect(
             assertStatusListPublicationTarget(
                 new SecretReferences(),
                 { refusedUrl: () => "Outbound URL must use HTTPS" },
                 "t",
                 TARGET,
             ),
-        ).toThrow(
+        ).rejects.toThrow(
             "statusListPublication.endpoint: Outbound URL must use HTTPS",
         );
-        expect(() =>
+        await expect(
             assertStatusListPublicationTarget(
                 new SecretReferences(),
                 allowAll,
                 "t",
                 { ...TARGET, secretAccessKey: REDACTED_SECRET },
             ),
-        ).toThrow("no value is stored");
+        ).rejects.toThrow("no value is stored");
     });
 
-    test("checks a secret reference for the tenant, field and endpoint", () => {
+    test("checks a secret reference for the tenant, field and endpoint", async () => {
         const uses: unknown[] = [];
         const resolver = {
             check: (_value: string, use: unknown) => {
@@ -114,14 +115,14 @@ describe("status list publication target", () => {
                 );
             },
         } as unknown as SecretResolver;
-        expect(() =>
+        await expect(
             assertStatusListPublicationTarget(
                 new SecretReferences(resolver),
                 allowAll,
                 "acme",
                 { ...TARGET, secretAccessKey: "${vault:kv/x#y}" },
             ),
-        ).toThrow("statusListPublication.secretAccessKey");
+        ).rejects.toThrow("statusListPublication.secretAccessKey");
         expect(uses).toEqual([
             {
                 scope: { type: "tenant", tenantId: "acme" },
@@ -129,6 +130,33 @@ describe("status list publication target", () => {
                 destination: "https://s3.example",
             },
         ]);
+    });
+
+    test("refuses a reference to the source of a secret of the tenant", async () => {
+        const { secrets } = stubSecretReferences();
+        secrets.trackSources({
+            ownerOf: async (tenantId, reference) =>
+                tenantId === "acme" &&
+                reference.source === "vault" &&
+                reference.path === "eudiplo/acme/s3"
+                    ? "s3-key"
+                    : undefined,
+        });
+
+        await expect(
+            assertStatusListPublicationTarget(secrets, allowAll, "acme", {
+                ...TARGET,
+                secretAccessKey: "${vault:kv/eudiplo/acme/s3#key}",
+            }),
+        ).rejects.toThrow(
+            /statusListPublication\.secretAccessKey: .*\{ "secretRef": "s3-key" \}/,
+        );
+        await expect(
+            assertStatusListPublicationTarget(secrets, allowAll, "acme", {
+                ...TARGET,
+                secretAccessKey: "${vault:kv/eudiplo/acme/other#key}",
+            }),
+        ).resolves.toBeUndefined();
     });
 
     test("the fingerprint changes with the place, not the credentials", () => {

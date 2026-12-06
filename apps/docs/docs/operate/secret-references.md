@@ -224,7 +224,8 @@ Inside a tenant, every client that may write a secret field can name any
 reference of the namespace there, whatever role guards the field that names
 it now. A client with `presentation:manage` can set a webhook endpoint's API
 key to the reference of an upstream client secret and send its value to its
-own server. Three exceptions are built in. The tenant's
+own server. Three exceptions are built in, and they hold for every secret
+field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's `kms.json`
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
@@ -237,9 +238,10 @@ configuration, no field
 outside the KMS configuration may name a reference of the tenant's own
 namespace, because EUDIPLO cannot tell which secrets the file names. A
 reference that one of the tenant's [secrets](secrets.md#sources) reads is
-kept to that secret in the API key of a webhook endpoint or attribute
-provider and in an upstream client secret: these fields can only name the
-secret. For any other secret that only some clients of a tenant may use,
+kept to that secret: no secret field of the tenant may name it, and a field
+written before the secret existed fails when its value is used and sends
+nothing. The fields that can name a secret do so with
+`{ "secretRef": "<id>" }`. For any other secret that only some clients of a tenant may use,
 define a [secret of the tenant](secrets.md) with a stored value, or use a
 `bound` grant instead of the namespace.
 
@@ -297,7 +299,10 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
 secret references of every tenant folder against the tenant's own variables
 and Vault secrets and, with a `secret-policy.json` in the folder (or
 `--secret-policy <file>`), against its bound grants
-([validate in CI](configuration-as-code.md#validate-in-ci)). It takes the
+([validate in CI](configuration-as-code.md#validate-in-ci)). It also refuses
+a reference to the source of a secret document in the same tenant folder
+(`secrets/*.json`); secrets that exist only on the backend are checked when
+the folder is imported. It takes the
 Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment; without it,
 every Vault reference is refused, as on a backend without Vault.
 `eudiplo config secret-policy suggest ./config` prints the variables to

@@ -1,7 +1,10 @@
 import { tenantVariablePrefix } from "@eudiplo/config-format/tenant-placeholders.js";
 import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
-import { envSource } from "../../../../../test/secrets/secret-test-sources.js";
+import {
+    envSource,
+    secretSourceOwners,
+} from "../../../../../test/secrets/secret-test-sources.js";
 import { SecretPolicy } from "../../../../platform/secrets/application/secret-policy.js";
 import { SecretReferences } from "../../../../platform/secrets/application/secret-references.js";
 import {
@@ -97,6 +100,7 @@ function setup(ownVariables = true, hideReasons = false, failBuild = false) {
         );
     return {
         adapter,
+        secrets,
         built,
         retired,
         sign,
@@ -168,6 +172,32 @@ describe("ReferencedKmsAdapter", () => {
         expect(health.error).not.toContain("EUDIPLO_ACME__VAULT_TOKEN");
         expect(health.error).not.toMatch(/no grant|tenant 'acme'/);
         expect(built).toHaveLength(1);
+    });
+
+    it("fails closed once a secret of the tenant reads the credential's source, logging no value", async () => {
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+        try {
+            const { sign, secrets } = setup();
+            // Stored before the tenant defined the secret.
+            expect(await sign()).toBe("first");
+            secrets.trackSources(
+                secretSourceOwners({ acme: { "vault-token": reference } }),
+            );
+
+            const error = await sign().catch((e: unknown) => e);
+            expect(error).toBeInstanceOf(KmsCredentialError);
+            expect(error).toMatchObject({ kind: "refused" });
+            expect(((error as Error).cause as Error).message).toMatch(
+                /\{ "secretRef": "vault-token" \}/,
+            );
+            const logged = warn.mock.calls.map((call) => String(call[0]));
+            expect(logged.join("\n")).toMatch(/"secretRef": "vault-token"/);
+            expect(logged.join("\n")).not.toContain("first");
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it("logs the reference and the reason of a refused reference once per health check", async () => {

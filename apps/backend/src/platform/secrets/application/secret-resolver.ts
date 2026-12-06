@@ -12,7 +12,8 @@ import type { SecretUse } from "../domain/secret-use.js";
 import type { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource } from "../ports/secret-source.js";
-import type { SecretPolicy } from "./secret-policy.js";
+import type { SecretSourceOwners } from "../ports/secret-source-owners.js";
+import { type SecretPolicy, secretSourceRefusal } from "./secret-policy.js";
 
 export interface SecretResolverOptions {
     /** How long a value is used without asking the source again. */
@@ -93,6 +94,10 @@ function remember<T>(map: Map<string, T>, key: string, value: T, max: number) {
  * that the operator no longer grants, or that is used in another field or
  * sent to another address, fails although it was resolved before.
  *
+ * For a tenant, a reference that reads the source of one of the tenant's
+ * secrets is refused as well ({@link SecretSourceOwners}), also when it is
+ * cached: only the secret itself reads it ({@link resolveOwn}).
+ *
  * A failed read holds back only its own reference during the cooldown, so
  * a tenant whose reference fails does not stop the reads of others.
  */
@@ -103,6 +108,7 @@ export class SecretResolver {
     private readonly coolingUntil = new Map<string, number>();
     private readonly now: () => number;
     private readonly reservations: SecretReservations[] = [];
+    private owners?: SecretSourceOwners;
     /** Asks every reservation, the first that names a kind decides. */
     private readonly reserved: SecretReservations = {
         reservedFor: (reference, use) => {
@@ -130,12 +136,38 @@ export class SecretResolver {
     }
 
     /**
+     * Has every later check and read for a tenant also ask `owners` whether
+     * one of the tenant's secrets reads the reference.
+     */
+    trackSources(owners: SecretSourceOwners): void {
+        this.owners = owners;
+    }
+
+    /**
      * Checks that `use` may name the reference, without reading it.
      *
      * @throws SecretReferenceInvalidError when `text` is no valid reference
-     * @throws SecretReferenceRefusedError when the policy refuses it
+     * @throws SecretReferenceRefusedError when the policy refuses it, or it
+     * reads the source of one of the tenant's secrets
      */
-    check(text: string, use: SecretUse): SecretReference {
+    async check(text: string, use: SecretUse): Promise<SecretReference> {
+        const reference = this.checkPolicy(text, use);
+        if (use.scope.type === "tenant" && this.owners) {
+            const owner = await this.owners.ownerOf(
+                use.scope.tenantId,
+                reference,
+            );
+            if (owner !== undefined)
+                throw new SecretReferenceRefusedError(
+                    text,
+                    secretSourceRefusal(owner),
+                );
+        }
+        return reference;
+    }
+
+    /** {@link check} without the tenant's secrets. */
+    private checkPolicy(text: string, use: SecretUse): SecretReference {
         const reference = parse(text);
         const reason = this.policy.refusal(reference, use, this.reserved);
         if (reason) throw new SecretReferenceRefusedError(text, reason);
@@ -169,7 +201,30 @@ export class SecretResolver {
      * the last value is older than the TTL plus the stale window
      */
     async resolve(text: string, use: SecretUse): Promise<SecretValue> {
-        const reference = this.check(text, use);
+        return this.fetch(await this.check(text, use));
+    }
+
+    /**
+     * The value of the reference `text` for a secret the tenant of
+     * `use.scope` defined itself, read for the field of `use`: checked as
+     * {@link checkOwn} and against the policy for `use`, but not refused for
+     * being the source of a secret of the tenant, since it is that secret's.
+     *
+     * @throws SecretReferenceRefusedError when `use` is not a tenant's
+     * @throws what {@link checkOwn} and {@link resolve} throw otherwise
+     */
+    async resolveOwn(text: string, use: SecretUse): Promise<SecretValue> {
+        if (use.scope.type !== "tenant")
+            throw new SecretReferenceRefusedError(
+                text,
+                "only a tenant defines secrets of its own",
+            );
+        this.checkOwn(text, use.scope.tenantId, [use.field]);
+        return this.fetch(this.checkPolicy(text, use));
+    }
+
+    /** The value of a reference that passed the checks. */
+    private async fetch(reference: SecretReference): Promise<SecretValue> {
         // The policy refuses a reference without a source.
         const source = this.policy.source(reference.source)!;
         const key = reference.reference;

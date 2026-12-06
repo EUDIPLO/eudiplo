@@ -993,7 +993,7 @@ export class ConfigBundleService {
                 result.document.kind === "KmsConfig" &&
                 !startupFolder &&
                 !skipped
-                    ? this.kmsTenantConfigService.refusedSetting(
+                    ? await this.kmsTenantConfigService.refusedSetting(
                           tenantId,
                           result.document.spec,
                       )

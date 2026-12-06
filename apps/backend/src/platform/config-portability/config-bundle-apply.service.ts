@@ -1078,7 +1078,7 @@ export class ConfigBundleApplyService {
         write: () => unknown,
     ): Promise<void> {
         if (!fromRequest) {
-            write();
+            await write();
             return;
         }
         await this.kmsKeyOwnershipService.replaceTenantFile(

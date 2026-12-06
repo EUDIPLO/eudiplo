@@ -7,6 +7,8 @@ import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-pol
 import {
     SecretPolicy,
     SecretPolicyError,
+    secretIdentity,
+    secretSourceRefusal,
 } from "@eudiplo/config-format/secret-policy.js";
 import { parseSecretPolicyFile } from "@eudiplo/config-format/secret-policy-file.js";
 import {
@@ -77,13 +79,17 @@ export interface FileSecretField {
  * stores the resources, with its reasons: malformed references, and those
  * the policy does not grant to the field's scope. `kmsSecrets` are the
  * secrets the tenant's `kms.json` names, which no other field of the
- * tenant may name. A literal value is not checked. Messages name the
- * reference only when it is well-formed, never a value.
+ * tenant may name. `secretSources` maps the identity of each source a
+ * secret document of the folder reads (`secretIdentity`) to the secret's
+ * ID: a field can use that source only by naming the secret. A literal
+ * value is not checked. Messages name the reference only when it is
+ * well-formed, never a value.
  */
 export function secretReferenceIssues(
     fields: readonly FileSecretField[],
     policy: SecretPolicy,
     kmsSecrets: ReadonlySet<string>,
+    secretSources: ReadonlyMap<string, string> = new Map(),
 ): ValidationIssue[] {
     const reservations = {
         reservedFor: kmsReservedFor.bind(undefined, kmsSecrets),
@@ -99,11 +105,13 @@ export function secretReferenceIssues(
                     message: `a malformed ${parsed.source} reference: ${parsed.message}`,
                 },
             ];
-        const reason = policy.refusal(
-            parsed.reference,
-            field.use,
-            reservations,
-        );
+        const owner =
+            field.use.scope.type === "tenant"
+                ? secretSources.get(secretIdentity(parsed.reference))
+                : undefined;
+        const reason =
+            policy.refusal(parsed.reference, field.use, reservations) ??
+            (owner === undefined ? undefined : secretSourceRefusal(owner));
         return reason
             ? [
                   {

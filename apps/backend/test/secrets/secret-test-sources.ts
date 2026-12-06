@@ -10,8 +10,10 @@ import {
     DEFAULT_SECRET_RESOLVER_OPTIONS,
     SecretResolver,
 } from "../../src/platform/secrets/application/secret-resolver.js";
+import { secretIdentity } from "../../src/platform/secrets/domain/secret-identity.js";
 import { SecretValue } from "../../src/platform/secrets/domain/secret-value.js";
 import type { SecretSource } from "../../src/platform/secrets/ports/secret-source.js";
+import type { SecretSourceOwners } from "../../src/platform/secrets/ports/secret-source-owners.js";
 
 /** Test helper: the parsed form of a reference that must be valid. */
 export function reference(text: string): SecretReference {
@@ -75,4 +77,21 @@ export function stubSecretReferences(extra: Record<string, unknown> = {}) {
         ),
     );
     return { secrets, vault };
+}
+
+/**
+ * Test helper: the tenants' secrets that read a source, as
+ * `{ <tenant>: { <secret ID>: <reference> } }`, compared by identity as
+ * TenantSecretSourceOwners does.
+ */
+export function secretSourceOwners(
+    owned: Record<string, Record<string, string>>,
+): SecretSourceOwners {
+    return {
+        ownerOf: async (tenantId, read) =>
+            Object.entries(owned[tenantId] ?? {}).find(
+                ([, text]) =>
+                    secretIdentity(reference(text)) === secretIdentity(read),
+            )?.[0],
+    };
 }

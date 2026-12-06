@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { Inject, Module, type OnModuleInit } from "@nestjs/common";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
@@ -13,6 +13,7 @@ import {
     SecretFieldValues,
 } from "./application/secret-field-values.js";
 import { SECRET_USAGE, SecretUsage } from "./application/secret-usage.js";
+import { TenantSecretSourceOwners } from "./application/tenant-secret-source-owners.js";
 import { TenantSecretEntity } from "./entities/tenant-secret.entity.js";
 import {
     TENANT_SECRET_REPOSITORY,
@@ -23,7 +24,8 @@ import { TenantSecretService } from "./tenant-secret.service.js";
 
 /**
  * The secrets a tenant defines (`/api/secrets`), and their values for the
- * fields that name them.
+ * fields that name them. Before any request, every secret field refuses a
+ * reference that reads the source of one of its tenant's secrets.
  */
 @Module({
     imports: [
@@ -53,4 +55,17 @@ import { TenantSecretService } from "./tenant-secret.service.js";
     ],
     exports: [SECRET_FIELD_VALUES, SECRET_USAGE, TenantSecretService],
 })
-export class TenantSecretModule {}
+export class TenantSecretModule implements OnModuleInit {
+    constructor(
+        @Inject(TENANT_SECRET_REPOSITORY)
+        private readonly repository: TenantSecretRepository,
+        @Inject(SECRET_REFERENCES)
+        private readonly references: SecretReferences,
+    ) {}
+
+    onModuleInit(): void {
+        this.references.trackSources(
+            new TenantSecretSourceOwners(this.repository),
+        );
+    }
+}
