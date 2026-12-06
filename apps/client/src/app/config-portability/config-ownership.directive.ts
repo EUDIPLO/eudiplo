@@ -172,7 +172,13 @@ export class ConfigOwnershipDirective implements OnInit, OnChanges, DoCheck, OnD
       return;
     }
     const action = this.matTooltip?.trim();
-    this.tooltip.message = action ? `${action}. ${this.lockReason}` : this.lockReason;
+    if (!action) {
+      this.tooltip.message = this.lockReason;
+      return;
+    }
+    // A host tooltip that is a sentence already ends in its own punctuation.
+    const separator = /[.?!]$/.test(action) ? ' ' : '. ';
+    this.tooltip.message = `${action}${separator}${this.lockReason}`;
   }
 
   private async refresh(): Promise<void> {

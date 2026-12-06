@@ -65,6 +65,17 @@ describe('singleDocumentBundle', () => {
     ]);
   });
 
+  it('names a secret by its ID', async () => {
+    const document = {
+      $schema: schema('SecretConfigFile'),
+      spec: { id: 'crm-key', uses: [], source: { type: 'env', name: 'EUDIPLO_ACME__CRM' } },
+    };
+    const bundle = await singleDocumentBundle(document, 'acme');
+    expect(bundle.manifest.resources).toMatchObject([
+      { kind: 'Secret', id: 'crm-key', sha256: await expectedSha256(document) },
+    ]);
+  });
+
   it('says why a registrar configuration cannot be imported any more', async () => {
     await expect(
       singleDocumentBundle({ $schema: schema('RegistrarConfigFile', 1), spec: {} }, 'acme')
