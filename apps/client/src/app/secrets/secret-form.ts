@@ -37,6 +37,14 @@ const NAMEABLE_FIELDS: readonly SecretField[] = [
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
 ];
 
+/** Whether the field can name a secret today; the backend resolves none for the others yet. */
+export function canNameSecret(field: string): boolean {
+  return (NAMEABLE_FIELDS as readonly string[]).includes(field);
+}
+
+/** Shown with a field that cannot name a secret yet, wherever the chosen fields are listed. */
+export const CANNOT_NAME_YET = 'Cannot name a secret yet';
+
 /** The fields as the form offers them: those that can name a secret first, then the others. */
 export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[] }[] = [
   {
@@ -44,7 +52,7 @@ export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[
     fields: SECRET_FIELDS.filter((field) => NAMEABLE_FIELDS.includes(field)),
   },
   {
-    label: 'Cannot name a secret yet',
+    label: CANNOT_NAME_YET,
     fields: SECRET_FIELDS.filter((field) => !NAMEABLE_FIELDS.includes(field)),
   },
 ];
@@ -52,6 +60,15 @@ export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[
 /** The name the page shows for a field; a field this client does not know shows as it is. */
 export function secretFieldLabel(field: string): string {
   return fieldLabels[field as SecretField] ?? field;
+}
+
+/**
+ * The field's name where only text shows it, such as the closed select or a list badge: a field
+ * that cannot name a secret yet says so, as its group in the select does.
+ */
+export function secretFieldText(field: string): string {
+  const label = secretFieldLabel(field);
+  return canNameSecret(field) ? label : `${label} (${CANNOT_NAME_YET.toLowerCase()})`;
 }
 
 export const SOURCE_LABELS: Record<SecretSourceType, string> = {
@@ -65,6 +82,24 @@ export const MAX_DESTINATIONS = 20;
 
 /** A secret ID: lowercase letters, digits, `_` and `-`, at most 63 characters. */
 export const SECRET_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+
+/**
+ * IDs the backend accepts but whose page cannot be opened: `/secrets/create` is the create form.
+ * `edit` is no such word, since `/secrets/edit` and `/secrets/edit/edit` still match `:id`.
+ */
+const RESERVED_SECRET_IDS: readonly string[] = ['create'];
+
+/** Refuses an ID that is a route word of the secrets pages, saying why. */
+export const secretIdRouteValidator: ValidatorFn = (
+  control: AbstractControl
+): ValidationErrors | null => {
+  const value = (control.value as string | null) ?? '';
+  return RESERVED_SECRET_IDS.includes(value)
+    ? {
+        reserved: `"${value}" cannot be an ID: /secrets/${value} opens the create form, so the secret would have no page`,
+      }
+    : null;
+};
 
 /** An environment variable name the backend accepts. */
 export const ENV_NAME_PATTERN = /^[A-Z0-9_]{1,255}$/;

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { describeListStates } from '../../common/base-async-list.testing';
 import { grantEveryRole } from '../../common/role-lock.testing';
+import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { SecretService } from '../secret.service';
 import { SecretListComponent } from './secret-list.component';
 
@@ -50,7 +51,10 @@ describe('SecretListComponent', () => {
       TestBed.resetTestingModule();
     });
 
-    async function render(service: Partial<SecretService>) {
+    async function render(
+      service: Partial<SecretService>,
+      ownership?: Partial<ConfigOwnershipService>
+    ) {
       const snackBar = { open: vi.fn() };
       TestBed.configureTestingModule({
         imports: [SecretListComponent],
@@ -66,6 +70,7 @@ describe('SecretListComponent', () => {
             },
           },
           { provide: MatSnackBar, useValue: snackBar },
+          ...(ownership ? [{ provide: ConfigOwnershipService, useValue: ownership }] : []),
         ],
       });
       const fixture = TestBed.createComponent(SecretListComponent);
@@ -81,6 +86,39 @@ describe('SecretListComponent', () => {
     const ids = (page: HTMLElement) =>
       [...page.querySelectorAll('a.item-link')].map((link) => link.textContent?.trim());
 
+    it('locks Edit and Delete of a file-managed secret and says why', async () => {
+      const get = vi.fn(async (_kind: string, id: string) =>
+        id === 'crm-key'
+          ? ({ ownership: 'file-managed', source: 'folder:acme' } as never)
+          : undefined
+      );
+      const getById = vi.fn();
+      const remove = vi.fn();
+      const { fixture, page, component } = await render({ getById, delete: remove }, { get });
+      const action = (label: string) => page.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        for (const label of ['Edit secret crm-key', 'Delete secret crm-key']) {
+          expect(action(label).getAttribute('aria-disabled'), label).toBe('true');
+          expect(action(label).classList, label).toContain('config-managed-action');
+        }
+      });
+      // The other secret is not managed.
+      for (const label of ['Edit secret billing', 'Delete secret billing']) {
+        expect(action(label).classList, label).not.toContain('config-managed-action');
+      }
+      expect(action('Delete secret crm-key').getAttribute('aria-description')).toBe(
+        'Managed by folder:acme, read-only'
+      );
+
+      const deleteSecret = vi.spyOn(component, 'deleteSecret');
+      action('Delete secret crm-key').click();
+      expect(deleteSecret).not.toHaveBeenCalled();
+      expect(getById).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+    });
+
     it('lists the secrets by ID with source, fields and origins, and never a value', async () => {
       const { page } = await render({});
       const rows = [...page.querySelectorAll('tr.mat-mdc-row')];
@@ -94,7 +132,11 @@ describe('SecretListComponent', () => {
       ]);
       expect(
         [...rows[0].querySelectorAll('.role-badge')].map((badge) => badge.textContent?.trim())
-      ).toEqual(['Attribute provider: API key', 'API client: client secret']);
+        // A field that cannot name a secret yet says so, as its group in the form does.
+      ).toEqual([
+        'Attribute provider: API key',
+        'API client: client secret (cannot name a secret yet)',
+      ]);
       expect(
         rows[0].querySelector('.destinations .badge.status-warning')?.textContent?.trim()
       ).toBe('Any address');
