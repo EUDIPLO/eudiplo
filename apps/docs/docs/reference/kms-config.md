@@ -37,10 +37,17 @@ The servers of its providers must pass the outbound URL policy
 Unlike configuration import files, `kms.json` has no `${VAR:default}` syntax. `defaultProvider` must match a provider `id`, and
 provider IDs must be unique.
 
+`tenants` of a provider is a setting of the global file only, the operator's
+KMS catalogue: it lists the tenants that may use the provider, and every
+tenant may when it is left out. A tenant file or `PUT` body that sets it is
+rejected. A `db` provider takes no `tenants`, and the default provider
+(`defaultProvider`, else `db`) must have none
+([assign providers to tenants](../operate/kms.md#assign-providers-to-tenants)).
+
 Both files are either the bare content below, which unlike other files of a
 configuration folder is still accepted because the backend writes the tenant's
 file in that form, or a `KmsConfig` document with
-`$schema` (`https://eudiplo.dev/schemas/v2/KmsConfigFile.schema.json`, older
+`$schema` (`https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json`, older
 versions are migrated) and the content in `spec`; see
 [Document envelope](config-bundle-format.md#document-envelope). A document of
 another kind is rejected.

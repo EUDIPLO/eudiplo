@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { kmsProviderAssignedTo } from "@eudiplo/config-format/kms-catalogue.js";
 import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -8,6 +9,7 @@ import { TENANT_VARIABLE_NAMESPACES } from "../../../platform/secrets/applicatio
 import {
     createValidationException,
     findRefusedEnvPlaceholderIssues,
+    type ValidationIssue,
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import {
@@ -74,6 +76,8 @@ export class KmsConfigService {
     private readonly logger = new Logger(KmsConfigService.name);
     private readonly globalConfig: KmsConfig;
     private readonly tenantConfigCache = new Map<string, TenantKmsSnapshot>();
+    /** The providers of the global file each tenant may use, by tenant. */
+    private readonly catalogueCache = new Map<string, KmsConfig>();
     private readonly tenantAllowances: TenantKmsAllowances;
 
     constructor(
@@ -172,12 +176,68 @@ export class KmsConfigService {
         return this.getConfig(tenantId).providers;
     }
 
+    /**
+     * The configuration of the tenant: the providers of the global file
+     * assigned to it (getCatalogue) with the tenant's own file over them.
+     * Without a tenant, for the instance and the startup, the global file
+     * with every provider.
+     */
     getConfig(tenantId?: string): KmsConfig {
         if (!tenantId) {
             return this.globalConfig;
         }
 
         return this.getTenantSnapshot(tenantId).config;
+    }
+
+    /**
+     * The global file, the operator's KMS catalogue, as the tenant sees it:
+     * only the providers whose `tenants` list the tenant or that list none.
+     * The providers are the global file's objects, so that
+     * KmsProviderRegistry still tells them from the tenant's own. Without a
+     * tenant, the whole global file.
+     */
+    getCatalogue(tenantId?: string): KmsConfig {
+        if (!tenantId) return this.globalConfig;
+        let catalogue = this.catalogueCache.get(tenantId);
+        if (!catalogue) {
+            catalogue = {
+                ...this.globalConfig,
+                providers: this.globalConfig.providers.filter((provider) =>
+                    kmsProviderAssignedTo(provider, tenantId),
+                ),
+            };
+            this.catalogueCache.set(tenantId, catalogue);
+        }
+        return catalogue;
+    }
+
+    /**
+     * Whether `providerId` names a provider of the global file that is not
+     * assigned to the tenant (its `tenants` do not list it) and that no
+     * provider of the tenant's own file replaces. Only for messages about
+     * key chains the tenant already has on such a provider: a request that
+     * names a new provider gets the answer for an unknown one, so that a
+     * tenant does not learn of the providers of others.
+     */
+    isUnassignedCatalogueProvider(
+        providerId: string,
+        tenantId: string,
+    ): boolean {
+        const provider = this.globalConfig.providers.find(
+            (candidate) => candidate.id === providerId,
+        );
+        if (!provider || kmsProviderAssignedTo(provider, tenantId)) {
+            return false;
+        }
+        try {
+            return !this.getProviders(tenantId).some(
+                (candidate) => candidate.id === providerId,
+            );
+        } catch {
+            // The tenant's file does not load: its reason is the one to give.
+            return false;
+        }
     }
 
     /**
@@ -238,8 +298,9 @@ export class KmsConfigService {
         tenantId: string,
         text: string | null,
     ): TenantKmsSnapshot {
+        const catalogue = this.getCatalogue(tenantId);
         if (text === null) {
-            return { text, file: null, config: this.globalConfig };
+            return { text, file: null, config: catalogue };
         }
         const source = `tenant '${tenantId}' kms.json`;
         let spec: unknown;
@@ -259,7 +320,7 @@ export class KmsConfigService {
                 text,
                 file,
                 config: mergeConfigs(
-                    this.globalConfig,
+                    catalogue,
                     this.resolveTenantConfig(spec, source, tenantId),
                 ),
             };
@@ -303,15 +364,21 @@ export class KmsConfigService {
             return defaultConfig();
         }
 
+        const source = "global kms.json";
         try {
             const raw = readFileSync(globalPath, "utf8");
-            const source = "global kms.json";
             return parseResolvedKmsConfig(
                 parseKmsConfigFile(raw, source, { type: "instance" }),
                 source,
                 (name) => refusedConfigVariable(name, "global"),
             );
-        } catch (err) {
+        } catch (caught) {
+            // The schema's issues in the message, which the startup shows.
+            const issues = validationIssuesOf(caught);
+            const err =
+                issues.length > 0
+                    ? kmsConfigIssuesException(source, issues)
+                    : caught;
             this.logger.warn(
                 `Failed to read global kms.json at ${globalPath}: ${
                     err instanceof Error ? err.message : String(err)
@@ -389,6 +456,7 @@ export class KmsConfigService {
                     .filter(
                         (issue) =>
                             issue.code === "missing_aws_credentials" ||
+                            issue.code === "refused_catalogue_setting" ||
                             ((issue.code === "refused_server_file" ||
                                 issue.code === "refused_outbound_url") &&
                                 !HOLDS_PLACEHOLDER.test(
@@ -419,6 +487,16 @@ export class KmsConfigService {
 }
 
 const HOLDS_PLACEHOLDER = /\$\{[A-Z0-9_]+\}/;
+
+/** The issues of a validation exception, else none. */
+function validationIssuesOf(error: unknown): ValidationIssue[] {
+    const response = (
+        error as { getResponse?: () => { errors?: unknown } } | undefined
+    )?.getResponse?.();
+    return Array.isArray(response?.errors)
+        ? (response.errors as ValidationIssue[])
+        : [];
+}
 
 function defaultConfig(): KmsConfig {
     return {

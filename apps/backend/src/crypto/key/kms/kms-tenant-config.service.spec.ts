@@ -118,7 +118,11 @@ describe("KmsTenantConfigService", () => {
                     key === "CONFIG_FOLDER" ? "/config" : undefined,
                 ),
             } as any,
-            { getConfig, invalidateTenantCache: vi.fn() } as any,
+            {
+                getConfig,
+                getCatalogue: () => global,
+                invalidateTenantCache: vi.fn(),
+            } as any,
             { invalidateTenant: vi.fn() } as any,
             envSecrets({}),
         );

@@ -239,9 +239,12 @@ For a tenant or global `kms.json`, the backend refuses such a reference when
 a key operation uses it rather than at startup; the validator reports it
 all the same. `validate tenants` checks the references of the global
 `kms.json` in the configuration folder with the rules of the instance and
-reports them as `instance (global kms.json)`; it does not validate that
-file further. The JSON report holds the result in `instance` (`valid`,
-`errors[]`), and `valid` and `summary.errors` count it. The CLI
+reports them as `instance (global kms.json)`. Of the rest of that file it
+checks only `tenants` of its providers (a non-empty list of tenant IDs, none
+on a `db` or the default provider) and warns about an ID without a tenant
+folder ([assign providers to tenants](kms.md#assign-providers-to-tenants)).
+The JSON report holds the result in `instance` (`valid`, `errors[]`,
+`warnings[]`), and `valid` and `summary.errors` count it. The CLI
 checks the policy file with the backend's rules and stops on a file the
 backend would refuse. It cannot see two things the backend checks at
 startup: a grant or reference that names a setting of EUDIPLO itself, and

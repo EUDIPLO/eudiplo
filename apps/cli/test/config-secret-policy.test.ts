@@ -210,7 +210,11 @@ describe("eudiplo config validate: secret references against the secret policy",
 
         expect(passed).toBe(0);
         const report = JSON.parse(output.stdout);
-        expect(report.instance).toEqual({ valid: true, errors: [] });
+        expect(report.instance).toEqual({
+            valid: true,
+            errors: [],
+            warnings: [],
+        });
         expect(
             report.tenants.map((tenant: { id: string }) => tenant.id),
         ).toEqual(["acme"]);

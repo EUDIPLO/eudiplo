@@ -1,3 +1,5 @@
+import { TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
+import { kmsCatalogueIssues } from "@eudiplo/config-format/kms-catalogue.js";
 import { z } from "zod";
 import {
     booleanField,
@@ -134,6 +136,24 @@ const BaseKmsProviderConfigSchema = z.strictObject({
             "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
         examples: ["ES256"],
     }),
+    tenants: withMeta(
+        z
+            .array(
+                z
+                    .string()
+                    .regex(
+                        TENANT_ID_PATTERN,
+                        "Tenant ID must use lowercase letters, digits, '-' and '_', start with a letter or digit and have at most 63 characters.",
+                    ),
+            )
+            .min(1)
+            .optional(),
+        {
+            description:
+                "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+            examples: [["tenant-a", "tenant-b"]],
+        },
+    ),
 });
 
 export const DbKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
@@ -385,6 +405,10 @@ export const KmsConfigSchema = z
                     message: `defaultAlgorithm '${provider.defaultAlgorithm}' is not in algorithms (${provider.algorithms.join(", ")})`,
                 });
             }
+        }
+
+        for (const issue of kmsCatalogueIssues(config)) {
+            ctx.addIssue({ code: "custom", ...issue });
         }
 
         if (

@@ -44,7 +44,7 @@ import {
 export const CONFIG_FORMATS = {
     Tenant: { slug: "tenant", file: "TenantConfigFile", version: 6 },
     Client: { slug: "client", file: "ClientConfigFile", version: 4 },
-    KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 2 },
+    KmsConfig: { slug: "kms-config", file: "KmsConfigFile", version: 3 },
     KeyChain: { slug: "key-chain", file: "KeyChainConfigFile", version: 5 },
     KeyChainDefaults: {
         slug: "key-chain-defaults",
@@ -203,7 +203,8 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * added, v4 for `authorizationServer`, which KeyChain v4 added, v5 for
  * `credentialHeaders`, which KeyChain v5 added), and a KMS configuration with a provider that sets
  * `algorithms` or `defaultAlgorithm`, which KmsConfig v2 added and which the
- * tenant `kms.json` is saved as, key chain defaults
+ * tenant `kms.json` is saved as, or `tenants`, which KmsConfig v3 added for
+ * the global `kms.json`, key chain defaults
  * with `authorizationServer`, which KeyChainDefaults v2 added, and a tenant
  * `info.json` with `defaultAccessKeyChainId`, which TenantConfig v2 added, or
  * with `defaultKeyChains`, which TenantConfig v3 replaced it with (TenantConfig
@@ -276,12 +277,13 @@ export function bareFileVersion(
         return "defaultAccessKeyChainId" in spec ? 2 : 1;
     }
     if (kind === "KmsConfig") {
-        const providers = Array.isArray(spec.providers) ? spec.providers : [];
+        const providers = (
+            Array.isArray(spec.providers) ? spec.providers : []
+        ).filter(object);
+        if (providers.some((provider) => "tenants" in provider)) return 3;
         return providers.some(
             (provider) =>
-                typeof provider === "object" &&
-                provider !== null &&
-                ("algorithms" in provider || "defaultAlgorithm" in provider),
+                "algorithms" in provider || "defaultAlgorithm" in provider,
         )
             ? 2
             : 1;
@@ -1227,6 +1229,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // v2 only adds the optional provider fields algorithms and
         // defaultAlgorithm: a v1 spec is a valid v2 spec, whose providers keep
         // their default algorithms.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "kms-config-v3-tenants",
+        kind: "KmsConfig",
+        from: 2,
+        to: 3,
+        // v3 only adds the optional provider field tenants, which assigns a
+        // provider of the global kms.json to some tenants: a v2 spec is a
+        // valid v3 spec, whose providers every tenant keeps using.
         migrate: (spec) => ({ spec }),
     },
     {

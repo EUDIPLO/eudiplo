@@ -230,16 +230,25 @@ export class KmsTenantConfigService {
     /**
      * The effective configuration for API responses. Tenant providers are
      * shown as stored (credentials redacted, placeholders kept); providers of
-     * the global configuration only with their non-secret settings.
+     * the global configuration only with their non-secret settings, only
+     * those assigned to the tenant and without their `tenants`, which name
+     * other tenants.
      */
     getEffectiveConfigView(tenantId: string): KmsConfig {
         // Throws the reason when the stored tenant file does not load.
         this.getEffectiveConfig(tenantId);
         // Built from the stored tenant file, never from its resolved form: a
         // resolved value is an environment variable of the backend.
-        const globalView = redactKmsConfig(this.kmsConfigService.getConfig(), {
-            keepEnvPlaceholders: false,
-        });
+        const catalogue = this.kmsConfigService.getCatalogue(tenantId);
+        const globalView = redactKmsConfig(
+            {
+                ...catalogue,
+                providers: catalogue.providers.map(
+                    ({ tenants: _tenants, ...provider }) => provider,
+                ),
+            },
+            { keepEnvPlaceholders: false },
+        );
         const tenantView = this.getTenantConfigView(tenantId);
         return tenantView ? mergeConfigs(globalView, tenantView) : globalView;
     }

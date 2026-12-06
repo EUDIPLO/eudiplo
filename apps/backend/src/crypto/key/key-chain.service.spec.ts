@@ -62,7 +62,10 @@ function serviceFor(entity: KeyChainEntity, providerType: string) {
     service.keyChainRepository = {
         findOne: vi.fn().mockResolvedValue(entity),
     };
-    service.kmsRegistry = { resolve: () => ({ type: providerType }) };
+    service.kmsRegistry = {
+        resolve: () => ({ type: providerType }),
+        resolveForKeyChain: () => ({ type: providerType }),
+    };
     service.certBuilder = { splitPemChain: (pem: string) => [pem] };
     return service as KeyChainService;
 }
@@ -991,8 +994,10 @@ describe("KeyChainService.deleteUnreferenced", () => {
             delete: vi.fn().mockResolvedValue(undefined),
         };
         const deleteKey = vi.fn();
+        const adapter = { capabilities: { canDelete: true }, deleteKey };
         service.kmsRegistry = {
-            resolve: () => ({ capabilities: { canDelete: true }, deleteKey }),
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
         };
         service.logger = { log: vi.fn(), warn: vi.fn() };
         const references = new KeyChainReferences();

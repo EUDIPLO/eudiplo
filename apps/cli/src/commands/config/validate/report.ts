@@ -28,6 +28,10 @@ export function buildJsonReport(all: TenantValidationResult[]) {
                   instance: {
                       valid: instance.valid,
                       errors: issueJson(instance),
+                      warnings: instance.warnings.map((warning) => ({
+                          file: warning.file,
+                          message: warning.message,
+                      })),
                   },
               }
             : {}),
