@@ -34,6 +34,7 @@ import {
     tenantVariableRefusal,
 } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
+    filePointer,
     isObject,
     readSecretFieldPlaceholders,
     specOf,
@@ -91,7 +92,8 @@ interface ScannedFile {
     /** Relative to the configuration folder. */
     file: string;
     scope: SecretScope;
-    fields: SecretFieldValue[];
+    /** With `pointer`, the field's JSON pointer from the root of the file. */
+    fields: Array<SecretFieldValue & { pointer: string }>;
     /** The variables of `${VAR}` placeholders outside secret fields. */
     variables: Set<string>;
     /** For a kms.json: the secrets it names. */
@@ -101,19 +103,23 @@ interface ScannedFile {
 /** The identifiers of a tenant kms.json, which may hold no placeholder. */
 const KMS_IDENTIFIER = /^(?:defaultProvider|providers\[\d+\]\.id)$/;
 
-/** Every string of `node` with its path as `secretFieldValues` writes it. */
+/**
+ * Every string of `node` with its path as `secretFieldValues` writes it,
+ * and as keys and indexes.
+ */
 function strings(
     node: unknown,
     path = "",
-): Array<{ path: string; value: string }> {
-    if (typeof node === "string") return [{ path, value: node }];
+    at: (string | number)[] = [],
+): Array<{ path: string; at: (string | number)[]; value: string }> {
+    if (typeof node === "string") return [{ path, at, value: node }];
     if (Array.isArray(node))
         return node.flatMap((item, index) =>
-            strings(item, `${path}[${index}]`),
+            strings(item, `${path}[${index}]`, [...at, index]),
         );
     if (isObject(node))
         return Object.entries(node).flatMap(([key, item]) =>
-            strings(item, path ? `${path}.${key}` : key),
+            strings(item, path ? `${path}.${key}` : key, [...at, key]),
         );
     return [];
 }
@@ -168,9 +174,16 @@ async function scanFile(
     // backend reads it, in a kms.json too.
     const read = readSecretFieldPlaceholders(kind, payload, scope);
     for (const issue of read.issues)
-        problems.push({ file, path: issue.path, message: issue.message });
+        problems.push({
+            file,
+            path: filePointer(payload, issue.at),
+            message: issue.message,
+        });
     const spec = specOf(read.payload);
-    const fields = secretFieldValues(kind, spec, scope);
+    const fields = secretFieldValues(kind, spec, scope).map((field) => ({
+        ...field,
+        pointer: filePointer(read.payload, field.at),
+    }));
     // Secret fields hold references, not templates; those with a default
     // are reported above.
     const secretPaths = new Set([
@@ -180,14 +193,14 @@ async function scanFile(
     const variables = new Set<string>();
     // The global kms.json may name any variable.
     if (scope.type === "tenant")
-        for (const { path, value } of strings(spec)) {
+        for (const { path, at, value } of strings(spec)) {
             if (secretPaths.has(path)) continue;
             const named = placeholderVariables(value, kms);
             // No variable name makes these work; the backend refuses them.
             if (kms && named.length > 0 && KMS_IDENTIFIER.test(path)) {
                 problems.push({
                     file,
-                    path,
+                    path: filePointer(read.payload, at),
                     message:
                         "the identifiers of a tenant kms.json cannot hold a placeholder",
                 });
@@ -474,7 +487,7 @@ export async function suggestSecretPolicy(
                 // The value is not repeated: it may be a secret.
                 problems.push({
                     file: file.file,
-                    path: field.path,
+                    path: field.pointer,
                     message: `a malformed ${parsed.source} reference: ${parsed.message}`,
                 });
                 continue;
@@ -506,7 +519,7 @@ export async function suggestSecretPolicy(
             else
                 problems.push({
                     file: file.file,
-                    path: field.path,
+                    path: field.pointer,
                     message: `${reference.reference} is refused: ${reason}`,
                 });
         }

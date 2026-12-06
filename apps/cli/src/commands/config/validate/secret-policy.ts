@@ -69,6 +69,8 @@ export function readSecretPolicy(
 /** A secret field of a file, for {@link secretReferenceIssues}. */
 export interface FileSecretField {
     file: string;
+    /** JSON pointer of the field from the root of the file. */
+    path: string;
     field: SecretFieldValue;
 }
 
@@ -88,14 +90,14 @@ export function secretReferenceIssues(
     const reservations = {
         reservedFor: kmsReservedFor.bind(undefined, kmsSecrets),
     };
-    return fields.flatMap(({ file, field }) => {
+    return fields.flatMap(({ file, path, field }) => {
         const parsed = parseSecretReference(field.value);
         if (!parsed) return [];
         if (!parsed.ok)
             return [
                 {
                     file,
-                    path: field.path,
+                    path,
                     message: `a malformed ${parsed.source} reference: ${parsed.message}`,
                 },
             ];
@@ -108,7 +110,7 @@ export function secretReferenceIssues(
             ? [
                   {
                       file,
-                      path: field.path,
+                      path,
                       message: `${parsed.reference.reference} is refused: ${reason}`,
                   },
               ]

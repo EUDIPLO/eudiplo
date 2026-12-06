@@ -55,3 +55,20 @@ export function readSecretFieldPlaceholders(
     }
     return { payload, issues: [] };
 }
+
+/**
+ * The JSON pointer of the value at `at` of a file's spec, from the root of
+ * the file (`/spec/auth/config/value` in a document, `/providers/0/pin` in
+ * a bare `kms.json`), as every issue of the CLI writes its path.
+ */
+export function filePointer(
+    payload: unknown,
+    at: readonly (string | number)[],
+): string {
+    return [...(isConfigDocument(payload) ? ["spec"] : []), ...at]
+        .map(
+            (segment) =>
+                `/${String(segment).replaceAll("~", "~0").replaceAll("/", "~1")}`,
+        )
+        .join("");
+}
