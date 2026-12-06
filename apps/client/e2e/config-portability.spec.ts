@@ -454,3 +454,42 @@ test('plans a placeholder in a secret field as a secret reference', async ({ pag
   await expect(page.locator('div.issue', { hasText: 'SECRET_REQUIRED' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Apply bundle' })).toBeEnabled();
 });
+
+// A new stored secret needs its value: a Secret document without one is blocked.
+test('blocks a new stored secret without its value', async ({ page }) => {
+  const tenant = await createTenant();
+  await openConfigPortability(page, tenant);
+  const document = {
+    $schema: 'https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json',
+    metadata: { generation: 1 },
+    spec: {
+      id: 'crm-key',
+      uses: ['WebhookEndpoint:auth.config.value'],
+      destinations: ['https://crm.example'],
+      allowAnyDestination: false,
+      source: { type: 'stored' },
+    },
+  };
+  const bundle = endpointBundle(tenant.id, endpointSpec);
+  bundle.manifest.resources = [
+    {
+      kind: 'Secret',
+      id: 'crm-key',
+      $schema: document.$schema,
+      path: 'secrets/crm-key.json',
+      sha256: createHash('sha256').update(JSON.stringify(document)).digest('hex'),
+      ownership: 'unmanaged',
+      generation: 1,
+    },
+  ];
+  bundle.documents = [document as never];
+
+  await submitBundle(page, bundle);
+
+  await expect(page.getByText('Resolve blocking issues before import')).toBeVisible();
+  const issue = page.locator('div.issue', { hasText: 'SECRET_VALUE_REQUIRED' });
+  await expect(issue).toHaveCount(1);
+  await expect(issue).toContainText('/spec/source/value');
+  await expect(page.locator('td.mat-column-action').filter({ hasText: 'blocked' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Apply bundle' })).toBeDisabled();
+});

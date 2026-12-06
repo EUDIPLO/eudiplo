@@ -6,6 +6,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angul
 import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { SecretService } from '../secret.service';
 import { SecretCreateComponent } from './secret-create.component';
 
@@ -31,7 +32,8 @@ const shop = {
 async function render(
   id: string | null,
   service: Partial<SecretService>,
-  query: Record<string, string> = {}
+  query: Record<string, string> = {},
+  ownership?: Partial<ConfigOwnershipService>
 ) {
   const snackBar = { open: vi.fn() };
   const navigate = vi.fn().mockResolvedValue(true);
@@ -50,6 +52,7 @@ async function render(
         },
       },
       { provide: MatSnackBar, useValue: snackBar },
+      ...(ownership ? [{ provide: ConfigOwnershipService, useValue: ownership }] : []),
     ],
   }).compileComponents();
   TestBed.inject(Router).navigate = navigate;
@@ -62,11 +65,17 @@ async function render(
 }
 
 /** Renders the edit page of `secret` once it has loaded. */
-async function renderEdit(secret: SecretResponseDto, service: Partial<SecretService> = {}) {
-  const rendered = await render(secret.id, {
-    getById: vi.fn().mockResolvedValue(secret),
-    ...service,
-  });
+async function renderEdit(
+  secret: SecretResponseDto,
+  service: Partial<SecretService> = {},
+  ownership?: Partial<ConfigOwnershipService>
+) {
+  const rendered = await render(
+    secret.id,
+    { getById: vi.fn().mockResolvedValue(secret), ...service },
+    {},
+    ownership
+  );
   await vi.waitFor(() => expect(rendered.component.loaded).toBeDefined());
   rendered.fixture.detectChanges();
   return rendered;
@@ -76,6 +85,78 @@ describe('SecretCreateComponent', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
+  });
+
+  it('locks Update of a file-managed secret and says why', async () => {
+    const replace = vi.fn();
+    // Every secret comes from a tenant folder.
+    const get = vi.fn(async () => ({ ownership: 'file-managed', source: 'folder:acme' }) as never);
+    const { fixture, page, component } = await renderEdit(stored, { replace }, { get });
+    const update = [...page.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (button) => button.textContent?.trim() === 'Update'
+    )!;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(update.getAttribute('aria-disabled')).toBe('true');
+      expect(page.querySelector('app-config-ownership-notice')?.textContent).toContain(
+        'Managed by a configuration bundle'
+      );
+    });
+    expect(update.classList).toContain('config-managed-action');
+    expect(get).toHaveBeenCalledWith('Secret', 'crm-key');
+
+    component.form.patchValue({ description: 'changed' });
+    update.click();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('shows no lock notice and no lock on Create, which has no resource yet', async () => {
+    const get = vi.fn(async () => ({ ownership: 'file-managed' }) as never);
+    const { fixture, page } = await render(null, {}, {}, { get });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(page.querySelector('app-config-ownership-notice')).toBeNull();
+    const create = [...page.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find(
+      (button) => button.textContent?.trim() === 'Create'
+    )!;
+    expect(create.classList).not.toContain('config-managed-action');
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('refuses the ID create, whose page would be the create form, and says why', async () => {
+    const { component } = await render(null, {});
+    const { id } = component.form.controls;
+    id.setValue('create');
+    id.markAsTouched();
+    expect(id.hasError('reserved')).toBe(true);
+    expect(component.fieldError('id')).toBe(
+      '"create" cannot be an ID: /secrets/create opens the create form, so the secret would have no page'
+    );
+    // `edit` still has its page: /secrets/edit matches the secret's route.
+    id.setValue('edit');
+    expect(id.valid).toBe(true);
+  });
+
+  it('marks chosen fields that cannot name a secret yet, and says when only such are chosen', async () => {
+    const { fixture, page, component } = await render(null, {});
+    const hint = () =>
+      [...page.querySelectorAll('mat-hint')].find((element) =>
+        element.textContent?.includes('None of these fields can name a secret yet')
+      );
+
+    component.form.controls.uses.setValue(['Client:secret']);
+    fixture.detectChanges();
+    expect(component.selectedFieldLabels).toBe(
+      'API client: client secret (cannot name a secret yet)'
+    );
+    expect(hint()).toBeDefined();
+
+    component.form.controls.uses.setValue(['Client:secret', webhook]);
+    fixture.detectChanges();
+    expect(component.selectedFieldLabels).toBe(
+      'API client: client secret (cannot name a secret yet), Webhook endpoint: API key'
+    );
+    expect(hint()).toBeUndefined();
   });
 
   it('creates a stored secret with a password field and opens its page', async () => {
@@ -171,10 +252,37 @@ describe('SecretCreateComponent', () => {
 
     await vi.waitFor(() =>
       expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
-        'Failed to create secret: source: the secret policy grants the tenant no environment variable'
+        'Failed to create secret. Check the highlighted fields.'
       )
     );
+    // A reason without a reference in front of it stands under the field as it is.
+    expect(component.form.controls.source.controls.name.getError('server')).toBe(
+      'The secret policy grants the tenant no environment variable'
+    );
     expect(component.saving).toBe(false);
+  });
+
+  it('keeps a refused stored source in the snackbar, since no field names it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const create = vi.fn().mockRejectedValue({
+      statusCode: 400,
+      message: 'source: only a tenant defines secrets of its own',
+    });
+    const { component, snackBar } = await render(null, { create });
+    component.form.patchValue({ id: 'crm-key', uses: [webhook], source: { value: 's3cret' } });
+    component.destinations.at(0).setValue('https://crm.example');
+    component.onSubmit();
+
+    await vi.waitFor(() =>
+      expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+        'Failed to create secret: source: only a tenant defines secrets of its own'
+      )
+    );
+    const { source } = component.form.controls;
+    for (const name of ['value', 'name', 'mount', 'path', 'key'] as const) {
+      expect(source.controls[name].hasError('server'), name).toBe(false);
+      expect(source.controls[name].touched, name).toBe(false);
+    }
   });
 
   it('edits a stored secret without showing or sending its value', async () => {
@@ -551,13 +659,16 @@ describe('SecretCreateComponent', () => {
 
   it('puts a refused source under the field that names it and focuses that field', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const refusal = (reason: string) => ({
+    // The backend names the reference, which the user never typed, before the reason.
+    const refusal = (reference: string, reason: string) => ({
       statusCode: 400,
       error: 'Bad Request',
-      message: `source: ${reason}`,
+      message: `source: ${reference} is refused: ${reason}`,
     });
-    const envReason = 'Environment variable OTHER_KEY is not one of this tenant';
-    const create = vi.fn().mockRejectedValueOnce(refusal(envReason));
+    const envReason = 'It is not a variable of this tenant';
+    const create = vi
+      .fn()
+      .mockRejectedValueOnce(refusal('${env:OTHER_KEY}', 'it is not a variable of this tenant'));
     const { fixture, page, component, snackBar } = await render(null, { create });
     const { source } = component.form.controls;
     component.form.patchValue({ id: 'crm-key', uses: [webhook] });
@@ -571,8 +682,9 @@ describe('SecretCreateComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
+    // The snackbar points to the field instead of repeating the reason.
     expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
-      `Failed to create secret: source: ${envReason}`
+      'Failed to create secret. Check the highlighted fields.'
     );
     expect(source.controls.name.getError('server')).toBe(envReason);
     expect(source.controls.name.touched).toBe(true);
@@ -585,8 +697,10 @@ describe('SecretCreateComponent', () => {
     expect(source.controls.name.valid).toBe(true);
 
     // A Vault source shows the reason under the path.
-    const vaultReason = 'Vault path other/crm is not below eudiplo/acme/';
-    create.mockRejectedValueOnce(refusal(vaultReason));
+    const vaultReason = 'It is not below eudiplo/acme/';
+    create.mockRejectedValueOnce(
+      refusal('${vault:kv/other/crm#api_key}', 'it is not below eudiplo/acme/')
+    );
     source.controls.type.setValue('vault');
     source.patchValue({ mount: 'kv', path: 'other/crm', key: 'api_key' });
     fixture.detectChanges();

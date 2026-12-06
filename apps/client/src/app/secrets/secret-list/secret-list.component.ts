@@ -18,6 +18,7 @@ import {
   SECRET_USE_NOTICE,
   secretDeleteConfirmation,
   secretFieldLabel,
+  secretFieldText,
   secretInUseMessage,
   SOURCE_LABELS,
   type Secret,
@@ -46,7 +47,8 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
 })
 export class SecretListComponent extends BaseAsyncListComponent<Secret> {
   readonly writeRoles = SECRET_ROLES;
-  readonly fieldLabel = secretFieldLabel;
+  /** A field that cannot name a secret yet says so in its badge. */
+  readonly fieldText = secretFieldText;
   readonly useNotice = SECRET_USE_NOTICE;
 
   protected readonly loadFailedMessage = 'Failed to load secrets';

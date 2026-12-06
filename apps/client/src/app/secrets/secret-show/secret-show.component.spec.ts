@@ -1,11 +1,15 @@
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { TestBed } from '@angular/core/testing';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { grantEveryRole, grantRoles } from '../../common/role-lock.testing';
+import { ConfigDocumentService } from '../../config-portability/config-document.service';
+import { JwtService } from '../../services/jwt.service';
 import { SecretService } from '../secret.service';
 import { SecretShowComponent } from './secret-show.component';
 
@@ -154,6 +158,109 @@ describe('SecretShowComponent', () => {
           label
         ).toBe(true);
     });
+  });
+
+  const managed = {
+    get: async () =>
+      ({
+        kind: 'Secret',
+        resourceId: 'crm-key',
+        ownership: 'file-managed',
+        source: 'acme/secrets/crm-key.json',
+        generation: 2,
+      }) as never,
+  };
+
+  it('tells how to change the stored value of a managed secret without pointing to Edit', async () => {
+    const unmanaged = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    expect(unmanaged.page.textContent).toContain('to change it, edit the secret and enter a new');
+    TestBed.resetTestingModule();
+
+    // The notice tells how to change the file to a caller who may apply it.
+    vi.spyOn(JwtService.prototype, 'canUseConfigPortability').mockReturnValue(true);
+    const { fixture, page } = await render({ getById: vi.fn().mockResolvedValue(crm) }, managed);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.componentInstance.managed).toBe(true);
+    });
+    expect(page.textContent).toContain('Stored encrypted. It is never shown.');
+    expect(page.textContent).not.toContain('edit the secret and enter a new');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(page.querySelector('app-config-ownership-notice')?.textContent).toContain(
+        'set the environment variable the file names for it'
+      );
+    });
+  });
+
+  it('gives Delete of a managed secret that is in use the lock as its one reason', async () => {
+    const { fixture } = await render(
+      { getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop] }) },
+      managed
+    );
+    const tooltip = fixture.debugElement
+      .query(By.css('button[aria-label="Delete secret"]'))
+      .injector.get(MatTooltip);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(tooltip.message).toBe('Managed by acme/secrets/crm-key.json, read-only');
+    });
+    expect(fixture.componentInstance.deleteBlockedReason).toBe('');
+  });
+
+  it('downloads the configuration from the button between Edit and Delete', async () => {
+    const { fixture, page } = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    const download = vi
+      .spyOn(TestBed.inject(ConfigDocumentService), 'downloadWithFeedback')
+      .mockResolvedValue();
+    const actions = [...page.querySelectorAll('.hero-actions > *')].map((action) =>
+      action.getAttribute('aria-label')
+    );
+    expect(actions).toEqual(['Edit secret', 'Download configuration', 'Delete secret']);
+
+    page.querySelector<HTMLButtonElement>('button[aria-label="Download configuration"]')!.click();
+    fixture.detectChanges();
+    expect(download).toHaveBeenCalledWith('Secret', 'crm-key');
+  });
+
+  it('keeps Download configuration busy while the download runs', async () => {
+    vi.spyOn(ConfigDocumentService.prototype, 'isDownloading').mockReturnValue(true);
+    const { page } = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    const download = page.querySelector('[aria-label="Download configuration"]')!;
+    expect(download.getAttribute('aria-disabled')).toBe('true');
+    expect(download.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('shows the unmanaged view when the ownership lookup fails', async () => {
+    const { fixture, page } = await render(
+      { getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop] }) },
+      { get: () => Promise.reject(new Error('lookup failed')) }
+    );
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.managed).toBe(false);
+    expect(page.textContent).toContain('to change it, edit the secret and enter a new');
+    expect(fixture.componentInstance.deleteBlockedReason).toBe(
+      'In use. Change the entries under Used By first.'
+    );
+  });
+
+  it('hides Download configuration from a caller who may not download it', async () => {
+    const canDownload = vi
+      .spyOn(ConfigDocumentService.prototype, 'canDownload')
+      .mockReturnValue(false);
+    const { page } = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    expect(canDownload).toHaveBeenCalledWith('Secret');
+    expect(page.querySelector('[aria-label="Download configuration"]')).toBeNull();
+  });
+
+  it('marks a field that cannot name a secret yet', async () => {
+    const { page } = await render({
+      getById: vi.fn().mockResolvedValue({ ...crm, uses: [crm.uses[0], 'Client:secret'] }),
+    });
+    const items = [...page.querySelectorAll('.field-list:not(.used-by) li')];
+    expect(items[0].querySelector('.badge')).toBeNull();
+    expect(items[1].querySelector('.badge')?.textContent?.trim()).toBe('Cannot name a secret yet');
   });
 
   it('keeps Delete from a secret that is in use, and says why', async () => {

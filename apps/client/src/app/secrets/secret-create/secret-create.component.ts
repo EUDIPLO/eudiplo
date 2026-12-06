@@ -51,6 +51,7 @@ import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import {
+  canNameSecret,
   ENV_NAME_PATTERN,
   MAX_DESTINATIONS,
   SECRET_USE_NOTICE,
@@ -60,8 +61,10 @@ import {
   SECRET_FIELDS,
   type Secret,
   SECRET_ID_PATTERN,
+  secretIdRouteValidator,
   type SecretField,
   secretFieldLabel,
+  secretFieldText,
   type SecretSourceType,
   type SecretUse,
   secretUsesText,
@@ -124,7 +127,11 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   readonly form = new FormGroup({
     id: new FormControl('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.pattern(SECRET_ID_PATTERN)],
+      validators: [
+        Validators.required,
+        Validators.pattern(SECRET_ID_PATTERN),
+        secretIdRouteValidator,
+      ],
     }),
     description: new FormControl('', {
       nonNullable: true,
@@ -397,10 +404,18 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     return fieldErrorMessage(target, own ?? localMessage);
   }
 
-  /** The names of the chosen fields, as the closed select shows them. */
+  /**
+   * The names of the chosen fields, as the closed select shows them; a field that cannot name a
+   * secret yet says so, since the closed select no longer shows its group.
+   */
   get selectedFieldLabels(): string {
-    const uses = (this.form.get('uses')?.value ?? []) as string[];
-    return uses.map((field) => secretFieldLabel(field)).join(', ');
+    return this.form.controls.uses.value.map(secretFieldText).join(', ');
+  }
+
+  /** Whether fields are chosen and none of them can name a secret yet, so nothing can use it. */
+  get onlyUnnameableFields(): boolean {
+    const uses = this.form.controls.uses.value;
+    return uses.length > 0 && !uses.some(canNameSecret);
   }
 
   /** Message under the value field: too long, or empty when it must be entered. */
@@ -503,33 +518,38 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   }
 
   private saveFailed(error: unknown, verb: 'create' | 'update'): void {
+    const failed = `Failed to ${verb} secret`;
     openErrorSnackBar(
       this.snackBar,
-      showIssuesAtFields(this.form, error, `Failed to ${verb} secret`)
+      // Once the reason stands under its field, the snackbar only points there.
+      this.showSourceRefusal(error)
+        ? `${failed}. Check the highlighted fields.`
+        : showIssuesAtFields(this.form, error, failed)
     );
-    this.showSourceRefusal(error);
     console.error(`Secret ${verb} error:`, error);
   }
 
   /**
-   * The backend refuses a source it may not read with `source: <reason>`, such as a variable
-   * without the tenant's prefix. The reason then also stands under the field that names the
-   * source, until it is edited, and that field takes the focus.
+   * The backend refuses a source it may not read with `source: <reference> is refused: <reason>`,
+   * such as a variable without the tenant's prefix. The reason, without the reference the user
+   * never typed, then stands under the field that names the source until it is edited, and that
+   * field takes the focus. Returns whether it does; a stored source has no such field.
    */
-  private showSourceRefusal(error: unknown): void {
+  private showSourceRefusal(error: unknown): boolean {
     const message = (error as { message?: unknown } | null)?.message;
-    if (typeof message !== 'string' || !message.startsWith('source:')) return;
+    if (typeof message !== 'string' || !message.startsWith('source:')) return false;
     const names: Partial<Record<SecretSourceType, string>> = { env: 'name', vault: 'path' };
     const name = names[this.sourceType];
     const control = name ? this.form.controls.source.get(name) : null;
-    const reason = message.slice('source:'.length).trim();
-    if (!name || !control?.enabled || !reason) return;
+    const reason = sourceRefusalReason(message.slice('source:'.length).trim());
+    if (!name || !control?.enabled || !reason) return false;
     control.setErrors({ ...control.errors, server: reason });
     control.markAsTouched();
     focusFieldToFix(this.injector, () => this.formElement?.nativeElement, {
       field: () =>
         this.formElement?.nativeElement.querySelector<HTMLElement>(`[formcontrolname="${name}"]`),
     });
+    return true;
   }
 
   private buildPayload(): UpdateSecretDto {
@@ -579,6 +599,16 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       validators: [Validators.required, originValidator],
     });
   }
+}
+
+/**
+ * The reason of a refused source without the reference in front of it: `${env:CRM_KEY} is
+ * refused: <reason>` gives `<reason>`, written with a capital letter. A message of another form
+ * stays as it is.
+ */
+function sourceRefusalReason(message: string): string {
+  const reason = /^\$\{[^}]*\} is refused: (.+)$/s.exec(message)?.[1]?.trim() ?? message;
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
 }
 
 /** The index of the first entry that names the same origin as an earlier one. */

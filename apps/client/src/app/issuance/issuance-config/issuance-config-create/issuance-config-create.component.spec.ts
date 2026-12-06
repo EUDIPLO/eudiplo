@@ -1307,4 +1307,18 @@ describe('issuer settings chained server panel', () => {
     expect(input?.value).toBe('gone');
     expect(fields.textContent).toContain('Someone with the secrets:manage role defines secrets.');
   });
+
+  it('does not mark the optional upstream client secret as required when entered as a value', async () => {
+    const { fixture, fields } = await render(['issuance:manage', 'secrets:manage']);
+    const component = fixture.componentInstance;
+    component
+      .chainedGroup(component.authorizationServers.at(0))
+      .get('clientSecretSource')!
+      .setValue('value');
+    fixture.detectChanges();
+
+    const value = fields.querySelector('input[type="password"]');
+    expect(value).not.toBeNull();
+    expect(value?.closest('mat-form-field')?.querySelector('.required-marker')).toBeNull();
+  });
 });
