@@ -159,7 +159,7 @@ import {
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
-import { namedSecretUses } from "./named-secret-uses.js";
+import { type NamedSecretUse, namedSecretUses } from "./named-secret-uses.js";
 import {
     normalizedSecretSpec,
     secretDocumentValue,
@@ -3240,32 +3240,10 @@ export class ConfigBundleService {
                 document.spec,
                 tenantId,
             )) {
-                const id = named.value.secretRef;
-                const planned = written.get(id);
-                let reason: string | undefined;
-                if (planned) {
-                    const refusal = useRefusal(
-                        planned as Parameters<typeof useRefusal>[0],
-                        named.use.field,
-                        named.use.destination,
-                    );
-                    reason =
-                        refusal && new TenantSecretRefused(id, refusal).message;
-                } else {
-                    try {
-                        await this.secretValues.assertAllowed(
-                            named.value,
-                            named.use,
-                        );
-                    } catch (error) {
-                        if (
-                            !(error instanceof TenantSecretUnknown) &&
-                            !(error instanceof TenantSecretRefused)
-                        )
-                            throw error;
-                        reason = error.message;
-                    }
-                }
+                const reason = await this.namedSecretRefusal(
+                    named,
+                    written.get(named.value.secretRef),
+                );
                 if (reason)
                     issues.push(
                         this.block(item, {
@@ -3282,6 +3260,37 @@ export class ConfigBundleService {
             }
         }
         return issues;
+    }
+
+    /**
+     * Why the field `named` may not use the secret it names, or undefined:
+     * judged by `planned`, the secret as this plan writes it, or else by
+     * the secret the tenant has.
+     */
+    private async namedSecretRefusal(
+        named: NamedSecretUse,
+        planned: Record<string, any> | undefined,
+    ): Promise<string | undefined> {
+        const id = named.value.secretRef;
+        if (planned) {
+            const refusal = useRefusal(
+                planned as Parameters<typeof useRefusal>[0],
+                named.use.field,
+                named.use.destination,
+            );
+            return refusal && new TenantSecretRefused(id, refusal).message;
+        }
+        try {
+            await this.secretValues.assertAllowed(named.value, named.use);
+            return undefined;
+        } catch (error) {
+            if (
+                error instanceof TenantSecretUnknown ||
+                error instanceof TenantSecretRefused
+            )
+                return error.message;
+            throw error;
+        }
     }
 
     /**

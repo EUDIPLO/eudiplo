@@ -23,16 +23,29 @@ export function secretSpec(
     return {
         id: secret.id,
         description: secret.description ?? null,
-        uses: [...secret.uses].sort(),
-        destinations: secret.destinations
-            ? [...secret.destinations].sort()
-            : null,
+        uses: sorted(secret.uses),
+        destinations: secret.destinations ? sorted(secret.destinations) : null,
         allowAnyDestination: secret.allowAnyDestination === true,
         source:
             secret.source.type === "stored"
                 ? { type: "stored", value: STORED_SECRET_VALUE }
                 : secret.source,
     };
+}
+
+/** In the same order on every host, whatever its locale. */
+const sorted = (values: readonly string[]) =>
+    [...values].sort((a, b) => Number(a > b) - Number(a < b));
+
+/**
+ * The origins of a document's `destinations` as a secret stores them, or
+ * null when it lists none. Entries that are no origins stay as written:
+ * the plan reports them.
+ */
+function normalizedDestinations(destinations: unknown): unknown {
+    if (!Array.isArray(destinations)) return null;
+    const read = readDestinations(destinations);
+    return "origins" in read ? sorted(read.origins) : destinations;
 }
 
 /**
@@ -43,20 +56,11 @@ export function secretSpec(
 export function normalizedSecretSpec(
     spec: Record<string, any>,
 ): Record<string, unknown> {
-    const destinations = Array.isArray(spec.destinations)
-        ? readDestinations(spec.destinations)
-        : undefined;
     return {
         id: spec.id,
         description: spec.description ?? null,
-        uses: Array.isArray(spec.uses) ? [...new Set(spec.uses)].sort() : [],
-        destinations:
-            destinations === undefined
-                ? null
-                : "origins" in destinations
-                  ? [...destinations.origins].sort()
-                  : // Not origins: the plan reports them; compared as written.
-                    spec.destinations,
+        uses: Array.isArray(spec.uses) ? sorted([...new Set(spec.uses)]) : [],
+        destinations: normalizedDestinations(spec.destinations),
         allowAnyDestination: spec.allowAnyDestination === true,
         source: spec.source,
     };
