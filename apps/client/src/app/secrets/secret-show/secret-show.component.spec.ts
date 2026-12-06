@@ -1,0 +1,281 @@
+import { TestBed } from '@angular/core/testing';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import type { SecretResponseDto } from '@eudiplo/sdk-core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { grantEveryRole, grantRoles } from '../../common/role-lock.testing';
+import { SecretService } from '../secret.service';
+import { SecretShowComponent } from './secret-show.component';
+
+// The tests are about what the actions do; role locks have their own tests.
+beforeEach(() => grantEveryRole());
+
+const crm: SecretResponseDto = {
+  id: 'crm-key',
+  description: 'API key of the CRM',
+  source: { type: 'stored' },
+  uses: ['WebhookEndpoint:auth.config.value'],
+  destinations: ['https://crm.example'],
+  allowAnyDestination: false,
+  valueUpdatedAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+};
+
+const shop = {
+  kind: 'WebhookEndpoint',
+  id: 'shop',
+  description: "webhook endpoint 'shop'",
+} as const;
+const registry = {
+  kind: 'AttributeProvider',
+  id: 'registry',
+  description: "attribute provider 'registry'",
+} as const;
+const upstream = {
+  kind: 'IssuanceConfig',
+  id: 'login',
+  description: "authorization server 'login'",
+} as const;
+
+async function render(service: Partial<SecretService>) {
+  const snackBar = { open: vi.fn() };
+  const navigate = vi.fn().mockResolvedValue(true);
+  await TestBed.configureTestingModule({
+    imports: [SecretShowComponent],
+    providers: [
+      provideRouter([]),
+      { provide: SecretService, useValue: service },
+      {
+        provide: ActivatedRoute,
+        useValue: { snapshot: { paramMap: convertToParamMap({ id: 'crm-key' }) } },
+      },
+      { provide: MatSnackBar, useValue: snackBar },
+    ],
+  }).compileComponents();
+  TestBed.inject(Router).navigate = navigate;
+  const fixture = TestBed.createComponent(SecretShowComponent);
+  fixture.detectChanges();
+  await vi.waitFor(() =>
+    expect(fixture.componentInstance.secret ?? fixture.componentInstance.loadError).toBeTruthy()
+  );
+  fixture.detectChanges();
+  const page = fixture.nativeElement as HTMLElement;
+  return { fixture, page, component: fixture.componentInstance, snackBar, navigate };
+}
+
+describe('SecretShowComponent', () => {
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+  });
+
+  it('shows a stored secret with its fields and origins, and says the value is never shown', async () => {
+    const { page } = await render({ getById: vi.fn().mockResolvedValue(crm) });
+    const text = page.textContent ?? '';
+
+    expect(page.querySelector('h1')?.textContent?.trim()).toBe('Secret: crm-key');
+    expect(text).toContain('API key of the CRM');
+    expect(text).toContain('Stored value');
+    expect(text).toContain('Stored encrypted. It is never shown');
+    expect(text).toContain('Webhook endpoint: API key');
+    expect(text).toContain('WebhookEndpoint:auth.config.value');
+    expect(text).toContain('https://crm.example');
+    expect(page.querySelector('input')).toBeNull();
+    expect(page.querySelector('.info-box[role="note"]')?.textContent).toContain(
+      'Webhook endpoints and attribute providers can name a secret'
+    );
+  });
+
+  it('shows where an environment or Vault secret is read, and that it may go to any address', async () => {
+    const env = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        source: { type: 'env', name: 'CRM_API_KEY' },
+        destinations: null,
+        allowAnyDestination: true,
+        valueUpdatedAt: null,
+      }),
+    });
+    expect(env.page.textContent).toContain('CRM_API_KEY');
+    expect(
+      env.page.querySelector('.any-destination .badge.status-warning')?.textContent?.trim()
+    ).toBe('Any address');
+    expect(env.page.textContent).toContain(
+      'Whoever may write a field that names this secret chooses where the value is sent.'
+    );
+    TestBed.resetTestingModule();
+
+    const vault = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        source: { type: 'vault', mount: 'kv', path: 'eudiplo/crm', key: 'api_key' },
+      }),
+    });
+    const text = vault.page.textContent ?? '';
+    expect(text).toContain('eudiplo/crm');
+    expect(text).toContain('api_key');
+    expect(text).toContain('Latest');
+  });
+
+  it('keeps Delete from a secret that is in use, and says why', async () => {
+    const remove = vi.fn();
+    const { fixture, page } = await render({
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop] }),
+      delete: remove,
+    });
+    const button = page.querySelector<HTMLButtonElement>('button[aria-label="Delete secret"]')!;
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(fixture.componentInstance.deleteBlockedReason).toBe(
+      'In use. Change the entries under Used By first.'
+    );
+    await fixture.componentInstance.deleteSecret();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('shows why the secret could not be loaded and loads it again on Retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const getById = vi
+      .fn()
+      .mockRejectedValueOnce({ statusCode: 404, message: "Secret 'crm-key' not found" })
+      .mockResolvedValue(crm);
+    const { fixture, page } = await render({ getById });
+
+    expect(page.querySelector('[role="alert"]')?.textContent).toContain(
+      "Failed to load secret: Secret 'crm-key' not found"
+    );
+    const retry = [...page.querySelectorAll<HTMLButtonElement>('app-load-error button')].find(
+      (button) => button.textContent?.includes('Retry')
+    )!;
+    retry.click();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(page.querySelector('h1')?.textContent).toContain('crm-key');
+    });
+  });
+
+  it('deletes the secret after confirmation and returns to the list', async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: remove,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await component.deleteSecret();
+
+    expect(confirm).toHaveBeenCalledWith(
+      'Delete secret "crm-key"? Its stored value is deleted with it. This cannot be undone.'
+    );
+    expect(remove).toHaveBeenCalledWith('crm-key');
+    expect(snackBar.open).toHaveBeenCalledWith('Secret deleted', 'Close', { duration: 3000 });
+    expect(navigate).toHaveBeenCalledWith(['../'], expect.anything());
+  });
+
+  it('stays on the page and says why when the delete fails or is declined', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const remove = vi.fn().mockRejectedValue({ statusCode: 500, message: 'x' });
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: remove,
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    await component.deleteSecret();
+    expect(remove).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await component.deleteSecret();
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe('Failed to delete secret: x');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.deleting).toBe(false);
+  });
+  it('says which resources still name the secret when the delete is refused', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const message =
+      "Secret 'crm-key' is used by webhook endpoint 'shop'. Change these first, then delete the secret.";
+    const { component, snackBar, navigate } = await render({
+      getById: vi.fn().mockResolvedValue(crm),
+      delete: vi.fn().mockRejectedValue({ statusCode: 409, message, error: 'Conflict' }),
+    });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await component.deleteSecret();
+
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(`Failed to delete secret: ${message}`);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(component.secret?.id).toBe('crm-key');
+  });
+  it('links the entries that name the secret to their pages, or says that none does', async () => {
+    const used = await render({
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream] }),
+    });
+    expect(
+      [...used.page.querySelectorAll('ul.used-by li a')].map((link) => [
+        link.textContent?.trim(),
+        link.getAttribute('href'),
+      ])
+    ).toEqual([
+      ["webhook endpoint 'shop'", '/webhook-endpoints/shop'],
+      ["attribute provider 'registry'", '/attribute-providers/registry'],
+      ["authorization server 'login'", '/issuance-config'],
+    ]);
+    TestBed.resetTestingModule();
+
+    // A kind a later backend adds is shown as text, and still keeps the secret from deletion.
+    const later = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        usedBy: [{ kind: 'Client', id: 'x', description: "client 'x'" }],
+      }),
+    });
+    const entry = later.page.querySelector('ul.used-by li');
+    expect(entry?.textContent?.trim()).toBe("client 'x'");
+    expect(entry?.querySelector('a')).toBeNull();
+    expect(later.fixture.componentInstance.inUse).toBe(true);
+    TestBed.resetTestingModule();
+
+    const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
+    expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
+      'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
+    );
+  });
+
+  it('shows an entry as text when the caller lacks the role its page needs', async () => {
+    const entries = (page: HTMLElement) =>
+      [...page.querySelectorAll('ul.used-by li')].map((li) => [
+        li.textContent?.trim(),
+        li.querySelector('a')?.getAttribute('href') ?? null,
+      ]);
+    const getById = () => vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream] });
+
+    // Only the secrets: no page of the entries opens.
+    grantRoles(['secrets:manage']);
+    const none = await render({ getById: getById() });
+    expect(entries(none.page)).toEqual([
+      ["webhook endpoint 'shop'", null],
+      ["attribute provider 'registry'", null],
+      ["authorization server 'login'", null],
+    ]);
+    expect(none.component.inUse).toBe(true);
+    TestBed.resetTestingModule();
+
+    // The verifier side reads webhook endpoints, not the issuer's resources.
+    grantRoles(['secrets:manage', 'presentation:read']);
+    const verifier = await render({ getById: getById() });
+    expect(entries(verifier.page)).toEqual([
+      ["webhook endpoint 'shop'", '/webhook-endpoints/shop'],
+      ["attribute provider 'registry'", null],
+      ["authorization server 'login'", null],
+    ]);
+    TestBed.resetTestingModule();
+
+    grantRoles(['secrets:manage', 'issuance:read']);
+    const issuer = await render({ getById: getById() });
+    expect(entries(issuer.page).map(([, href]) => href)).toEqual([
+      '/webhook-endpoints/shop',
+      '/attribute-providers/registry',
+      '/issuance-config',
+    ]);
+  });
+});

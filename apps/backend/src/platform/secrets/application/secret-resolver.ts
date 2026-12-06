@@ -63,6 +63,17 @@ class ReadTimeoutError extends Error {
     }
 }
 
+/** @throws SecretReferenceInvalidError when `text` is no valid reference */
+function parse(text: string): SecretReference {
+    const parsed = parseSecretReference(text);
+    if (!parsed)
+        throw new SecretReferenceInvalidError(
+            "the value is no secret reference",
+        );
+    if (!parsed.ok) throw new SecretReferenceInvalidError(parsed.message);
+    return parsed.reference;
+}
+
 /** Keeps at most `max` entries, dropping the least recently used. */
 function remember<T>(map: Map<string, T>, key: string, value: T, max: number) {
     map.delete(key);
@@ -125,19 +136,28 @@ export class SecretResolver {
      * @throws SecretReferenceRefusedError when the policy refuses it
      */
     check(text: string, use: SecretUse): SecretReference {
-        const parsed = parseSecretReference(text);
-        if (!parsed)
-            throw new SecretReferenceInvalidError(
-                "the value is no secret reference",
-            );
-        if (!parsed.ok) throw new SecretReferenceInvalidError(parsed.message);
-        const reason = this.policy.refusal(
-            parsed.reference,
-            use,
+        const reference = parse(text);
+        const reason = this.policy.refusal(reference, use, this.reserved);
+        if (reason) throw new SecretReferenceRefusedError(text, reason);
+        return reference;
+    }
+
+    /**
+     * Checks that the tenant may define a secret of its own that reads the
+     * reference and may be used in `fields`, without reading it.
+     *
+     * @throws SecretReferenceInvalidError when `text` is no valid reference
+     * @throws SecretReferenceRefusedError when the reference is not one of
+     * the tenant's own, or a kind keeps it from one of the fields
+     */
+    checkOwn(text: string, tenantId: string, fields: readonly string[]): void {
+        const reason = this.policy.ownRefusal(
+            parse(text),
+            tenantId,
+            fields,
             this.reserved,
         );
         if (reason) throw new SecretReferenceRefusedError(text, reason);
-        return parsed.reference;
     }
 
     /**

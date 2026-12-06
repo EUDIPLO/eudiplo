@@ -69,7 +69,7 @@ export const CONFIG_FORMATS = {
     AttributeProvider: {
         slug: "attribute-provider",
         file: "AttributeProviderConfigFile",
-        version: 1,
+        version: 2,
     },
     WebhookEndpoint: {
         slug: "webhook-endpoint",
@@ -164,6 +164,29 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
     });
 }
 
+/** Whether the upstream client secret of an authorization server names a secret. */
+function namesUpstreamSecret(spec: Record<string, unknown>): boolean {
+    const servers = Array.isArray(spec.authorizationServers)
+        ? spec.authorizationServers
+        : [];
+    return servers.some((server) => {
+        const secret = (server as { upstream?: { clientSecret?: unknown } })
+            ?.upstream?.clientSecret;
+        return (
+            typeof secret === "object" && secret !== null && "secretRef" in secret
+        );
+    });
+}
+
+/** Whether the API key of a webhook endpoint or attribute provider names a secret. */
+function namesSecret(spec: Record<string, unknown>): boolean {
+    const value = (spec.auth as { config?: { value?: unknown } } | undefined)
+        ?.config?.value;
+    return (
+        typeof value === "object" && value !== null && "secretRef" in value
+    );
+}
+
 /**
  * The format version that `eudiplo config upgrade` gives a bare file (a spec
  * without envelope). For every bare file that the import of 10.x could read,
@@ -199,7 +222,10 @@ function hasTrustListFormat(spec: Record<string, unknown>): boolean {
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
  * v2 always stops on the missing web site), or with `scheme` or `profile`,
  * which TrustList v3 added and the export of 11.0 writes. A v2 trust list
- * then stops at the v2 -> v3 step, which asks for the scheme.
+ * then stops at the v2 -> v3 step, which asks for the scheme. A file that
+ * names a secret of the tenant (`{ "secretRef": … }`) gets the first version
+ * that allows it: WebhookEndpoint v3 and AttributeProvider v2 for the API
+ * key, IssuanceConfig v8 for an upstream client secret.
  */
 export function bareFileVersion(
     kind: ConfigResourceKind,
@@ -212,7 +238,13 @@ export function bareFileVersion(
         return "type" in spec ? 2 : 1;
     }
     if (kind === "KeyChainDefaults") return "authorizationServer" in spec ? 2 : 1;
-    if (kind === "WebhookEndpoint") return "events" in spec ? 2 : 1;
+    // A file whose API key names a secret of the tenant is from 11.0.
+    if (kind === "WebhookEndpoint") {
+        if (namesSecret(spec)) return 3;
+        return "events" in spec ? 2 : 1;
+    }
+    if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
+    if (kind === "IssuanceConfig") return namesUpstreamSecret(spec) ? 8 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
         if ("scheme" in spec || "profile" in spec) return 3;
@@ -1109,8 +1141,10 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 7,
         to: 8,
         // v8 only adds the optional signedMetadata (signing on or off, the
-        // signing access key chain and the lifetime): a v7 spec is a valid v8
-        // spec whose metadata is signed as before.
+        // signing access key chain and the lifetime) and lets the upstream
+        // client secret of a chained authorization server name a secret of
+        // the tenant (`{ "secretRef": … }`): a v7 spec is a valid v8 spec
+        // whose metadata is signed as before.
         migrate: (spec) => ({ spec }),
     },
     {
@@ -1179,8 +1213,9 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         kind: "Client",
         from: 3,
         to: 4,
-        // v4 only accepts the role issuance:approve (approval of deferred
-        // issuance): a v3 spec is a valid v4 spec.
+        // v4 only accepts two more roles, issuance:approve (approval of
+        // deferred issuance) and secrets:manage: a v3 spec is a valid v4
+        // spec.
         migrate: (spec) => ({ spec }),
     },
     {
@@ -1256,12 +1291,22 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
+        id: "attribute-provider-v2-secret-ref",
+        kind: "AttributeProvider",
+        from: 1,
+        to: 2,
+        // v2 only lets the API key name a secret of the tenant
+        // (`{ "secretRef": … }`): a v1 spec is a valid v2 spec.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "webhook-endpoint-v3-deferred-events",
         kind: "WebhookEndpoint",
         from: 2,
         to: 3,
         // v3 only adds the `deferred.*` events to the values `events` may
-        // list: a v2 spec is a valid v3 spec.
+        // list, and lets the API key name a secret of the tenant
+        // (`{ "secretRef": … }`): a v2 spec is a valid v3 spec.
         migrate: (spec) => ({ spec }),
     },
     {

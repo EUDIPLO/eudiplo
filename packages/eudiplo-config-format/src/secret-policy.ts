@@ -309,12 +309,7 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         reservations?: SecretReservations,
     ): string | undefined {
         const { scope } = use;
-        if (reference.source === "required")
-            return "${required:…} marks a value that must be supplied and has none";
-        const source = this.source(reference.source);
-        if (!source)
-            return `the source '${reference.source}' is not configured on this instance`;
-        const refused = source.refusal(reference, scope.type);
+        const refused = this.sourceRefusal(reference, scope);
         if (refused) return refused;
         if (scope.type === "instance")
             return tenantsOwnProblem(reference, "instance");
@@ -333,6 +328,53 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
             this.bound.get(scope.tenantId) ?? [],
             this.ownHint(reference, scope.tenantId),
         );
+    }
+
+    /**
+     * Why the tenant `tenantId` may not define a secret of its own that
+     * reads `reference` and may be used in `fields`, or undefined when it
+     * may. Only one of the tenant's own references passes, outside the part
+     * kept to private keys: a bound grant lets a tenant use an operator
+     * secret in one field toward one origin, not decide where it goes.
+     * `reservations` are asked for every field.
+     */
+    ownRefusal(
+        reference: SecretReference,
+        tenantId: string,
+        fields: readonly string[],
+        reservations?: SecretReservations,
+    ): string | undefined {
+        const scope: SecretScope = { type: "tenant", tenantId };
+        const refused = this.sourceRefusal(reference, scope);
+        if (refused) return refused;
+        if (this.keyNamespace(reference, tenantId))
+            return `${describeScope(scope)} keeps it to the private keys of key chains (KeyChain:keySource.*.d)`;
+        if (!this.isTenantsOwn(reference, tenantId)) {
+            const hint = this.ownHint(reference, tenantId);
+            return `it is no reference of ${describeScope(scope)} itself${hint ? `; ${hint}` : ""}`;
+        }
+        for (const field of fields) {
+            const reserved = reservationRefusal(
+                reference,
+                { scope, field },
+                reservations,
+            );
+            if (reserved) return reserved;
+        }
+        return undefined;
+    }
+
+    /** Why no grant can let `scope` name `reference`, or undefined. */
+    private sourceRefusal(
+        reference: SecretReference,
+        scope: SecretScope,
+    ): string | undefined {
+        if (reference.source === "required")
+            return "${required:…} marks a value that must be supplied and has none";
+        const source = this.source(reference.source);
+        if (!source)
+            return `the source '${reference.source}' is not configured on this instance`;
+        return source.refusal(reference, scope.type);
     }
 
     /** Whether `reference` is one of the tenant's own references. */

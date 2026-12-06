@@ -1,4 +1,4 @@
-import { Component, type OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, type OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -8,7 +8,14 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { AttributeProviderEntity } from '@eudiplo/sdk-core';
-import { getApiKeyAuthType, getApiKeyHeaderName } from '../../../common/auth-display.util';
+import {
+  getApiKeyAuthType,
+  getApiKeyHeaderName,
+  getApiKeySecretRef,
+  type LooseAuth,
+} from '../../../common/auth-display.util';
+import { JwtService } from '../../../services/jwt.service';
+import { SECRET_ROLES } from '../../../secrets/secret.service';
 import { ConfigDocumentService } from '../../../config-portability/config-document.service';
 import { AttributeProviderService } from '../attribute-provider.service';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
@@ -47,6 +54,8 @@ export class AttributeProviderShowComponent implements OnInit {
   loadError = '';
   /** True while the provider is deleted; Delete waits for it. */
   deleting = false;
+  /** Whether the caller can open the secret the API key names. */
+  readonly canOpenSecrets = inject(JwtService).hasRole(SECRET_ROLES);
 
   constructor(
     private readonly attributeProviderService: AttributeProviderService,
@@ -76,6 +85,11 @@ export class AttributeProviderShowComponent implements OnInit {
 
   getAuthType(): string {
     return getApiKeyAuthType(this.provider?.auth as { type?: string } | undefined);
+  }
+
+  /** The secret the API key names, or null for a stored value or no API key. */
+  get secretRef(): string | null {
+    return getApiKeySecretRef(this.provider?.auth as LooseAuth | undefined);
   }
 
   getAuthHeaderName(): string | null {

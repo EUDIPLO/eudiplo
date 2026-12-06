@@ -1,7 +1,9 @@
 import { of } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
+import { memorySecretStore } from "../../test/secrets/tenant-secret-test-store.js";
 import { InMemoryWebhookOutboxStore } from "../../test/webhook/in-memory-webhook-outbox-store.js";
 import { SecretReferences } from "../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import type { SessionData } from "../session/domain/session-data.js";
 import { SessionStatus } from "../session/domain/session-state.js";
 import { WebhookEventsService } from "./application/webhook-events.service.js";
@@ -23,7 +25,7 @@ function setup() {
         { post } as never,
         policy as never,
         { setContext: vi.fn(), debug: vi.fn(), error: vi.fn() } as never,
-        new SecretReferences(),
+        new SecretFieldValues(memorySecretStore().repo, new SecretReferences()),
     );
     const store = new InMemoryWebhookOutboxStore();
     const outbox = new WebhookOutbox(

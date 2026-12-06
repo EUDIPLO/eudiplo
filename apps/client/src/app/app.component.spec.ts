@@ -145,6 +145,22 @@ describe('AppComponent navigation', () => {
     expect(menuItems(roles).includes('Activity Logs')).toBe(shown);
   });
 
+  // Matches the route guard in app.routes.ts and the backend secrets controller.
+  it.each<[Role[], boolean]>([
+    [['secrets:manage'], true],
+    [['tenant:admin'], true],
+    [['issuance:manage', 'presentation:manage', 'keys:export'], false],
+  ])('lists Secrets under Administration for %j: %s', (roles, shown) => {
+    const nav = renderNav(roles).querySelector('mat-sidenav')!;
+    const titles = Array.from(
+      nav.querySelectorAll('[matListItemTitle]'),
+      (item) => item.textContent?.trim() ?? ''
+    );
+
+    expect(titles.includes('Secrets')).toBe(shown);
+    expect(nav.textContent?.includes('Administration')).toBe(shown);
+  });
+
   it('loads the auth mode once signed in and then hides the entries the instance lacks', async () => {
     let loadedMode: AuthMode | null = null;
     const getConfig = vi.fn(() => {

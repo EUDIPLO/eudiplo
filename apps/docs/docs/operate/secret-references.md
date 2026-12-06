@@ -223,7 +223,7 @@ Inside a tenant, every client that may write a secret field can name any
 reference of the namespace there, whatever role guards the field that names
 it now. A client with `presentation:manage` can set a webhook endpoint's API
 key to the reference of an upstream client secret and send its value to its
-own server. Two exceptions are built in. The tenant's
+own server. Three exceptions are built in. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's `kms.json`
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
@@ -234,9 +234,13 @@ stored before the `kms.json` named it fails when it is sent and sends
 nothing. While the tenant's `kms.json` cannot be read or is no valid KMS
 configuration, no field
 outside the KMS configuration may name a reference of the tenant's own
-namespace, because EUDIPLO cannot tell which secrets the file names. For any
-other secret that only some clients of a tenant may use, use a `bound` grant
-instead of the namespace.
+namespace, because EUDIPLO cannot tell which secrets the file names. A
+reference that one of the tenant's [secrets](secrets.md#sources) reads is
+kept to that secret in the API key of a webhook endpoint or attribute
+provider and in an upstream client secret: these fields can only name the
+secret. For any other secret that only some clients of a tenant may use,
+define a [secret of the tenant](secrets.md) with a stored value, or use a
+`bound` grant instead of the namespace.
 
 - `tenants.<id>` names one tenant; there is no entry for every tenant.
 - Exports name a tenant's secrets `${env:EUDIPLO_<TENANT>__…}`, its own
@@ -369,6 +373,9 @@ eudiplo config secret-policy suggest ./config
   key operation of a KMS provider fails, with `409` or `503` through the key
   chain API ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). The log
   names the reference and the reason, never the value.
+
+A tenant can also define secrets as resources of their own:
+[Secrets of a tenant](secrets.md).
 
 ## What EUDIPLO shows
 

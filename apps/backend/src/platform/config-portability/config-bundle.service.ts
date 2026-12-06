@@ -105,6 +105,15 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import { isSecretRef } from "../secrets/domain/secret-field-value.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../secrets/tenant-secrets/domain/tenant-secret.js";
 import {
     clientSecretValue,
     referenceWithoutPolicy,
@@ -147,6 +156,7 @@ import {
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { namedSecretUses } from "./named-secret-uses.js";
 import { SecretFieldReferenceError } from "./secret-field-reference.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
@@ -335,6 +345,8 @@ export class ConfigBundleService {
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
     ) {}
 
     /**
@@ -1057,6 +1069,14 @@ export class ConfigBundleService {
                     );
                 if (certificateIssues.length > 0) {
                     itemIssues.push(...certificateIssues);
+                    action = "blocked";
+                }
+                const secretIssues = await this.namedSecretIssues(
+                    tenantId,
+                    result.document,
+                );
+                if (secretIssues.length > 0) {
+                    itemIssues.push(...secretIssues);
                     action = "blocked";
                 }
                 const algorithmIssue = this.keyChainAlgorithmIssue(
@@ -3031,6 +3051,8 @@ export class ConfigBundleService {
                         ? item.slice(1)
                         : item;
                 // A reference is no secret: the export keeps it as written.
+                // Nor is the ID of a secret of the tenant.
+                if (isSecretRef(stored)) return stored;
                 if (typeof stored === "string" && this.secrets.isShown(stored))
                     return stored;
                 const secret = exportedSecret(
@@ -3139,6 +3161,43 @@ export class ConfigBundleService {
 
     private assertBundle(bundle: ConfigBundle): void {
         assertConfigBundle(bundle);
+    }
+
+    /**
+     * The fields of a document that name a secret the tenant does not have,
+     * or one that is not meant for the field or its address
+     * (`NAMED_SECRET_REFUSED`): saving the document would be refused. A
+     * bundle carries no secrets, so the tenant must have them before.
+     */
+    private async namedSecretIssues(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<ConfigMigrationIssue[]> {
+        const resource = { kind: document.kind, id: resourceId(document) };
+        const issues: ConfigMigrationIssue[] = [];
+        for (const named of namedSecretUses(
+            document.kind,
+            document.spec,
+            tenantId,
+        )) {
+            try {
+                await this.secretValues.assertAllowed(named.value, named.use);
+            } catch (error) {
+                if (
+                    !(error instanceof TenantSecretUnknown) &&
+                    !(error instanceof TenantSecretRefused)
+                )
+                    throw error;
+                issues.push({
+                    severity: "error",
+                    code: "NAMED_SECRET_REFUSED",
+                    path: named.path,
+                    message: `${error.message}. Define the secret in the tenant before you apply this document.`,
+                    resource,
+                });
+            }
+        }
+        return issues;
     }
 
     /**

@@ -74,4 +74,35 @@ describe("SecretReferences", () => {
             SecretMissingError,
         );
     });
+
+    describe("assertOwn", () => {
+        const scope = "acme";
+        const fields = ["WebhookEndpoint:auth.config.value"];
+
+        it("accepts a reference of the tenant's namespace without reading it", () => {
+            const { secrets, vault } = stubSecretReferences();
+
+            secrets.assertOwn(own, scope, fields);
+
+            expect(vault.reads).toBe(0);
+        });
+
+        it("refuses a reference outside it, a malformed one, and every one without a policy", () => {
+            const { secrets } = stubSecretReferences();
+
+            expect(() =>
+                secrets.assertOwn(
+                    "${vault:kv/eudiplo/other/x#y}",
+                    scope,
+                    fields,
+                ),
+            ).toThrow(SecretReferenceRefusedError);
+            expect(() =>
+                secrets.assertOwn("${vault:kv}", scope, fields),
+            ).toThrow(SecretReferenceInvalidError);
+            expect(() =>
+                new SecretReferences().assertOwn(own, scope, fields),
+            ).toThrow(/secret sources are not read here/);
+        });
+    });
 });

@@ -85,6 +85,11 @@ export class AttributeProviderController {
         description:
             "The tenant already has an attribute provider with this ID. Change it with PATCH.",
     })
+    @ApiResponse({
+        status: 400,
+        description:
+            "The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.",
+    })
     @ApiBody({ type: CreateAttributeProviderDto })
     async create(
         @Body() dto: CreateAttributeProviderDto,
@@ -109,6 +114,11 @@ export class AttributeProviderController {
         type: AttributeProviderEntity,
     })
     @ApiResponse({ status: 404, description: "Attribute provider not found" })
+    @ApiResponse({
+        status: 400,
+        description:
+            "The request is invalid, the URL is refused by the outbound URL policy, or the API key names a secret (`secretRef`) or secret reference that this field may not use for this URL. The message names the reason.",
+    })
     @ApiBody({ type: UpdateAttributeProviderDto })
     async update(
         @Param("id") id: string,

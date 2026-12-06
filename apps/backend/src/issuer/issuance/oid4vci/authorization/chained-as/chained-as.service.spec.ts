@@ -1,7 +1,9 @@
 import type { MetricService } from "nestjs-otel";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../../../../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { ChainedAsService } from "./chained-as.service.js";
 import type { OidcDiscoveryResolver } from "./ports/oidc-discovery-resolver.js";
@@ -243,10 +245,12 @@ describe("ChainedAsService wallet attestation settings", () => {
 
 describe("ChainedAsService upstream client secret", () => {
     function exchange(
-        clientSecret: string,
-        secrets: SecretReferences,
+        clientSecret: string | { secretRef: string },
+        references: SecretReferences,
         tokenEndpoint = "https://idp.example/token",
+        secretStore = memorySecretStore(),
     ) {
+        const secrets = new SecretFieldValues(secretStore.repo, references);
         const exchanger = {
             exchange: vi.fn().mockResolvedValue({ accessToken: "a.b.c" }),
         };
@@ -288,6 +292,75 @@ describe("ChainedAsService upstream client secret", () => {
                 clientSecret: "from-vault",
             }),
         );
+    });
+
+    describe("a secret of the tenant", () => {
+        const FIELD =
+            "IssuanceConfig:authorizationServers.*.upstream.clientSecret" as const;
+        const store = (destinations: string[]) => {
+            const secretStore = memorySecretStore();
+            secretStore.put(
+                "tenant-1",
+                "idp",
+                { source: { type: "stored" }, uses: [FIELD], destinations },
+                "stored-secret",
+            );
+            return secretStore;
+        };
+
+        it("is sent to the token endpoint when the secret lists its origin", async () => {
+            const { run, exchanger } = exchange(
+                { secretRef: "idp" },
+                new SecretReferences(),
+                "https://idp.example/token",
+                store(["https://idp.example"]),
+            );
+
+            await run;
+
+            expect(exchanger.exchange).toHaveBeenCalledWith(
+                expect.objectContaining({ clientSecret: "stored-secret" }),
+            );
+        });
+
+        it("is not sent to a token endpoint on an origin the secret does not list", async () => {
+            const { run, exchanger } = exchange(
+                { secretRef: "idp" },
+                new SecretReferences(),
+                "https://tokens.other.example/token",
+                store(["https://idp.example"]),
+            );
+
+            await expect(run).rejects.toThrow(
+                /it may be sent only to https:\/\/idp\.example/,
+            );
+            expect(exchanger.exchange).not.toHaveBeenCalled();
+        });
+
+        it("is not sent when the secret lists the token endpoint's origin but not the issuer's", async () => {
+            // The secret was narrowed after the configuration was stored.
+            const { run, exchanger } = exchange(
+                { secretRef: "idp" },
+                new SecretReferences(),
+                "https://tokens.other.example/token",
+                store(["https://tokens.other.example"]),
+            );
+
+            await expect(run).rejects.toThrow(
+                /it may be sent only to https:\/\/tokens\.other\.example/,
+            );
+            expect(exchanger.exchange).not.toHaveBeenCalled();
+        });
+
+        it("is not sent for a secret the tenant does not have", async () => {
+            const { run, exchanger } = exchange(
+                { secretRef: "idp" },
+                new SecretReferences(),
+            );
+
+            await expect(run).rejects.toThrow("the tenant has no secret 'idp'");
+            expect(exchanger.exchange).not.toHaveBeenCalled();
+        });
     });
 
     it("sends a bound secret only when the token endpoint's origin is granted too", async () => {
