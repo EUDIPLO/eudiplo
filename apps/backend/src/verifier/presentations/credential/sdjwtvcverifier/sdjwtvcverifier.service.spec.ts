@@ -1,7 +1,10 @@
 import { ES256 } from "@owf/crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
-import { SdjwtvcverifierService } from "./sdjwtvcverifier.service.js";
+import {
+    SdJwtVerificationError,
+    SdjwtvcverifierService,
+} from "./sdjwtvcverifier.service.js";
 
 const instanceConfigs: any[] = [];
 const verifyMock = vi.fn();
@@ -100,8 +103,16 @@ describe("SdjwtvcverifierService revocation mode", () => {
             new TypeError("Status list at network-timeout returned CWT"),
         );
 
-        await expect(verifyInMode(true, false)).rejects.toThrow("returned CWT");
-        expect(logger.warn).not.toHaveBeenCalled();
+        const error = await verifyInMode(true, false).catch((e) => e);
+        expect(error).toBeInstanceOf(SdJwtVerificationError);
+        expect(error).toMatchObject({
+            failureType: "verification_error",
+            verboseReason: expect.stringContaining("returned CWT"),
+        });
+        // Rejected, not accepted with a best-effort warning.
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining("(verification_error)"),
+        );
     });
 
     it("fails closed in strict mode when status list is unavailable", async () => {
@@ -112,12 +123,18 @@ describe("SdjwtvcverifierService revocation mode", () => {
             new RevocationListUnavailableError("Status list unavailable"),
         );
 
-        await expect(verifyInMode(true, true)).rejects.toThrow(
-            "Status list unavailable",
-        );
+        // Classified as for an mDOC whose status list cannot be fetched.
+        const error = await verifyInMode(true, true).catch((e) => e);
+        expect(error).toBeInstanceOf(SdJwtVerificationError);
+        expect(error).toMatchObject({
+            failureType: "trust_list_unavailable",
+            verboseReason: "Status list unavailable",
+        });
 
         expect(verifyMock).toHaveBeenCalledOnce();
-        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            "SD-JWT-VC verification failed (trust_list_unavailable): Status list unavailable",
+        );
     });
 
     it("skips the status check entirely when revocation is disabled", async () => {
@@ -218,10 +235,15 @@ describe("SdjwtvcverifierService status list signature", () => {
 
     function createService(publicKey: JsonWebKey, cryptoImpl: unknown = ES256) {
         const chainValidation = {
-            verifyStatusListSignature: vi.fn().mockResolvedValue(true),
+            checkStatusListSignature: vi
+                .fn()
+                .mockResolvedValue({ verified: true }),
+        };
+        const resolver = {
+            resolvePublicKey: vi.fn().mockResolvedValue(publicKey),
         };
         const service = new SdjwtvcverifierService(
-            { resolvePublicKey: vi.fn().mockResolvedValue(publicKey) } as any,
+            resolver as any,
             { getCryptoFromJwk: () => cryptoImpl } as any,
             chainValidation as any,
             {} as any,
@@ -234,18 +256,18 @@ describe("SdjwtvcverifierService status list signature", () => {
                 signature,
                 { policy: {} },
                 null,
-            ) as Promise<boolean>;
-        return { verifyStatusList, chainValidation };
+            ) as Promise<{ verified: boolean; failureType?: string }>;
+        return { verifyStatusList, chainValidation, resolver };
     }
 
     it("accepts a correctly signed status list with a trusted chain", async () => {
         const { data, signature, publicKey } = await signedStatusList();
         const { verifyStatusList, chainValidation } = createService(publicKey);
 
-        await expect(verifyStatusList(data, signature)).resolves.toBe(true);
-        expect(
-            chainValidation.verifyStatusListSignature,
-        ).toHaveBeenCalledOnce();
+        await expect(verifyStatusList(data, signature)).resolves.toEqual({
+            verified: true,
+        });
+        expect(chainValidation.checkStatusListSignature).toHaveBeenCalledOnce();
     });
 
     it("rejects a forged payload even when the chain is trusted", async () => {
@@ -253,10 +275,52 @@ describe("SdjwtvcverifierService status list signature", () => {
         const { verifyStatusList, chainValidation } = createService(publicKey);
         const forged = `${header}.${b64url(JSON.stringify({ status_list: { bits: 1, lst: "AQ" } }))}`;
 
-        await expect(verifyStatusList(forged, signature)).resolves.toBe(false);
-        expect(
-            chainValidation.verifyStatusListSignature,
-        ).not.toHaveBeenCalled();
+        await expect(
+            verifyStatusList(forged, signature),
+        ).resolves.toMatchObject({
+            verified: false,
+            failureType: "signature_invalid",
+        });
+        expect(chainValidation.checkStatusListSignature).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["certificate_path_invalid", "no_trust_chain_to_root"],
+        ["no_trusted_entity_match", "trust_chain_not_trusted"],
+        ["certificate_expired", "certificate_expired"],
+        ["invalid_x5c", "verification_error"],
+        // A status list without x5c names no chain error.
+        [undefined, "verification_error"],
+    ])(
+        "reports a status list whose chain fails with %s as %s",
+        async (error, failureType) => {
+            const { data, signature, publicKey } = await signedStatusList();
+            const { verifyStatusList, chainValidation } =
+                createService(publicKey);
+            chainValidation.checkStatusListSignature.mockResolvedValue({
+                verified: false,
+                error,
+                errorDetails: "chain details",
+            });
+
+            await expect(verifyStatusList(data, signature)).resolves.toEqual({
+                verified: false,
+                failureType,
+                reason: "chain details",
+            });
+        },
+    );
+
+    it("reports a status list whose key cannot be resolved as verification_error", async () => {
+        const { data, signature, publicKey } = await signedStatusList();
+        const { verifyStatusList, resolver } = createService(publicKey);
+        resolver.resolvePublicKey.mockRejectedValue(new Error("boom"));
+
+        await expect(verifyStatusList(data, signature)).resolves.toEqual({
+            verified: false,
+            failureType: "verification_error",
+            reason: "Error verifying status list: boom",
+        });
     });
 
     it("rejects the status list when the signature cannot be checked", async () => {
@@ -266,9 +330,10 @@ describe("SdjwtvcverifierService status list signature", () => {
             throwingCrypto,
         );
 
-        await expect(verifyStatusList(data, signature)).resolves.toBe(false);
-        expect(
-            chainValidation.verifyStatusListSignature,
-        ).not.toHaveBeenCalled();
+        await expect(verifyStatusList(data, signature)).resolves.toMatchObject({
+            verified: false,
+            failureType: "signature_invalid",
+        });
+        expect(chainValidation.checkStatusListSignature).not.toHaveBeenCalled();
     });
 });

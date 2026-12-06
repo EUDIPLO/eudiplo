@@ -310,7 +310,8 @@ describe("Presentation - OpenID Federation", () => {
             ),
         ).resolves.toMatchObject({
             status: "failed",
-            errorReason: expect.stringMatching(/status/i),
+            // The status list is not signed by the issuer entity.
+            failureCode: "trust_chain_not_trusted",
         });
     });
 
