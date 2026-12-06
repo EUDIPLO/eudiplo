@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SECRET_FIELDS } from "../../domain/secret-fields.js";
+import { SECRET_USER_KINDS } from "../domain/secret-user.js";
 import { SECRET_ID_PATTERN } from "./secret-ref.schema.js";
 
 /** Longest stored value: a PEM key or a token fits, a file does not. */
@@ -177,10 +178,30 @@ export const SecretResponseSchema = z
                 "When the stored value was last written; null for a secret that is read from a source.",
             ),
         usedBy: z
-            .array(z.string())
+            .array(
+                z
+                    .object({
+                        kind: z
+                            .enum(SECRET_USER_KINDS)
+                            .describe(
+                                "The kind of the resource that holds the field.",
+                            ),
+                        id: z
+                            .string()
+                            .describe(
+                                "The ID of the webhook endpoint or attribute provider, or of the authorization server in the issuance configuration.",
+                            ),
+                        description: z
+                            .string()
+                            .describe(
+                                "The resource in a sentence, such as `webhook endpoint 'shop'`.",
+                            ),
+                    })
+                    .describe("A resource that names the secret."),
+            )
             .optional()
             .describe(
-                "The resources of the tenant that name the secret, such as `webhook endpoint 'shop'`. Only in the response for one secret.",
+                "The resources of the tenant that name the secret. Only in the response for one secret.",
             ),
         createdAt: z.iso
             .datetime()

@@ -337,6 +337,21 @@ describe("ChainedAsService upstream client secret", () => {
             expect(exchanger.exchange).not.toHaveBeenCalled();
         });
 
+        it("is not sent when the secret lists the token endpoint's origin but not the issuer's", async () => {
+            // The secret was narrowed after the configuration was stored.
+            const { run, exchanger } = exchange(
+                { secretRef: "idp" },
+                new SecretReferences(),
+                "https://tokens.other.example/token",
+                store(["https://tokens.other.example"]),
+            );
+
+            await expect(run).rejects.toThrow(
+                /it may be sent only to https:\/\/tokens\.other\.example/,
+            );
+            expect(exchanger.exchange).not.toHaveBeenCalled();
+        });
+
         it("is not sent for a secret the tenant does not have", async () => {
             const { run, exchanger } = exchange(
                 { secretRef: "idp" },

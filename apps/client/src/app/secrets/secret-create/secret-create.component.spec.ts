@@ -1,5 +1,7 @@
 import { TestBed } from '@angular/core/testing';
+import { MatSelect } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +21,12 @@ const stored: SecretResponseDto = {
   allowAnyDestination: false,
   valueUpdatedAt: '2026-12-01T10:00:00.000Z',
 };
+
+const shop = {
+  kind: 'WebhookEndpoint',
+  id: 'shop',
+  description: "webhook endpoint 'shop'",
+} as const;
 
 async function render(
   id: string | null,
@@ -476,7 +484,7 @@ describe('SecretCreateComponent', () => {
   it('names the entries that use the secret, and asks before taking away what they rely on', async () => {
     const replace = vi.fn().mockResolvedValue(stored);
     const { fixture, page, component } = await renderEdit(
-      { ...stored, uses: [webhook, provider], usedBy: ["webhook endpoint 'shop'"] },
+      { ...stored, uses: [webhook, provider], usedBy: [shop] },
       { replace }
     );
     expect(page.querySelector('.used-by')?.textContent).toContain(
@@ -517,5 +525,152 @@ describe('SecretCreateComponent', () => {
 
     await vi.waitFor(() => expect(replace).toHaveBeenCalled());
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('names every entry by its description, in the note and in the question', async () => {
+    const { page, component } = await renderEdit({
+      ...stored,
+      uses: [webhook, provider],
+      usedBy: [
+        shop,
+        { kind: 'IssuanceConfig', id: 'login', description: "authorization server 'login'" },
+      ],
+    });
+    expect(page.querySelector('.used-by')?.textContent).toContain(
+      "Named by webhook endpoint 'shop', authorization server 'login'. Taking away a field or an origin may stop them from sending the value."
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    component.form.controls.uses.setValue([webhook]);
+    component.onSubmit();
+
+    expect(confirm).toHaveBeenCalledWith(
+      "webhook endpoint 'shop', authorization server 'login' name this secret. This change limits the fields or addresses the secret may be used for, so they may stop sending the secret's value. Continue?"
+    );
+  });
+
+  it('puts a refused source under the field that names it and focuses that field', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const refusal = (reason: string) => ({
+      statusCode: 400,
+      error: 'Bad Request',
+      message: `source: ${reason}`,
+    });
+    const envReason = 'Environment variable OTHER_KEY is not one of this tenant';
+    const create = vi.fn().mockRejectedValueOnce(refusal(envReason));
+    const { fixture, page, component, snackBar } = await render(null, { create });
+    const { source } = component.form.controls;
+    component.form.patchValue({ id: 'crm-key', uses: [webhook] });
+    component.destinations.at(0).setValue('https://crm.example');
+    source.controls.type.setValue('env');
+    source.controls.name.setValue('OTHER_KEY');
+    fixture.detectChanges();
+
+    component.onSubmit();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+      `Failed to create secret: source: ${envReason}`
+    );
+    expect(source.controls.name.getError('server')).toBe(envReason);
+    expect(source.controls.name.touched).toBe(true);
+    const name = page.querySelector<HTMLInputElement>('input[formControlName="name"]')!;
+    expect(name.closest('mat-form-field')?.querySelector('mat-error')?.textContent).toBe(envReason);
+    await vi.waitFor(() => expect(document.activeElement).toBe(name));
+
+    // Editing the field takes the backend's reason away.
+    source.controls.name.setValue('EUDIPLO_ACME__CRM_API_KEY');
+    expect(source.controls.name.valid).toBe(true);
+
+    // A Vault source shows the reason under the path.
+    const vaultReason = 'Vault path other/crm is not below eudiplo/acme/';
+    create.mockRejectedValueOnce(refusal(vaultReason));
+    source.controls.type.setValue('vault');
+    source.patchValue({ mount: 'kv', path: 'other/crm', key: 'api_key' });
+    fixture.detectChanges();
+    component.onSubmit();
+    await vi.waitFor(() => expect(source.controls.path.getError('server')).toBe(vaultReason));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const path = page.querySelector<HTMLInputElement>('input[formControlName="path"]')!;
+    expect(path.closest('mat-form-field')?.querySelector('mat-error')?.textContent).toBe(
+      vaultReason
+    );
+    await vi.waitFor(() => expect(document.activeElement).toBe(path));
+    expect(source.controls.mount.getError('server')).toBeNull();
+  });
+
+  it('leaves the fields alone when the refusal is not about the source', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const create = vi
+      .fn()
+      .mockRejectedValue({ statusCode: 409, message: "Secret 'crm-key' already exists" });
+    const { component, snackBar } = await render(null, { create });
+    const { source } = component.form.controls;
+    component.form.patchValue({ id: 'crm-key', uses: [webhook] });
+    component.destinations.at(0).setValue('https://crm.example');
+    source.controls.type.setValue('env');
+    source.controls.name.setValue('CRM_API_KEY');
+
+    component.onSubmit();
+    await vi.waitFor(() => expect(snackBar.open).toHaveBeenCalled());
+
+    expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+      "Failed to create secret: Secret 'crm-key' already exists"
+    );
+    expect(source.controls.name.valid).toBe(true);
+  });
+
+  it('marks the value as required only while it must be entered', async () => {
+    const created = await render(null, {});
+    const value = () =>
+      created.page.querySelector<HTMLInputElement>('input[formControlName="value"]')!;
+    expect(value().closest('mat-form-field')?.querySelector('.required-marker')).not.toBeNull();
+    TestBed.resetTestingModule();
+
+    // An empty field keeps the stored value, until the secret may reach a field more.
+    const { fixture, page, component } = await renderEdit(stored);
+    const stored$ = () => page.querySelector<HTMLInputElement>('input[formControlName="value"]')!;
+    expect(stored$().closest('mat-form-field')?.querySelector('.required-marker')).toBeNull();
+    expect(component.form.controls.source.controls.value.valid).toBe(true);
+
+    component.form.controls.uses.setValue([webhook, provider]);
+    fixture.detectChanges();
+    expect(component.form.controls.source.controls.value.hasError('required')).toBe(true);
+    expect(stored$().closest('mat-form-field')?.querySelector('.required-marker')).not.toBeNull();
+  });
+
+  it('offers the fields that can name a secret first, and the others as not yet', async () => {
+    const { fixture, component } = await render(null, {});
+    expect(component.fieldGroups.map((group) => [group.label, group.fields.length])).toEqual([
+      ['Can name a secret', 3],
+      ['Cannot name a secret yet', 9],
+    ]);
+    expect(component.fieldGroups[0].fields).toEqual([
+      webhook,
+      provider,
+      'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+    ]);
+
+    fixture.debugElement.query(By.directive(MatSelect)).componentInstance.open();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const groups = [...document.querySelectorAll('mat-optgroup')].map((group) => [
+      group.querySelector('.mat-mdc-optgroup-label')?.textContent?.trim(),
+      group.querySelectorAll('mat-option').length,
+    ]);
+    expect(groups).toEqual([
+      ['Can name a secret', 3],
+      ['Cannot name a secret yet', 9],
+    ]);
+    // Every field stays selectable, also one that cannot name a secret yet.
+    expect(document.querySelectorAll('mat-option[aria-disabled="true"]')).toHaveLength(0);
+    const client = [...document.querySelectorAll<HTMLElement>('mat-option')].find((option) =>
+      option.textContent?.includes('Client:secret')
+    )!;
+    client.click();
+    expect(component.form.controls.uses.value).toEqual(['Client:secret']);
   });
 });

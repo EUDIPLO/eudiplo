@@ -7,6 +7,7 @@ import {
     type SecretFieldValue,
 } from "../../platform/secrets/domain/secret-field-value.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
+import type { SecretUser } from "../../platform/secrets/tenant-secrets/domain/secret-user.js";
 import type { WebhookEvent } from "./webhook-events.js";
 
 export const WebhookAuthType = {
@@ -171,4 +172,24 @@ export function namedSecret(
         isSecretRef(auth.config.value)
         ? auth.config.value.secretRef
         : undefined;
+}
+
+const STORED_WEBHOOK_NOUN = {
+    WebhookEndpoint: "webhook endpoint",
+    AttributeProvider: "attribute provider",
+} as const;
+
+/** The stored webhooks of `kind` among `entries` that name the secret. */
+export function entriesNaming(
+    kind: StoredWebhookKind,
+    entries: ReadonlyArray<{ id: string; auth?: StoredWebhookAuth }>,
+    secretId: string,
+): SecretUser[] {
+    return entries
+        .filter((entry) => namedSecret(entry.auth) === secretId)
+        .map((entry) => ({
+            kind,
+            id: entry.id,
+            description: `${STORED_WEBHOOK_NOUN[kind]} '${entry.id}'`,
+        }));
 }

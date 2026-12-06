@@ -23,3 +23,13 @@ export const SecretRefSchema = z
     .describe(
         "Names a secret of the tenant (`/api/secrets`) instead of holding the value.",
     );
+
+/**
+ * The value of a field that takes a secret: the value itself (or a secret
+ * reference, `${env:…}` or `${vault:…}`), or the secret of the tenant that
+ * the field names.
+ */
+export const SecretFieldValueSchema = z.union([
+    z.string().min(1),
+    SecretRefSchema,
+]);

@@ -19,13 +19,16 @@ import { confirmAndDelete } from '../../common/confirm-delete';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
+import { JwtService } from '../../services/jwt.service';
 import { getApiErrorMessage } from '../../utils/error-message';
 import {
   SECRET_USE_NOTICE,
   secretDeleteConfirmation,
   secretFieldLabel,
+  secretUsePage,
   SOURCE_LABELS,
   type Secret,
+  type SecretUse,
 } from '../secret-form';
 import { SECRET_ROLES, SecretService } from '../secret.service';
 
@@ -53,6 +56,11 @@ export class SecretShowComponent implements OnInit {
   readonly useNotice = SECRET_USE_NOTICE;
 
   secret: Secret | undefined;
+  /**
+   * The resources that name the secret, each with the link to its page when the caller has a
+   * role that page's route needs; otherwise the entry shows as text.
+   */
+  usedBy: { use: SecretUse; link?: string[] }[] = [];
   /** Set when the secret could not be loaded, so the page is not left blank. */
   loadError = '';
   /** While the secret is deleted, so a second click does not delete it again. */
@@ -66,6 +74,7 @@ export class SecretShowComponent implements OnInit {
   private readonly router = inject(Router);
   private readonly snackBar = inject(MatSnackBar);
   private readonly injector = inject(Injector);
+  private readonly jwtService = inject(JwtService);
 
   ngOnInit(): void {
     this.load();
@@ -80,6 +89,10 @@ export class SecretShowComponent implements OnInit {
     this.service.getById(id).then(
       (secret) => {
         this.secret = secret;
+        this.usedBy = (secret.usedBy ?? []).map((use) => {
+          const page = secretUsePage(use);
+          return page && this.jwtService.hasRole(page.roles) ? { use, link: page.link } : { use };
+        });
         if (retry) focusAfterRenderIfLost(this.injector, () => this.pageHeading?.nativeElement);
       },
       (error) => {
@@ -91,7 +104,7 @@ export class SecretShowComponent implements OnInit {
 
   /** Whether a resource names the secret, which keeps it from being deleted. */
   get inUse(): boolean {
-    return (this.secret?.usedBy?.length ?? 0) > 0;
+    return this.usedBy.length > 0;
   }
 
   /** Why Delete cannot be used right now, for its tooltip. */

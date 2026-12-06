@@ -2080,9 +2080,22 @@ export type SecretResponseDto = {
      */
     valueUpdatedAt?: string | null;
     /**
-     * The resources of the tenant that name the secret, such as `webhook endpoint 'shop'`. Only in the response for one secret.
+     * The resources of the tenant that name the secret. Only in the response for one secret.
      */
-    usedBy?: Array<string>;
+    usedBy?: Array<{
+        /**
+         * The kind of the resource that holds the field.
+         */
+        kind: 'WebhookEndpoint' | 'AttributeProvider' | 'IssuanceConfig';
+        /**
+         * The ID of the webhook endpoint or attribute provider, or of the authorization server in the issuance configuration.
+         */
+        id: string;
+        /**
+         * The resource in a sentence, such as `webhook endpoint 'shop'`.
+         */
+        description: string;
+    }>;
     /**
      * When the secret was created.
      */

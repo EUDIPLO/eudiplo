@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SecretRefSchema } from "../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
+import { SecretFieldValueSchema } from "../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { WebhookAuthType } from "./domain/webhook-configuration.js";
 import { WEBHOOK_EVENTS } from "./domain/webhook-events.js";
 
@@ -36,11 +36,9 @@ export const StoredWebHookAuthConfigHeaderSchema = z
                     .string()
                     .min(1)
                     .describe("The header name used to send the API key."),
-                value: z
-                    .union([z.string().min(1), SecretRefSchema])
-                    .describe(
-                        'The API key: `<redacted>` for a stored value, a secret reference (`${env:…}`, `${vault:…}`) as written, or `{ "secretRef": "<id>" }` for a secret of the tenant.',
-                    ),
+                value: SecretFieldValueSchema.describe(
+                    'The API key: `<redacted>` for a stored value, a secret reference (`${env:…}`, `${vault:…}`) as written, or `{ "secretRef": "<id>" }` for a secret of the tenant.',
+                ),
             })
             .strict()
             .describe("API key authentication settings."),

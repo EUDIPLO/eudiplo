@@ -136,6 +136,7 @@
                 [headerValue]="form.controls.authHeaderValue"
                 [secretRef]="form.controls.authSecretRef"
                 [loadedStoredValue]="loadedStoredValue"
+                [valueRequired]="usesApiKey('value')"
                 [secrets]="secrets"
                 [secretsLoading]="secretsLoading"
                 [secretsError]="secretsError"

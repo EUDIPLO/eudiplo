@@ -118,10 +118,10 @@ client secret of a chained authorization server, can name a secret:
   credentials) can be listed, but those fields cannot name a secret.
 - A configuration file, bundle or export holds the `secretRef`, not the
   secret: define a secret with the same ID in the tenant before you import
-  the entry. An entry whose secret is missing is refused when it is imported
-  or applied, not yet when a bundle is planned, so for a new tenant
-  create the tenant first, define its secrets, and then import the files
-  that name them.
+  the entry. A plan blocks an entry it would create or change whose secret
+  is missing or not meant for the field or its address
+  (`NAMED_SECRET_REFUSED`), and an import refuses it, so for a new tenant create the tenant first, define its secrets, and
+  then import the files that name them.
 
 ## What the API returns
 
@@ -129,7 +129,10 @@ client secret of a chained authorization server, can name a secret:
 `destinations`, `allowAnyDestination` and, for a stored value, when it was
 last written (`valueUpdatedAt`). `GET /api/secrets/{id}` also lists the
 webhook endpoints, attribute providers and authorization servers that name
-the secret (`usedBy`).
+the secret (`usedBy`), each with its `kind` (`WebhookEndpoint`,
+`AttributeProvider` or `IssuanceConfig`; later releases may add kinds), its
+`id` and a `description`. For `IssuanceConfig`, `id` is the ID of the
+authorization server.
 Changing `uses` or `destinations` is not refused while they name it: an entry
 the secret no longer allows stops sending its requests. A value is never returned, by any request, and the
 [audit log](logging.md#audit-log) records that a value was replaced, never the

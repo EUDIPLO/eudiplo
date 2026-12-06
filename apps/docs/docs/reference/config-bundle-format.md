@@ -508,7 +508,11 @@ works in a tenant folder, in a bundle sent to the API and with
 `eudiplo config import`, which leaves it to the backend: `--allow-env` fills
 `${VAR}` placeholders only. A plan blocks a client secret or a key chain's
 private key `d` whose reference
-is refused or whose variable has no value (`SECRET_REFERENCE_REFUSED`); the
+is refused or whose variable has no value (`SECRET_REFERENCE_REFUSED`), and
+a webhook endpoint, attribute provider or issuance configuration that names
+a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) the
+tenant does not have, or one not meant for the field or its address
+(`NAMED_SECRET_REFUSED`). References in the
 other fields are checked when the resource is stored. Another tenant cannot
 use a reference of this tenant: it is refused, and the import fails with the
 reference and the reason, never the value.

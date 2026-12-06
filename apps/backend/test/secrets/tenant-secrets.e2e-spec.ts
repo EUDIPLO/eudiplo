@@ -497,7 +497,13 @@ describe("Secrets of a tenant (/api/secrets)", () => {
 
         // The secret says what names it.
         const used = await api().get("/secrets/hook-key").expect(200);
-        expect(used.body.usedBy).toEqual(["webhook endpoint 'named'"]);
+        expect(used.body.usedBy).toEqual([
+            {
+                kind: "WebhookEndpoint",
+                id: "named",
+                description: "webhook endpoint 'named'",
+            },
+        ]);
         const list = await api().get("/secrets").expect(200);
         expect(list.body[0]).not.toHaveProperty("usedBy");
 
@@ -579,7 +585,12 @@ describe("Secrets of a tenant (/api/secrets)", () => {
 
         const used = await api().get("/secrets/idp-secret").expect(200);
         expect(used.body.usedBy).toEqual([
-            "authorization server 'chained-auth' of the issuance configuration",
+            {
+                kind: "IssuanceConfig",
+                id: "chained-auth",
+                description:
+                    "authorization server 'chained-auth' of the issuance configuration",
+            },
         ]);
         await api().delete("/secrets/idp-secret").expect(409);
         await api()
@@ -590,7 +601,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         await api().delete("/secrets/idp-secret").expect(204);
     });
 
-    test("an export keeps the ID of a named secret, and its bundle plans the entry as unchanged", async () => {
+    test("an export keeps the ID of a named secret, and a plan reports a secret the tenant lacks", async () => {
         const config = app.get(ConfigService);
         const admin = await utils.getToken(
             app,
@@ -599,8 +610,43 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             "secrets-export",
             [Role.TenantAdmin],
         );
+        const UPSTREAM =
+            "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
         await api(admin)
-            .post("/secrets", stored("export-key", { uses: [PROVIDER] }))
+            .post(
+                "/secrets",
+                stored("export-key", { uses: [PROVIDER, WEBHOOK, UPSTREAM] }),
+            )
+            .expect(201);
+        await api(admin)
+            .post("/issuer/webhook-endpoints", {
+                id: "exported-hook",
+                name: "Exported hook",
+                url: "https://crm.example/hook",
+                auth: {
+                    type: "apiKey",
+                    config: {
+                        headerName: "x-api-key",
+                        value: { secretRef: "export-key" },
+                    },
+                },
+            })
+            .expect(201);
+        await api(admin)
+            .post("/issuer/config", {
+                authorizationServers: [
+                    {
+                        id: "chained-auth",
+                        type: "chained",
+                        enabled: true,
+                        upstream: {
+                            issuer: "https://idp.example",
+                            clientId: "eudiplo",
+                            clientSecret: { secretRef: "export-key" },
+                        },
+                    },
+                ],
+            })
             .expect(201);
         await api(admin)
             .post("/issuer/attribute-providers", {
@@ -636,10 +682,41 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             ),
         ).toEqual([]);
         expect(JSON.stringify(bundle)).not.toContain(VALUE);
+        // The same for the other two fields that name a secret.
+        const hook = bundle.documents.find(
+            (entry: { $schema: string; spec: { id?: string } }) =>
+                entry.$schema.includes("/WebhookEndpoint") &&
+                entry.spec.id === "exported-hook",
+        );
+        expect(hook.$schema).toContain("/v3/");
+        expect(hook.spec.auth.config.value).toEqual({
+            secretRef: "export-key",
+        });
+        const issuance = bundle.documents.find((entry: { $schema: string }) =>
+            entry.$schema.includes("/IssuanceConfig"),
+        );
+        expect(issuance.$schema).toContain("/v8/");
+        expect(
+            issuance.spec.authorizationServers[0].upstream.clientSecret,
+        ).toEqual({ secretRef: "export-key" });
+        expect(
+            bundle.manifest.requirements.filter(
+                (requirement: { resource: { kind: string; id: string } }) =>
+                    requirement.resource.id === "exported-hook" ||
+                    requirement.resource.kind === "IssuanceConfig",
+            ),
+        ).toEqual([]);
 
         const plan = await api(admin)
             .post("/config-bundles/plan", bundle)
             .expect(201);
+        for (const kind of ["WebhookEndpoint", "IssuanceConfig"])
+            expect(
+                plan.body.items.find(
+                    (entry: { kind: string }) => entry.kind === kind,
+                ).action,
+                kind,
+            ).toBe("unchanged");
         // The client of the tenant has its own requirement (its secret);
         // the attribute provider has none and is planned as it is stored.
         expect(
@@ -667,6 +744,76 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             "secrets-import",
             [Role.TenantAdmin],
         );
+        // Its plan says so, before anything is applied.
+        const planned = async () => {
+            // Only the attribute provider: the rest of the export is the
+            // first tenant's own (its client, its keys).
+            const { body } = await api(other)
+                .post("/config-bundles/plan", {
+                    manifest: {
+                        ...bundle.manifest,
+                        resources: bundle.manifest.resources.filter(
+                            (entry: { kind: string; id: string }) =>
+                                entry.kind === "AttributeProvider" &&
+                                entry.id === "exported",
+                        ),
+                        requirements: [],
+                    },
+                    documents: [document],
+                    assets: [],
+                })
+                .expect(201);
+            return {
+                action: body.items.find(
+                    (entry: { kind: string; id: string }) =>
+                        entry.kind === "AttributeProvider" &&
+                        entry.id === "exported",
+                ).action,
+                issues: body.issues.filter(
+                    (issue: { code: string }) =>
+                        issue.code === "NAMED_SECRET_REFUSED",
+                ),
+            };
+        };
+        expect(await planned()).toEqual({
+            action: "blocked",
+            issues: [
+                expect.objectContaining({
+                    severity: "error",
+                    path: "/spec/auth/config/value",
+                    message:
+                        "the tenant has no secret 'export-key'. Define the secret in the tenant before you apply this document.",
+                    resource: { kind: "AttributeProvider", id: "exported" },
+                }),
+            ],
+        });
+        // A secret that is not meant for the field is refused as well.
+        await api(other)
+            .post("/secrets", stored("export-key", { uses: [WEBHOOK] }))
+            .expect(201);
+        const wrongField = await planned();
+        expect(wrongField.action).toBe("blocked");
+        expect(wrongField.issues[0].message).toContain(
+            "secret 'export-key' is refused",
+        );
+        await api(other).delete("/secrets/export-key").expect(204);
+        // And one that may not be sent to the entry's address.
+        await api(other)
+            .post(
+                "/secrets",
+                stored("export-key", {
+                    uses: [PROVIDER],
+                    destinations: ["https://other.example"],
+                }),
+            )
+            .expect(201);
+        const wrongAddress = await planned();
+        expect(wrongAddress.action).toBe("blocked");
+        expect(wrongAddress.issues[0].message).toContain(
+            "it may be sent only to https://other.example, not to https://crm.example",
+        );
+        await api(other).delete("/secrets/export-key").expect(204);
+
         const create = (token: string) =>
             api(token).post("/issuer/attribute-providers", document.spec);
         const missing = await create(other);
@@ -680,6 +827,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         await api(other)
             .post("/secrets", stored("export-key", { uses: [PROVIDER] }))
             .expect(201);
+        expect(await planned()).toEqual({ action: "create", issues: [] });
         const imported = await create(other).expect(201);
         expect(imported.body.auth.config.value).toEqual({
             secretRef: "export-key",

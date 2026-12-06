@@ -20,6 +20,7 @@ import {
     SecretReferenceRefusedError,
 } from "../domain/secret-errors.js";
 import { SECRET_USAGE, type SecretUsage } from "./application/secret-usage.js";
+import type { SecretUser } from "./domain/secret-user.js";
 import {
     readDestinations,
     sourceReference,
@@ -66,7 +67,7 @@ export class TenantSecretService {
     }
 
     /** The resources of the tenant that name the secret. */
-    usedBy(tenantId: string, id: string): Promise<string[]> {
+    usedBy(tenantId: string, id: string): Promise<SecretUser[]> {
         return this.usage.usedBy(tenantId, id);
     }
 
@@ -181,7 +182,11 @@ export class TenantSecretService {
     ): Promise<void> {
         const existing = await this.getById(tenantId, id);
         const usedBy = await this.usage.usedBy(tenantId, id);
-        if (usedBy.length > 0) throw new TenantSecretInUse(id, usedBy);
+        if (usedBy.length > 0)
+            throw new TenantSecretInUse(
+                id,
+                usedBy.map((user) => user.description),
+            );
         await this.repo.deleteForTenant(tenantId, id);
         if (actorToken) {
             await this.auditLog.record({

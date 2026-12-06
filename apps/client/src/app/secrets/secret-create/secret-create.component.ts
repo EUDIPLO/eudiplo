@@ -32,7 +32,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import type { CreateSecretDto, UpdateSecretDto } from '@eudiplo/sdk-core';
 import { merge } from 'rxjs';
-import { firstFieldWithError, showFieldsToFix } from '../../common/field-to-fix.util';
+import {
+  firstFieldWithError,
+  focusFieldToFix,
+  showFieldsToFix,
+} from '../../common/field-to-fix.util';
 import { focusAfterRenderIfLost, focusRowAfterRemoval } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import {
@@ -50,12 +54,15 @@ import {
   SECRET_USE_NOTICE,
   originOf,
   originValidator,
+  SECRET_FIELD_GROUPS,
   SECRET_FIELDS,
   type Secret,
   SECRET_ID_PATTERN,
   type SecretField,
   secretFieldLabel,
   type SecretSourceType,
+  type SecretUse,
+  secretUsesText,
   SOURCE_LABELS,
   sourcePayload,
   type ValueRequirement,
@@ -98,7 +105,8 @@ const SOURCE_FIELDS: Record<SecretSourceType, string[]> = {
   styleUrl: './secret-create.component.scss',
 })
 export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
-  readonly fields = SECRET_FIELDS;
+  /** The fields in two groups: those that can name a secret today, and those that cannot yet. */
+  readonly fieldGroups = SECRET_FIELD_GROUPS;
   /** Set when a form in another tab opened this page, which then stays after the create. */
   private openedFromForm = false;
   /** The secret created for such a form; the page shows the way back instead of the form. */
@@ -236,8 +244,13 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   }
 
   /** The resources that name the secret being edited. */
-  get usedBy(): string[] {
+  get usedBy(): SecretUse[] {
     return this.loaded?.usedBy ?? [];
+  }
+
+  /** Those resources in a sentence, such as `webhook endpoint 'shop'`. */
+  get usedByText(): string {
+    return secretUsesText(this.usedBy);
   }
 
   /**
@@ -443,7 +456,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     if (
       this.narrowsUse &&
       !confirm(
-        `${usedBy.join(', ')} ${usedBy.length === 1 ? 'names' : 'name'} this secret. This change limits the fields or addresses the secret may be used for, so ${usedBy.length === 1 ? 'it' : 'they'} may stop sending the secret's value. Continue?`
+        `${this.usedByText} ${usedBy.length === 1 ? 'names' : 'name'} this secret. This change limits the fields or addresses the secret may be used for, so ${usedBy.length === 1 ? 'it' : 'they'} may stop sending the secret's value. Continue?`
       )
     ) {
       return;
@@ -490,7 +503,29 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
       this.snackBar,
       showIssuesAtFields(this.form, error, `Failed to ${verb} secret`)
     );
+    this.showSourceRefusal(error);
     console.error(`Secret ${verb} error:`, error);
+  }
+
+  /**
+   * The backend refuses a source it may not read with `source: <reason>`, such as a variable
+   * without the tenant's prefix. The reason then also stands under the field that names the
+   * source, until it is edited, and that field takes the focus.
+   */
+  private showSourceRefusal(error: unknown): void {
+    const message = (error as { message?: unknown } | null)?.message;
+    if (typeof message !== 'string' || !message.startsWith('source:')) return;
+    const names: Partial<Record<SecretSourceType, string>> = { env: 'name', vault: 'path' };
+    const name = names[this.sourceType];
+    const control = name ? this.form.controls.source.get(name) : null;
+    const reason = message.slice('source:'.length).trim();
+    if (!name || !control?.enabled || !reason) return;
+    control.setErrors({ ...control.errors, server: reason });
+    control.markAsTouched();
+    focusFieldToFix(this.injector, () => this.formElement?.nativeElement, {
+      field: () =>
+        this.formElement?.nativeElement.querySelector<HTMLElement>(`[formcontrolname="${name}"]`),
+    });
   }
 
   private buildPayload(): UpdateSecretDto {

@@ -11,10 +11,13 @@ import { BaseAsyncListComponent } from '../../common/base-async-list.component';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
+import { getApiErrorMessage } from '../../utils/error-message';
+import { openErrorSnackBar } from '../../utils/error-snackbar';
 import {
   SECRET_USE_NOTICE,
   secretDeleteConfirmation,
   secretFieldLabel,
+  secretInUseMessage,
   SOURCE_LABELS,
   type Secret,
 } from '../secret-form';
@@ -76,7 +79,38 @@ export class SecretListComponent extends BaseAsyncListComponent<Secret> {
     return this.service.getAll();
   }
 
-  deleteSecret(secret: Secret): Promise<boolean> {
+  /** The secret whose use is looked up before its delete is asked; its Delete waits for it. */
+  checkingId?: string;
+
+  /** Tooltip of a row's Delete: what it does, or what it waits for. */
+  deleteSecretTooltip(id: string): string {
+    if (this.checkingId === id) return 'Checking what names the secret…';
+    if (this.checkingId !== undefined) return 'Wait until the other delete has finished';
+    return this.deleteTooltip(id, 'Delete secret', 'Deleting the secret…');
+  }
+
+  /**
+   * Deletes a secret that nothing names. The list has no `usedBy`, so the secret is loaded
+   * first: the backend refuses to delete one in use, and the page says so instead of asking.
+   */
+  async deleteSecret(secret: Secret): Promise<boolean> {
+    // Delete stays focusable while another one runs (disabledInteractive).
+    if (this.deletingId !== undefined || this.checkingId !== undefined) return false;
+    this.checkingId = secret.id;
+    let usedBy: NonNullable<Secret['usedBy']>;
+    try {
+      usedBy = (await this.service.getById(secret.id)).usedBy ?? [];
+    } catch (error) {
+      console.error('Failed to delete secret:', error);
+      openErrorSnackBar(this.snackBar, getApiErrorMessage(error, 'Failed to delete secret'));
+      return false;
+    } finally {
+      this.checkingId = undefined;
+    }
+    if (usedBy.length) {
+      openErrorSnackBar(this.snackBar, secretInUseMessage(secret.id, usedBy));
+      return false;
+    }
     return this.deleteItem({
       item: secret,
       id: secret.id,

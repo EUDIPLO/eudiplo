@@ -56,7 +56,15 @@ describe('SecretListComponent', () => {
         imports: [SecretListComponent],
         providers: [
           provideRouter([]),
-          { provide: SecretService, useValue: { getAll: async () => [crm, vault], ...service } },
+          {
+            provide: SecretService,
+            useValue: {
+              getAll: async () => [crm, vault],
+              // A single secret comes with what names it: nothing, unless a test says so.
+              getById: async (id: string) => ({ ...(id === crm.id ? crm : vault), usedBy: [] }),
+              ...service,
+            },
+          },
           { provide: MatSnackBar, useValue: snackBar },
         ],
       });
@@ -125,6 +133,7 @@ describe('SecretListComponent', () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
       const deleting = component.deleteSecret(crm);
+      await vi.waitFor(() => expect(remove).toHaveBeenCalled());
       fixture.detectChanges();
       expect(confirm).toHaveBeenCalledWith(
         'Delete secret "crm-key"? Its stored value is deleted with it. This cannot be undone.'
@@ -171,6 +180,80 @@ describe('SecretListComponent', () => {
 
       expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(`Failed to delete secret: ${message}`);
       expect(ids(page)).toEqual(['billing', 'crm-key']);
+    });
+
+    it('does not ask to delete a secret that is in use, and says what names it', async () => {
+      const remove = vi.fn();
+      const getById = vi.fn().mockResolvedValue({
+        ...crm,
+        usedBy: [
+          { kind: 'WebhookEndpoint', id: 'shop', description: "webhook endpoint 'shop'" },
+          { kind: 'IssuanceConfig', id: 'login', description: "authorization server 'login'" },
+        ],
+      });
+      const { fixture, page, component, snackBar } = await render({ getById, delete: remove });
+      const confirm = vi.spyOn(window, 'confirm');
+
+      expect(await component.deleteSecret(crm)).toBe(false);
+      fixture.detectChanges();
+
+      expect(getById).toHaveBeenCalledWith('crm-key');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+        `Secret "crm-key" is used by webhook endpoint 'shop', authorization server 'login'. Change these first, then delete the secret.`
+      );
+      expect(ids(page)).toEqual(['billing', 'crm-key']);
+      // Delete can be used again, for example once the entries were changed.
+      const button = page.querySelectorAll<HTMLButtonElement>('button.delete-action')[1];
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it('keeps every Delete focusable while it looks up what names the secret', async () => {
+      let answer!: (secret: SecretResponseDto) => void;
+      const getById = vi.fn(() => new Promise<SecretResponseDto>((resolve) => (answer = resolve)));
+      const { fixture, page, component } = await render({ getById });
+      vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+      const deleting = component.deleteSecret(crm);
+      fixture.detectChanges();
+      for (const button of page.querySelectorAll<HTMLButtonElement>('button.delete-action')) {
+        expect(button.disabled).toBe(false);
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+      }
+      expect(component.deleteSecretTooltip('crm-key')).toBe('Checking what names the secret…');
+      expect(component.deleteSecretTooltip('billing')).toBe(
+        'Wait until the other delete has finished'
+      );
+      // A second click while the lookup runs asks nothing.
+      await component.deleteSecret(vault);
+      expect(getById).toHaveBeenCalledTimes(1);
+
+      answer({ ...crm, usedBy: [] });
+      await deleting;
+      expect(component.deleteSecretTooltip('crm-key')).toBe('Delete secret');
+    });
+
+    it('does not ask when the secret could not be looked up, and says why', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const remove = vi.fn();
+      const { component, snackBar } = await render({
+        getById: vi
+          .fn()
+          .mockRejectedValue({ statusCode: 404, message: "Secret 'crm-key' not found" }),
+        delete: remove,
+      });
+      const confirm = vi.spyOn(window, 'confirm');
+
+      expect(await component.deleteSecret(crm)).toBe(false);
+
+      expect(confirm).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(snackBar.open.mock.calls.at(-1)?.[0]).toBe(
+        "Failed to delete secret: Secret 'crm-key' not found"
+      );
+      expect(component.checkingId).toBeUndefined();
     });
 
     it('deletes nothing when the confirmation is declined', async () => {

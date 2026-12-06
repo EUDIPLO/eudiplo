@@ -27,7 +27,7 @@ import { ResourceIdTaken } from "../../../shared/domain/conflict-error.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import {
     changedEndpointFields,
-    namedSecret,
+    entriesNaming,
     redactWebhookAuth,
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -63,9 +63,11 @@ export class AttributeProviderService {
         secretUsage: SecretUsage,
     ) {
         secretUsage.register(async (tenantId, secretId) =>
-            (await this.repo.listForTenant(tenantId))
-                .filter((entry) => namedSecret(entry.auth) === secretId)
-                .map((entry) => `attribute provider '${entry.id}'`),
+            entriesNaming(
+                "AttributeProvider",
+                await this.repo.listForTenant(tenantId),
+                secretId,
+            ),
         );
         this.configImportOrchestrator.register(
             "attribute-providers",

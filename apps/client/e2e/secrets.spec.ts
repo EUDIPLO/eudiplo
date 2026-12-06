@@ -30,7 +30,7 @@ test('creates, edits and deletes a stored secret', async ({ page }) => {
 
   await page.getByRole('textbox', { name: 'ID' }).fill('crm-key');
   await page.getByRole('textbox', { name: 'Description' }).fill('API key of the CRM');
-  const value = page.getByLabel('Value', { exact: true });
+  const value = page.getByLabel(/^Value/);
   await expect(value).toHaveAttribute('type', 'password');
   await value.fill('first-s3cret');
   await page.getByRole('combobox', { name: 'Fields that may use it' }).click();
@@ -206,17 +206,24 @@ test('names a secret as the API key of a webhook endpoint, and keeps it while it
   // While the endpoint names it, the secret cannot be deleted; the page says why.
   await value.getByRole('link', { name: 'shop-key' }).click();
   await expect(page.getByRole('heading', { name: 'Secret: shop-key', exact: true })).toBeVisible();
-  page.once('dialog', (confirm) => void confirm.accept());
-  await page.getByRole('button', { name: 'Delete secret' }).click();
-  await expect(
-    page.getByText("Failed to delete secret: Secret 'shop-key' is used by webhook endpoint 'shop'.")
-  ).toBeVisible();
-  await expect(page).toHaveURL(/\/secrets\/shop-key$/);
+  await expect(page.getByRole('link', { name: "webhook endpoint 'shop'" })).toHaveAttribute(
+    'href',
+    '/webhook-endpoints/shop'
+  );
+  const remove = page.getByRole('button', { name: 'Delete secret' });
+  await expect(remove).toHaveAttribute('aria-disabled', 'true');
+  await remove.hover();
+  await expect(page.locator('.mat-mdc-tooltip')).toHaveText(
+    'In use. Change the entries under Used By first.'
+  );
+  expect((await tenantRequest(tenant, 'GET', '/secrets/shop-key')).status).toBe(200);
 
   // Without the endpoint, it can.
   expect((await tenantRequest(tenant, 'DELETE', '/issuer/webhook-endpoints/shop')).status).toBe(
     204
   );
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Secret: shop-key', exact: true })).toBeVisible();
   page.once('dialog', (confirm) => void confirm.accept());
   await page.getByRole('button', { name: 'Delete secret' }).click();
   await expect(page).toHaveURL(/\/secrets$/);
@@ -240,7 +247,7 @@ test('creates a secret for a form in another tab and says to return there', asyn
     'Webhook endpoint: API key'
   );
   await created.getByRole('textbox', { name: 'ID' }).fill('tab-key');
-  await created.getByLabel('Value', { exact: true }).fill('tab-s3cret');
+  await created.getByLabel(/^Value/).fill('tab-s3cret');
   await created.getByRole('textbox', { name: 'Origin 1' }).fill('https://tab.example');
   await created.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(created.getByText('Secret "tab-key" created')).toBeVisible();

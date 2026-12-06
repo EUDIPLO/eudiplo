@@ -34,6 +34,7 @@ import {
     SECRET_USAGE,
     type SecretUsage,
 } from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import type { SecretUser } from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
 import { assertSecretFieldValueAllowed } from "../../../platform/secrets/tenant-secrets/secret-field-request.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import { FilesService } from "../../../storage/files.service.js";
@@ -55,13 +56,13 @@ import {
 } from "./domain/issuance-configuration.js";
 import { federationEntityIdProblem } from "./domain/own-federation-entity.js";
 import {
-    type SignedMetadataSettings,
-    signedMetadataKeyChainRefusal,
-} from "./domain/signed-metadata.js";
-import {
     REMOVED_CHAINED_VP_MESSAGE,
     usesRemovedChainedVp,
 } from "./domain/removed-authorization-servers.js";
+import {
+    type SignedMetadataSettings,
+    signedMetadataKeyChainRefusal,
+} from "./domain/signed-metadata.js";
 import { upstreamClientSecretUse } from "./domain/upstream-client-secret.js";
 import { DisplayInfo } from "./dto/display.dto.js";
 import { IssuanceDto } from "./dto/issuance.dto.js";
@@ -207,7 +208,7 @@ export class IssuanceService {
     async authorizationServersNaming(
         tenantId: string,
         secretId: string,
-    ): Promise<string[]> {
+    ): Promise<SecretUser[]> {
         let config: IssuanceConfig;
         try {
             config = await this.getIssuanceConfiguration(tenantId);
@@ -226,10 +227,11 @@ export class IssuanceService {
                     isSecretRef(server.upstream?.clientSecret) &&
                     server.upstream.clientSecret.secretRef === secretId,
             )
-            .map(
-                (server) =>
-                    `authorization server '${server.id}' of the issuance configuration`,
-            );
+            .map((server) => ({
+                kind: "IssuanceConfig" as const,
+                id: server.id,
+                description: `authorization server '${server.id}' of the issuance configuration`,
+            }));
     }
 
     /**

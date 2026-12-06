@@ -519,7 +519,12 @@ describe("IssuanceService audit log", () => {
             expect(
                 await issuance.authorizationServersNaming("tenant-1", "idp"),
             ).toEqual([
-                "authorization server 'chained' of the issuance configuration",
+                {
+                    kind: "IssuanceConfig",
+                    id: "chained",
+                    description:
+                        "authorization server 'chained' of the issuance configuration",
+                },
             ]);
             expect(
                 await issuance.authorizationServersNaming("tenant-1", "nope"),

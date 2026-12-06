@@ -43,7 +43,16 @@ import { fromFormQueryParams } from './return-to-form';
 
     @if (valueSource.value === 'value') {
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>{{ valueLabel }}</mat-label>
+        <!-- Not the required attribute: it would add a validator that outlives this input. -->
+        <mat-label
+          >{{ valueLabel }}
+          @if (valueRequired) {
+            <span class="required-marker"
+              ><span aria-hidden="true">&nbsp;*</span
+              ><span class="visually-hidden"> (required)</span></span
+            >
+          }
+        </mat-label>
         <input
           matInput
           [formControl]="headerValue"
@@ -62,7 +71,12 @@ import { fromFormQueryParams } from './return-to-form';
     } @else if (secrets) {
       <div class="secret-row">
         <mat-form-field appearance="outline" subscriptSizing="dynamic" class="grow">
-          <mat-label>Secret</mat-label>
+          <mat-label
+            >Secret<span class="required-marker"
+              ><span aria-hidden="true">&nbsp;*</span
+              ><span class="visually-hidden"> (required)</span></span
+            ></mat-label
+          >
           <mat-select [formControl]="secretRef">
             <mat-select-trigger>{{ secretRef.value }}</mat-select-trigger>
             @for (secret of options; track secret.id) {
@@ -130,7 +144,12 @@ import { fromFormQueryParams } from './return-to-form';
         </p>
       }
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Secret ID</mat-label>
+        <mat-label
+          >Secret ID<span class="required-marker"
+            ><span aria-hidden="true">&nbsp;*</span
+            ><span class="visually-hidden"> (required)</span></span
+          ></mat-label
+        >
         <input matInput [formControl]="secretRef" [placeholder]="idPlaceholder" />
         <mat-hint
           >The ID of a secret that {{ fieldLabel }} may use. Someone with the secrets:manage role
@@ -152,6 +171,12 @@ export class ApiKeyValueFieldsComponent {
   @Input({ required: true }) secretRef!: FormControl<string>;
   /** Whether the loaded endpoint has a stored value, which the empty field keeps. */
   @Input() loadedStoredValue = false;
+  /**
+   * Whether the form refuses an empty value, which marks the field as required: an API key
+   * must be entered, an upstream client secret is optional. A secret, once chosen as the
+   * source, must always be named.
+   */
+  @Input() valueRequired = false;
   /** The tenant's secrets, or undefined when they could not be listed. */
   @Input() secrets: Secret[] | undefined;
   @Input() secretsLoading = false;

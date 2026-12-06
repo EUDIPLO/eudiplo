@@ -35,6 +35,7 @@ const crm = {
       fieldLabel="Webhook endpoint: API key"
       field="WebhookEndpoint:auth.config.value"
       [valueLabel]="valueLabel"
+      [valueRequired]="valueRequired"
       (retry)="retries = retries + 1"
     />
   `,
@@ -51,6 +52,7 @@ class HostComponent {
   options: Secret[] = [];
   unlisted: { id: string; reason: string } | undefined;
   valueLabel = 'Header value';
+  valueRequired = false;
   retries = 0;
 }
 
@@ -133,4 +135,33 @@ describe('ApiKeyValueFieldsComponent', () => {
     expect(page.querySelector('mat-label')?.textContent?.trim()).toBe('Header Value');
     expect(page.querySelector('input[type="password"]')).not.toBeNull();
   });
+
+  it('marks the value as required only when the form says so', () => {
+    const marker = (page: HTMLElement) => page.querySelector('mat-form-field .required-marker');
+    const optional = render({ valueSource: valueSource('value') });
+    expect(marker(optional.page)).toBeNull();
+    // An optional value stays valid while empty.
+    expect(optional.host.headerValue.valid).toBe(true);
+    TestBed.resetTestingModule();
+
+    const required = render({ valueSource: valueSource('value'), valueRequired: true });
+    // No validator of the field's own: one would stay on the control after the input is gone.
+    expect(required.host.headerValue.valid).toBe(true);
+    expect(marker(required.page)?.textContent).toContain('(required)');
+  });
+
+  it('marks the secret as required, in the select and in the ID field', () => {
+    const label = (page: HTMLElement) =>
+      page.querySelector('mat-form-field mat-label')?.textContent?.replace(/\s+/g, ' ').trim();
+    const select = render({ secrets: [crm], options: [crm] });
+    expect(label(select.page)).toBe('Secret * (required)');
+    TestBed.resetTestingModule();
+
+    const byId = render({ secretsError: 'Failed to load the secrets: down' });
+    expect(label(byId.page)).toBe('Secret ID * (required)');
+  });
 });
+
+function valueSource(value: AuthFormValue['authValueSource']) {
+  return new FormControl<AuthFormValue['authValueSource']>(value, { nonNullable: true });
+}

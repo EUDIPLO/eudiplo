@@ -4824,10 +4824,35 @@ export const SecretResponseDtoSchema = {
             ]
         },
         usedBy: {
-            description: 'The resources of the tenant that name the secret, such as `webhook endpoint \'shop\'`. Only in the response for one secret.',
+            description: 'The resources of the tenant that name the secret. Only in the response for one secret.',
             type: 'array',
             items: {
-                type: 'string'
+                type: 'object',
+                properties: {
+                    kind: {
+                        type: 'string',
+                        enum: [
+                            'WebhookEndpoint',
+                            'AttributeProvider',
+                            'IssuanceConfig'
+                        ],
+                        description: 'The kind of the resource that holds the field.'
+                    },
+                    id: {
+                        type: 'string',
+                        description: 'The ID of the webhook endpoint or attribute provider, or of the authorization server in the issuance configuration.'
+                    },
+                    description: {
+                        type: 'string',
+                        description: 'The resource in a sentence, such as `webhook endpoint \'shop\'`.'
+                    }
+                },
+                required: [
+                    'kind',
+                    'id',
+                    'description'
+                ],
+                description: 'A resource that names the secret.'
             }
         },
         createdAt: {

@@ -1,6 +1,9 @@
 import type { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
 import type { CreateSecretDto, SecretResponseDto } from '@eudiplo/sdk-core';
 
+import { ISSUANCE_READ_ROLES, SHARED_READ_ROLES } from '../services/resource-roles';
+import type { Role } from '../services/role-grants';
+
 /** A field that may use a secret, as `<Kind>:<path>`. */
 export type SecretField = SecretResponseDto['uses'][number];
 
@@ -26,6 +29,25 @@ const fieldLabels: Record<SecretField, string> = {
 
 /** Every field that may use a secret, in the order the form offers them. */
 export const SECRET_FIELDS = Object.keys(fieldLabels) as SecretField[];
+
+/** The fields that can name a secret today; the backend does not resolve one for the others yet. */
+const NAMEABLE_FIELDS: readonly SecretField[] = [
+  'WebhookEndpoint:auth.config.value',
+  'AttributeProvider:auth.config.value',
+  'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+];
+
+/** The fields as the form offers them: those that can name a secret first, then the others. */
+export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[] }[] = [
+  {
+    label: 'Can name a secret',
+    fields: SECRET_FIELDS.filter((field) => NAMEABLE_FIELDS.includes(field)),
+  },
+  {
+    label: 'Cannot name a secret yet',
+    fields: SECRET_FIELDS.filter((field) => !NAMEABLE_FIELDS.includes(field)),
+  },
+];
 
 /** The name the page shows for a field; a field this client does not know shows as it is. */
 export function secretFieldLabel(field: string): string {
@@ -93,9 +115,43 @@ export const originValidator: ValidatorFn = (control: AbstractControl): Validati
 
 /**
  * A secret as the API returns it, without its value. `usedBy` comes with a single secret only:
- * the resources of the tenant that name it, such as `webhook endpoint 'shop'`.
+ * the resources of the tenant that name it.
  */
 export type Secret = SecretResponseDto;
+
+/**
+ * A resource that names a secret: its kind, its ID (for an issuance configuration, the ID of the
+ * authorization server in it) and `description`, such as `webhook endpoint 'shop'`.
+ */
+export type SecretUse = NonNullable<SecretResponseDto['usedBy']>[number];
+
+/** The resources that name a secret in a sentence, such as `webhook endpoint 'shop', …`. */
+export function secretUsesText(usedBy: readonly SecretUse[]): string {
+  return usedBy.map((use) => use.description).join(', ');
+}
+
+/**
+ * The page of a resource that names a secret, with the roles its route needs (`data.role` in
+ * `app.routes.ts`). An authorization server has no page of its own: Issuer Settings shows it.
+ */
+export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] } | undefined {
+  switch (use.kind) {
+    case 'WebhookEndpoint':
+      return { link: ['/webhook-endpoints', use.id], roles: SHARED_READ_ROLES };
+    case 'AttributeProvider':
+      return { link: ['/attribute-providers', use.id], roles: ISSUANCE_READ_ROLES };
+    case 'IssuanceConfig':
+      return { link: ['/issuance-config'], roles: ISSUANCE_READ_ROLES };
+    default:
+      // A kind this client does not know shows as text.
+      return undefined;
+  }
+}
+
+/** Why a secret that resources name cannot be deleted, worded as the backend refuses it. */
+export function secretInUseMessage(id: string, usedBy: readonly SecretUse[]): string {
+  return `Secret "${id}" is used by ${secretUsesText(usedBy)}. Change these first, then delete the secret.`;
+}
 
 /**
  * Where a secret may go: the fields that may use it, the origins its value may be sent to, or

@@ -206,10 +206,22 @@ describe("TenantSecretService", () => {
         await service.create("acme", stored());
         usage.register(async (tenantId, secretId) =>
             tenantId === "acme" && secretId === "crm"
-                ? ["webhook endpoint 'shop'"]
+                ? [
+                      {
+                          kind: "WebhookEndpoint",
+                          id: "shop",
+                          description: "webhook endpoint 'shop'",
+                      },
+                  ]
                 : [],
         );
-        usage.register(async () => ["attribute provider 'crm'"]);
+        usage.register(async () => [
+            {
+                kind: "AttributeProvider",
+                id: "crm",
+                description: "attribute provider 'crm'",
+            },
+        ]);
 
         await expect(service.delete("acme", "crm")).rejects.toThrow(
             "Secret 'crm' is used by attribute provider 'crm', webhook endpoint 'shop'. Change these first, then delete the secret.",

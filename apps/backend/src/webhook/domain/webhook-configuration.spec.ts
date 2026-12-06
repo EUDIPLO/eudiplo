@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    entriesNaming,
     namedSecret,
     redactWebhookAuth,
     storedWebhook,
@@ -52,6 +53,25 @@ describe("storedWebhook", () => {
                 auth: { type: "none" },
             }).auth,
         ).toEqual({ type: "none" });
+    });
+});
+
+describe("entriesNaming", () => {
+    it.each([
+        ["WebhookEndpoint", "webhook endpoint"],
+        ["AttributeProvider", "attribute provider"],
+    ] as const)("lists the %s entries that name the secret", (kind, noun) => {
+        const entries = [
+            { id: "shop", auth: entry({ secretRef: "crm" }).auth },
+            { id: "other", auth: entry({ secretRef: "erp" }).auth },
+            { id: "literal", auth: entry("literal").auth },
+            { id: "open", auth: { type: "none" as const } },
+        ];
+
+        expect(entriesNaming(kind, entries, "crm")).toEqual([
+            { kind, id: "shop", description: `${noun} 'shop'` },
+        ]);
+        expect(entriesNaming(kind, entries, "nope")).toEqual([]);
     });
 });
 

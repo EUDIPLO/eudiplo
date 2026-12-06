@@ -4,7 +4,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angul
 import type { SecretResponseDto } from '@eudiplo/sdk-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { grantEveryRole } from '../../common/role-lock.testing';
+import { grantEveryRole, grantRoles } from '../../common/role-lock.testing';
 import { SecretService } from '../secret.service';
 import { SecretShowComponent } from './secret-show.component';
 
@@ -21,6 +21,22 @@ const crm: SecretResponseDto = {
   valueUpdatedAt: '2026-12-01T10:00:00.000Z',
   updatedAt: '2026-12-01T10:00:00.000Z',
 };
+
+const shop = {
+  kind: 'WebhookEndpoint',
+  id: 'shop',
+  description: "webhook endpoint 'shop'",
+} as const;
+const registry = {
+  kind: 'AttributeProvider',
+  id: 'registry',
+  description: "attribute provider 'registry'",
+} as const;
+const upstream = {
+  kind: 'IssuanceConfig',
+  id: 'login',
+  description: "authorization server 'login'",
+} as const;
 
 async function render(service: Partial<SecretService>) {
   const snackBar = { open: vi.fn() };
@@ -105,7 +121,7 @@ describe('SecretShowComponent', () => {
   it('keeps Delete from a secret that is in use, and says why', async () => {
     const remove = vi.fn();
     const { fixture, page } = await render({
-      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: ['webhook endpoint "orders"'] }),
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop] }),
       delete: remove,
     });
     const button = page.querySelector<HTMLButtonElement>('button[aria-label="Delete secret"]')!;
@@ -190,21 +206,76 @@ describe('SecretShowComponent', () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(component.secret?.id).toBe('crm-key');
   });
-  it('lists the entries that name the secret, or says that none does', async () => {
+  it('links the entries that name the secret to their pages, or says that none does', async () => {
     const used = await render({
-      getById: vi.fn().mockResolvedValue({
-        ...crm,
-        usedBy: ["webhook endpoint 'shop'", "attribute provider 'registry'"],
-      }),
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream] }),
     });
     expect(
-      [...used.page.querySelectorAll('ul.used-by li')].map((li) => li.textContent?.trim())
-    ).toEqual(["webhook endpoint 'shop'", "attribute provider 'registry'"]);
+      [...used.page.querySelectorAll('ul.used-by li a')].map((link) => [
+        link.textContent?.trim(),
+        link.getAttribute('href'),
+      ])
+    ).toEqual([
+      ["webhook endpoint 'shop'", '/webhook-endpoints/shop'],
+      ["attribute provider 'registry'", '/attribute-providers/registry'],
+      ["authorization server 'login'", '/issuance-config'],
+    ]);
+    TestBed.resetTestingModule();
+
+    // A kind a later backend adds is shown as text, and still keeps the secret from deletion.
+    const later = await render({
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        usedBy: [{ kind: 'Client', id: 'x', description: "client 'x'" }],
+      }),
+    });
+    const entry = later.page.querySelector('ul.used-by li');
+    expect(entry?.textContent?.trim()).toBe("client 'x'");
+    expect(entry?.querySelector('a')).toBeNull();
+    expect(later.fixture.componentInstance.inUse).toBe(true);
     TestBed.resetTestingModule();
 
     const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
     expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
       'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
     );
+  });
+
+  it('shows an entry as text when the caller lacks the role its page needs', async () => {
+    const entries = (page: HTMLElement) =>
+      [...page.querySelectorAll('ul.used-by li')].map((li) => [
+        li.textContent?.trim(),
+        li.querySelector('a')?.getAttribute('href') ?? null,
+      ]);
+    const getById = () => vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream] });
+
+    // Only the secrets: no page of the entries opens.
+    grantRoles(['secrets:manage']);
+    const none = await render({ getById: getById() });
+    expect(entries(none.page)).toEqual([
+      ["webhook endpoint 'shop'", null],
+      ["attribute provider 'registry'", null],
+      ["authorization server 'login'", null],
+    ]);
+    expect(none.component.inUse).toBe(true);
+    TestBed.resetTestingModule();
+
+    // The verifier side reads webhook endpoints, not the issuer's resources.
+    grantRoles(['secrets:manage', 'presentation:read']);
+    const verifier = await render({ getById: getById() });
+    expect(entries(verifier.page)).toEqual([
+      ["webhook endpoint 'shop'", '/webhook-endpoints/shop'],
+      ["attribute provider 'registry'", null],
+      ["authorization server 'login'", null],
+    ]);
+    TestBed.resetTestingModule();
+
+    grantRoles(['secrets:manage', 'issuance:read']);
+    const issuer = await render({ getById: getById() });
+    expect(entries(issuer.page).map(([, href]) => href)).toEqual([
+      '/webhook-endpoints/shop',
+      '/attribute-providers/registry',
+      '/issuance-config',
+    ]);
   });
 });
