@@ -736,7 +736,7 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(tenant.errors).toEqual([
             {
                 file: "kms.json",
-                path: "spec.providers.0.tenants",
+                path: "/spec/providers/0/tenants",
                 message: expect.stringContaining(
                     "tenants is a setting of the global kms.json",
                 ),
@@ -1634,7 +1634,7 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(invalidId.code).toBe(1);
         expect(invalidId.instance.errors).toEqual([
             expect.objectContaining({
-                path: "providers.0.tenants",
+                path: "/providers/0/tenants",
                 message: expect.stringContaining(
                     "tenants must be a non-empty list of tenant IDs",
                 ),
@@ -1647,7 +1647,7 @@ describe("eudiplo config validate tenant(s)", () => {
         expect(refused.instance.errors).toEqual([
             {
                 file: "kms.json",
-                path: "providers.0.tenants",
+                path: "/providers/0/tenants",
                 message: expect.stringContaining(
                     "('hsm') is the default provider and must be usable by every tenant",
                 ),

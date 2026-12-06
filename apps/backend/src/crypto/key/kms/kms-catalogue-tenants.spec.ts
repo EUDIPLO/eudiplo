@@ -252,16 +252,18 @@ describe("KMS catalogue tenants", () => {
             );
         });
 
-        it("is refused for a write through the API and in a plan", () => {
+        it("is refused for a write through the API and in a plan", async () => {
             const { tenantConfig } = setup();
             const config = {
                 providers: [vault("own", { tenants: ["tenant-b"] })],
             } as never;
 
-            expect(() =>
+            await expect(
                 tenantConfig.saveTenantConfig("tenant-b", config),
-            ).toThrow("tenants is a setting of the global kms.json");
-            expect(tenantConfig.refusedSetting("tenant-b", config)).toEqual({
+            ).rejects.toThrow("tenants is a setting of the global kms.json");
+            await expect(
+                tenantConfig.refusedSetting("tenant-b", config),
+            ).resolves.toEqual({
                 code: "KMS_SETTING_REFUSED",
                 message: expect.stringContaining(
                     "tenants is a setting of the global kms.json",
