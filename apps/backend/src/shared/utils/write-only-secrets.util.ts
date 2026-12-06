@@ -154,7 +154,8 @@ export class SecretTargetChangedError extends BadRequestException {
 
 interface WebhookAuthLike {
     type: string;
-    config?: { value?: string };
+    /** A value, or `{ secretRef }`, which is no stored value to keep. */
+    config?: { value?: unknown };
 }
 
 /**
@@ -169,7 +170,9 @@ export function assertApiKeyKeptOnlyForSameUrl(
 ): void {
     const keepsKey =
         update.auth === undefined
-            ? stored.auth?.type === "apiKey"
+            ? stored.auth?.type === "apiKey" &&
+              // A named secret says itself where it may be sent.
+              typeof stored.auth.config?.value === "string"
             : update.auth.type === "apiKey" &&
               update.auth.config?.value === REDACTED_SECRET;
     if (keepsKey && update.url !== undefined && update.url !== stored.url) {
@@ -207,7 +210,8 @@ export function restoreApiKey<
 interface AuthorizationServerLike {
     id?: string;
     type?: string;
-    upstream?: { issuer?: string; clientSecret?: string };
+    /** A value, the marker, or `{ secretRef }`. */
+    upstream?: { issuer?: string; clientSecret?: unknown };
 }
 
 /**

@@ -92,6 +92,13 @@
     },
     {
       "fileMatch": [
+        "/assets/config/*/secrets/*.json",
+        "/apps/backend/test/fixtures/*/secrets/*.json"
+      ],
+      "url": "./schemas/SecretConfigFile.schema.json"
+    },
+    {
+      "fileMatch": [
         "/assets/config/*/webhook-endpoints/*.json",
         "/apps/backend/test/fixtures/*/webhook-endpoints/*.json"
       ],

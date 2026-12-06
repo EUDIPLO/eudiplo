@@ -27,6 +27,7 @@ const roleSet: Record<Role, true> = {
   'presentation:read': true,
   'presentation:request': true,
   'registrar:manage': true,
+  'secrets:manage': true,
   'sessions:read': true,
   'tenant:admin': true,
   'tenants:manage': true,

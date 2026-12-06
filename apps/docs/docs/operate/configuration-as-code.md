@@ -221,7 +221,10 @@ than `PUBLIC_URL` and the
 [tenant's own variables](secret-references.md#a-tenants-variables), with the
 backend's reason and the name to rename it to, and on two tenant folders whose
 IDs map to the same prefix. It does not know the variables that configure
-EUDIPLO itself; the backend refuses those on import.
+EUDIPLO itself; the backend refuses those on import. In a
+[secret](secrets.md) of `secrets/`, it fails on each entry of `destinations`
+that is no origin (scheme, host and port only), at
+`spec.destinations.<index>` and with the backend's reason.
 
 The validator also checks every [secret reference](secret-references.md)
 (`${env:…}`, `${vault:…}`, and a whole `${VAR}` in a secret field) against

@@ -1,4 +1,5 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
+import { SecretReferenceRefusedError } from "../domain/secret-errors.js";
 import type { SecretUse } from "../domain/secret-use.js";
 import { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
@@ -61,6 +62,46 @@ export class SecretReferences {
     assertAllowed(value: string, use: SecretUse): void {
         if (this.resolver && this.isReference(value))
             this.resolver.check(value, use);
+    }
+
+    /**
+     * Checks, without reading it, that the tenant may define a secret of its
+     * own that reads the reference `text` and may be used in `fields`.
+     *
+     * @throws SecretReferenceInvalidError when `text` is no valid reference
+     * @throws SecretReferenceRefusedError when the reference is not one of
+     * the tenant's own, or a kind keeps it from one of the fields
+     */
+    assertOwn(text: string, tenantId: string, fields: readonly string[]): void {
+        this.ownResolver(text).checkOwn(text, tenantId, fields);
+    }
+
+    /** The resolver; without one no source is read. */
+    private ownResolver(text: string): SecretResolver {
+        if (!this.resolver)
+            throw new SecretReferenceRefusedError(
+                text,
+                "secret sources are not read here",
+            );
+        return this.resolver;
+    }
+
+    /**
+     * The value of the reference `text` for a secret the tenant of
+     * `use.scope` defined itself: checked as {@link assertOwn} for the field
+     * of `use`, then read.
+     *
+     * @throws what {@link assertOwn} and {@link SecretResolver.resolve} throw
+     */
+    async valueOfOwn(text: string, use: SecretUse): Promise<SecretValue> {
+        const resolver = this.ownResolver(text);
+        if (use.scope.type !== "tenant")
+            throw new SecretReferenceRefusedError(
+                text,
+                "only a tenant defines secrets of its own",
+            );
+        resolver.checkOwn(text, use.scope.tenantId, [use.field]);
+        return resolver.resolve(text, use);
     }
 
     /**

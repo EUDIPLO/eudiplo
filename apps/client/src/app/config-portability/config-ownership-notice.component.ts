@@ -37,6 +37,11 @@ import {
                   If its file sets "secret": "!generate", choose Apply from file under Config
                   Portability to get a new secret.
                 }
+                @if (kind === 'Secret' && storesValue) {
+                  To change a stored value, set the environment variable the file names for it
+                  (<code>&#36;&#123;env:…&#125;</code>), or the value in the file, and apply the
+                  file again.
+                }
               </span>
             } @else {
               <span>
@@ -88,6 +93,11 @@ import {
 export class ConfigOwnershipNoticeComponent implements OnChanges {
   @Input({ required: true }) kind!: ConfigResourceKind;
   @Input({ required: true }) resourceId = '';
+  /**
+   * For a secret: whether EUDIPLO stores its value, which the file then names as an environment
+   * variable; the notice says how that value changes.
+   */
+  @Input() storesValue = false;
 
   metadata?: ConfigResourceOwnership;
   /** Detach, reset and imports happen under Config Portability, like the sidebar entry. */

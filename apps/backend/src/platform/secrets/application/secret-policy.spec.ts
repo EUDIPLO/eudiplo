@@ -136,6 +136,80 @@ describe("SecretPolicy", () => {
         ).toBeUndefined();
     });
 
+    describe("a secret a tenant defines itself (ownRefusal)", () => {
+        const webhook = ["WebhookEndpoint:auth.config.value"];
+
+        it("accepts one of the tenant's own references", () => {
+            for (const text of [
+                "${env:EUDIPLO_ACME__SHOP_TOKEN}",
+                "${vault:kv/eudiplo/acme/shop#token}",
+            ])
+                expect(
+                    policy.ownRefusal(reference(text), "acme", webhook),
+                    text,
+                ).toBeUndefined();
+        });
+
+        it("refuses a bound secret, also for its field", () => {
+            expect(
+                policy.ownRefusal(reference(SHARED_HUB), "acme", webhook),
+            ).toBe(
+                "it is no reference of tenant 'acme' itself; name a secret below kv/eudiplo/acme/, which is the tenant's own",
+            );
+        });
+
+        it("refuses a reference of another tenant, a private key and one without a source", () => {
+            expect(
+                policy.ownRefusal(
+                    reference("${env:EUDIPLO_ACME_2__TOKEN}"),
+                    "acme",
+                    webhook,
+                ),
+            ).toBe(
+                "it is no reference of tenant 'acme' itself; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
+            );
+            expect(
+                policy.ownRefusal(
+                    reference("${vault:kv/eudiplo/acme/keys/issuer#d}"),
+                    "acme",
+                    webhook,
+                ),
+            ).toBe(
+                "tenant 'acme' keeps it to the private keys of key chains (KeyChain:keySource.*.d)",
+            );
+            expect(
+                SecretPolicy.empty([]).ownRefusal(
+                    reference("${env:EUDIPLO_ACME__TOKEN}"),
+                    "acme",
+                    webhook,
+                ),
+            ).toBe("the source 'env' is not configured on this instance");
+        });
+
+        it("refuses a field that a kind's reservation keeps the reference from", () => {
+            const kms = reference("${vault:kv/eudiplo/acme/kms#token}");
+            const reservations = { reservedFor: () => "KmsConfig" };
+            expect(
+                policy.ownRefusal(
+                    kms,
+                    "acme",
+                    ["KmsConfig:providers.*.vaultToken", ...webhook],
+                    reservations,
+                ),
+            ).toBe(
+                "tenant 'acme' keeps it to the fields of KmsConfig, not WebhookEndpoint:auth.config.value",
+            );
+            expect(
+                policy.ownRefusal(
+                    kms,
+                    "acme",
+                    ["KmsConfig:providers.*.vaultToken"],
+                    reservations,
+                ),
+            ).toBeUndefined();
+        });
+    });
+
     it("keeps tenants out of each other's namespaces", () => {
         const refused: Array<[string, string]> = [
             ["${env:EUDIPLO_ACME_2__TOKEN}", "acme"],

@@ -30,6 +30,7 @@ const CONFIG_RESOURCE_MANAGE_ROLES: Record<
     FederationTrustAnchor: [Role.Issuances, Role.Presentations],
     IssuancePolicy: [Role.Issuances],
     StatusList: [Role.Issuances],
+    Secret: [Role.Secrets],
 };
 
 /**

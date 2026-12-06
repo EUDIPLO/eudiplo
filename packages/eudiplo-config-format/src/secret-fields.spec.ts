@@ -110,6 +110,49 @@ describe("secret fields", () => {
         ).toEqual([]);
     });
 
+    it("lists the value of a stored secret of the tenant, which is never sent", () => {
+        const secret = (source: unknown) => ({
+            id: "crm",
+            uses: ["WebhookEndpoint:auth.config.value"],
+            source,
+        });
+
+        expect(
+            secretFieldValues(
+                "Secret",
+                secret({ type: "stored", value: "${EUDIPLO_ACME__CRM}" }),
+                tenant,
+            ),
+        ).toEqual([
+            {
+                path: "source.value",
+                at: ["source", "value"],
+                value: "${EUDIPLO_ACME__CRM}",
+                use: { scope: tenant, field: "Secret:source.value" },
+            },
+        ]);
+        // A whole placeholder there is read as a reference, as in every
+        // other secret field.
+        expect(
+            secretFieldReferences(
+                "Secret",
+                secret({ type: "stored", value: "${EUDIPLO_ACME__CRM}" }),
+                tenant,
+            ).spec,
+        ).toMatchObject({
+            source: { type: "stored", value: "${env:EUDIPLO_ACME__CRM}" },
+        });
+        // A stored secret without a value, and other sources, hold none.
+        for (const source of [
+            { type: "stored" },
+            { type: "env", name: "EUDIPLO_ACME__CRM" },
+            { type: "vault", mount: "kv", path: "eudiplo/acme/crm", key: "k" },
+        ])
+            expect(secretFieldValues("Secret", secret(source), tenant)).toEqual(
+                [],
+            );
+    });
+
     it("lists the secret access key of a tenant's status list publication", () => {
         expect(
             secretFieldValues(

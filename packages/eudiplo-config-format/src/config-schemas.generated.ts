@@ -4294,6 +4294,225 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
   },
   {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json",
+    "title": "SecretConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/SecretConfigDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "SecretConfigDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+            "description": "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the secret is for."
+          },
+          "uses": {
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "WebhookEndpoint:auth.config.value",
+                "AttributeProvider:auth.config.value",
+                "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+                "Client:secret",
+                "KmsConfig:providers.*.vaultToken",
+                "KmsConfig:providers.*.secretAccessKey",
+                "KmsConfig:providers.*.pin",
+                "KmsConfig:providers.*.auth.token",
+                "KmsConfig:providers.*.auth.clientSecret",
+                "KmsConfig:providers.*.clientSecret",
+                "KmsConfig:providers.*.sad",
+                "KmsConfig:providers.*.authorizeAuthData.*.value"
+              ]
+            },
+            "description": "The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ \"secretRef\": \"<id>\" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret."
+          },
+          "destinations": {
+            "anyOf": [
+              {
+                "minItems": 1,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Origins (scheme, host and port, such as `https://crm.example`) the value may be sent to, at most 20. Required unless `allowAnyDestination` is `true`."
+          },
+          "allowAnyDestination": {
+            "description": "Lets the value go to any address the outbound URL policy allows: whoever may write a field that names the secret then chooses where it is sent. Default `false`; cannot be combined with `destinations`.",
+            "type": "boolean"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "stored"
+                  },
+                  "value": {
+                    "description": "The value, or a secret reference (`${env:…}`, `${vault:…}`) that is read once when the document is applied. Leave it out to keep the stored value; a new secret needs it, and so does one that gets a field in `uses`, an origin or `allowAnyDestination`.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "A value stored encrypted in EUDIPLO's database."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "env"
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[A-Z0-9_]{1,255}$",
+                    "description": "Environment variable of the backend. It must be one of the tenant's own, `EUDIPLO_<TENANT>__…`."
+                  }
+                },
+                "required": [
+                  "type",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "A variable of the backend's environment."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "vault"
+                  },
+                  "mount": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "pattern": "^[A-Za-z0-9._~+=,:-]+$",
+                    "description": "KV mount, such as `kv`: one path segment."
+                  },
+                  "path": {
+                    "type": "string",
+                    "maxLength": 1024,
+                    "pattern": "^[A-Za-z0-9._~+=,:-]+(?:\\/[A-Za-z0-9._~+=,:-]+)*$",
+                    "description": "Path of the secret below the mount. It must lie below the tenant's own path, `eudiplo/<tenant>/`, such as `eudiplo/acme/crm`."
+                  },
+                  "key": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "pattern": "^[A-Za-z0-9._-]+$",
+                    "description": "Key inside the secret."
+                  },
+                  "version": {
+                    "description": "KV v2 version; the latest one when not set.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999
+                  }
+                },
+                "required": [
+                  "type",
+                  "mount",
+                  "path",
+                  "key"
+                ],
+                "additionalProperties": false,
+                "description": "A key of a Vault KV secret."
+              }
+            ],
+            "description": "Where the value of the secret comes from."
+          }
+        },
+        "required": [
+          "id",
+          "uses",
+          "source"
+        ],
+        "additionalProperties": false,
+        "description": "A secret of a tenant in a configuration file.",
+        "title": "SecretConfigDto"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://eudiplo.dev/schemas/v1/StatusListConfigFile.schema.json",
     "title": "StatusListConfigFile",
     "type": "object",
@@ -6147,6 +6366,179 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
           }
         },
         "title": "CredentialConfigCreate"
+      }
+    }
+  },
+  {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json",
+    "title": "AttributeProviderConfigFile",
+    "type": "object",
+    "properties": {
+      "$schema": {
+        "type": "string",
+        "const": "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json"
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Monotonically increasing configuration generation."
+          },
+          "ownership": {
+            "type": "string",
+            "enum": [
+              "unmanaged",
+              "file-managed"
+            ],
+            "description": "Requested ownership recorded when the document is applied."
+          }
+        },
+        "additionalProperties": false
+      },
+      "spec": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/CreateAttributeProviderDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "$schema",
+      "spec"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CreateAttributeProviderDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique attribute provider identifier."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Display name of the attribute provider."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional attribute provider description."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Base URL of the attribute provider endpoint."
+          },
+          "auth": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "none",
+                    "description": "Disable authentication for attribute provider calls."
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "description": "No authentication variant."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "apiKey",
+                    "description": "Use API key authentication."
+                  },
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "headerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "HTTP header name carrying the API key."
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "secretRef": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                              }
+                            },
+                            "required": [
+                              "secretRef"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                          }
+                        ],
+                        "description": "API key value, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
+                      }
+                    },
+                    "required": [
+                      "headerName",
+                      "value"
+                    ],
+                    "additionalProperties": false,
+                    "description": "API key authentication settings."
+                  }
+                },
+                "required": [
+                  "type",
+                  "config"
+                ],
+                "additionalProperties": false,
+                "description": "API key authentication variant."
+              }
+            ],
+            "description": "Authentication configuration for outbound provider requests."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "auth"
+        ],
+        "additionalProperties": false,
+        "title": "CreateAttributeProviderDto"
       }
     }
   },
@@ -15886,9 +16278,28 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                         "description": "HTTP header name for the API key."
                       },
                       "value": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "API key value sent with webhook requests."
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "secretRef": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                              }
+                            },
+                            "required": [
+                              "secretRef"
+                            ],
+                            "additionalProperties": false,
+                            "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                          }
+                        ],
+                        "description": "API key value sent with webhook requests, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
                       }
                     },
                     "required": [
@@ -16048,7 +16459,8 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                 "sessions:read",
                 "credentials:status",
                 "keys:manage",
-                "keys:export"
+                "keys:export",
+                "secrets:manage"
               ]
             },
             "description": "Roles assigned to the client. At least one role is required."
@@ -28772,9 +29184,28 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "description": "Client id for upstream OIDC authentication."
                         },
                         "clientSecret": {
-                          "description": "Optional client secret for upstream OIDC authentication.",
-                          "type": "string",
-                          "minLength": 1
+                          "description": "Optional client secret for upstream OIDC authentication, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant.",
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "secretRef": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                  "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                                }
+                              },
+                              "required": [
+                                "secretRef"
+                              ],
+                              "additionalProperties": false,
+                              "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                            }
+                          ]
                         },
                         "scopes": {
                           "description": "Optional scopes requested from the upstream issuer.",

@@ -30,6 +30,7 @@ export const TENANT_FOLDER_RESOURCES: readonly TenantFolderResource[] = [
         file: "key-chain-defaults.json",
         bundlePath: "key-chain-defaults.json",
     },
+    { kind: "Secret", directory: "secrets" },
     { kind: "AttributeProvider", directory: "attribute-providers" },
     { kind: "WebhookEndpoint", directory: "webhook-endpoints" },
     { kind: "IssuancePolicy", directory: "issuance/policies" },

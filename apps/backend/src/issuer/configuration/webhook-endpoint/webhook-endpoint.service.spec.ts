@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
 import type { TokenPayload } from "../../../auth/token.decorator.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { AttributeProviderService } from "../attribute-provider/attribute-provider.service.js";
 import { WebhookEndpointService } from "./webhook-endpoint.service.js";
 
@@ -24,7 +26,10 @@ describe.each([
         auth: auth("old-key"),
     };
 
-    function service(secrets = new SecretReferences()) {
+    function service(
+        secrets = new SecretReferences(),
+        secretStore = memorySecretStore(),
+    ) {
         const record = vi.fn();
         const instance = Object.assign(Object.create(Service.prototype), {
             repo: {
@@ -44,6 +49,7 @@ describe.each([
             // Attribute providers only: no credential config names it.
             references: { find: vi.fn().mockResolvedValue([]) },
             secrets,
+            secretValues: new SecretFieldValues(secretStore.repo, secrets),
         }) as WebhookEndpointService;
         vi.spyOn(instance, "getById").mockResolvedValue(existing);
         return { instance, record };
@@ -199,6 +205,116 @@ describe.each([
             await expect(
                 instance.update("t", "e", { url: "https://elsewhere.example" }),
             ).rejects.toThrow(/auth\.config\.value/);
+        });
+    });
+
+    describe("API key as a secret of the tenant", () => {
+        const field =
+            Service === WebhookEndpointService
+                ? ("WebhookEndpoint:auth.config.value" as const)
+                : ("AttributeProvider:auth.config.value" as const);
+        const named = {
+            type: "apiKey" as const,
+            config: { headerName: "X-Key", value: { secretRef: "crm" } },
+        };
+        function withSecret(destinations?: string[]) {
+            const store = memorySecretStore();
+            store.put(
+                "t",
+                "crm",
+                {
+                    source: { type: "stored" },
+                    uses: [field],
+                    ...(destinations
+                        ? { destinations }
+                        : { allowAnyDestination: true }),
+                },
+                "s3cret",
+            );
+            return service(new SecretReferences(), store);
+        }
+        const fresh = { ...existing, id: "new", auth: named };
+
+        it("stores the ID of a secret that is meant for the field and shows it in the audit entry", async () => {
+            const { instance, record } = withSecret();
+
+            const saved = await instance.create("t", fresh, token);
+
+            expect(saved.auth).toEqual(named);
+            const [entry] = record.mock.calls[0];
+            expect(entry.after.auth).toEqual(named);
+            expect(JSON.stringify(record.mock.calls)).not.toContain("s3cret");
+        });
+
+        it("refuses a secret the tenant does not have, and one of another field", async () => {
+            const { instance } = service();
+            await expect(instance.create("t", fresh)).rejects.toThrow(
+                "auth.config.value: the tenant has no secret 'crm'",
+            );
+
+            const store = memorySecretStore();
+            store.put("t", "crm", {
+                source: { type: "stored" },
+                uses: ["Client:secret"],
+            });
+            await expect(
+                service(new SecretReferences(), store).instance.create(
+                    "t",
+                    fresh,
+                ),
+            ).rejects.toThrow(
+                /auth\.config\.value: secret 'crm' is refused: its uses do not list/,
+            );
+        });
+
+        it("refuses a URL outside the secret's destinations, also when only the URL changes", async () => {
+            const { instance } = withSecret(["https://endpoint.example"]);
+            await instance.update("t", "e", { auth: named });
+
+            await expect(
+                instance.create("t", {
+                    ...fresh,
+                    url: "https://elsewhere.example/hook",
+                }),
+            ).rejects.toThrow(
+                /it may be sent only to https:\/\/endpoint\.example/,
+            );
+
+            vi.spyOn(instance, "getById").mockResolvedValue({
+                ...existing,
+                auth: named,
+            });
+            await expect(
+                instance.update("t", "e", { url: "https://elsewhere.example" }),
+            ).rejects.toThrow(
+                /it may be sent only to https:\/\/endpoint\.example/,
+            );
+        });
+
+        it("keeps the stored entry when a folder file names a secret the tenant does not have", async () => {
+            const { instance } = service();
+            const importConfigsForTenant = vi.fn();
+            Object.assign(instance, {
+                configImportService: { importConfigsForTenant },
+            });
+            await (
+                instance as unknown as {
+                    importForTenant(tenantId: string): Promise<void>;
+                }
+            ).importForTenant("t");
+            const { deleteExisting } = importConfigsForTenant.mock.calls[0][1];
+            const repo = (
+                instance as unknown as {
+                    repo: { deleteForTenant: ReturnType<typeof vi.fn> };
+                }
+            ).repo;
+
+            await expect(
+                deleteExisting("t", { ...existing, auth: named }),
+            ).rejects.toThrow(
+                "auth.config.value: the tenant has no secret 'crm'",
+            );
+            expect(repo.deleteForTenant).not.toHaveBeenCalled();
         });
     });
 });

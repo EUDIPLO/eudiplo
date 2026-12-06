@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
 import * as x509 from "@peculiar/x509";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { envSource } from "../../../test/secrets/secret-test-sources.js";
 import type { AuthSettings } from "../../auth/auth-settings.js";
 import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../crypto/key/domain/private-key-export.js";
@@ -16,6 +16,10 @@ import {
     DEFAULT_SECRET_RESOLVER_OPTIONS,
     SecretResolver,
 } from "../secrets/application/secret-resolver.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../secrets/tenant-secrets/domain/tenant-secret.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
@@ -1040,5 +1044,226 @@ describe("ConfigBundleService plan of secret fields", () => {
         expect(item.issues).not.toContainEqual(
             expect.objectContaining({ code: "INVALID_PRIVATE_KEY" }),
         );
+    });
+});
+
+describe("ConfigBundleService plan of fields that name a secret", () => {
+    const TENANT = "acme";
+    /** The service with the check of a stored secret as `assertAllowed`. */
+    const createService = (assertAllowed: (...args: any[]) => unknown) => {
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        Reflect.set(service, "secretValues", { assertAllowed });
+        return service;
+    };
+    const doc = (
+        kind: ConfigResourceKind,
+        spec: Record<string, unknown>,
+    ): ConfigDocument => ({
+        $schema: schemaUrl(kind),
+        kind,
+        metadata: { generation: 1 },
+        spec,
+    });
+    const item = (
+        document: ConfigDocument,
+        action: "create" | "update" | "unchanged" | "skip",
+    ) => ({
+        kind: document.kind,
+        id:
+            document.kind === "IssuanceConfig"
+                ? "issuance"
+                : String(document.spec.id),
+        action,
+        sourceVersion: "v1",
+        targetVersion: "v1",
+        migrations: [],
+        issues: [],
+    });
+    const blockRefusedNamedSecrets = (
+        service: ConfigBundleService,
+        documents: ConfigDocument[],
+        items: ReturnType<typeof item>[],
+    ) =>
+        (service as any).blockRefusedNamedSecrets(
+            TENANT,
+            documents,
+            items,
+        ) as Promise<{ code: string; path: string; message: string }[]>;
+    const crm = { secretRef: "crm" };
+    const apiKey = {
+        type: "apiKey",
+        config: { headerName: "x-api-key", value: crm },
+    };
+    const cases: [string, ConfigDocument, string][] = [
+        [
+            "WebhookEndpoint",
+            doc("WebhookEndpoint", {
+                id: "shop",
+                url: "https://shop.example/hook",
+                auth: apiKey,
+            }),
+            "/spec/auth/config/value",
+        ],
+        [
+            "AttributeProvider",
+            doc("AttributeProvider", {
+                id: "crm-claims",
+                url: "https://crm.example/claims",
+                auth: apiKey,
+            }),
+            "/spec/auth/config/value",
+        ],
+        [
+            "IssuanceConfig",
+            doc("IssuanceConfig", {
+                authorizationServers: [
+                    { type: "external", issuer: "https://as.example" },
+                    {
+                        type: "chained",
+                        upstream: {
+                            issuer: "https://idp.example",
+                            clientId: "eudiplo",
+                            clientSecret: crm,
+                        },
+                    },
+                ],
+            }),
+            "/spec/authorizationServers/1/upstream/clientSecret",
+        ],
+    ];
+
+    it.each(cases)(
+        "blocks a %s whose field names a secret the tenant does not have, at its JSON pointer",
+        async (_kind, document, path) => {
+            const assertAllowed = vi.fn(async () => {
+                throw new TenantSecretUnknown("crm");
+            });
+            const items = [item(document, "create")];
+
+            const issues = await blockRefusedNamedSecrets(
+                createService(assertAllowed),
+                [document],
+                items,
+            );
+
+            expect(issues).toEqual([
+                expect.objectContaining({
+                    code: "NAMED_SECRET_REFUSED",
+                    path,
+                    message: expect.stringContaining(
+                        "the tenant has no secret 'crm'",
+                    ),
+                }),
+            ]);
+            expect(items[0].action).toBe("blocked");
+            expect(assertAllowed).toHaveBeenCalledWith(
+                crm,
+                expect.objectContaining({
+                    scope: { type: "tenant", tenantId: TENANT },
+                }),
+            );
+        },
+    );
+
+    it("blocks a field that a stored secret refuses, with the secret's reason", async () => {
+        const [, document, path] = cases[0];
+        const items = [item(document, "update")];
+
+        const issues = await blockRefusedNamedSecrets(
+            createService(async () => {
+                throw new TenantSecretRefused(
+                    "crm",
+                    "it may be sent only to https://crm.example",
+                );
+            }),
+            [document],
+            items,
+        );
+
+        expect(issues).toEqual([
+            expect.objectContaining({ code: "NAMED_SECRET_REFUSED", path }),
+        ]);
+        expect(issues[0].message).toContain("https://crm.example");
+    });
+
+    it("judges by the secret document the plan writes, not the stored secret", async () => {
+        const [, webhook] = cases[0];
+        const secret = doc("Secret", {
+            id: "crm",
+            uses: ["AttributeProvider:auth.config.value"],
+            destinations: ["https://shop.example"],
+            source: { type: "stored", value: "key" },
+        });
+        const assertAllowed = vi.fn();
+        const items = [item(secret, "create"), item(webhook, "create")];
+
+        const issues = await blockRefusedNamedSecrets(
+            createService(assertAllowed),
+            [secret, webhook],
+            items,
+        );
+
+        expect(issues).toEqual([
+            expect.objectContaining({
+                code: "NAMED_SECRET_REFUSED",
+                message: expect.stringContaining(
+                    "its uses do not list WebhookEndpoint:auth.config.value",
+                ),
+            }),
+        ]);
+        expect(assertAllowed).not.toHaveBeenCalled();
+    });
+
+    it("judges by a secret document the plan leaves unchanged, as the secret it keeps", async () => {
+        const [, webhook] = cases[0];
+        const secret = doc("Secret", {
+            id: "crm",
+            uses: ["AttributeProvider:auth.config.value"],
+            destinations: ["https://shop.example"],
+            source: { type: "stored" },
+        });
+        const assertAllowed = vi.fn();
+
+        const issues = await blockRefusedNamedSecrets(
+            createService(assertAllowed),
+            [secret, webhook],
+            [item(secret, "unchanged"), item(webhook, "update")],
+        );
+
+        expect(issues).toEqual([
+            expect.objectContaining({ code: "NAMED_SECRET_REFUSED" }),
+        ]);
+        expect(assertAllowed).not.toHaveBeenCalled();
+    });
+
+    it("lets an error other than an unknown or refused secret propagate", async () => {
+        const [, document] = cases[0];
+        const failure = new Error("database unavailable");
+
+        await expect(
+            blockRefusedNamedSecrets(
+                createService(async () => {
+                    throw failure;
+                }),
+                [document],
+                [item(document, "create")],
+            ),
+        ).rejects.toBe(failure);
+    });
+
+    it("does not check a document the plan leaves as it is", async () => {
+        const [, document] = cases[0];
+        const assertAllowed = vi.fn();
+
+        expect(
+            await blockRefusedNamedSecrets(
+                createService(assertAllowed),
+                [document],
+                [item(document, "unchanged")],
+            ),
+        ).toEqual([]);
+        expect(assertAllowed).not.toHaveBeenCalled();
     });
 });

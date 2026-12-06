@@ -114,6 +114,34 @@ describe('WebhookEndpointShowComponent', () => {
     expect(element.querySelector('[aria-label="Copy URL"]')).not.toBeNull();
   });
 
+  it('names the secret of the API key, linked to it only for callers who manage secrets', async () => {
+    const named = {
+      ...endpoint,
+      auth: { type: 'apiKey', config: { headerName: 'X-Key', value: { secretRef: 'crm-key' } } },
+    };
+    const manager = render({ getById: async () => named });
+    await loaded(manager.fixture);
+    const value = () =>
+      [...manager.element.querySelectorAll('.detail')].find(
+        (detail) => detail.querySelector('dt')?.textContent?.trim() === 'Header value'
+      )!;
+    expect(value().querySelector('dd')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Secret: crm-key'
+    );
+    expect(value().querySelector('a')?.getAttribute('href')).toBe('/secrets/crm-key');
+    TestBed.resetTestingModule();
+    vi.restoreAllMocks();
+
+    grantRoles(['issuance:manage']);
+    const editor = render({ getById: async () => named });
+    await loaded(editor.fixture);
+    const dd = [...editor.element.querySelectorAll('.detail')].find(
+      (detail) => detail.querySelector('dt')?.textContent?.trim() === 'Header value'
+    )!;
+    expect(dd.textContent).toContain('crm-key');
+    expect(dd.querySelector('a')).toBeNull();
+  });
+
   it('says why the endpoint could not be loaded, and focuses the heading after Retry', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const getById = vi

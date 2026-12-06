@@ -63,7 +63,7 @@ apps/client/src/
 │   ├── presentation/        # presentation configs and requests
 │   ├── session-management/, session-config/
 │   ├── key-management/, trust-list/, status-list-config/, status-list-management/
-│   ├── registrar/ (EUDI Hub dialogs), webhook-endpoint/, config-portability/
+│   ├── registrar/ (EUDI Hub dialogs), webhook-endpoint/, secrets/, config-portability/
 │   ├── tenants/, users/, admin/   # tenants and clients, users, activity log
 │   └── types/
 ├── styles/                  # shared Sass, on the include path (`@use 'page'`): _page.scss (page mixins), _a11y.scss (global .visually-hidden), _theme-colors.scss (palettes)

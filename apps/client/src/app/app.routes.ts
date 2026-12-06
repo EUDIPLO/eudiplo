@@ -32,6 +32,8 @@ import { trustListRoutes } from './trust-list/trust-list.routes';
 import { federationTrustAnchorRoutes } from './federation-trust-anchor/federation-trust-anchor.routes';
 import { userRoutes } from './users/users.routes';
 import { deferredIssuanceRoutes } from './deferred-issuance/deferred-issuance.routes';
+import { secretRoutes } from './secrets/secrets.routes';
+import { SECRET_ROLES } from './secrets/secret.service';
 
 export const routes: Routes = [
   {
@@ -86,6 +88,14 @@ export const routes: Routes = [
     canActivate: [AuthGuard, RoleGuard],
     data: { role: getRole('tenants:manage') },
     children: tenantRoutes,
+  },
+
+  {
+    // Every secrets endpoint needs secrets:manage, so the forms need no role of their own.
+    path: 'secrets',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: SECRET_ROLES },
+    children: secretRoutes,
   },
 
   // Admin routes

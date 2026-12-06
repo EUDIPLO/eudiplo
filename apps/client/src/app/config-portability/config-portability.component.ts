@@ -493,6 +493,7 @@ export class ConfigPortabilityComponent implements OnInit, PageWithUnsavedChange
       FederationTrustAnchor: '/federation-trust-anchor',
       IssuancePolicy: '/issuance-policies',
       StatusList: '/status-lists',
+      Secret: '/secrets',
     };
     const base = routesByKind[resource.kind];
     if (base) return [base, resource.resourceId];

@@ -14,6 +14,10 @@ import { endpointRepositoryContract } from "./endpoint-repository.contract.js";
 import { insertNewContract, insertNewEntities } from "./insert-new.contract.js";
 import { issuanceRepositoryContract } from "./issuance-repository.contract.js";
 import { tenantRepositoryContract } from "./tenant-repository.contract.js";
+import {
+    tenantSecretEntities,
+    tenantSecretRepositoryContract,
+} from "./tenant-secret-repository.contract.js";
 import { initializeTestEncryption } from "./test-encryption.js";
 
 describeWithContainers("PostgreSQL configuration endpoint repositories", () => {
@@ -28,6 +32,7 @@ describeWithContainers("PostgreSQL configuration endpoint repositories", () => {
             entities: [
                 ...credentialEntities,
                 ...insertNewEntities,
+                ...tenantSecretEntities,
                 IssuanceConfig,
             ],
             synchronize: true,
@@ -42,5 +47,6 @@ describeWithContainers("PostgreSQL configuration endpoint repositories", () => {
     tenantRepositoryContract(() => db);
     endpointRepositoryContract(() => db, "attribute-provider");
     endpointRepositoryContract(() => db, "webhook-endpoint");
+    tenantSecretRepositoryContract(() => db);
     insertNewContract(() => db);
 });

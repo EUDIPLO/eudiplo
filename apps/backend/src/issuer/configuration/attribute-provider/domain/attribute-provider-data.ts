@@ -1,4 +1,4 @@
-import type { WebhookConfiguration } from "../../../../webhook/domain/webhook-configuration.js";
+import type { StoredWebhookAuth } from "../../../../webhook/domain/webhook-configuration.js";
 
 /** Stored tenant-owned attribute-provider configuration, without persistence relations. */
 export interface AttributeProviderData {
@@ -7,5 +7,5 @@ export interface AttributeProviderData {
     name: string;
     description?: string | null;
     url: string;
-    auth: WebhookConfiguration["auth"];
+    auth: StoredWebhookAuth;
 }

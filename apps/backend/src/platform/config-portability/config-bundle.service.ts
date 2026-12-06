@@ -106,6 +106,18 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import { isSecretRef } from "../secrets/domain/secret-field-value.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+    useRefusal,
+} from "../secrets/tenant-secrets/domain/tenant-secret.js";
+import type { UpdateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
+import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import {
     clientSecretValue,
     referenceWithoutPolicy,
@@ -148,6 +160,14 @@ import {
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { type NamedSecretUse, namedSecretUses } from "./named-secret-uses.js";
+import {
+    normalizedSecretSpec,
+    type SecretDocumentSpec,
+    secretDocumentValue,
+    secretSpec,
+    storedSourceValue,
+} from "./secret-document.js";
 import { SecretFieldReferenceError } from "./secret-field-reference.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
@@ -336,6 +356,9 @@ export class ConfigBundleService {
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        private readonly tenantSecrets: TenantSecretService,
     ) {}
 
     /**
@@ -561,6 +584,19 @@ export class ConfigBundleService {
                 "StatusList",
                 status.id,
                 this.statusListSpec(status),
+            );
+        }
+
+        for (const secret of await this.tenantSecrets.getAll(tenantId)) {
+            // A stored value stays in the secret: the document names a
+            // variable for it instead, as for every other secret field.
+            await this.addDocument(
+                documents,
+                requirements,
+                tenantId,
+                "Secret",
+                secret.id,
+                secretSpec(secret),
             );
         }
 
@@ -1067,6 +1103,14 @@ export class ConfigBundleService {
                     itemIssues.push(...certificateIssues);
                     action = "blocked";
                 }
+                const secretIssues = await this.secretDocumentIssues(
+                    tenantId,
+                    result.document,
+                );
+                if (secretIssues.length > 0) {
+                    itemIssues.push(...secretIssues);
+                    action = "blocked";
+                }
                 const algorithmIssue = this.keyChainAlgorithmIssue(
                     tenantId,
                     result.document,
@@ -1170,9 +1214,19 @@ export class ConfigBundleService {
                     upgradedDocuments,
                     items,
                 )),
+                ...(await this.blockDeletingSecretsInUse(
+                    tenantId,
+                    upgradedDocuments,
+                    items,
+                )),
             );
         }
         issues.push(
+            ...(await this.blockRefusedNamedSecrets(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
             ...(await this.blockKmsProviderInUse(
                 tenantId,
                 upgradedDocuments,
@@ -1775,11 +1829,13 @@ export class ConfigBundleService {
             this.federationTrustAnchors,
             this.repos.issuancePolicies,
         ];
-        const rows = await Promise.all(
+        const rows: object[][] = await Promise.all(
             repositories.map((repository) =>
                 repository.find({ where: { tenantId } }),
             ),
         );
+        // The secrets as their service gives them: without any value.
+        rows.push(await this.tenantSecrets.getAll(tenantId));
         const lists = await this.statusLists.find({ where: { tenantId } });
         const state = {
             tenant: await this.tenants.findOneBy({ id: tenantId }),
@@ -3039,6 +3095,8 @@ export class ConfigBundleService {
                         ? item.slice(1)
                         : item;
                 // A reference is no secret: the export keeps it as written.
+                // Nor is the ID of a secret of the tenant.
+                if (isSecretRef(stored)) return stored;
                 if (typeof stored === "string" && this.secrets.isShown(stored))
                     return stored;
                 const secret = exportedSecret(
@@ -3147,6 +3205,242 @@ export class ConfigBundleService {
 
     private assertBundle(bundle: ConfigBundle): void {
         assertConfigBundle(bundle);
+    }
+
+    /**
+     * Blocks a document the plan would write whose field names a secret the
+     * tenant will not have after the plan, or one that is not meant for the
+     * field or its address (`NAMED_SECRET_REFUSED`): saving the document
+     * would be refused. A secret counts as its document of this bundle
+     * writes it, when the plan writes that document; a secret document the
+     * plan skips or blocks leaves the stored secret, which then counts.
+     */
+    private async blockRefusedNamedSecrets(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const itemOf = (document: ConfigDocument) =>
+            items.find(
+                (item) =>
+                    item.kind === document.kind &&
+                    item.id === resourceId(document),
+            );
+        const written = new Map<string, SecretDocumentSpec>();
+        for (const document of documents) {
+            const action = itemOf(document)?.action;
+            if (
+                document.kind === "Secret" &&
+                (action === "create" ||
+                    action === "update" ||
+                    action === "unchanged")
+            )
+                written.set(
+                    resourceId(document),
+                    normalizedSecretSpec(document.spec),
+                );
+        }
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of documents) {
+            const item = itemOf(document);
+            if (item?.action !== "create" && item?.action !== "update")
+                continue;
+            for (const named of namedSecretUses(
+                document.kind,
+                document.spec,
+                tenantId,
+            )) {
+                const reason = await this.namedSecretRefusal(
+                    named,
+                    written.get(named.value.secretRef),
+                );
+                if (reason)
+                    issues.push(
+                        this.block(item, {
+                            severity: "error",
+                            code: "NAMED_SECRET_REFUSED",
+                            path: named.path,
+                            message: `${reason}. Define the secret in the tenant or in this bundle before you apply this document.`,
+                            resource: {
+                                kind: document.kind,
+                                id: resourceId(document),
+                            },
+                        }),
+                    );
+            }
+        }
+        return issues;
+    }
+
+    /**
+     * Why the field `named` may not use the secret it names, or undefined:
+     * judged by `planned`, the secret as this plan writes it, or else by
+     * the secret the tenant has.
+     */
+    private async namedSecretRefusal(
+        named: NamedSecretUse,
+        planned: SecretDocumentSpec | undefined,
+    ): Promise<string | undefined> {
+        const id = named.value.secretRef;
+        if (planned) {
+            const refusal = useRefusal(
+                planned,
+                named.use.field,
+                named.use.destination,
+            );
+            return refusal && new TenantSecretRefused(id, refusal).message;
+        }
+        try {
+            await this.secretValues.assertAllowed(named.value, named.use);
+            return undefined;
+        } catch (error) {
+            if (
+                error instanceof TenantSecretUnknown ||
+                error instanceof TenantSecretRefused
+            )
+                return error.message;
+            throw error;
+        }
+    }
+
+    /**
+     * The value a secret document gives for a stored secret, for the issue
+     * and the comparison of a plan; the resolver keeps a value it read, so
+     * its source is asked once. A reference that cannot be read is a
+     * refusal; a document without a stored value gives undefined.
+     */
+    private async readSecretValue(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<{ value: string } | { refusal: string } | undefined> {
+        const value = storedSourceValue(document.spec);
+        if (value === undefined) return undefined;
+        try {
+            return {
+                value: await secretDocumentValue(
+                    this.secrets,
+                    tenantId,
+                    resourceId(document),
+                    value,
+                ),
+            };
+        } catch (error) {
+            if (error instanceof SecretFieldReferenceError)
+                return { refusal: error.message };
+            throw error;
+        }
+    }
+
+    /**
+     * Why applying a secret document would be refused: a stored secret that
+     * needs a value the document does not give (`SECRET_VALUE_REQUIRED`), a
+     * value that is a reference which cannot be read
+     * (`SECRET_REFERENCE_REFUSED`), or a source, origin or combination the
+     * secret service refuses (`SECRET_REFUSED`).
+     */
+    private async secretDocumentIssues(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<ConfigMigrationIssue[]> {
+        if (document.kind !== "Secret") return [];
+        const resource = { kind: document.kind, id: resourceId(document) };
+        const spec = document.spec as unknown as UpdateSecret;
+        const read = await this.readSecretValue(tenantId, document);
+        if (read && "refusal" in read)
+            return [
+                {
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/source/value",
+                    message: read.refusal,
+                    resource,
+                },
+            ];
+        const refusal = await this.tenantSecrets.refusal(
+            tenantId,
+            resource.id,
+            spec,
+        );
+        if (!refusal) return [];
+        return [
+            refusal.reason === "value-required"
+                ? {
+                      severity: "required-input",
+                      code: "SECRET_VALUE_REQUIRED",
+                      path: "/spec/source/value",
+                      message: refusal.message,
+                      resource,
+                  }
+                : {
+                      severity: "error",
+                      code: "SECRET_REFUSED",
+                      path: "/spec",
+                      message: refusal.message,
+                      resource,
+                  },
+        ];
+    }
+
+    /**
+     * Blocks the delete of a secret that replace mode leaves out while a
+     * webhook endpoint, attribute provider or the issuance configuration
+     * still names it after the plan (`SECRET_IN_USE`): the apply would
+     * refuse the delete after writing the documents before it.
+     */
+    private async blockDeletingSecretsInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const deleted = items.filter(
+            (item) => item.action === "delete" && item.kind === "Secret",
+        );
+        if (deleted.length === 0) return [];
+        const itemOf = (kind: string, id?: string) =>
+            items.find(
+                (item) =>
+                    item.kind === kind && (id === undefined || item.id === id),
+            );
+        // What the bundle's documents name, unless the plan skips them.
+        const namedByBundle = documents.flatMap((document) =>
+            itemOf(document.kind, resourceId(document))?.action === "skip"
+                ? []
+                : namedSecretUses(document.kind, document.spec, tenantId).map(
+                      (named) => ({
+                          secret: named.value.secretRef,
+                          by: `${document.kind} ${JSON.stringify(resourceId(document))}`,
+                      }),
+                  ),
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const item of deleted) {
+            const users = namedByBundle
+                .filter((named) => named.secret === item.id)
+                .map((named) => named.by);
+            // What is stored and stays as it is.
+            for (const user of await this.tenantSecrets.usedBy(
+                tenantId,
+                item.id,
+            )) {
+                const planned = itemOf(
+                    user.kind,
+                    user.kind === "IssuanceConfig" ? undefined : user.id,
+                );
+                if (!planned || planned.action === "skip")
+                    users.push(user.description);
+            }
+            if (users.length === 0) continue;
+            issues.push(
+                this.block(item, {
+                    severity: "error",
+                    code: "SECRET_IN_USE",
+                    path: "/metadata/id",
+                    message: `Secret ${JSON.stringify(item.id)} is left out of this import, so replace mode deletes it, but it is still named by ${[...new Set(users)].join(", ")}. Keep the secret in the bundle or folder, or change these first.`,
+                    resource: { kind: "Secret", id: item.id },
+                }),
+            );
+        }
+        return issues;
     }
 
     /**
@@ -3348,6 +3642,33 @@ export class ConfigBundleService {
                 }
             }
         }
+        if (document.kind === "Secret") {
+            desired = normalizedSecretSpec(desired);
+            const given = desired.source?.value;
+            if (
+                desired.source?.type === "stored" &&
+                current.source?.type === "stored"
+            ) {
+                if (given === undefined) {
+                    // Left out: the stored value is kept.
+                    desired.source = current.source;
+                } else {
+                    // Compared by the value the apply would store; one that
+                    // cannot be read is a change, which the plan blocks.
+                    const read = await this.readSecretValue(tenantId, document);
+                    if (
+                        read &&
+                        "value" in read &&
+                        (await this.tenantSecrets.hasValue(
+                            tenantId,
+                            resourceId(document),
+                            read.value,
+                        ))
+                    )
+                        current.source = desired.source;
+                }
+            }
+        }
         const before = this.documentValidationService.normalizeForComparison({
             ...document,
             spec: current,
@@ -3355,7 +3676,9 @@ export class ConfigBundleService {
         const replacesSpec =
             document.kind === "KmsConfig" ||
             document.kind === "KeyChain" ||
-            document.kind === "KeyChainDefaults";
+            document.kind === "KeyChainDefaults" ||
+            // Applying a secret replaces it: a field left out is removed.
+            document.kind === "Secret";
         const after = this.documentValidationService.normalizeForComparison({
             ...document,
             spec: replacesSpec ? desired : { ...current, ...desired },
@@ -3499,6 +3822,10 @@ export class ConfigBundleService {
                     ? { ...this.statusListSpec(entity), id }
                     : undefined;
             }
+            case "Secret": {
+                const secret = await this.tenantSecrets.find(tenantId, id);
+                return secret ? secretSpec(secret) : undefined;
+            }
         }
         return entity ? this.canonicalEntitySpec(kind, entity) : undefined;
     }
@@ -3591,6 +3918,8 @@ export class ConfigBundleService {
                 );
             case "StatusList":
                 return (await this.statusLists.countBy({ tenantId, id })) > 0;
+            case "Secret":
+                return (await this.tenantSecrets.find(tenantId, id)) !== null;
         }
     }
 }

@@ -7,6 +7,7 @@ import { WEBHOOK_EVENTS, type WebhookEvent } from "./domain/webhook-events.js";
 import {
     ApiKeyConfigSchema,
     SessionWebhookConfigSchema,
+    StoredWebHookAuthConfigHeaderSchema,
     WebHookAuthConfigHeaderSchema,
     WebHookAuthConfigNoneSchema,
     WebHookAuthConfigSchema,
@@ -38,12 +39,17 @@ export { WebhookAuthType as AuthConfig } from "./domain/webhook-configuration.js
 /**
  * Configuration for webhook authentication.
  */
-export class WebHookAuthConfigHeader extends createZodDto(
+class WebHookAuthConfigHeader extends createZodDto(
     WebHookAuthConfigHeaderSchema,
 ) {
     type!: typeof AuthConfig.API_KEY;
     config!: ApiKeyConfig;
 }
+
+/** API key authentication of a stored endpoint, which may name a secret. */
+export class StoredWebHookAuthConfigHeader extends createZodDto(
+    StoredWebHookAuthConfigHeaderSchema,
+) {}
 
 export class WebHookAuthConfigNone extends createZodDto(
     WebHookAuthConfigNoneSchema,
@@ -54,7 +60,11 @@ export class WebHookAuthConfigNone extends createZodDto(
 /**
  * Configuration for webhooks used in various services.
  */
-@ApiExtraModels(WebHookAuthConfigNone, WebHookAuthConfigHeader)
+@ApiExtraModels(
+    WebHookAuthConfigNone,
+    WebHookAuthConfigHeader,
+    StoredWebHookAuthConfigHeader,
+)
 export class WebhookConfig
     extends createZodDto(WebhookConfigSchema)
     implements WebhookConfiguration

@@ -907,6 +907,95 @@ describe("config upgrade", () => {
         expect(sessions.$schema).toBe(v3Url);
         expect(sessions.spec).toEqual(bare);
     });
+    it("upgrades a v1 attribute provider file to v2 and wraps bare files that name a secret as the first version that allows it", async () => {
+        const { cwd, context } = await setup();
+        const source = join(cwd, "secret-ref-folder");
+        await mkdir(join(source, "attribute-providers"), { recursive: true });
+        await mkdir(join(source, "webhook-endpoints"), { recursive: true });
+        await writeFile(
+            join(source, "info.json"),
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: "Example" },
+            }),
+        );
+        const entry = (id: string, value: unknown) => ({
+            id,
+            name: id,
+            url: `https://${id}.example/claims`,
+            auth: {
+                type: "apiKey",
+                config: { headerName: "x-api-key", value },
+            },
+        });
+        const v1 = entry("crm", "literal-key");
+        await writeFile(
+            join(source, "attribute-providers", "crm.json"),
+            JSON.stringify({
+                $schema: schemaUrl("AttributeProvider", 1),
+                metadata: { generation: 1 },
+                spec: v1,
+            }),
+        );
+        const bareProvider = entry("members", { secretRef: "members-key" });
+        await writeFile(
+            join(source, "attribute-providers", "members.json"),
+            JSON.stringify(bareProvider),
+        );
+        const bareEndpoint = entry("orders", { secretRef: "orders-key" });
+        await writeFile(
+            join(source, "webhook-endpoints", "orders.json"),
+            JSON.stringify(bareEndpoint),
+        );
+
+        const bareIssuance = {
+            display: [{ name: "Example", locale: "en" }],
+            authorizationServers: [
+                {
+                    type: "chained",
+                    id: "idp",
+                    upstream: {
+                        issuer: "https://idp.example",
+                        clientId: "eudiplo",
+                        clientSecret: { secretRef: "idp-secret" },
+                    },
+                },
+            ],
+        };
+        await mkdir(join(source, "issuance"), { recursive: true });
+        await writeFile(
+            join(source, "issuance", "issuance.json"),
+            JSON.stringify(bareIssuance),
+        );
+
+        expect(await runCli(["config", "upgrade", source], context)).toBe(0);
+        const read = async (folder: string, file: string) =>
+            JSON.parse(
+                await readFile(
+                    join(`${source}.upgraded`, folder, file),
+                    "utf8",
+                ),
+            );
+        const issuance = await read("issuance", "issuance.json");
+        expect(issuance.$schema).toBe(
+            "https://eudiplo.dev/schemas/v8/IssuanceConfigFile.schema.json",
+        );
+        expect(issuance.spec).toEqual(bareIssuance);
+        const providerV2 =
+            "https://eudiplo.dev/schemas/v2/AttributeProviderConfigFile.schema.json";
+        const crm = await read("attribute-providers", "crm.json");
+        expect(crm.$schema).toBe(providerV2);
+        expect(crm.spec).toEqual(v1);
+        const members = await read("attribute-providers", "members.json");
+        expect(members.$schema).toBe(providerV2);
+        expect(members.spec).toEqual(bareProvider);
+        const orders = await read("webhook-endpoints", "orders.json");
+        expect(orders.$schema).toBe(
+            "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+        );
+        expect(orders.spec).toEqual(bareEndpoint);
+    });
     it("wraps a bare credential configuration with subjectBinding as v7", async () => {
         const { cwd, context } = await setup();
         const source = join(cwd, "subject-binding-folder");
