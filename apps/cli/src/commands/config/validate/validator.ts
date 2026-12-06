@@ -453,7 +453,7 @@ async function validateResourceFile(
         for (const issue of refused)
             errors.push({
                 file: relativeFile,
-                path: `spec.${issue.path.join(".")}`,
+                path: filePointer(resolved, issue.path),
                 message: issue.message,
             });
         if (refused.length > 0) return false;
@@ -665,7 +665,7 @@ export async function validateInstanceKms(
         for (const issue of kmsCatalogueIssues(spec))
             errors.push({
                 file,
-                path: `${specPath}${issue.path.join(".")}`,
+                path: filePointer(read.payload, issue.path),
                 message: issue.message,
             });
         warnings.push(
