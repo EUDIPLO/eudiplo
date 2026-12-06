@@ -264,6 +264,74 @@ describe("SecretPolicy with the CLI's source rules", () => {
         );
     });
 
+    it("reads a grant's destinations as origins, as a tenant's secret does", () => {
+        const grant = (destinations: string[]) =>
+            SecretPolicy.create(
+                {
+                    tenants: {
+                        beta: {
+                            bound: [
+                                {
+                                    ref: "${env:SHARED_CSC}",
+                                    fields: ["KmsConfig:providers.*.clientSecret"],
+                                    destinations,
+                                },
+                            ],
+                        },
+                    },
+                },
+                sources,
+            );
+        const use: SecretUse = {
+            scope: { type: "tenant", tenantId: "beta" },
+            field: "KmsConfig:providers.*.clientSecret",
+            destination: "https://csc.example/token",
+        };
+        // Written with capitals, the default port or a trailing slash.
+        for (const destination of [
+            "https://CSC.example",
+            "https://csc.example:443",
+            "https://csc.example/",
+        ])
+            expect(
+                grant([destination]).refusal(
+                    reference("${env:SHARED_CSC}"),
+                    use,
+                ),
+                destination,
+            ).toBeUndefined();
+        expect(
+            grant(["https://csc.example:8443"]).refusal(
+                reference("${env:SHARED_CSC}"),
+                use,
+            ),
+        ).toBe(
+            "tenant 'beta' may send it only to https://csc.example:8443, not to https://csc.example",
+        );
+        // More than an origin is refused, as for a tenant's secret.
+        expect(
+            issuesOf({
+                tenants: {
+                    beta: {
+                        bound: [
+                            {
+                                ref: "${env:SHARED_CSC}",
+                                fields: ["KmsConfig:providers.*.clientSecret"],
+                                destinations: [
+                                    "https://user@csc.example",
+                                    "https://csc.example?",
+                                ],
+                            },
+                        ],
+                    },
+                },
+            }),
+        ).toEqual([
+            "tenants.beta.bound.0.destinations: 'https://user@csc.example' is no origin; write scheme, host and port only, for example https://crm.example",
+            "tenants.beta.bound.0.destinations: 'https://csc.example?' is no origin; write scheme, host and port only, for example https://crm.example",
+        ]);
+    });
+
     it("refuses ${required:…} in every scope", () => {
         expect(
             policy.refusal(reference("${required:shop-key}"), instance),
@@ -355,7 +423,7 @@ describe("SecretPolicy file content", () => {
             }),
         ).toEqual([
             "tenants.beta.bound.0.fields: 'KmsConfig:providers.0.clientSecret' names a position in a list, which changes when the list is reordered and which a tenant chooses; write * in its place",
-            "tenants.beta.bound.0.destinations: 'https://csc.example/token' is no origin; write scheme, host and port only, for example https://csc.example.eu",
+            "tenants.beta.bound.0.destinations: 'https://csc.example/token' is no origin; write scheme, host and port only, for example https://crm.example",
         ]);
     });
 

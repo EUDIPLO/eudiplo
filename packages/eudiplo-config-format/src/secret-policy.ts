@@ -2,6 +2,10 @@ import { z } from "zod";
 import { TENANT_ID_PATTERN } from "./config-format.js";
 import { parseSecretReference, type SecretReference } from "./config-values.js";
 import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "./secret-destinations.js";
+import {
     inTenantVariableSpace,
     isTenantKeyVariable,
     TENANT_KEY_VARIABLE,
@@ -611,14 +615,15 @@ function readBoundGrant(
         }
         return true;
     });
+    // Read as a tenant's secret reads its destinations: an origin as URL
+    // writes it, so a grant matches the origin of the address it is sent to.
     const destinations = new Set<string>();
     for (const destination of grant.destinations) {
-        const found = origin(destination);
-        if (found && found === destination.replace(/\/$/, ""))
-            destinations.add(found);
+        const read = readDestinations([destination]);
+        if ("origins" in read) destinations.add(read.origins[0]);
         else
             issues.push(
-                `${at}.destinations: '${destination}' is no origin; write scheme, host and port only, for example https://csc.example.eu`,
+                `${at}.destinations: ${invalidDestinationsMessage(read.invalid)}`,
             );
     }
     return {
