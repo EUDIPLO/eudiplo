@@ -123,8 +123,8 @@ describe("secretDocumentValue", () => {
     });
 
     it("refuses the source of another secret of the tenant, which only that secret reads", async () => {
-        const { secrets, vault } = stubSecretReferences();
-        vault.values.set("kv/eudiplo/acme/crm#token", "from-vault");
+        const { secrets, vault: stub } = stubSecretReferences();
+        stub.values.set("kv/eudiplo/acme/crm#token", "from-vault");
         secrets.trackSources(
             secretSourceOwners({
                 acme: { "crm-vault": "${vault:kv/eudiplo/acme/crm#token}" },
@@ -139,7 +139,7 @@ describe("secretDocumentValue", () => {
                 "${vault:kv/eudiplo/acme/crm#token}",
             ),
         ).rejects.toThrow(/^Secret 'crm': .*\{ "secretRef": "crm-vault" \}/);
-        expect(vault.reads).toBe(0);
+        expect(stub.reads).toBe(0);
     });
 
     it("takes the text as the value where no reference is read", async () => {

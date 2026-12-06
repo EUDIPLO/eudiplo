@@ -158,7 +158,7 @@ describe("SecretReferences", () => {
         it.each(fields)(
             "refuses a reference to a secret's source the same way whatever the field (%s), naming the secret",
             async (field) => {
-                const { secrets, vault } = create();
+                const { secrets, vault: stub } = create();
                 const at: SecretUse = { ...use, field };
 
                 await expect(secrets.assertAllowed(source, at)).rejects.toThrow(
@@ -167,7 +167,7 @@ describe("SecretReferences", () => {
                 await expect(secrets.valueOf(source, at)).rejects.toThrow(
                     SecretReferenceRefusedError,
                 );
-                expect(vault.reads).toBe(0);
+                expect(stub.reads).toBe(0);
             },
         );
 
@@ -205,7 +205,7 @@ describe("SecretReferences", () => {
         });
 
         it("reads a secret's own source only for a tenant", async () => {
-            const { secrets, vault } = create();
+            const { secrets, vault: stub } = create();
 
             await expect(
                 secrets.valueOfOwn(source, {
@@ -213,7 +213,7 @@ describe("SecretReferences", () => {
                     field: "KmsConfig:providers.*.vaultToken",
                 }),
             ).rejects.toThrow("only a tenant defines secrets of its own");
-            expect(vault.reads).toBe(0);
+            expect(stub.reads).toBe(0);
         });
 
         it("passes other references and literals of the tenant", async () => {
