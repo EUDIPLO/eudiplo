@@ -1,10 +1,7 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { digest } from "@owf/crypto";
-import {
-    StatusListError,
-    type StatusListReference,
-} from "@owf/token-status-list";
-import { Jwt, SdJwtError } from "@sd-jwt/core";
+import type { StatusListReference } from "@owf/token-status-list";
+import { Jwt } from "@sd-jwt/core";
 import { SdJwtVcInstance, VerificationResult } from "@sd-jwt/sd-jwt-vc";
 import { decodeJwt, decodeProtectedHeader, JWK } from "jose";
 import { Span } from "nestjs-otel";
@@ -28,7 +25,10 @@ import {
     RevocationListUnavailableError,
     resolveRevocationPolicy,
 } from "../../../../trust/revocation-policy.util.js";
-import { StatusListVerifierService } from "../../../../trust/status-list-verifier.service.js";
+import {
+    InvalidStatusListTokenError,
+    StatusListVerifierService,
+} from "../../../../trust/status-list-verifier.service.js";
 import { VerifierOptions } from "../../../../trust/types.js";
 import { MatchedTrustedEntity } from "../../../../trust/x509-validation.service.js";
 import { ResolverService } from "../../../resolver/resolver.service.js";
@@ -58,6 +58,23 @@ export class SdJwtVerificationError extends BadRequestException {
         });
     }
 }
+
+/**
+ * Whether a status list JWT is signed by the credential's issuer, and if not,
+ * the failure type and reason the credential is rejected with.
+ */
+interface StatusListSignatureCheck {
+    verified: boolean;
+    failureType?: VerificationFailureType;
+    reason?: string;
+}
+
+/** A status list JWT whose signature does not verify with the signer's key. */
+const INVALID_STATUS_LIST_SIGNATURE: StatusListSignatureCheck = {
+    verified: false,
+    failureType: "signature_invalid",
+    reason: "Status list JWT signature is invalid",
+};
 
 @Injectable()
 export class SdjwtvcverifierService {
@@ -239,7 +256,7 @@ export class SdjwtvcverifierService {
         verifyListSignature: (
             data: string,
             signature: string,
-        ) => Promise<boolean>,
+        ) => Promise<StatusListSignatureCheck>,
     ): Promise<void> {
         const payload = result.payload as Record<string, unknown>;
         const status = payload.status;
@@ -281,11 +298,12 @@ export class SdjwtvcverifierService {
                 verifyListSignature,
             );
         } catch (error) {
-            if (
-                failClosed ||
-                !(error instanceof RevocationListUnavailableError)
-            ) {
+            if (!(error instanceof RevocationListUnavailableError)) {
                 throw error;
+            }
+            if (failClosed) {
+                // As for an mDOC whose status list cannot be fetched.
+                this.rejectStatus(error.message, "trust_list_unavailable");
             }
             this.logger.warn(
                 { error: error.message },
@@ -294,12 +312,18 @@ export class SdjwtvcverifierService {
         }
     }
 
-    /** Reject the credential for a status it could not be checked by. */
-    private rejectStatus(reason: string): never {
+    /**
+     * Reject the credential for its status, or for a status it could not be
+     * checked by.
+     */
+    private rejectStatus(
+        reason: string,
+        failureType: VerificationFailureType = "verification_error",
+    ): never {
         this.logger.warn(
-            `SD-JWT-VC verification failed (verification_error): ${reason}`,
+            `SD-JWT-VC verification failed (${failureType}): ${reason}`,
         );
-        throw new SdJwtVerificationError("verification_error", reason);
+        throw new SdJwtVerificationError(failureType, reason);
     }
 
     /**
@@ -312,7 +336,15 @@ export class SdjwtvcverifierService {
      * decompresses it without a limit and turns every status into a number,
      * so a signed list of about a megabyte could take gigabytes.
      *
+     * A revoked or suspended credential is rejected with
+     * `verification_error`, the code the mDOC verifier gives it too (issue
+     * #1792); a list that does not verify with
+     * the failure type of its signature or signer check, or
+     * `verification_error`.
+     *
      * @throws RevocationListUnavailableError if the list cannot be fetched
+     * @throws SdJwtVerificationError if the list does not verify, cannot be
+     * read, or says the credential is not valid
      */
     private async checkStatusListEntry(
         reference: StatusListReference,
@@ -320,39 +352,74 @@ export class SdjwtvcverifierService {
         verifyListSignature: (
             data: string,
             signature: string,
-        ) => Promise<boolean>,
+        ) => Promise<StatusListSignatureCheck>,
     ): Promise<void> {
         const { uri, idx } = reference;
-        const statusListJwt = await this.statusListVerifier.getStatusListJwt(
-            uri,
-            options.trustListSource?.tenantId ??
-                options.federationTrustSource?.tenantId,
-        );
+        let statusListJwt: string;
+        try {
+            statusListJwt = await this.statusListVerifier.getStatusListJwt(
+                uri,
+                options.trustListSource?.tenantId ??
+                    options.federationTrustSource?.tenantId,
+            );
+        } catch (error) {
+            // Only an unavailable list is left to the revocation policy; a
+            // list that was fetched but is no status list JWT (a CWT, or a
+            // body that does not decode) cannot be read.
+            if (error instanceof RevocationListUnavailableError) {
+                throw error;
+            }
+            this.rejectStatus(
+                `Status list at ${uri} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
 
         const skewSeconds = options.skewSeconds ?? 0;
+        // The library only sees whether the signature check passed; the
+        // reason it did not is kept for the failure type.
+        let signatureFailure = undefined as
+            | StatusListSignatureCheck
+            | undefined;
         await Jwt.fromEncode(statusListJwt)
-            .verify(verifyListSignature, { skewSeconds })
+            .verify(
+                async (data, signature) => {
+                    const check = await verifyListSignature(data, signature);
+                    signatureFailure = check.verified ? undefined : check;
+                    return check.verified;
+                },
+                { skewSeconds },
+            )
             .catch((error: unknown) => {
-                throw Object.assign(
-                    new StatusListError(
-                        `Status List JWT verification failed: ${error instanceof Error ? error.message : String(error)}`,
-                        { uri },
-                    ),
-                    { cause: error },
+                const message =
+                    error instanceof Error ? error.message : String(error);
+                const failure = signatureFailure;
+                this.rejectStatus(
+                    `Status List JWT verification failed: ${message}${failure?.reason ? ` (${failure.reason})` : ""} (${uri})`,
+                    failure?.failureType,
                 );
             });
 
-        const { status, isValid } =
-            this.statusListVerifier.getStatusFromStatusListJwt(
+        let read: ReturnType<
+            StatusListVerifierService["getStatusFromStatusListJwt"]
+        >;
+        try {
+            read = this.statusListVerifier.getStatusFromStatusListJwt(
                 statusListJwt,
                 reference,
                 skewSeconds,
             );
-        if (!isValid) {
-            throw new SdJwtError("Status is not valid", {
-                details: { uri, idx, status },
-                code: "STATUS_INVALID",
-            });
+        } catch (error) {
+            if (!(error instanceof InvalidStatusListTokenError)) {
+                throw error;
+            }
+            this.rejectStatus(`${error.message} (${uri})`);
+        }
+        if (!read.isValid) {
+            // Revoked or suspended: a statement about the credential, not a
+            // list that could not be checked.
+            this.rejectStatus(
+                `Status is not valid: status ${read.status} at index ${idx} of ${uri}`,
+            );
         }
     }
 
@@ -542,14 +609,22 @@ export class SdjwtvcverifierService {
         data: string,
         signature: string,
         issuer: FederationResolution | undefined,
-    ): Promise<boolean> {
-        if (!issuer) return false;
+    ): Promise<StatusListSignatureCheck> {
+        if (!issuer) {
+            return {
+                verified: false,
+                failureType: "verification_error",
+                reason: "No federation issuer was resolved for the credential",
+            };
+        }
         const header = decodeJwsParts(data)?.header;
         if (typeof header?.kid !== "string") {
-            this.logger.warn(
-                `Status list of federation issuer ${issuer.entityId} has no kid header`,
-            );
-            return false;
+            const reason = `Status list of federation issuer ${issuer.entityId} has no kid header`;
+            return {
+                verified: false,
+                failureType: "verification_error",
+                reason,
+            };
         }
         const jwk = findFederationProtocolKey(
             issuer.metadata,
@@ -557,12 +632,16 @@ export class SdjwtvcverifierService {
             header.kid,
         );
         if (!jwk) {
-            this.logger.warn(
-                `Status list is not signed with a key of federation issuer ${issuer.entityId} (kid '${header.kid}')`,
-            );
-            return false;
+            const reason = `Status list is not signed with a key of federation issuer ${issuer.entityId} (kid '${header.kid}')`;
+            return {
+                verified: false,
+                failureType: "trust_chain_not_trusted",
+                reason,
+            };
         }
-        return this.verifyWithJwk(data, signature, header.alg, jwk);
+        return (await this.verifyWithJwk(data, signature, header.alg, jwk))
+            ? { verified: true }
+            : INVALID_STATUS_LIST_SIGNATURE;
     }
 
     /** Signature check with a trusted key; the header must not pick another algorithm. */
@@ -595,14 +674,15 @@ export class SdjwtvcverifierService {
      * @param signature The JWT signature
      * @param options The verification options
      * @param matchedEntity The TrustedEntity that matched during credential verification
-     * @returns true if the status list is validly signed by the entity's revocation cert
+     * @returns whether the status list is validly signed by the entity's
+     * revocation cert, and if not, why
      */
     private async verifyStatusList(
         data: string,
         signature: string,
         options: VerifierOptions,
         matchedEntity: MatchedTrustedEntity | null,
-    ): Promise<boolean> {
+    ): Promise<StatusListSignatureCheck> {
         try {
             // 1) Verify the signature of the status list JWT
             const [headerB64] = data.split(".");
@@ -626,12 +706,12 @@ export class SdjwtvcverifierService {
             });
             if (!sigOk) {
                 this.logger.debug("Status list JWT signature invalid");
-                return false;
+                return INVALID_STATUS_LIST_SIGNATURE;
             }
 
             // 2) Verify status list certificate chain using shared service
             const x5c: string[] | undefined = header?.x5c;
-            return await this.chainValidation.verifyStatusListSignature(
+            const chain = await this.chainValidation.checkStatusListSignature(
                 x5c,
                 matchedEntity,
                 options.trustListSource,
@@ -639,11 +719,20 @@ export class SdjwtvcverifierService {
                     pinnedCertMode: options.policy.pinnedCertMode ?? "leaf",
                 },
             );
+            return chain.verified
+                ? { verified: true }
+                : {
+                      verified: false,
+                      failureType: mapChainErrorToFailureType(chain.error),
+                      reason: chain.errorDetails,
+                  };
         } catch (e: any) {
-            this.logger.error(
-                `Error verifying status list: ${e?.message ?? e}`,
-            );
-            return false;
+            const reason = `Error verifying status list: ${e?.message ?? e}`;
+            return {
+                verified: false,
+                failureType: "verification_error",
+                reason,
+            };
         }
     }
 
