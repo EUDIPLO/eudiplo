@@ -163,6 +163,36 @@ export function secretIdentity(reference: SecretReference): string {
     }
 }
 
+/**
+ * The identity ({@link secretIdentity}) of the source a secret of a tenant
+ * reads, `{ type: "env", name }` or `{ type: "vault", mount, path, key }`;
+ * undefined for a stored secret or a source of another shape. The version
+ * of a Vault source is not part of it.
+ */
+export function secretSourceIdentity(source: unknown): string | undefined {
+    const read = source as Record<string, unknown> | null | undefined;
+    if (read?.type === "env" && typeof read.name === "string")
+        return `env:${read.name}`;
+    if (
+        read?.type === "vault" &&
+        typeof read.mount === "string" &&
+        typeof read.path === "string" &&
+        typeof read.key === "string"
+    )
+        return `vault:${read.mount}/${read.path}#${read.key}`;
+    return undefined;
+}
+
+/**
+ * Why a field of a tenant may not name a reference that the tenant's secret
+ * `owner` reads as its source: the secret's `uses` and `destinations`
+ * decide where that value goes, and a field cannot go around them by naming
+ * the source itself.
+ */
+export function secretSourceRefusal(owner: string): string {
+    return `it reads the source of the tenant's secret '${owner}', which a field can use only by naming the secret: { "secretRef": "${owner}" }`;
+}
+
 /** `<Kind>:<path>`, the path with `*` for any array index or key. */
 const FIELD_PATTERN = /^[A-Z][A-Za-z]*:[A-Za-z0-9_*]+(?:\.[A-Za-z0-9_*]+)*$/;
 

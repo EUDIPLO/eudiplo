@@ -21,7 +21,10 @@ import {
     kmsNamedSecrets,
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
-import type { SecretPolicy } from "@eudiplo/config-format/secret-policy.js";
+import {
+    type SecretPolicy,
+    secretSourceIdentity,
+} from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
     TenantVariableNamespaceRegistry,
@@ -150,6 +153,8 @@ export async function validateTenantDirectory(
         secretPolicy: options.secretPolicy,
         secretFields: [],
         kmsSecrets: new Set(),
+        secretSources: new Map(),
+        secretDocuments: [],
         resourceCounts: {},
         files: 0,
     };
@@ -167,7 +172,9 @@ export async function validateTenantDirectory(
                 state.secretFields,
                 state.secretPolicy,
                 state.kmsSecrets,
+                state.secretSources,
             ),
+            ...kmsReservedSecretSources(state),
         );
     // Files of retired kinds are skipped on import, with this warning.
     const warnings: ValidationIssue[] = [
@@ -206,6 +213,13 @@ interface TenantValidationState {
     secretFields: FileSecretField[];
     /** The secrets kms.json names, which other fields may not name. */
     kmsSecrets: Set<string>;
+    /**
+     * The sources the folder's secret documents read, by identity, with the
+     * ID of the secret: other fields may name them only by that ID.
+     */
+    secretSources: Map<string, string>;
+    /** The secret documents that read a source, for the kms.json check. */
+    secretDocuments: { file: string; id: string; source: string }[];
     resourceCounts: Record<string, number>;
     files: number;
 }
@@ -446,8 +460,42 @@ async function validateResourceFile(
         if (kind === "KmsConfig")
             for (const secret of kmsNamedSecrets(specOf(payload)))
                 state.kmsSecrets.add(secret);
+        if (kind === "Secret")
+            recordSecretSource(state, relativeFile, specOf(resolved));
     }
     return true;
+}
+
+/** Notes the source a secret document reads, as the backend looks it up. */
+function recordSecretSource(
+    state: TenantValidationState,
+    file: string,
+    spec: unknown,
+) {
+    const id = (spec as { id?: unknown } | undefined)?.id;
+    const source = secretSourceIdentity(
+        (spec as { source?: unknown } | undefined)?.source,
+    );
+    if (typeof id !== "string" || source === undefined) return;
+    state.secretSources.set(source, id);
+    state.secretDocuments.push({ file, id, source });
+}
+
+/**
+ * The secret documents that read a source the tenant's kms.json names: the
+ * backend refuses them whatever their `uses`, since the KMS credential
+ * would stop being read once the secret exists.
+ */
+function kmsReservedSecretSources(
+    state: TenantValidationState,
+): ValidationIssue[] {
+    return state.secretDocuments
+        .filter(({ source }) => state.kmsSecrets.has(source))
+        .map(({ file, id }) => ({
+            file,
+            path: "/spec/source",
+            message: `secret '${id}' reads a source the tenant's kms.json names: tenant '${state.tenantId}' keeps it to the fields of KmsConfig, not Secret:source`,
+        }));
 }
 
 /**

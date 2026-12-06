@@ -45,12 +45,12 @@ describe("loadSecretReferences", () => {
                 },
             );
             expect(value.reveal()).toBe("s3cret");
-            expect(() =>
+            await expect(
                 secrets.assertAllowed("${env:OTHER}", {
                     scope: { type: "tenant", tenantId: "acme" },
                     field: "WebhookEndpoint:auth.config.value",
                 }),
-            ).toThrow(/no grant of tenant 'acme' covers it/);
+            ).rejects.toThrow(/no grant of tenant 'acme' covers it/);
         }
     });
 
@@ -68,9 +68,9 @@ describe("loadSecretReferences", () => {
         expect((await secrets.valueOf("${env:SHOP_TOKEN}", use)).reveal()).toBe(
             "s3cret",
         );
-        expect(() =>
+        await expect(
             secrets.assertAllowed("${env:MASTER_SECRET}", use),
-        ).toThrow(/setting of EUDIPLO itself/);
+        ).rejects.toThrow(/setting of EUDIPLO itself/);
     });
 
     it("reads references under the bound grants of the file", async () => {
@@ -104,16 +104,18 @@ describe("loadSecretReferences", () => {
             destination: "https://csc.example/token",
         });
         expect(value.reveal()).toBe("s3cret");
-        expect(() =>
+        await expect(
             secrets.assertAllowed("${env:SHARED_CSC}", {
                 scope,
                 field: "WebhookEndpoint:auth.config.value",
                 destination: "https://csc.example/hook",
             }),
-        ).toThrow(/may use it only in KmsConfig:providers\.\*\.clientSecret/);
+        ).rejects.toThrow(
+            /may use it only in KmsConfig:providers\.\*\.clientSecret/,
+        );
     });
 
-    it("reads Vault references when SECRET_VAULT_* configure Vault", () => {
+    it("reads Vault references when SECRET_VAULT_* configure Vault", async () => {
         const vaultEnv = {
             SECRET_VAULT_ADDRESS: "https://vault.example",
             SECRET_VAULT_MOUNTS: "kv:2",
@@ -131,47 +133,51 @@ describe("loadSecretReferences", () => {
                 {},
                 read,
             );
-            expect(() =>
+            await expect(
                 secrets.assertAllowed(
                     "${vault:kv/eudiplo/acme/shop#key}",
                     tenant,
                 ),
-            ).not.toThrow();
-            expect(() =>
+            ).resolves.not.toThrow();
+            await expect(
                 secrets.assertAllowed(
                     "${vault:kv/eudiplo/beta/shop#key}",
                     tenant,
                 ),
-            ).toThrow(/name a secret below kv\/eudiplo\/acme\//);
-            expect(() =>
+            ).rejects.toThrow(/name a secret below kv\/eudiplo\/acme\//);
+            await expect(
                 secrets.assertAllowed("${vault:kv/operator/db#password}", {
                     scope: { type: "instance" },
                     field: "KmsConfig:providers.*.vaultToken",
                 }),
-            ).not.toThrow();
+            ).resolves.not.toThrow();
         }
         // Without SECRET_VAULT_ADDRESS, Vault references are refused.
-        expect(() =>
+        await expect(
             loadSecretReferences(
                 config(),
                 undefined,
                 {},
                 missing,
             ).assertAllowed("${vault:kv/eudiplo/acme/shop#key}", tenant),
-        ).toThrow(/the source 'vault' is not configured on this instance/);
+        ).rejects.toThrow(
+            /the source 'vault' is not configured on this instance/,
+        );
         // The settings come from the validated configuration, never from
         // the variables references read.
-        expect(() =>
+        await expect(
             loadSecretReferences(
                 config(),
                 undefined,
                 vaultEnv,
                 missing,
             ).assertAllowed("${vault:kv/eudiplo/acme/shop#key}", tenant),
-        ).toThrow(/the source 'vault' is not configured on this instance/);
+        ).rejects.toThrow(
+            /the source 'vault' is not configured on this instance/,
+        );
     });
 
-    it("honours SECRET_VAULT_ALLOW_HTTP=TRUE as the settings schema reads it", () => {
+    it("honours SECRET_VAULT_ALLOW_HTTP=TRUE as the settings schema reads it", async () => {
         const raw = {
             SECRET_VAULT_ADDRESS: "http://vault.internal:8200",
             SECRET_VAULT_MOUNTS: "kv:2",
@@ -196,12 +202,12 @@ describe("loadSecretReferences", () => {
             {},
             missing,
         );
-        expect(() =>
+        await expect(
             secrets.assertAllowed("${vault:kv/eudiplo/acme/shop#key}", {
                 scope: { type: "tenant", tenantId: "acme" },
                 field: "WebhookEndpoint:auth.config.value",
             }),
-        ).not.toThrow();
+        ).resolves.not.toThrow();
         // Without it, http: to a host that is no loopback address stops the
         // startup.
         expect(() =>
@@ -216,7 +222,7 @@ describe("loadSecretReferences", () => {
         );
     });
 
-    it("stops the startup on invalid Vault settings", () => {
+    it("stops the startup on invalid Vault settings", async () => {
         expect(() =>
             loadSecretReferences(
                 config(undefined, {
@@ -236,19 +242,19 @@ describe("loadSecretReferences", () => {
         );
     });
 
-    it("withholds the prefix the registry withholds", () => {
+    it("withholds the prefix the registry withholds", async () => {
         const namespaces = new TenantVariableNamespaceRegistry();
         namespaces.load(["acme-shop", "acme_shop"]);
         const secrets = loadSecretReferences(config(), namespaces, {}, missing);
-        expect(() =>
+        await expect(
             secrets.assertAllowed("${env:EUDIPLO_ACME_SHOP__TOKEN}", {
                 scope: { type: "tenant", tenantId: "acme-shop" },
                 field: "WebhookEndpoint:auth.config.value",
             }),
-        ).toThrow(/no grant of tenant 'acme-shop' covers it/);
+        ).rejects.toThrow(/no grant of tenant 'acme-shop' covers it/);
     });
 
-    it("names keys of earlier previews in the file", () => {
+    it("names keys of earlier previews in the file", async () => {
         expect(() =>
             loadSecretReferences(config("/p"), undefined, {}, () =>
                 JSON.stringify({ templates: { tenant: ["A_*"] } }),
@@ -263,7 +269,7 @@ describe("loadSecretReferences", () => {
         ).toThrow(/\/p\/secret-policy\.json: \(root\): sources was removed/);
     });
 
-    it("reads secret-policy.json in CONFIG_FOLDER", () => {
+    it("reads secret-policy.json in CONFIG_FOLDER", async () => {
         const read = (path: string) => {
             expect(path).toBe("/app/config/secret-policy.json");
             return "{}";
@@ -274,7 +280,7 @@ describe("loadSecretReferences", () => {
         ).toBe(true);
     });
 
-    it("resolves a relative CONFIG_FOLDER against the working directory", () => {
+    it("resolves a relative CONFIG_FOLDER against the working directory", async () => {
         const paths: string[] = [];
         loadSecretReferences(config("config"), undefined, {}, (path) => {
             paths.push(path);
@@ -283,14 +289,14 @@ describe("loadSecretReferences", () => {
         expect(paths).toEqual([resolve("config", "secret-policy.json")]);
     });
 
-    it("reads references when CONFIG_FOLDER has no secret-policy.json", () => {
+    it("reads references when CONFIG_FOLDER has no secret-policy.json", async () => {
         expect(
             loadSecretReferences(config("/app/config"), undefined, {}, missing)
                 .enabled,
         ).toBe(true);
     });
 
-    it("stops the startup when the file cannot be read or is invalid, and names it", () => {
+    it("stops the startup when the file cannot be read or is invalid, and names it", async () => {
         expect(() =>
             loadSecretReferences(config("/app/config"), undefined, {}, () => {
                 throw Object.assign(new Error("denied"), { code: "EACCES" });
