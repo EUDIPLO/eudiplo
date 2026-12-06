@@ -8,7 +8,7 @@ Configuration files name their format in `$schema`, for example `https://eudiplo
 
 ## Format versions
 
-Each resource type has its own format version in `CONFIG_FORMATS` (`packages/eudiplo-config-format/src/config-format.ts`); it is independent of the application version. EUDIPLO 9.0 introduced the first bumps; `IssuanceConfig` v3 followed in 9.1, `CredentialConfig` v2 to v4, `KeyChain` v2, `Client` v2, `KmsConfig` v2, `Tenant` v2 to v4, `IssuanceConfig` v4 to v7, `KeyChain` v3 and v4, `KeyChainDefaults` v2, `PresentationConfig` v4 and v5 and `TrustList` v2 in 10.0, which also retired `RegistrarConfig`, `CredentialConfig` v5 in 10.1, and `Client` v3 and v4, `PresentationConfig` v6, `TrustList` v3, `WebhookEndpoint` v2 and v3, `AttributeProvider` v2, `Tenant` v5 and v6, `CredentialConfig` v6 to v10, `KeyChain` v5, `IssuanceConfig` v8 and the new kind `IssuancePolicy` (v1 and v2) in 11.0:
+Each resource type has its own format version in `CONFIG_FORMATS` (`packages/eudiplo-config-format/src/config-format.ts`); it is independent of the application version. EUDIPLO 9.0 introduced the first bumps; `IssuanceConfig` v3 followed in 9.1, `CredentialConfig` v2 to v4, `KeyChain` v2, `Client` v2, `KmsConfig` v2, `Tenant` v2 to v4, `IssuanceConfig` v4 to v7, `KeyChain` v3 and v4, `KeyChainDefaults` v2, `PresentationConfig` v4 and v5 and `TrustList` v2 in 10.0, which also retired `RegistrarConfig`, `CredentialConfig` v5 in 10.1, and `Client` v3 and v4, `PresentationConfig` v6, `TrustList` v3, `WebhookEndpoint` v2 and v3, `AttributeProvider` v2, `Tenant` v5 and v6, `CredentialConfig` v6 to v10, `KeyChain` v5, `IssuanceConfig` v8 and the new kinds `IssuancePolicy` (v1 and v2) and `Secret` (v1) in 11.0:
 
 | Resource | Version | Change |
 | --- | --- | --- |

@@ -31,9 +31,10 @@
         <div class="note">
           <mat-icon aria-hidden="true">lock</mat-icon>
           <p>
-            Secrets and private keys are never exported. The bundle contains environment
-            placeholders, external KMS references, and a manifest of values that must be supplied by
-            the target environment or secret manager.
+            The values of secrets and private keys are never exported. The bundle contains
+            environment placeholders, external KMS references, and a manifest of values that must be
+            supplied by the target environment or secret manager. A stored secret of the tenant is
+            exported with such a placeholder for its value.
           </p>
         </div>
       </mat-card-content>

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
     BadRequestException,
     Inject,
@@ -60,6 +61,11 @@ export class TenantSecretService {
         return this.repo.listForTenant(tenantId);
     }
 
+    /** The secret, or null when the tenant has none with this ID. */
+    find(tenantId: string, id: string): Promise<TenantSecret | null> {
+        return this.repo.findForTenant(tenantId, id);
+    }
+
     async getById(tenantId: string, id: string): Promise<TenantSecret> {
         const secret = await this.repo.findForTenant(tenantId, id);
         if (!secret) throw new NotFoundException(`Secret '${id}' not found`);
@@ -78,6 +84,8 @@ export class TenantSecretService {
         requestMeta?: AuditLogRequestMeta,
     ): Promise<TenantSecret> {
         const { spec, value } = this.readSpec(tenantId, input);
+        if (spec.source.type === "stored" && value === undefined)
+            throw new BadRequestException(NEW_VALUE_REQUIRED);
         const now = new Date();
         const saved = await this.repo.create(
             {
@@ -129,14 +137,8 @@ export class TenantSecretService {
             nextValue = value;
             valueUpdatedAt = now;
         } else {
-            if (existing.source.type !== "stored")
-                throw new BadRequestException(
-                    "source.value: the secret has no stored value yet; send one",
-                );
-            if (widens(existing, spec))
-                throw new BadRequestException(
-                    "source.value: send the value again to add a field to uses, add an origin or allow any destination; a stored value is only kept while it goes nowhere new",
-                );
+            const refusal = keptValueRefusal(existing, spec);
+            if (refusal) throw new BadRequestException(refusal);
             nextValue = undefined;
             valueUpdatedAt = existing.valueUpdatedAt ?? null;
         }
@@ -172,6 +174,52 @@ export class TenantSecretService {
             });
         }
         return saved;
+    }
+
+    /**
+     * Why storing `input` as the secret `id` would be refused, without
+     * storing it: `value-required` when a stored secret needs its value
+     * (a new one, or one that would go somewhere new), `refused` for
+     * anything else a create or replace answers `400` for. For plans.
+     */
+    async refusal(
+        tenantId: string,
+        id: string,
+        input: UpdateSecret,
+    ): Promise<
+        { reason: "value-required" | "refused"; message: string } | undefined
+    > {
+        let read: { spec: TenantSecretSpec; value?: string };
+        try {
+            read = this.readSpec(tenantId, input);
+        } catch (error) {
+            if (error instanceof BadRequestException)
+                return { reason: "refused", message: error.message };
+            throw error;
+        }
+        if (read.spec.source.type !== "stored" || read.value !== undefined)
+            return undefined;
+        const existing = await this.repo.findForTenant(tenantId, id);
+        const message = existing
+            ? keptValueRefusal(existing, read.spec)
+            : NEW_VALUE_REQUIRED;
+        return message ? { reason: "value-required", message } : undefined;
+    }
+
+    /**
+     * Whether the secret has `value` as its stored value. For comparing a
+     * document with what is stored; the stored value is not given out.
+     */
+    async hasValue(
+        tenantId: string,
+        id: string,
+        value: string,
+    ): Promise<boolean> {
+        const stored = (await this.repo.readValue(tenantId, id))?.value;
+        if (typeof stored !== "string") return false;
+        const a = createHash("sha256").update(stored).digest();
+        const b = createHash("sha256").update(value).digest();
+        return timingSafeEqual(a, b);
     }
 
     async delete(
@@ -267,6 +315,23 @@ export class TenantSecretService {
             throw error;
         }
     }
+}
+
+const NEW_VALUE_REQUIRED = "source.value: a new stored secret needs a value";
+
+/**
+ * Why a replace that sends no value cannot keep the stored one, or
+ * undefined when it can.
+ */
+function keptValueRefusal(
+    existing: TenantSecret,
+    spec: TenantSecretSpec,
+): string | undefined {
+    if (existing.source.type !== "stored")
+        return "source.value: the secret has no stored value yet; send one";
+    if (widens(existing, spec))
+        return "source.value: send the value again to add a field to uses, add an origin or allow any destination; a stored value is only kept while it goes nowhere new";
+    return undefined;
 }
 
 /** A secret as the audit log records it. It holds no value. */

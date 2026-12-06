@@ -26,6 +26,8 @@ describe("Tenant variables: placeholders of tenant folders", () => {
         EUDIPLO_VARIABLES_OWN__HOOK_URL: "https://hooks.example.com/own",
         EUDIPLO_VARIABLES_OWN__HOOK_KEY: "own-hook-api-key",
         EUDIPLO_VARIABLES_OWN__BUNDLE_CLIENT_SECRET: "bundle-client-secret",
+        EUDIPLO_VARIABLES_OWN__STORED_SECRET: "folder-stored-secret",
+        EUDIPLO_VARIABLES_OWN__ENV_SECRET: "folder-env-secret",
         E2E_UNPREFIXED_URL: "https://hooks.example.com/unprefixed",
     };
     const keys = [
@@ -90,6 +92,54 @@ describe("Tenant variables: placeholders of tenant folders", () => {
                     config: {
                         headerName: "x-api-key",
                         value: "${EUDIPLO_VARIABLES_OWN__HOOK_KEY}",
+                    },
+                },
+            }),
+        );
+        // Secrets of the tenant, and an endpoint that names one of them.
+        const secretFile = (id: string, source: Record<string, unknown>) =>
+            write(
+                join(
+                    runtimeFolder,
+                    "config",
+                    ownTenant,
+                    "secrets",
+                    `${id}.json`,
+                ),
+                {
+                    $schema: schemaUrl("Secret"),
+                    metadata: { generation: 1 },
+                    spec: {
+                        id,
+                        uses: ["WebhookEndpoint:auth.config.value"],
+                        destinations: ["https://hooks.example.com"],
+                        source,
+                    },
+                },
+            );
+        secretFile("stored-key", {
+            type: "stored",
+            value: "${EUDIPLO_VARIABLES_OWN__STORED_SECRET}",
+        });
+        secretFile("env-key", {
+            type: "env",
+            name: "EUDIPLO_VARIABLES_OWN__ENV_SECRET",
+        });
+        write(
+            join(
+                runtimeFolder,
+                "config",
+                ownTenant,
+                "webhook-endpoints",
+                "named.json",
+            ),
+            webhook("named", {
+                url: "https://hooks.example.com/named",
+                auth: {
+                    type: "apiKey",
+                    config: {
+                        headerName: "x-api-key",
+                        value: { secretRef: "stored-key" },
                     },
                 },
             }),
@@ -167,6 +217,62 @@ describe("Tenant variables: placeholders of tenant folders", () => {
         expect(JSON.stringify(response.body)).not.toContain(
             variables.EUDIPLO_VARIABLES_OWN__HOOK_KEY,
         );
+    });
+
+    it("imports the secrets of a tenant folder before the endpoint that names one", async () => {
+        const issued = await token(ownTenant).expect(201);
+        const get = (path: string) =>
+            request(app.getHttpServer())
+                .get(path)
+                .set("Authorization", `Bearer ${issued.body.access_token}`)
+                .expect(200);
+
+        const stored = await get("/secrets/stored-key");
+        expect(stored.body).toMatchObject({
+            source: { type: "stored" },
+            destinations: ["https://hooks.example.com"],
+            usedBy: [
+                {
+                    kind: "WebhookEndpoint",
+                    id: "named",
+                    description: "webhook endpoint 'named'",
+                },
+            ],
+        });
+        expect(JSON.stringify(stored.body)).not.toContain(
+            variables.EUDIPLO_VARIABLES_OWN__STORED_SECRET,
+        );
+        // The whole placeholder was read once: the secret holds its value.
+        const { TenantSecretService } = await import(
+            "../../src/platform/secrets/tenant-secrets/tenant-secret.service.js"
+        );
+        expect(
+            await app
+                .get(TenantSecretService)
+                .hasValue(
+                    ownTenant,
+                    "stored-key",
+                    variables.EUDIPLO_VARIABLES_OWN__STORED_SECRET,
+                ),
+        ).toBe(true);
+
+        // The folder manages the secret: the API does not change it.
+        const refused = await request(app.getHttpServer())
+            .delete("/secrets/env-key")
+            .set("Authorization", `Bearer ${issued.body.access_token}`);
+        expect(refused.status).toBe(409);
+        expect(refused.body.message).toContain(
+            "Secret 'env-key' is file-managed",
+        );
+
+        expect((await get("/secrets/env-key")).body.source).toEqual({
+            type: "env",
+            name: "EUDIPLO_VARIABLES_OWN__ENV_SECRET",
+        });
+        expect(
+            (await get("/issuer/webhook-endpoints/named")).body.auth.config
+                .value,
+        ).toEqual({ secretRef: "stored-key" });
     });
 
     it("imports a client secret of an API bundle as a reference, not as its text", async () => {

@@ -273,6 +273,7 @@ describe("configuration comparisons", () => {
                 issuancePolicies: none,
                 statusLists: none,
             });
+            result.tenantSecrets = { getAll: async () => [] };
             result.kmsTenantConfigService = { getTenantConfig: () => null };
             result.ownershipService = {
                 get: async () => ({ generation: 1, ownership: "unmanaged" }),

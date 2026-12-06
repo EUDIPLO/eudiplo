@@ -51,6 +51,6 @@ import { TenantSecretService } from "./tenant-secret.service.js";
         // One per application, not per process: features register in it.
         { provide: SECRET_USAGE, useFactory: () => new SecretUsage() },
     ],
-    exports: [SECRET_FIELD_VALUES, SECRET_USAGE],
+    exports: [SECRET_FIELD_VALUES, SECRET_USAGE, TenantSecretService],
 })
 export class TenantSecretModule {}

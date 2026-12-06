@@ -35,6 +35,7 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Tenant (`info.json`, `PUT /api/status-list-config/publication`) | `statusListPublication.secretAccessKey` ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | Each time status list tokens are pushed; the destination is the target's `endpoint` |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider. An unset variable fails the key operation, not the loading of the file |
 | Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach |
+| Secret (tenant folder or bundle) | `source.value` of a `stored` [secret of the tenant](secrets.md#secrets-in-files-and-bundles) | Once, when the secret's document is applied; the value is stored encrypted, and the reference is not kept. Only one of the tenant's own references is accepted |
 | Key chain (tenant folder or bundle) | `d` of `keySource.jwk` and `keySource.activeJwk` (`private-jwk` key source) | Once, when the document is imported; the key is then stored as a key written into the document is, and the reference is not kept. Only a reference to the tenant's [keys](#a-tenants-keys) is accepted |
 
 The reference must be the whole value. A webhook defined in a session request
@@ -344,8 +345,9 @@ eudiplo config secret-policy suggest ./config
   `kms.json`, through the API, a bundle or a configuration folder, checks the
   reference against the policy without reading it. A bundle plan already
   reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`), a
-  client secret or private key of a key chain whose reference is refused or
-  has no value (`SECRET_REFERENCE_REFUSED`, the references a plan reads), and
+  client secret, private key of a key chain or value of a stored secret
+  whose reference is refused or has no value (`SECRET_REFERENCE_REFUSED`,
+  the references a plan reads), and
   a default in a secret field (`SECRET_FIELD_DEFAULT`). Through the API, a
   refused or malformed reference is answered with `400`; a bundle with one is
   refused when it is imported, not yet when it is planned; a configuration

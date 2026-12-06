@@ -24,6 +24,7 @@ import { validateTenantConfig } from "../validate/action.js";
 const tenantDirectories = [
     "clients",
     "key-chains",
+    "secrets",
     "attribute-providers",
     "webhook-endpoints",
     "issuance/credentials",

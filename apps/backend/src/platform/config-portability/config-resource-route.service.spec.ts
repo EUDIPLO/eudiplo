@@ -74,6 +74,29 @@ describe("ConfigResourceRouteService", () => {
         ).toEqual({ kind: "StatusList", id: "reconcile", create: false });
     });
 
+    it("takes only /secrets for a secret of the tenant, not the secrets of an OIDC client", () => {
+        expect(service.match("POST", "/api/secrets", { id: "crm" })).toEqual({
+            kind: "Secret",
+            id: "crm",
+            create: true,
+        });
+        for (const method of ["PUT", "DELETE"])
+            expect(service.match(method, "/api/secrets/crm", {})).toEqual({
+                kind: "Secret",
+                id: "crm",
+                create: false,
+            });
+        expect(
+            service.match("POST", "/api/oidc-clients/shop/secrets", {
+                id: "crm",
+            })?.kind,
+        ).not.toBe("Secret");
+        expect(
+            service.match("DELETE", "/api/oidc-clients/shop/secrets/one", {})
+                ?.kind,
+        ).not.toBe("Secret");
+    });
+
     it("ignores bundle operations and unrelated operational endpoints", () => {
         expect(
             service.match("POST", "/api/config-bundles/import", {}),
