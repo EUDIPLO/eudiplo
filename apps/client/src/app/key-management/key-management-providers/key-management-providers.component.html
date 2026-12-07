@@ -43,18 +43,20 @@
       </mat-card-header>
       <mat-card-content>
         <p class="tenant-config-subtitle">
-          Manage tenant-scoped providers (stored in assets/config/&lt;tenant&gt;/kms.json). If
-          unset, global configuration is used. Credentials are shown as &lt;redacted&gt; and kept
-          when saved unchanged. Enter a credential again when you change the URL or library it is
-          sent to.
+          Manage the tenant's own providers. They are used together with the providers of the global
+          configuration assigned to the tenant, and a new one cannot take the id of one of them. If
+          unset, only the global providers assigned to the tenant are used. Credentials are shown as
+          &lt;redacted&gt; and kept when saved unchanged. Enter a credential again when you change
+          the URL or library it is sent to.
         </p>
         @if (tenantConfigRefusal) {
           <div class="tenant-config-refused" role="alert">
             <mat-icon aria-hidden="true">error</mat-icon>
             <div>
               <p>
-                The stored tenant KMS configuration is not loaded, so the tenant's key operations
-                fail.
+                The tenant's KMS providers do not load, so the tenant's key operations fail. If the
+                reason names a variable, file or server of the instance, ask the operator to restore
+                it: the providers then load again unchanged.
                 @if (tenantConfigFileManaged) {
                   It is managed by {{ tenantConfigSource || 'a configuration bundle' }}.
                   @if (canUseConfigPortability) {
@@ -64,13 +66,10 @@
                     Ask someone with the tenant:admin role to correct the file or detach
                     KmsConfig/kms.
                   }
-                } @else if (tenantConfigUnreadable) {
-                  Its content cannot be shown, because it is not JSON or no valid KMS configuration.
-                  A configuration saved with Show tenant config JSON replaces the file; Use global
-                  configuration removes it.
                 } @else {
-                  Correct it with Show tenant config JSON, or remove it with Use global
-                  configuration.
+                  Its content cannot be shown here. A configuration saved with Show tenant config
+                  JSON replaces every provider, so enter their credentials again; Use global
+                  configuration removes them.
                 }
               </p>
               <p class="refusal-reason">{{ tenantConfigRefusal }}</p>
@@ -94,12 +93,6 @@
           <mat-icon>edit_note</mat-icon>
           Show tenant config JSON
         </button>
-        @if (tenantConfigFileManaged && !tenantConfigUnreadable) {
-          <button matButton type="button" (click)="viewStoredTenantConfig()">
-            <mat-icon>visibility</mat-icon>
-            View stored file
-          </button>
-        }
         @if (tenantConfigLoaded && hasTenantConfig) {
           <button
             matButton

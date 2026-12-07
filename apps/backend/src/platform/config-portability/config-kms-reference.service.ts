@@ -30,15 +30,15 @@ export class ConfigKmsReferenceService {
      * not EC keys on a supported curve, and unknown providers, are left to
      * the checks that report those.
      */
-    unsupportedAlgorithm(
+    async unsupportedAlgorithm(
         tenantId: string,
         spec: Record<string, any>,
-    ): { path: string; message: string } | undefined {
+    ): Promise<{ path: string; message: string } | undefined> {
         const { provider, keys } = keyChainProviderKeys(spec);
         if (keys.length === 0) return undefined;
         let adapter: KmsAdapter;
         try {
-            adapter = this.kmsRegistry.resolve(provider, tenantId);
+            adapter = await this.kmsRegistry.resolve(provider, tenantId);
         } catch {
             return undefined;
         }
@@ -88,7 +88,7 @@ export class ConfigKmsReferenceService {
         externalKeyId: string,
         publicJwk: JWK,
     ): Promise<void> {
-        const adapter = this.kmsRegistry.resolve(provider, tenantId);
+        const adapter = await this.kmsRegistry.resolve(provider, tenantId);
         let alg: KmsSigningAlg;
         try {
             alg = signingAlgForJwk(publicJwk);

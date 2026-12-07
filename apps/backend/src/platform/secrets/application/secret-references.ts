@@ -88,8 +88,12 @@ export class SecretReferences {
      * @throws SecretReferenceRefusedError when the reference is not one of
      * the tenant's own, or a kind keeps it from one of the fields
      */
-    assertOwn(text: string, tenantId: string, fields: readonly string[]): void {
-        this.ownResolver(text).checkOwn(text, tenantId, fields);
+    async assertOwn(
+        text: string,
+        tenantId: string,
+        fields: readonly string[],
+    ): Promise<void> {
+        await this.ownResolver(text).checkOwn(text, tenantId, fields);
     }
 
     /** The resolver; without one no source is read. */

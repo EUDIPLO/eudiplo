@@ -134,7 +134,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
     }
 
     onModuleInit(): void {
-        this.globalBundle = this.buildBundle(this.kmsConfig.getConfig());
+        this.globalBundle = this.buildBundle(this.kmsConfig.getGlobalConfig());
 
         this.logger.log(
             `Registered global KMS providers: ${[...this.globalBundle.adapters.keys()].join(", ")} (default: ${this.globalBundle.defaultProviderId})`,
@@ -151,14 +151,15 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
      * `kms.json` the adapter was built from, so that whose the provider is
      * (tenantOwnsKmsProvider) is judged for the provider that is used.
      */
-    resolveWithTenantFile(
+    async resolveWithTenantFile(
         providerId: string | undefined,
         tenantId: string,
-    ): { adapter: KmsAdapter; tenantFile: KmsConfig | null } {
-        const { config, file } = this.kmsConfig.getTenantSnapshot(tenantId);
+    ): Promise<{ adapter: KmsAdapter; tenantFile: KmsConfig | null }> {
+        const { config, file } =
+            await this.kmsConfig.getTenantSnapshot(tenantId);
         return {
             adapter: this.adapterOf(
-                this.getBundle(tenantId, config),
+                await this.getBundle(tenantId, config),
                 providerId,
             ),
             tenantFile: file,
@@ -166,8 +167,8 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
     }
 
     /** Resolve an adapter by provider id. Throws if not registered. */
-    resolve(providerId?: string, tenantId?: string): KmsAdapter {
-        return this.adapterOf(this.getBundle(tenantId), providerId);
+    async resolve(providerId?: string, tenantId?: string): Promise<KmsAdapter> {
+        return this.adapterOf(await this.getBundle(tenantId), providerId);
     }
 
     /**
@@ -177,20 +178,20 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
      * so: the key chain was created while the tenant was assigned to it, so
      * naming the provider discloses nothing new.
      */
-    resolveForKeyChain(keyChain: {
+    async resolveForKeyChain(keyChain: {
         kmsProvider: string;
         tenantId: string;
-    }): KmsAdapter {
+    }): Promise<KmsAdapter> {
         try {
-            return this.resolve(keyChain.kmsProvider, keyChain.tenantId);
+            return await this.resolve(keyChain.kmsProvider, keyChain.tenantId);
         } catch (error) {
             if (
                 error instanceof BadRequestException &&
                 keyChain.kmsProvider &&
-                this.kmsConfig.isUnassignedCatalogueProvider(
+                (await this.kmsConfig.isUnassignedCatalogueProvider(
                     keyChain.kmsProvider,
                     keyChain.tenantId,
-                )
+                ))
             ) {
                 throw new BadRequestException(
                     kmsProviderNotAssignedMessage(
@@ -220,13 +221,13 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         return adapter;
     }
 
-    getDefault(tenantId?: string): KmsAdapter {
+    getDefault(tenantId?: string): Promise<KmsAdapter> {
         return this.resolve(undefined, tenantId);
     }
 
     /** Return the public view of registered providers (for the API). */
-    list(tenantId?: string): KmsProvidersResponseDto {
-        const bundle = this.getBundle(tenantId);
+    async list(tenantId?: string): Promise<KmsProvidersResponseDto> {
+        const bundle = await this.getBundle(tenantId);
         const providers: KmsProviderInfoDto[] = [
             ...bundle.adapters.values(),
         ].map((a) => ({
@@ -249,7 +250,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             error?: string;
         }>
     > {
-        const bundle = this.getBundle(tenantId);
+        const bundle = await this.getBundle(tenantId);
         const entries = [...bundle.adapters.values()];
         return Promise.all(
             entries.map(async (a) => {
@@ -263,20 +264,21 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         );
     }
 
-    private getBundle(
+    private async getBundle(
         tenantId?: string,
         tenantConfig?: KmsConfig,
-    ): {
+    ): Promise<{
         adapters: Map<string, KmsAdapter>;
         defaultProviderId: string;
-    } {
+    }> {
         if (!tenantId) {
             return this.globalBundle;
         }
 
         // The configuration service hands out a new object when the tenant's
-        // kms.json changed, also when another process wrote it.
-        const config = tenantConfig ?? this.kmsConfig.getConfig(tenantId);
+        // providers changed, also when another process wrote them.
+        const config =
+            tenantConfig ?? (await this.kmsConfig.getConfig(tenantId));
         const cached = this.tenantBundles.get(tenantId);
         if (cached?.config === config) {
             return cached;
@@ -302,9 +304,9 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         const adapters = new Map<string, KmsAdapter>();
         const defaultProviderId = config.defaultProvider || DEFAULT_PROVIDER_ID;
 
-        // mergeConfigs hands on the providers of the global file as they
+        // combineKmsConfigs hands on the providers of the global file as they
         // are, so every other provider comes from the tenant's file.
-        const global = new Set(this.kmsConfig.getConfig().providers);
+        const global = new Set(this.kmsConfig.getGlobalConfig().providers);
         for (const provider of config.providers) {
             const isGlobal = global.has(provider);
             // Whose file the provider's credentials come from, for the

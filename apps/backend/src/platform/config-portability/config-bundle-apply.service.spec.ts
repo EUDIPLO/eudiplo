@@ -829,10 +829,30 @@ describe("key chain replacement", () => {
             await service.deleteDocument("tenant", "KmsConfig", "kms", true);
 
             const kms = service.kmsTenantConfigService;
-            expect(kms.saveTenantConfig).toHaveBeenCalledWith("tenant", {
-                providers: [],
-            });
+            expect(kms.saveTenantConfig).toHaveBeenCalledWith(
+                "tenant",
+                { providers: [] },
+                { operator: false },
+            );
             expect(kms.deleteTenantConfig).toHaveBeenCalledWith("tenant");
+        });
+
+        it("of a folder is written as the operator's, with the same check", async () => {
+            const service = setupKms(false);
+
+            await service.applyDocument("tenant", kmsConfig(), false, false);
+            await service.deleteDocument("tenant", "KmsConfig", "kms", false);
+
+            const kms = service.kmsTenantConfigService;
+            expect(kms.saveTenantConfig).toHaveBeenCalledWith(
+                "tenant",
+                { providers: [] },
+                { operator: true },
+            );
+            expect(kms.deleteTenantConfig).toHaveBeenCalledWith("tenant");
+            expect(
+                service.kmsKeyOwnershipService.replaceTenantFile,
+            ).toHaveBeenCalledTimes(2);
         });
     });
 

@@ -3333,7 +3333,7 @@ export const KmsTenantConfigResponseDtoSchema = {
     type: 'object',
     properties: {
         tenantConfig: {
-            description: 'Tenant-specific KMS configuration from <CONFIG_FOLDER>/<tenantId>/kms.json. Null when no tenant file exists. Credentials are `<redacted>` or the secret reference they hold, a whole `${ENV_VAR}` as `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders are returned as stored.',
+            description: 'The tenant\'s own KMS providers as stored. Null when the tenant has none. Credentials are `<redacted>` or the secret reference they hold, a whole `${ENV_VAR}` as `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders are returned as stored.',
             anyOf: [
                 {
                     $ref: '#/components/schemas/KmsConfigDto'
@@ -3344,7 +3344,7 @@ export const KmsTenantConfigResponseDtoSchema = {
             ]
         },
         effectiveConfig: {
-            description: 'Effective configuration of the tenant (global + tenant merge). Credentials are `<redacted>`; providers of the tenant are shown as stored, secret references and `${ENV_VAR}` placeholders outside credentials included, and providers from the global configuration with their non-secret settings only.',
+            description: 'Effective configuration of the tenant: the providers of the global `kms.json` assigned to it and its own, which cannot share an `id` with them. Credentials are `<redacted>`; providers of the tenant are shown as stored, secret references and `${ENV_VAR}` placeholders outside credentials included, and providers from the global configuration with their non-secret settings only.',
             allOf: [
                 {
                     $ref: '#/components/schemas/KmsConfigDto'
@@ -3354,35 +3354,6 @@ export const KmsTenantConfigResponseDtoSchema = {
     },
     required: [
         'effectiveConfig'
-    ]
-} as const;
-
-export const KmsStoredTenantConfigResponseDtoSchema = {
-    type: 'object',
-    properties: {
-        stored: {
-            type: 'boolean',
-            description: 'Whether the tenant has a `kms.json` in <CONFIG_FOLDER>/<tenantId>/, also one that is not loaded.'
-        },
-        tenantConfig: {
-            description: 'The stored tenant configuration as `GET /api/key-chain/providers/config` returns `tenantConfig`: credentials are `<redacted>` or the secret reference they hold (a whole `${ENV_VAR}` as `${env:ENV_VAR}`), other `${ENV_VAR}` placeholders are returned as stored, never resolved. Null when the tenant has no `kms.json`, or when the file is not JSON or no valid KMS configuration.',
-            anyOf: [
-                {
-                    $ref: '#/components/schemas/KmsConfigDto'
-                },
-                {
-                    type: 'null'
-                }
-            ]
-        },
-        refusedReason: {
-            type: 'string',
-            description: 'Why the backend does not load the stored file, for example a variable a tenant file may not use, a file of the backend\'s host or a server the tenant may not use; the same reason `GET /api/key-chain/providers/config` answers with 400. Absent when the file loads or the tenant has none. While it is set, the tenant\'s key operations fail until the file is replaced with `PUT` or removed with `DELETE /api/key-chain/providers/config`.'
-        }
-    },
-    required: [
-        'stored',
-        'tenantConfig'
     ]
 } as const;
 

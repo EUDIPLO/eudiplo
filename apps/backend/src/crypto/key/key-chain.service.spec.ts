@@ -1015,7 +1015,7 @@ describe("KeyChainController authorization", () => {
         expect(() => controller.export(token, "key")).toThrow(
             ForbiddenException,
         );
-        expect(() => controller.getTenantKmsConfig(token)).toThrow(
+        await expect(controller.getTenantKmsConfig(token)).rejects.toThrow(
             ForbiddenException,
         );
         await expect(

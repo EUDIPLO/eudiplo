@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BadRequestException } from "@nestjs/common";
+import {
+    beforeEach,
+    describe,
+    expect,
+    it,
+    type MockInstance,
+    vi,
+} from "vitest";
+import { InMemoryKmsTenantProviderStore } from "../../../../test/key/kms-tenant-provider.store.fake.js";
 import {
     envSource,
     secretSourceOwners,
@@ -10,6 +19,10 @@ import {
     DEFAULT_SECRET_RESOLVER_OPTIONS,
     SecretResolver,
 } from "../../../platform/secrets/application/secret-resolver.js";
+import type { KmsConfig } from "../schemas/kms-config.schema.js";
+import { combineKmsConfigs } from "./kms-config.service.js";
+import { KmsTenantConfigService } from "./kms-tenant-config.service.js";
+import type { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
 
 /** References to the variables of `env`, under the policy without a file. */
 const envSecrets = (env: Record<string, string>) =>
@@ -20,135 +33,111 @@ const envSecrets = (env: Record<string, string>) =>
         ),
     );
 
-vi.mock("node:fs", () => ({
-    existsSync: vi.fn(() => true),
-    mkdirSync: vi.fn(),
-    readFileSync: vi.fn(() => JSON.stringify({ providers: [] })),
-    rmSync: vi.fn(),
-}));
-
-vi.mock("@eudiplo/config-format/config-io.js", () => ({
-    atomicWriteFileSync: vi.fn(),
-}));
-
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { atomicWriteFileSync } from "@eudiplo/config-format/config-io.js";
-import { BadRequestException } from "@nestjs/common";
-import { KmsTenantConfigService } from "./kms-tenant-config.service.js";
-
 describe("KmsTenantConfigService", () => {
-    beforeEach(() => {
-        vi.clearAllMocks();
-    });
-
-    const resolveTenantConfig = vi.fn();
-
-    function createService(secrets?: SecretReferences) {
-        const configService = {
-            get: vi.fn((key: string) =>
-                key === "CONFIG_FOLDER" ? "/config" : undefined,
-            ),
-        };
-        return new KmsTenantConfigService(
-            configService as any,
-            {
-                getConfig: vi.fn(),
-                invalidateTenantCache: vi.fn(),
-                resolveTenantConfig,
-            } as any,
-            { invalidateTenant: vi.fn() } as any,
-            secrets,
-        );
-    }
-
-    const config = { providers: [{ id: "db", type: "db" as const }] };
-
-    it.each(["../outside", "x/../victim"])(
-        "does not touch another folder's kms.json for the tenant ID %j",
-        async (tenantId) => {
-            const service = createService();
-
-            // Reads, such as bundle exports, see no tenant file.
-            expect(service.getTenantConfig(tenantId)).toBeNull();
-            await expect(
-                service.saveTenantConfig(tenantId, config),
-            ).rejects.toThrow(/not a folder name/);
-            await expect(
-                service.updateTenantConfig(tenantId, config),
-            ).rejects.toThrow(/not a folder name/);
-            expect(() => service.deleteTenantConfig(tenantId)).toThrow(
-                /not a folder name/,
-            );
-
-            expect(existsSync).not.toHaveBeenCalled();
-            expect(readFileSync).not.toHaveBeenCalled();
-            expect(mkdirSync).not.toHaveBeenCalled();
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
-            expect(rmSync).not.toHaveBeenCalled();
-        },
-    );
-
-    const global = {
+    /** The providers of the global kms.json the tenants can use. */
+    const catalogue: KmsConfig = {
         defaultProvider: "db",
         providers: [
-            { id: "db", type: "db" as const },
+            { id: "db", type: "db" },
             {
                 id: "shared",
-                type: "vault" as const,
+                type: "vault",
                 vaultUrl: "https://vault.example.com",
                 vaultToken: "global-token",
             },
         ],
     };
 
-    afterEach(() => {
-        // The other tests read the default of the module mock.
-        vi.mocked(readFileSync).mockReturnValue(
-            JSON.stringify({ providers: [] }),
-        );
+    let store: InMemoryKmsTenantProviderStore;
+    /** Every write to the store, refused ones included. */
+    let replace: MockInstance<InMemoryKmsTenantProviderStore["replace"]>;
+    const resolveTenantConfig = vi.fn();
+    let getConfig: ReturnType<typeof vi.fn>;
+    let getCatalogue: ReturnType<typeof vi.fn>;
+    let invalidateTenantCache: ReturnType<typeof vi.fn>;
+    let invalidateTenant: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        resolveTenantConfig.mockReset();
+        store = new InMemoryKmsTenantProviderStore();
+        replace = vi.spyOn(store, "replace");
+        // What KmsConfigService gives: the catalogue and the tenant's own.
+        getConfig = vi.fn(async (tenantId?: string) => {
+            const own = tenantId && (await store.read(tenantId)).config;
+            return own ? combineKmsConfigs(catalogue, own) : catalogue;
+        });
+        getCatalogue = vi.fn(() => catalogue);
+        invalidateTenantCache = vi.fn();
+        invalidateTenant = vi.fn();
     });
 
-    function createViewService(stored: unknown, resolved: unknown) {
-        vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
-        const getConfig = vi.fn((tenantId?: string) =>
-            tenantId ? resolved : global,
-        );
-        const service = new KmsTenantConfigService(
+    function createService(secrets?: SecretReferences) {
+        return new KmsTenantConfigService(
+            store as unknown as KmsTenantProviderStore,
             {
-                get: vi.fn((key: string) =>
-                    key === "CONFIG_FOLDER" ? "/config" : undefined,
-                ),
-            } as any,
-            {
+                getTenantFile: async (tenantId: string) =>
+                    (await store.read(tenantId)).config,
                 getConfig,
-                getCatalogue: () => global,
-                invalidateTenantCache: vi.fn(),
-            } as any,
-            { invalidateTenant: vi.fn() } as any,
-            envSecrets({}),
+                getCatalogue,
+                invalidateTenantCache,
+                resolveTenantConfig,
+            } as never,
+            { invalidateTenant } as never,
+            secrets,
         );
-        return { service, getConfig };
     }
 
+    /** What the store holds for `tenantId`. */
+    const stored = async (tenantId = "tenant-a") =>
+        (await store.read(tenantId)).config;
+
+    const config: KmsConfig = {
+        providers: [{ id: "own-db", type: "db" }],
+    };
+
     describe("getEffectiveConfigView", () => {
+        it("answers 400 with the reason while the tenant's kms.json could not be imported, until a write replaces it", async () => {
+            store.set("tenant-a", null, "the file is not valid JSON");
+            getConfig.mockImplementation(async (tenantId: string) => {
+                const read = await store.read(tenantId);
+                if (read.fileImportError)
+                    throw new BadRequestException(read.fileImportError);
+                return catalogue;
+            });
+            const service = createService();
+
+            await expect(
+                service.getEffectiveConfigView("tenant-a"),
+            ).rejects.toThrow("the file is not valid JSON");
+
+            await service.deleteTenantConfig("tenant-a");
+            await expect(
+                service.getEffectiveConfigView("tenant-a"),
+            ).resolves.toBeDefined();
+            expect((await store.read("tenant-a")).fileImportError).toBe(
+                undefined,
+            );
+        });
+
         it("shows tenant providers as stored and never a resolved value", async () => {
-            const stored = {
+            store.set("tenant-a", {
                 defaultProvider: "own",
                 providers: [
                     {
                         id: "own",
                         type: "vault",
                         vaultUrl: "${TENANT_VAULT_URL}",
-                        vaultToken: "${TENANT_TOKEN}",
+                        vaultToken: "${env:TENANT_TOKEN}",
                     },
                 ],
-            };
-            // What loading the file gives: every placeholder replaced, and
-            // an id the stored file does not hold.
-            const resolved = {
+            });
+            // What loading the stored configuration gives: every
+            // placeholder replaced, and an id it does not hold.
+            getConfig.mockResolvedValue({
                 defaultProvider: "own",
                 providers: [
-                    ...global.providers,
+                    ...catalogue.providers,
                     {
                         id: "resolved-secret",
                         type: "vault",
@@ -156,10 +145,10 @@ describe("KmsTenantConfigService", () => {
                         vaultToken: "resolved-secret",
                     },
                 ],
-            };
-            const { service } = createViewService(stored, resolved);
+            });
+            const service = createService(envSecrets({}));
 
-            const view = service.getEffectiveConfigView("tenant-a");
+            const view = await service.getEffectiveConfigView("tenant-a");
 
             expect(JSON.stringify(view)).not.toContain("resolved");
             expect(JSON.stringify(view)).not.toContain("global-token");
@@ -169,28 +158,29 @@ describe("KmsTenantConfigService", () => {
                 "shared",
                 "own",
             ]);
-            // A whole placeholder in a credential is a secret reference,
-            // shown in its reference form.
+            // A secret reference is shown in its reference form.
             expect(view.providers[2]).toMatchObject({
                 vaultUrl: "${TENANT_VAULT_URL}",
                 vaultToken: "${env:TENANT_TOKEN}",
             });
         });
 
-        it("shows a tenant provider in place of the global one with the same id", async () => {
-            const stored = {
+        it("shows the tenant's own provider in place of a catalogue provider with the same id", async () => {
+            // Stored before the id rule, or the operator assigned the
+            // catalogue provider later.
+            store.set("tenant-a", {
                 providers: [
                     {
                         id: "shared",
                         type: "vault",
                         vaultUrl: "https://tenant-vault.example.com",
-                        vaultToken: "${TENANT_TOKEN}",
+                        vaultToken: "${env:TENANT_TOKEN}",
                     },
                 ],
-            };
-            const { service } = createViewService(stored, global);
+            });
+            const service = createService(envSecrets({}));
 
-            const view = service.getEffectiveConfigView("tenant-a");
+            const view = await service.getEffectiveConfigView("tenant-a");
 
             expect(view.defaultProvider).toBe("db");
             expect(
@@ -204,11 +194,10 @@ describe("KmsTenantConfigService", () => {
             expect(JSON.stringify(view)).not.toContain("global-token");
         });
 
-        it("shows the global configuration for a tenant without a kms.json", async () => {
-            const { service } = createViewService({}, global);
-            vi.mocked(existsSync).mockReturnValueOnce(false);
+        it("shows the catalogue without its credentials for a tenant without providers of its own", async () => {
+            const service = createService();
 
-            const view = service.getEffectiveConfigView("tenant-a");
+            const view = await service.getEffectiveConfigView("tenant-a");
 
             expect(view.providers.map((provider) => provider.id)).toEqual([
                 "db",
@@ -217,232 +206,367 @@ describe("KmsTenantConfigService", () => {
             expect(JSON.stringify(view)).not.toContain("global-token");
         });
 
-        it("gives the reason when the stored tenant file does not load", async () => {
-            const { service, getConfig } = createViewService(
-                { providers: [{ id: "${TENANT_TOKEN}", type: "db" }] },
-                global,
-            );
-            getConfig.mockImplementation((tenantId?: string) => {
-                if (tenantId) throw new BadRequestException("refused");
-                return global;
+        it("leaves out the tenants a catalogue provider is assigned to", async () => {
+            getCatalogue.mockReturnValue({
+                providers: [
+                    { id: "db", type: "db", tenants: ["tenant-a", "tenant-b"] },
+                ],
             });
+            const service = createService();
 
-            expect(() => service.getEffectiveConfigView("tenant-a")).toThrow(
-                "refused",
-            );
+            const view = await service.getEffectiveConfigView("tenant-a");
+
+            expect(view.providers[0]).not.toHaveProperty("tenants");
+        });
+
+        it("gives the reason when the tenant's providers do not load", async () => {
+            store.set("tenant-a", {
+                providers: [{ id: "own", type: "db" }],
+            });
+            getConfig.mockRejectedValue(new BadRequestException("refused"));
+
+            await expect(
+                createService().getEffectiveConfigView("tenant-a"),
+            ).rejects.toThrow("refused");
         });
     });
 
-    describe("getStoredTenantConfigView", () => {
-        const stored = {
+    describe("credentials in responses", () => {
+        const vaultProvider = (vaultUrl: string, vaultToken: string) => ({
+            providers: [
+                { id: "vault", type: "vault" as const, vaultUrl, vaultToken },
+            ],
+        });
+
+        it("redacts a stored credential and keeps the placeholders of other settings", async () => {
+            store.set(
+                "tenant-a",
+                vaultProvider("${TENANT_VAULT_URL}", "stored-token"),
+            );
+
+            const view = await createService().getTenantConfigView("tenant-a");
+
+            expect(view).toEqual(
+                vaultProvider("${TENANT_VAULT_URL}", "<redacted>"),
+            );
+        });
+
+        it("shows no configuration for a tenant without one", async () => {
+            expect(
+                await createService().getTenantConfigView("tenant-a"),
+            ).toBeNull();
+        });
+
+        it("keeps the stored credential for a redacted one sent back to the same address", async () => {
+            store.set(
+                "tenant-a",
+                vaultProvider("https://vault.example.com", "stored-token"),
+            );
+            const service = createService();
+
+            await service.updateTenantConfig(
+                "tenant-a",
+                vaultProvider("https://vault.example.com", "<redacted>"),
+            );
+
+            expect(await stored()).toEqual(
+                vaultProvider("https://vault.example.com", "stored-token"),
+            );
+        });
+
+        it("does not send the stored credential to a new address", async () => {
+            store.set(
+                "tenant-a",
+                vaultProvider("https://vault.example.com", "stored-token"),
+            );
+            const service = createService();
+
+            await expect(
+                service.updateTenantConfig(
+                    "tenant-a",
+                    vaultProvider("https://attacker.example.com", "<redacted>"),
+                ),
+            ).rejects.toThrow(/vaultUrl changes/);
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("refuses a redacted credential the tenant has no stored value for", async () => {
+            await expect(
+                createService().updateTenantConfig(
+                    "tenant-a",
+                    vaultProvider("https://vault.example.com", "<redacted>"),
+                ),
+            ).rejects.toThrow(/stores no value/);
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("does not write when the stored configuration cannot be read", async () => {
+            vi.spyOn(store, "read").mockRejectedValueOnce(
+                new Error("connection lost"),
+            );
+
+            await expect(
+                createService().updateTenantConfig(
+                    "tenant-a",
+                    vaultProvider("https://vault.example.com", "token"),
+                ),
+            ).rejects.toThrow("connection lost");
+            expect(replace).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("writing and deleting", () => {
+        it("writes the tenant's configuration and gives the effective one", async () => {
+            const effective = await createService().saveTenantConfig(
+                "tenant-a",
+                config,
+            );
+
+            expect(await stored()).toEqual(config);
+            expect(effective?.providers.map((provider) => provider.id)).toEqual(
+                ["db", "shared", "own-db"],
+            );
+            expect(invalidateTenantCache).toHaveBeenCalledWith("tenant-a");
+            expect(invalidateTenant).toHaveBeenCalledWith("tenant-a");
+        });
+
+        it("deletes the tenant's configuration", async () => {
+            store.set("tenant-a", config);
+            const service = createService();
+
+            await service.deleteTenantConfig("tenant-a");
+
+            expect(await stored()).toBeNull();
+            expect(await service.getTenantConfig("tenant-a")).toBeNull();
+            expect(invalidateTenantCache).toHaveBeenCalledWith("tenant-a");
+            expect(invalidateTenant).toHaveBeenCalledWith("tenant-a");
+        });
+
+        it("writes a configuration only once when only an unwritten one may be replaced", async () => {
+            const service = createService();
+            const other: KmsConfig = {
+                providers: [{ id: "other-db", type: "db" }],
+            };
+
+            expect(
+                await service.saveTenantConfig("tenant-a", config, {
+                    fileImport: true,
+                }),
+            ).not.toBeNull();
+            expect(
+                await service.saveTenantConfig("tenant-a", other, {
+                    fileImport: true,
+                }),
+            ).toBeNull();
+            expect(await stored()).toEqual(config);
+
+            // Nor once the tenant deleted it.
+            await service.deleteTenantConfig("tenant-a");
+            expect(
+                await service.saveTenantConfig("tenant-a", other, {
+                    fileImport: true,
+                }),
+            ).toBeNull();
+            expect(await stored()).toBeNull();
+        });
+
+        it("refuses a configuration of another shape without writing", async () => {
+            await expect(
+                createService().saveTenantConfig("tenant-a", {
+                    providers: "x",
+                } as never),
+            ).rejects.toThrow(BadRequestException);
+            expect(replace).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("provider IDs of the catalogue", () => {
+        const takingShared: KmsConfig = {
+            providers: [{ id: "shared", type: "db" }],
+        };
+
+        it("refuses a new provider with the id of a catalogue provider the tenant can use, and reports it to plans", async () => {
+            // Written before, so this is no upgrade of a 10.x file.
+            store.set("tenant-a", { providers: [] });
+            const service = createService();
+
+            await expect(
+                service.saveTenantConfig("tenant-a", takingShared),
+            ).rejects.toThrow(
+                /KMS provider 'shared' of the instance's catalogue is already available to this tenant/,
+            );
+            await expect(
+                service.saveTenantConfig("tenant-a", takingShared),
+            ).rejects.toThrow(BadRequestException);
+            await expect(
+                service.updateTenantConfig("tenant-a", takingShared),
+            ).rejects.toThrow(/'shared'/);
+            expect(
+                await service.refusedSetting("tenant-a", takingShared),
+            ).toEqual({
+                code: "KMS_PROVIDER_ID_TAKEN",
+                message: expect.stringContaining("'shared'"),
+            });
+            expect(
+                await service.takenProviderId("tenant-a", takingShared),
+            ).toEqual({
+                code: "KMS_PROVIDER_ID_TAKEN",
+                message: expect.stringContaining("'shared'"),
+            });
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("refuses it also when the operator writes it, once the configuration was written", async () => {
+            store.set("tenant-a", { providers: [] });
+            await expect(
+                createService().saveTenantConfig("tenant-a", takingShared, {
+                    operator: true,
+                }),
+            ).rejects.toThrow(/'shared'/);
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("keeps it in the operator's first write, the upgrade of a 10.x kms.json, also after a failed import", async () => {
+            const service = createService();
+            expect(
+                await service.takenProviderId("tenant-a", takingShared),
+            ).toBeUndefined();
+            await service.saveTenantConfig("tenant-a", takingShared, {
+                operator: true,
+                fileImport: true,
+            });
+            expect(await stored()).toEqual(takingShared);
+
+            store.set("tenant-b", null, "the file is not valid JSON");
+            await service.saveTenantConfig("tenant-b", takingShared, {
+                operator: true,
+                fileImport: true,
+            });
+            expect((await store.read("tenant-b")).config).toEqual(takingShared);
+            // Not through the API.
+            await expect(
+                service.saveTenantConfig("tenant-c", takingShared),
+            ).rejects.toThrow(/'shared'/);
+        });
+
+        it("keeps a provider the stored configuration already holds with that id", async () => {
+            store.set("tenant-a", takingShared);
+            const service = createService();
+            const update: KmsConfig = {
+                providers: [{ id: "shared", type: "db", description: "kept" }],
+            };
+
+            await service.saveTenantConfig("tenant-a", update);
+
+            expect(await stored()).toEqual(update);
+            expect(
+                await service.refusedSetting("tenant-a", update),
+            ).toBeUndefined();
+            expect(
+                await service.takenProviderId("tenant-a", update),
+            ).toBeUndefined();
+        });
+
+        it("accepts a db provider with the id of a catalogue db provider, which holds no keys of its own", async () => {
+            store.set("tenant-a", { providers: [] });
+            getCatalogue.mockReturnValue({
+                providers: [{ id: "db", type: "db" }],
+            });
+            const service = createService();
+            const ownDb: KmsConfig = {
+                providers: [{ id: "db", type: "db", algorithms: ["ES256"] }],
+            };
+
+            await service.saveTenantConfig("tenant-a", ownDb);
+
+            expect(await stored()).toEqual(ownDb);
+            expect(
+                await service.takenProviderId("tenant-a", ownDb),
+            ).toBeUndefined();
+            expect(
+                await service.refusedSetting("tenant-a", ownDb),
+            ).toBeUndefined();
+        });
+
+        it("accepts the id of a catalogue provider the tenant cannot use", async () => {
+            // Assigned to other tenants only.
+            getCatalogue.mockReturnValue({
+                providers: [{ id: "db", type: "db" }],
+            });
+            const service = createService();
+
+            await service.saveTenantConfig("tenant-a", takingShared);
+
+            expect(await stored()).toEqual(takingShared);
+            expect(getCatalogue).toHaveBeenCalledWith("tenant-a");
+        });
+    });
+
+    describe("a configuration the operator writes", () => {
+        const withPlaceholder: KmsConfig = {
             providers: [
                 {
-                    id: "own",
+                    id: "vault",
                     type: "vault",
                     vaultUrl: "${TENANT_VAULT_URL}",
-                    vaultToken: "stored-token",
+                    vaultToken: "token",
                 },
             ],
         };
 
-        it("shows a stored file that is not loaded, with the reason and no resolved value", async () => {
-            const { service, getConfig } = createViewService(stored, global);
-            getConfig.mockImplementation((tenantId?: string) => {
-                if (tenantId)
-                    throw new BadRequestException(
-                        "tenant 'tenant-a' kms.json: ${TENANT_VAULT_URL} is not available to tenants",
-                    );
-                return global;
-            });
-
-            const view = service.getStoredTenantConfigView("tenant-a");
-
-            expect(view).toEqual({
-                stored: true,
-                tenantConfig: {
-                    providers: [
-                        {
-                            id: "own",
-                            type: "vault",
-                            vaultUrl: "${TENANT_VAULT_URL}",
-                            vaultToken: "<redacted>",
-                        },
-                    ],
-                },
-                refusedReason:
-                    "tenant 'tenant-a' kms.json: ${TENANT_VAULT_URL} is not available to tenants",
-            });
-            expect(JSON.stringify(view)).not.toContain("stored-token");
-        });
-
-        it("gives no reason for a file that loads", async () => {
-            const { service } = createViewService(stored, global);
-
-            const view = service.getStoredTenantConfigView("tenant-a");
-
-            expect(view.stored).toBe(true);
-            expect(view).not.toHaveProperty("refusedReason");
-        });
-
-        it("says there is no file", async () => {
-            const { service, getConfig } = createViewService({}, global);
-            vi.mocked(existsSync).mockReturnValueOnce(false);
-
-            expect(service.getStoredTenantConfigView("tenant-a")).toEqual({
-                stored: false,
-                tenantConfig: null,
-            });
-            expect(getConfig).not.toHaveBeenCalled();
-        });
-
-        it("gives the reason for a file that is not JSON, without its text", async () => {
-            const { service } = createViewService({}, global);
-            vi.mocked(readFileSync).mockReturnValue("hvs.stored-secret");
-
-            const view = service.getStoredTenantConfigView("tenant-a");
-
-            expect(view).toMatchObject({
-                stored: true,
-                tenantConfig: null,
-                refusedReason: expect.stringContaining(
-                    "the file is not valid JSON",
-                ),
-            });
-            expect(JSON.stringify(view)).not.toContain("stored-secret");
-        });
-
-        it("passes on a failure that is no refusal", async () => {
-            const { service, getConfig } = createViewService(stored, global);
-            getConfig.mockImplementation(() => {
-                throw new Error("EACCES");
-            });
-
-            expect(() => service.getStoredTenantConfigView("tenant-a")).toThrow(
-                "EACCES",
-            );
-        });
-
-        it("passes on a stored file that cannot be read", async () => {
-            const { service } = createViewService({}, global);
-            vi.mocked(readFileSync).mockImplementationOnce(() => {
-                throw Object.assign(new Error("EACCES"), { code: "EACCES" });
-            });
-
-            expect(() => service.getStoredTenantConfigView("tenant-a")).toThrow(
-                "EACCES",
-            );
-        });
-    });
-
-    it("says whether a tenant can store a kms.json", async () => {
-        const service = createService();
-
-        expect(service.canStoreTenantConfig("tenant-a")).toBe(true);
-        expect(service.canStoreTenantConfig("x/../victim")).toBe(false);
-        // Without CONFIG_FOLDER, saving reports the missing folder itself.
-        expect(
-            new KmsTenantConfigService(
-                { get: vi.fn(() => undefined) } as any,
-                {} as any,
-                {} as any,
-            ).canStoreTenantConfig("x/../victim"),
-        ).toBe(true);
-    });
-
-    it("writes and deletes the tenant's own kms.json", async () => {
-        const service = createService();
-
-        await service.saveTenantConfig("tenant-a", config);
-        service.deleteTenantConfig("tenant-a");
-
-        expect(atomicWriteFileSync).toHaveBeenCalledWith(
-            "/config/tenant-a/kms.json",
-            expect.any(String),
-        );
-        expect(rmSync).toHaveBeenCalledWith("/config/tenant-a/kms.json");
-    });
-    describe("a stored file that is no KMS configuration", () => {
-        afterEach(() => {
-            vi.mocked(readFileSync).mockReset();
-            vi.mocked(readFileSync).mockReturnValue(
-                JSON.stringify({ providers: [] }),
-            );
-        });
-
-        const vaultProvider = (vaultToken: string) => ({
-            providers: [
-                {
-                    id: "vault",
-                    type: "vault" as const,
-                    vaultUrl: "https://vault.example",
-                    vaultToken,
-                },
-            ],
-        });
-
-        it.each([
-            ["not JSON", "hvs.stored-secret"],
-            ["no valid KMS configuration", JSON.stringify({ providers: 1 })],
-        ])(
-            "is replaced when it is %s, and nothing of it is kept",
-            async (_, text) => {
-                vi.mocked(existsSync).mockReturnValue(true);
-                vi.mocked(readFileSync).mockReturnValue(text);
-                const service = createService();
-
-                expect(() => service.getTenantConfig("tenant-a")).toThrow(
-                    BadRequestException,
-                );
-                await expect(
-                    service.updateTenantConfig(
-                        "tenant-a",
-                        vaultProvider("<redacted>"),
-                    ),
-                ).rejects.toThrow(/stores no value/);
-                await expect(
-                    service.updateTenantConfig(
-                        "tenant-a",
-                        vaultProvider("x${TOKEN}"),
-                    ),
-                ).rejects.toThrow(/does not accept placeholders/);
-                await expect(
-                    service.updateTenantConfig("tenant-a", {
-                        providers: [
-                            {
-                                id: "hsm",
-                                type: "pkcs11" as const,
-                                library: "/usr/lib/softhsm/libsofthsm2.so",
-                                slot: 0,
-                                pin: "1234",
-                            },
-                        ],
-                    }),
-                ).rejects.toThrow(/names a file of the backend's host/);
-                expect(atomicWriteFileSync).not.toHaveBeenCalled();
-
-                await service.updateTenantConfig(
-                    "tenant-a",
-                    vaultProvider("token"),
-                );
-
-                expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
-                expect(
-                    JSON.parse(vi.mocked(atomicWriteFileSync).mock.calls[0][1]),
-                ).toEqual(vaultProvider("token"));
-            },
-        );
-
-        it("is not replaced when it cannot be read", async () => {
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockImplementation(() => {
-                throw Object.assign(new Error("EACCES"), { code: "EACCES" });
-            });
+        it("may bring in a placeholder outside a credential that the API refuses", async () => {
             const service = createService();
 
             await expect(
-                service.updateTenantConfig("tenant-a", vaultProvider("token")),
-            ).rejects.toThrow("EACCES");
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+                service.saveTenantConfig("tenant-a", withPlaceholder),
+            ).rejects.toThrow(/does not accept placeholders/);
+            expect(replace).not.toHaveBeenCalled();
+
+            await service.saveTenantConfig("tenant-a", withPlaceholder, {
+                operator: true,
+            });
+
+            expect(await stored()).toEqual(withPlaceholder);
+        });
+
+        it("is still not written when the tenant could not load it", async () => {
+            resolveTenantConfig.mockImplementationOnce(() => {
+                throw new BadRequestException(
+                    "${TENANT_VAULT_URL} is not available to tenants",
+                );
+            });
+
+            await expect(
+                createService().saveTenantConfig("tenant-a", withPlaceholder, {
+                    operator: true,
+                }),
+            ).rejects.toThrow(/TENANT_VAULT_URL/);
+            expect(resolveTenantConfig).toHaveBeenCalledWith(
+                withPlaceholder,
+                "tenant KMS configuration",
+                "tenant-a",
+            );
+            expect(replace).not.toHaveBeenCalled();
+        });
+
+        it("may not hold a default in a credential, which a reference does not have", async () => {
+            await expect(
+                createService().saveTenantConfig(
+                    "tenant-a",
+                    {
+                        providers: [
+                            {
+                                id: "vault",
+                                type: "vault",
+                                vaultUrl: "https://vault.example.com",
+                                vaultToken: "${EUDIPLO_TENANT_A__TOKEN:x}",
+                            },
+                        ],
+                    },
+                    { operator: true },
+                ),
+            ).rejects.toThrow(BadRequestException);
+            expect(replace).not.toHaveBeenCalled();
         });
     });
 
@@ -473,7 +597,7 @@ describe("KmsTenantConfigService", () => {
                     "no grant of tenant 'tenant-a'",
                 ),
             });
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
 
         it("checks a bound reference against the server the credential is sent to", async () => {
@@ -497,13 +621,13 @@ describe("KmsTenantConfigService", () => {
             );
 
             await service.saveTenantConfig("tenant-a", vaultProvider(bound));
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
             const moved = vaultProvider(bound);
             moved.providers[0].vaultUrl = "https://attacker.example.com";
             await expect(
                 service.saveTenantConfig("tenant-a", moved),
             ).rejects.toThrow(/providers\[0\] \('vault'\)\.vaultToken: /);
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
         });
 
         it("refuses a malformed reference instead of storing it as text", async () => {
@@ -516,17 +640,14 @@ describe("KmsTenantConfigService", () => {
             expect(
                 (await service.refusedSetting("tenant-a", update))?.code,
             ).toBe("KMS_SETTING_REFUSED");
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
 
         it("keeps reference-like text a redacted literal without a policy", async () => {
             const service = createService();
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue(
-                JSON.stringify(vaultProvider("${vault:kv/x#y}")),
-            );
+            store.set("tenant-a", vaultProvider("${vault:kv/x#y}"));
             expect(
-                service.getTenantConfigView("tenant-a")?.providers[0],
+                (await service.getTenantConfigView("tenant-a"))?.providers[0],
             ).toMatchObject({ vaultToken: "<redacted>" });
         });
 
@@ -555,7 +676,7 @@ describe("KmsTenantConfigService", () => {
                 vaultUrl,
                 vaultToken: bound,
             });
-            const db = { id: "db", type: "db" as const };
+            const db = { id: "own-db", type: "db" as const };
 
             // The granted server, under any ID and at any position.
             for (const providers of [
@@ -580,7 +701,7 @@ describe("KmsTenantConfigService", () => {
             ).rejects.toThrow(
                 /may send it only to https:\/\/vault\.example\.com/,
             );
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(3);
+            expect(replace).toHaveBeenCalledTimes(3);
         });
 
         it("reports nothing to plans for a configuration of another shape", async () => {
@@ -610,13 +731,13 @@ describe("KmsTenantConfigService", () => {
                     '{ "secretRef": "kms-token" }',
                 ),
             });
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
             // Another tenant may name its own reference of the same name.
             await service.saveTenantConfig(
                 "tenant-b",
                 vaultProvider("${vault:kv/eudiplo/tenant-b/kms#token}"),
             );
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
         });
 
         it("stores a reference of its own namespace and shows it as written", async () => {
@@ -628,16 +749,9 @@ describe("KmsTenantConfigService", () => {
                 vaultProvider(reference),
             );
 
-            expect(atomicWriteFileSync).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.stringContaining(reference),
-            );
-            vi.mocked(existsSync).mockReturnValue(true);
-            vi.mocked(readFileSync).mockReturnValue(
-                JSON.stringify(vaultProvider(reference)),
-            );
+            expect(await stored()).toEqual(vaultProvider(reference));
             expect(
-                service.getTenantConfigView("tenant-a")?.providers[0],
+                (await service.getTenantConfigView("tenant-a"))?.providers[0],
             ).toMatchObject({ vaultToken: reference });
         });
     });
@@ -672,7 +786,7 @@ describe("KmsTenantConfigService", () => {
                         /providers\[0\] \('vault'\)\.vaultToken/,
                     ),
                 });
-                expect(atomicWriteFileSync).not.toHaveBeenCalled();
+                expect(replace).not.toHaveBeenCalled();
             },
         );
 
@@ -711,7 +825,7 @@ describe("KmsTenantConfigService", () => {
                     message: expect.stringMatching(refusal),
                 });
             }
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
 
             // The tenant's own variable is stored as the reference.
             await service.saveTenantConfig(
@@ -721,10 +835,10 @@ describe("KmsTenantConfigService", () => {
                     "${EUDIPLO_TENANT_A__TOKEN}",
                 ),
             );
-            expect(
-                JSON.parse(vi.mocked(atomicWriteFileSync).mock.calls[0][1])
-                    .providers[0].vaultToken,
-            ).toBe("${env:EUDIPLO_TENANT_A__TOKEN}");
+            expect((await stored())?.providers[0]).toHaveProperty(
+                "vaultToken",
+                "${env:EUDIPLO_TENANT_A__TOKEN}",
+            );
         });
 
         it("refuses a default in a credential, which a reference does not have", async () => {
@@ -740,7 +854,7 @@ describe("KmsTenantConfigService", () => {
             ).rejects.toThrow(
                 /tenant KMS configuration: providers\[0\]\.vaultToken: \$\{EUDIPLO_TENANT_A__TOKEN\} in a secret field is read when it is used and has no default/,
             );
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
 
         it("keeps a placeholder the operator stored, but not for a new address", async () => {
@@ -748,11 +862,11 @@ describe("KmsTenantConfigService", () => {
                 "https://vault.example.com",
                 "t-${TENANT_TOKEN}",
             );
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+            store.set("tenant-a", stored);
             const service = createService();
 
             await service.saveTenantConfig("tenant-a", stored);
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
             expect(
                 await service.refusedSetting("tenant-a", stored),
             ).toBeUndefined();
@@ -766,7 +880,7 @@ describe("KmsTenantConfigService", () => {
                     ),
                 ),
             ).rejects.toThrow(/vaultUrl changes/);
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
         });
 
         it("reports a kept placeholder the tenant could not load, and nothing for other faults", async () => {
@@ -774,7 +888,7 @@ describe("KmsTenantConfigService", () => {
                 "https://vault.example.com",
                 "x${UNLISTED}",
             );
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+            store.set("tenant-a", stored);
             const service = createService();
             resolveTenantConfig.mockImplementationOnce(() => {
                 throw new BadRequestException({
@@ -791,8 +905,11 @@ describe("KmsTenantConfigService", () => {
             expect(
                 await service.refusedSetting("tenant-a", { providers: "x" }),
             ).toBeUndefined();
-            // A stored file that cannot be read is reported when it is loaded.
-            vi.mocked(readFileSync).mockReturnValue("{");
+            // A stored configuration that cannot be read is reported when
+            // it is loaded.
+            vi.spyOn(store, "read").mockRejectedValueOnce(
+                new Error("connection lost"),
+            );
             expect(
                 await service.refusedSetting("tenant-a", stored),
             ).toBeUndefined();
@@ -803,7 +920,7 @@ describe("KmsTenantConfigService", () => {
                 "https://vault.example.com",
                 "x${UNLISTED}",
             );
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+            store.set("tenant-a", stored);
             resolveTenantConfig.mockImplementationOnce(() => {
                 throw new Error("${UNLISTED} is not listed");
             });
@@ -811,7 +928,7 @@ describe("KmsTenantConfigService", () => {
             await expect(
                 createService().saveTenantConfig("tenant-a", stored),
             ).rejects.toThrow(/UNLISTED/);
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
     });
 
@@ -862,16 +979,16 @@ describe("KmsTenantConfigService", () => {
                     message: expect.stringContaining("KMS_TENANT_FILES"),
                 });
             }
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
 
         it("keeps the files the operator stored, but not for a new address or another file", async () => {
             const stored = mtls("https://signer.example.com");
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+            store.set("tenant-a", stored);
             const service = createService();
 
             await service.saveTenantConfig("tenant-a", stored);
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
             expect(
                 await service.refusedSetting("tenant-a", stored),
             ).toBeUndefined();
@@ -890,13 +1007,11 @@ describe("KmsTenantConfigService", () => {
             ).rejects.toThrow(
                 /auth\.keyFile names a file of the backend's host/,
             );
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
         });
 
         it("does not store an aws-kms provider without credentials the API brings in", async () => {
-            vi.mocked(readFileSync).mockReturnValue(
-                JSON.stringify({ providers: [] }),
-            );
+            store.set("tenant-a", { providers: [] });
             const service = createService();
             const update = {
                 providers: [
@@ -916,7 +1031,7 @@ describe("KmsTenantConfigService", () => {
                     "KMS_TENANT_AWS_DEFAULT_CREDENTIALS",
                 ),
             });
-            expect(atomicWriteFileSync).not.toHaveBeenCalled();
+            expect(replace).not.toHaveBeenCalled();
         });
 
         it("keeps the one the operator stored, and reports why it cannot be loaded", async () => {
@@ -925,12 +1040,12 @@ describe("KmsTenantConfigService", () => {
                     { id: "aws", type: "aws-kms" as const, region: "eu-1" },
                 ],
             };
-            vi.mocked(readFileSync).mockReturnValue(JSON.stringify(stored));
+            store.set("tenant-a", stored);
             const service = createService();
 
             // The load check (mocked here) accepts it, as with the setting on.
             await service.saveTenantConfig("tenant-a", stored);
-            expect(atomicWriteFileSync).toHaveBeenCalledTimes(1);
+            expect(replace).toHaveBeenCalledTimes(1);
             expect(
                 await service.refusedSetting("tenant-a", stored),
             ).toBeUndefined();

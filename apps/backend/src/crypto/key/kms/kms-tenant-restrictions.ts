@@ -153,7 +153,7 @@ export function parseTenantKmsFiles(value: unknown): Set<string> {
 }
 
 /** The value at `path` (keys and indexes) of `node`, or undefined. */
-export function valueAtPath(
+function valueAtPath(
     node: unknown,
     path: ReadonlyArray<string | number>,
 ): unknown {

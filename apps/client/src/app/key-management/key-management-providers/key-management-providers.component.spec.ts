@@ -3,6 +3,7 @@ import { effectiveRoles } from '../../services/role-grants';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import type { KmsConfigDto } from '@eudiplo/sdk-core';
 import { provideRouter } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,12 +46,16 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   }
 
   const tenantProviders = { providers: [{ id: 'vault', type: 'vault' }] };
+  /** The answer of GET /api/key-chain/providers/config while the tenant has providers of its own. */
+  const tenantSet = { tenantConfig: tenantProviders, effectiveConfig: tenantProviders };
+  /** The answer while the tenant has none, so only the global configuration applies. */
+  const globalOnly = { tenantConfig: null, effectiveConfig: { providers: [] } };
 
   beforeEach(() => {
     keyChainService = {
       getProviders: vi.fn().mockResolvedValue({ default: 'db', providers: [] }),
       getProvidersHealth: vi.fn().mockResolvedValue([]),
-      getStoredTenantKmsConfig: vi.fn().mockResolvedValue({ stored: false, tenantConfig: null }),
+      getTenantKmsConfig: vi.fn().mockResolvedValue(globalOnly),
       updateTenantKmsConfig: vi.fn(),
       deleteTenantKmsConfig: vi.fn(),
     };
@@ -73,7 +78,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
     expect(component.canManageTenantConfig).toBe(false);
     expect(keyChainService['getProviders']).toHaveBeenCalled();
-    expect(keyChainService['getStoredTenantKmsConfig']).not.toHaveBeenCalled();
+    expect(keyChainService['getTenantKmsConfig']).not.toHaveBeenCalled();
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
@@ -86,7 +91,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       await component.refresh();
 
       expect(component.canManageTenantConfig).toBe(true);
-      expect(keyChainService['getStoredTenantKmsConfig']).toHaveBeenCalled();
+      expect(keyChainService['getTenantKmsConfig']).toHaveBeenCalled();
     }
   );
 
@@ -128,10 +133,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('saves from the editor and keeps the edit there when the save fails', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     keyChainService['updateTenantKmsConfig'].mockRejectedValue({
       statusCode: 400,
       message: 'providers.0.type must be one of db, vault',
@@ -163,10 +165,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     await component.openTenantConfigEditor();
     keyChainService['getProviders'].mockClear();
     // The reload reads what the save stored.
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
 
     expect(await editorSave()(tenantProviders)).toBe(true);
 
@@ -178,10 +177,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('asks before resetting to the global configuration and resets only when confirmed', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     keyChainService['deleteTenantKmsConfig'].mockResolvedValue(undefined);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const component = create();
@@ -209,10 +205,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     const conflict = { statusCode: 409, message: 'The KMS configuration is file-managed.' };
     keyChainService['updateTenantKmsConfig'].mockRejectedValue(conflict);
     keyChainService['deleteTenantKmsConfig'].mockRejectedValue(conflict);
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const component = create();
     await component.refresh();
@@ -230,7 +223,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('names the request that failed when the page loads', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockRejectedValue({
+    keyChainService['getTenantKmsConfig'].mockRejectedValue({
       statusCode: 500,
       message: 'offline',
     });
@@ -241,10 +234,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       'Failed to load the tenant KMS configuration: offline'
     );
 
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: false,
-      tenantConfig: null,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(globalOnly);
     keyChainService['getProviders'].mockRejectedValue({ statusCode: 500, message: 'offline' });
     await component.refresh();
     expect(snackBar.open.mock.lastCall?.[0]).toBe('Failed to load KMS providers: offline');
@@ -252,10 +242,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('edits only the tenant providers, never the global ones', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: false,
-      tenantConfig: null,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(globalOnly);
     const component = create();
 
     await component.refresh();
@@ -334,7 +321,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('opens no editor while the tenant configuration loads', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockReturnValue(new Promise(() => undefined));
+    keyChainService['getTenantKmsConfig'].mockReturnValue(new Promise(() => undefined));
     const { fixture, openDialog, button } = render();
     await ownershipAnswered(fixture, button);
 
@@ -345,7 +332,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
 
   it('opens no editor, and so saves no empty provider list, after a failed load', async () => {
     roles = ['tenant:admin'];
-    keyChainService['getStoredTenantKmsConfig'].mockRejectedValue(new Error('offline'));
+    keyChainService['getTenantKmsConfig'].mockRejectedValue(new Error('offline'));
     const { fixture, openDialog, button } = render();
     await ownershipAnswered(fixture, button);
     await vi.waitFor(() => {
@@ -365,10 +352,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     expect(openDialog).not.toHaveBeenCalled();
     expect(keyChainService['updateTenantKmsConfig']).not.toHaveBeenCalled();
 
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: { providers: [{ id: 'vault', type: 'vault' }] },
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     await fixture.componentInstance.refresh();
     fixture.detectChanges();
 
@@ -413,7 +397,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   it('names both requests in one snackbar when both fail', async () => {
     roles = ['tenant:admin'];
     keyChainService['getProviders'].mockRejectedValue({ statusCode: 500, message: 'offline' });
-    keyChainService['getStoredTenantKmsConfig'].mockRejectedValue({
+    keyChainService['getTenantKmsConfig'].mockRejectedValue({
       statusCode: 500,
       message: 'down',
     });
@@ -492,10 +476,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   it('opens the tenant configuration also when the provider list fails', async () => {
     roles = ['tenant:admin'];
     keyChainService['getProviders'].mockRejectedValue(new Error('offline'));
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     const { fixture, openDialog, button } = render();
     await ownershipAnswered(fixture, button);
     await vi.waitFor(() => {
@@ -510,16 +491,17 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     expect(openDialog.mock.lastCall?.[1]?.data).toMatchObject({ jsonData: tenantProviders });
   });
 
-  describe('a stored configuration the backend refuses', () => {
-    const reason = "tenant 'kms-e2e' kms.json: ${TENANT_TOKEN} is not available to tenants";
-    const refused = { stored: true, tenantConfig: tenantProviders, refusedReason: reason };
+  describe('tenant providers the backend does not load', () => {
+    const reason = "tenant 'kms-e2e': ${TENANT_TOKEN} is not set";
+    /** The 400 of GET /api/key-chain/providers/config while the providers do not load. */
+    const refused = { statusCode: 400, message: reason };
     const fixed = { providers: [{ id: 'db', type: 'db' }] };
 
     beforeEach(() => {
       roles = ['tenant:admin'];
       // The provider list fails for the same reason.
       keyChainService['getProviders'].mockRejectedValue({ statusCode: 400, message: reason });
-      keyChainService['getStoredTenantKmsConfig'].mockResolvedValue(refused);
+      keyChainService['getTenantKmsConfig'].mockRejectedValue(refused);
     });
 
     async function renderRefused() {
@@ -543,30 +525,41 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       };
     }
 
-    /** The backend loads the stored configuration again, or there is none. */
-    function backendLoads(stored: unknown) {
+    /** The backend loads the tenant's providers again, or there are none. */
+    function backendLoads(answer: unknown) {
       keyChainService['getProviders'].mockResolvedValue({ default: 'db', providers: [] });
-      keyChainService['getStoredTenantKmsConfig'].mockResolvedValue(stored);
+      keyChainService['getTenantKmsConfig'].mockResolvedValue(answer);
     }
 
-    it('says why and opens the stored configuration in the editor', async () => {
+    it('says why and opens an empty editor whose save replaces the stored configuration', async () => {
       const { fixture, openDialog, button, alert, badge, reset, page } = await renderRefused();
 
-      // The card says why; the provider list failing for the same reason adds no snackbar.
+      // The card says why; neither the 400 nor the provider list failing for the same reason
+      // adds a snackbar.
       expect(snackBar.open).not.toHaveBeenCalled();
+      expect(fixture.componentInstance.hasTenantConfig).toBe(true);
       expect(page.querySelector('.list-state.empty')?.textContent).toContain(
         "The tenant's providers are listed once its KMS configuration loads again."
       );
       expect(page.querySelector('.list-state.empty')?.textContent).not.toContain(reason);
       expect(alert()?.textContent).toContain(
-        'Correct it with Show tenant config JSON, or remove it with Use global configuration.'
+        "The tenant's KMS providers do not load, so the tenant's key operations fail."
       );
+      expect(alert()?.textContent).toContain(
+        'ask the operator to restore it: the providers then load again unchanged.'
+      );
+      expect(alert()?.textContent).toContain(
+        'Its content cannot be shown here. A configuration saved with Show tenant config JSON replaces every provider, so enter their credentials again; Use global configuration removes them.'
+      );
+      expect(alert()?.textContent).toContain(reason);
+      expect(badge()).toBe('Tenant configuration not loaded');
+      expect(reset()).toBeDefined();
       expect(openDialog).not.toHaveBeenCalled();
 
       // A refresh keeps the notice while it reloads, and adds no snackbar either.
-      let answer!: (value: unknown) => void;
-      keyChainService['getStoredTenantKmsConfig'].mockReturnValueOnce(
-        new Promise((resolve) => (answer = resolve))
+      let answer!: (error: unknown) => void;
+      keyChainService['getTenantKmsConfig'].mockReturnValueOnce(
+        new Promise((_resolve, reject) => (answer = reject))
       );
       const reloading = fixture.componentInstance.refresh();
       fixture.detectChanges();
@@ -577,23 +570,26 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       fixture.detectChanges();
       expect(alert()?.textContent).toContain(reason);
       expect(snackBar.open).not.toHaveBeenCalled();
-
-      expect(alert()?.textContent).toContain(
-        "The stored tenant KMS configuration is not loaded, so the tenant's key operations fail."
-      );
-      expect(alert()?.textContent).toContain(reason);
-      expect(badge()).toBe('Tenant configuration not loaded');
-      expect(reset()).toBeDefined();
       expectAvailable(fixture, button, 'Show tenant config JSON');
 
       keyChainService['updateTenantKmsConfig'].mockResolvedValue({
         tenantConfig: fixed,
         effectiveConfig: fixed,
       });
-      backendLoads({ stored: true, tenantConfig: fixed });
+      backendLoads({ tenantConfig: fixed, effectiveConfig: fixed });
+      // The save asks first: it replaces providers the user never saw.
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      expect(await fixture.componentInstance.saveTenantConfig(fixed as KmsConfigDto)).toBe(false);
+      expect(keyChainService['updateTenantKmsConfig']).not.toHaveBeenCalled();
+      expect(confirm.mock.lastCall?.[0]).toContain('which cannot be shown');
+      confirm.mockReturnValue(true);
       button.click();
 
-      expect(openDialog.mock.lastCall?.[1]?.data).toMatchObject({ jsonData: tenantProviders });
+      expect(openDialog.mock.lastCall?.[1]?.data).toMatchObject({
+        jsonData: { providers: [] },
+        title:
+          'Tenant KMS Configuration JSON (the stored configuration cannot be shown; saving replaces it)',
+      });
       await vi.waitFor(() => {
         fixture.detectChanges();
         expect(fixture.componentInstance.isLoading).toBe(false);
@@ -608,7 +604,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       keyChainService['deleteTenantKmsConfig'].mockResolvedValue(undefined);
       const { fixture, alert, badge, reset } = await renderRefused();
 
-      backendLoads({ stored: false, tenantConfig: null });
+      backendLoads(globalOnly);
       reset()!.click();
 
       await vi.waitFor(() => {
@@ -621,58 +617,20 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       expect(reset()).toBeUndefined();
     });
 
-    it('offers to reset a stored file that is not JSON, with an empty editor', async () => {
-      keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-        stored: true,
-        tenantConfig: null,
-        refusedReason: "tenant 'kms-e2e' kms.json: the file is not valid JSON",
-      });
-      const { button, openDialog, alert, reset } = await renderRefused();
-
-      expect(alert()?.textContent).toContain('the file is not valid JSON');
-      expect(alert()?.textContent).toContain('Its content cannot be shown');
-      expect(alert()?.textContent).toContain(
-        'A configuration saved with Show tenant config JSON replaces the file; Use global configuration removes it.'
-      );
-      expect(alert()?.textContent).not.toContain('Correct it with');
-      expect(reset()).toBeDefined();
-      button.click();
-      expect(openDialog.mock.lastCall?.[1]?.data).toMatchObject({
-        jsonData: { providers: [] },
-        title:
-          'Tenant KMS Configuration JSON (the stored file cannot be shown; saving replaces it)',
-      });
-    });
-
     it('keeps the editor usable when the ownership lookup fails', async () => {
       ownershipService.get = async () => {
         throw { statusCode: 500, message: 'down' };
       };
       try {
-        const { fixture, button, alert, page } = await renderRefused();
+        const { fixture, button, alert } = await renderRefused();
 
-        expect(alert()?.textContent).toContain('Correct it with Show tenant config JSON');
+        expect(alert()?.textContent).toContain('Its content cannot be shown');
         expect(alert()?.textContent).not.toContain('It is managed by');
-        expect(page.textContent).not.toContain('View stored file');
         expectAvailable(fixture, button, 'Show tenant config JSON');
         expect(snackBar.open).not.toHaveBeenCalled();
       } finally {
         ownershipService.get = defaultOwnershipGet;
       }
-    });
-
-    it('offers no view of an unreadable file-managed configuration', async () => {
-      kmsOwnership = { ownership: 'file-managed', source: 'folder:kms-e2e' };
-      keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-        stored: true,
-        tenantConfig: null,
-        refusedReason: "tenant 'kms-e2e' kms.json: the file is not valid JSON",
-      });
-      const { alert, page } = await renderRefused();
-
-      expect(alert()?.textContent).toContain('It is managed by folder:kms-e2e');
-      expect(alert()?.textContent).not.toContain('Its content cannot be shown');
-      expect(page.textContent).not.toContain('View stored file');
     });
 
     it('names a configuration bundle when the file-managed source is unknown', async () => {
@@ -692,10 +650,10 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       expect(alert()?.textContent).not.toContain('Config Portability');
     });
 
-    it('names the file and Config Portability for a file-managed configuration and shows it read-only', async () => {
+    it('names the file and Config Portability for a file-managed configuration and locks the editor', async () => {
       kmsOwnership = { ownership: 'file-managed', source: 'folder:kms-e2e' };
       portability = true;
-      const { fixture, openDialog, button, alert, page } = await renderRefused();
+      const { fixture, openDialog, button, alert } = await renderRefused();
       await ownershipAnswered(fixture, button);
       fixture.detectChanges();
 
@@ -703,20 +661,10 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       expect(alert()?.textContent).toContain(
         'detach KmsConfig/kms under Settings > Config Portability'
       );
-      expect(alert()?.textContent).not.toContain('Correct it with');
+      expect(alert()?.textContent).not.toContain('Its content cannot be shown');
       // The editor is locked by appConfigManaged.
       button.click();
       expect(openDialog).not.toHaveBeenCalled();
-
-      const view = [...page.querySelectorAll('button')].find((b) =>
-        b.textContent?.includes('View stored file')
-      );
-      view!.click();
-      expect(openDialog.mock.lastCall?.[1]?.data).toMatchObject({
-        readonly: true,
-        jsonData: tenantProviders,
-      });
-      expect((openDialog.mock.lastCall?.[1]?.data as { save?: unknown }).save).toBeUndefined();
     });
   });
 
@@ -735,10 +683,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
       );
     expect(reset()).toBeUndefined();
 
-    keyChainService['getStoredTenantKmsConfig'].mockResolvedValue({
-      stored: true,
-      tenantConfig: tenantProviders,
-    });
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
     await fixture.componentInstance.refresh();
     fixture.detectChanges();
 
@@ -755,7 +700,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     });
     expectAvailable(fixture, button, 'Show tenant config JSON');
 
-    keyChainService['getStoredTenantKmsConfig'].mockRejectedValue(new Error('offline'));
+    keyChainService['getTenantKmsConfig'].mockRejectedValue(new Error('offline'));
     await fixture.componentInstance.refresh();
     fixture.detectChanges();
 

@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
 import { TenantService } from "../../src/auth/tenant/tenant.service.js";
 import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.js";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
 import { WebhookEndpointEntity } from "../../src/issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { documentBundle } from "../shared/config-bundle.js";
@@ -31,7 +32,8 @@ const attacker = `x/../${victim}`;
 const keyChainId = "dbb65456-c358-46c1-bb5b-c777ef72c1d3";
 // test/fixtures/haip/webhook-endpoints/notification.json, with an API key
 const webhookId = "notification";
-const victimKms = `${JSON.stringify({ providers: [{ id: "db", type: "db" }] }, null, 4)}\n`;
+const victimProviders = { providers: [{ id: "victim-db", type: "db" }] };
+const victimKms = `${JSON.stringify(victimProviders, null, 4)}\n`;
 
 function restoreEnvironment(name: string, value: string | undefined): void {
     if (value === undefined) delete process.env[name];
@@ -189,8 +191,13 @@ describe("tenant IDs that are no config folder name", () => {
                 .existsBy({ tenantId: attacker, id: keyChainId }),
         ).resolves.toBe(false);
 
-        // The tenant has no kms.json of its own and leaves victim's alone,
-        // but keeps its other features.
+        // The tenant's own KMS providers are stored in the database under
+        // its ID, not in a folder: it manages its own and leaves victim's
+        // alone.
+        const store = app.get(KmsTenantProviderStore);
+        await expect(store.read(victim)).resolves.toMatchObject({
+            config: victimProviders,
+        });
         await request(http)
             .get("/key-chain/providers/config")
             .set("Authorization", authorization)
@@ -203,17 +210,17 @@ describe("tenant IDs that are no config folder name", () => {
             .put("/key-chain/providers/config")
             .set("Authorization", authorization)
             .send(replacement)
-            .expect(400)
-            .expect((response) => {
-                expect(response.body.message).toContain("not a folder name");
-            });
+            .expect(200);
+        await expect(store.read(attacker)).resolves.toMatchObject({
+            config: replacement,
+        });
         await request(http)
             .delete("/key-chain/providers/config")
             .set("Authorization", authorization)
-            .expect(400)
-            .expect((response) => {
-                expect(response.body.message).toContain("not a folder name");
-            });
+            .expect(204);
+        await expect(store.read(attacker)).resolves.toMatchObject({
+            config: null,
+        });
         const bundle = documentBundle(
             attacker,
             "KmsConfig",
@@ -226,20 +233,20 @@ describe("tenant IDs that are no config folder name", () => {
             .set("Authorization", authorization)
             .send(bundle)
             .expect(201);
-        expect(plan.body.applicable).toBe(false);
-        expect(plan.body.items[0].issues).toEqual([
-            expect.objectContaining({ code: "KMS_CONFIG_FOLDER_MISSING" }),
-        ]);
+        expect(plan.body.applicable).toBe(true);
         await request(http)
             .post(
                 `/config-bundles/import?mode=upsert&planFingerprint=${plan.body.planFingerprint}`,
             )
             .set("Authorization", authorization)
             .send(bundle)
-            .expect((response) => {
-                expect(response.status).toBeGreaterThanOrEqual(400);
-                expect(response.status).toBeLessThan(500);
-            });
+            .expect(201);
+        await expect(store.read(attacker)).resolves.toMatchObject({
+            config: replacement,
+        });
+        await expect(store.read(victim)).resolves.toMatchObject({
+            config: victimProviders,
+        });
         expect(readFileSync(victimKmsFile, "utf8")).toBe(victimKms);
         await request(http)
             .get("/config-bundles/export")
@@ -250,7 +257,10 @@ describe("tenant IDs that are no config folder name", () => {
                     response.body.documents.map(
                         (document: { $schema: string }) => document.$schema,
                     ),
-                ).not.toContainEqual(expect.stringContaining("KmsConfig"));
+                ).toContainEqual(expect.stringContaining("KmsConfig"));
+                expect(JSON.stringify(response.body)).not.toContain(
+                    "victim-db",
+                );
             });
     });
 });

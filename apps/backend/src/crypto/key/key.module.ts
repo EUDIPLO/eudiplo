@@ -13,6 +13,7 @@ import { CrlValidationService } from "./cert/crl-validation.service.js";
 import { CertificateChainPublicController } from "./certificate-chain-public.controller.js";
 import { CryptoImplementationModule } from "./crypto-implementation/crypto-implementation.module.js";
 import { KeyChainEntity } from "./entities/key-chain.entity.js";
+import { TenantKmsConfigEntity } from "./entities/tenant-kms-config.entity.js";
 import { KeyChainController } from "./key-chain.controller.js";
 import { KeyChainService } from "./key-chain.service.js";
 import { KeyChainImportService } from "./key-chain-import.service.js";
@@ -23,6 +24,8 @@ import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsProviderRegistry } from "./kms/kms-provider.registry.js";
 import { KmsSecretReservations } from "./kms/kms-secret-reservations.js";
 import { KmsTenantConfigService } from "./kms/kms-tenant-config.service.js";
+import { KmsTenantImportGate } from "./kms/kms-tenant-import-gate.js";
+import { KmsTenantProviderStore } from "./kms/kms-tenant-provider.store.js";
 
 @Global()
 export class KeyModule {
@@ -35,7 +38,11 @@ export class KeyModule {
                 CryptoImplementationModule,
                 OutboundUrlPolicyModule,
                 SecretsModule,
-                TypeOrmModule.forFeature([KeyChainEntity, TenantEntity]),
+                TypeOrmModule.forFeature([
+                    KeyChainEntity,
+                    TenantEntity,
+                    TenantKmsConfigEntity,
+                ]),
             ],
             controllers: [KeyChainController, CertificateChainPublicController],
             providers: [
@@ -44,6 +51,8 @@ export class KeyModule {
                 KmsSecretReservations,
                 KmsTenantConfigService,
                 KmsKeyOwnershipService,
+                KmsTenantProviderStore,
+                KmsTenantImportGate,
                 CertificateBuilderService,
                 KeyChainSigningService,
                 KeyChainImportService,
@@ -56,7 +65,10 @@ export class KeyModule {
             ],
             exports: [
                 KeyChainService,
+                KmsConfigService,
                 KmsTenantConfigService,
+                KmsTenantProviderStore,
+                KmsTenantImportGate,
                 KmsKeyOwnershipService,
                 KmsProviderRegistry,
                 CertService,

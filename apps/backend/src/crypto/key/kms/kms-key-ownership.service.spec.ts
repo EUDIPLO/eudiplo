@@ -85,14 +85,13 @@ describe("KmsKeyOwnershipService", () => {
     function setup(options: {
         global?: KmsConfig["providers"];
         stored?: KmsConfig | null;
-        storedThrows?: boolean;
         keyChains?: Array<Record<string, unknown>>;
     }) {
         const find = vi.fn(async () => options.keyChains ?? []);
         const service = new KmsKeyOwnershipService(
             { find } as never,
             {
-                getConfig: () => ({
+                getGlobalConfig: () => ({
                     providers: options.global ?? [vault("shared")],
                 }),
                 getCatalogue: (tenantId: string) => ({
@@ -102,12 +101,7 @@ describe("KmsKeyOwnershipService", () => {
                             provider.tenants.includes(tenantId),
                     ),
                 }),
-                getTenantFile: () => {
-                    if (options.storedThrows) {
-                        throw new Error("expected a KmsConfig document");
-                    }
-                    return options.stored ?? null;
-                },
+                getTenantFile: async () => options.stored ?? null,
             } as never,
         );
         return { service, find };
@@ -373,19 +367,6 @@ describe("KmsKeyOwnershipService", () => {
             await expect(
                 service.keyChainsLosingOwnProvider("tenant", null),
             ).resolves.toContain("KMS provider 'mine'");
-        });
-
-        it("lets the tenant replace a stored file that is no KMS configuration", async () => {
-            const { service, find } = setup({
-                stored,
-                storedThrows: true,
-                keyChains: using,
-            });
-
-            await expect(
-                service.keyChainsLosingOwnProvider("tenant", null),
-            ).resolves.toBeUndefined();
-            expect(find).not.toHaveBeenCalled();
         });
 
         it("has nothing to refuse without a stored tenant file", async () => {

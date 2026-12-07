@@ -41,17 +41,42 @@ function setup(options: {
         keyChainRepository as never,
         keyChainService as never,
         lifetimes,
+        { opened: Promise.resolve() } as never,
     );
     return { service, keyChainRepository, keyChainService, source };
 }
 
 describe("KeyRotationService", () => {
+    it("checks at startup only once the tenants' KMS providers are imported", async () => {
+        const keyChainRepository = { find: vi.fn().mockResolvedValue([]) };
+        let open!: () => void;
+        const opened = new Promise<void>((resolve) => {
+            open = resolve;
+        });
+        const service = new KeyRotationService(
+            keyChainRepository as never,
+            { rotate: vi.fn() } as never,
+            new KeyChainSignedLifetimes(),
+            { opened } as never,
+        );
+
+        service.onApplicationBootstrap();
+        await Promise.resolve();
+        expect(keyChainRepository.find).not.toHaveBeenCalled();
+
+        open();
+        await vi.waitFor(() =>
+            expect(keyChainRepository.find).toHaveBeenCalled(),
+        );
+    });
+
     it("only rotates signing key chains", async () => {
         const keyChainRepository = { find: vi.fn().mockResolvedValue([]) };
         const service = new KeyRotationService(
             keyChainRepository as never,
             { rotate: vi.fn() } as never,
             new KeyChainSignedLifetimes(),
+            { opened: Promise.resolve() } as never,
         );
 
         await service.checkForRotation();

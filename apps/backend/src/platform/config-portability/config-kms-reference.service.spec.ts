@@ -85,11 +85,11 @@ describe("ConfigKmsReferenceService", () => {
             };
         }
 
-        it("checks an internal chain's keys against the database provider", () => {
+        it("checks an internal chain's keys against the database provider", async () => {
             const { registry, service: references } = service(["ES256"]);
 
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: {
                         type: "private-jwk",
                         jwk: p256,
@@ -104,11 +104,11 @@ describe("ConfigKmsReferenceService", () => {
             expect(registry.resolve).toHaveBeenCalledWith("db", "tenant-a");
         });
 
-        it("checks an imported private key against the tenant's default provider when none is named", () => {
+        it("checks an imported private key against the tenant's default provider when none is named", async () => {
             const { registry, service: references } = service(["ES256"]);
 
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: { type: "private-jwk", jwk: p384 },
                 }),
             ).toMatchObject({ path: "/spec/keySource/jwk" });
@@ -118,11 +118,11 @@ describe("ConfigKmsReferenceService", () => {
             );
         });
 
-        it("checks both keys of an external reference against its provider", () => {
+        it("checks both keys of an external reference against its provider", async () => {
             const { registry, service: references } = service(["ES256"]);
 
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: {
                         type: "external-reference",
                         provider: "hsm",
@@ -139,11 +139,11 @@ describe("ConfigKmsReferenceService", () => {
             expect(registry.resolve).toHaveBeenCalledWith("hsm", "tenant-a");
         });
 
-        it("accepts keys whose algorithm the provider offers", () => {
+        it("accepts keys whose algorithm the provider offers", async () => {
             const { service: references } = service(["ES256", "ES384"]);
 
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: {
                         type: "private-jwk",
                         jwk: p256,
@@ -153,7 +153,7 @@ describe("ConfigKmsReferenceService", () => {
             ).toBeUndefined();
         });
 
-        it("leaves unknown providers, invalid keys and regenerated keys to other checks", () => {
+        it("leaves unknown providers, invalid keys and regenerated keys to other checks", async () => {
             const { service: references } = service(["ES256"]);
             const unknown = new ConfigKmsReferenceService({
                 resolve: () => {
@@ -162,17 +162,17 @@ describe("ConfigKmsReferenceService", () => {
             } as unknown as KmsProviderRegistry);
 
             expect(
-                unknown.unsupportedAlgorithm("tenant-a", {
+                await unknown.unsupportedAlgorithm("tenant-a", {
                     keySource: { type: "private-jwk", jwk: p384 },
                 }),
             ).toBeUndefined();
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: { type: "private-jwk", jwk: { kty: "OKP" } },
                 }),
             ).toBeUndefined();
             expect(
-                references.unsupportedAlgorithm("tenant-a", {
+                await references.unsupportedAlgorithm("tenant-a", {
                     keySource: { type: "regenerate" },
                 }),
             ).toBeUndefined();

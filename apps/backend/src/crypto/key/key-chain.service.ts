@@ -128,7 +128,7 @@ export class KeyChainService {
     ) {}
 
     /** Return registered KMS providers (delegated to the registry). */
-    getProviders(tenantId: string): KmsProvidersResponseDto {
+    getProviders(tenantId: string): Promise<KmsProvidersResponseDto> {
         return this.kmsRegistry.list(tenantId);
     }
 
@@ -214,7 +214,10 @@ export class KeyChainService {
             now.getTime() + certValidityDays * 24 * 60 * 60 * 1000,
         );
 
-        const adapter = this.kmsRegistry.resolve(dto.kmsProvider, tenantId);
+        const adapter = await this.kmsRegistry.resolve(
+            dto.kmsProvider,
+            tenantId,
+        );
         const alg = this.algForNewKeyChain(adapter, dto.alg);
 
         let keyChain: Partial<KeyChainEntity>;
@@ -436,7 +439,7 @@ export class KeyChainService {
         const storedKey = keyChain.hasInternalCa()
             ? keyChain.rootJwk!
             : keyChain.activeJwk;
-        const databaseHeld = this.isDatabaseHeld(keyChain);
+        const databaseHeld = await this.isDatabaseHeld(keyChain);
         // The export is an import body, which needs the private key of a
         // database-held key; without it there is nothing to import.
         if (databaseHeld && !privateKeyExportAllowed(this.configService)) {
@@ -1078,9 +1081,9 @@ export class KeyChainService {
     ): Promise<void> {
         // Best-effort: ask the adapter to clean up external key material.
         try {
-            const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
+            const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
             if (adapter.capabilities.canDelete) {
-                await adapter.deleteKey(this.refFromEntity(keyChain));
+                await adapter.deleteKey(this.refFromEntity(adapter, keyChain));
             }
         } catch (err) {
             this.logger.warn(
@@ -1130,7 +1133,7 @@ export class KeyChainService {
         const previousJwk = keyChain.activeJwk;
         const previousCertificate = keyChain.activeCertificate;
 
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
         // Keep the curve: certificates, metadata and wallets expect it.
         const newMat = await adapter.generateKey({
             // Random, so key chains with the same ID in other tenants never
@@ -1423,9 +1426,12 @@ export class KeyChainService {
      * Reconstruct a {@link KmsKeyRef} from a persisted entity so the
      * adapter can sign / delete.
      */
-    private refFromEntity(keyChain: KeyChainEntity): KmsKeyRef {
+    private refFromEntity(
+        adapter: KmsAdapter,
+        keyChain: KeyChainEntity,
+    ): KmsKeyRef {
         return this.refForStoredKey(
-            this.kmsRegistry.resolveForKeyChain(keyChain),
+            adapter,
             keyChain.activeJwk,
             keyChain.externalKeyId ?? undefined,
         );
@@ -1467,12 +1473,15 @@ export class KeyChainService {
      * (`db` provider). Keys of external KMS providers are referenced by an
      * external key id and their private material never leaves the KMS.
      */
-    private isDatabaseHeld(keyChain: KeyChainEntity): boolean {
+    private async isDatabaseHeld(keyChain: KeyChainEntity): Promise<boolean> {
         if (keyChain.externalKeyId || keyChain.rootExternalKeyId) {
             return false;
         }
         try {
-            return this.kmsRegistry.resolveForKeyChain(keyChain).type === "db";
+            return (
+                (await this.kmsRegistry.resolveForKeyChain(keyChain)).type ===
+                "db"
+            );
         } catch {
             return false;
         }
