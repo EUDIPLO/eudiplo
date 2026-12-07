@@ -45,6 +45,7 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import type { StoredSecretField } from "../secrets/tenant-secrets/domain/secret-user.js";
 import type { CreateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { clientSecretValue } from "./client-secret-reference.js";
@@ -84,6 +85,7 @@ import {
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 import { secretDocumentValue, storedSourceValue } from "./secret-document.js";
+import { rewrittenByPlan } from "./secret-source-conflicts.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -354,8 +356,14 @@ export class ConfigBundleApplyService {
             .sort(
                 (left, right) => this.order(left.kind) - this.order(right.kind),
             );
-        for (const input of ordered) {
-            const { document } = this.migrationService.upgradeFile(input);
+        // A secret over a source that a stored field names directly is
+        // refused, unless this import rewrites that field: the plan judged
+        // its new content.
+        const upgraded = ordered.map(
+            (input) => this.migrationService.upgradeFile(input).document,
+        );
+        const rewrites = rewrittenByPlan(plan.items, upgraded);
+        for (const document of upgraded) {
             // As in the plan: a whole ${NAME} in a secret field is the
             // reference ${env:NAME}, never its text. The plan blocked a
             // default there.
@@ -438,6 +446,7 @@ export class ConfigBundleApplyService {
                             document,
                             appliedAsIs,
                             !isFolderSource(ownershipSource),
+                            rewrites,
                         );
                         if (secret) generatedSecrets.push(secret);
                     },
@@ -626,6 +635,7 @@ export class ConfigBundleApplyService {
         document: ConfigDocument,
         appliedAsIs: boolean,
         fromRequest: boolean,
+        rewrites: (field: StoredSecretField) => boolean = () => false,
     ): Promise<
         | {
               kind: "Client";
@@ -900,12 +910,22 @@ export class ConfigBundleApplyService {
                         ),
                     };
                 if (await this.tenantSecrets.find(tenantId, id))
-                    await this.tenantSecrets.replace(tenantId, id, secret);
-                else
-                    await this.tenantSecrets.create(tenantId, {
-                        ...secret,
+                    await this.tenantSecrets.replace(
+                        tenantId,
                         id,
-                    });
+                        secret,
+                        undefined,
+                        undefined,
+                        { rewrites },
+                    );
+                else
+                    await this.tenantSecrets.create(
+                        tenantId,
+                        { ...secret, id },
+                        undefined,
+                        undefined,
+                        { rewrites },
+                    );
             }
         }
     }

@@ -9816,7 +9816,7 @@ export type TenantSecretControllerCreateData = {
 
 export type TenantSecretControllerCreateErrors = {
     /**
-     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the source is not one of the tenant's own.
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, the source is not one of the tenant's own, the tenant's KMS configuration names the source, or a stored field of the tenant names the source directly as a secret reference.
      */
     400: unknown;
     /**
@@ -9893,7 +9893,7 @@ export type TenantSecretControllerReplaceData = {
 
 export type TenantSecretControllerReplaceErrors = {
     /**
-     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, or the source is not one of the tenant's own.
+     * The request is invalid: an entry of `uses` is no field that takes a secret, a destination is no origin, the source is not one of the tenant's own, the tenant's KMS configuration names the source, or a stored field of the tenant names the source directly as a secret reference.
      */
     400: unknown;
     /**

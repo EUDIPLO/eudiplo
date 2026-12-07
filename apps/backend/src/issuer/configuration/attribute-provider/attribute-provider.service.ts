@@ -28,6 +28,7 @@ import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js"
 import {
     changedEndpointFields,
     entriesNaming,
+    entriesWithKeys,
     redactWebhookAuth,
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -67,6 +68,12 @@ export class AttributeProviderService {
                 "AttributeProvider",
                 await this.repo.listForTenant(tenantId),
                 secretId,
+            ),
+        );
+        secretUsage.registerFields(async (tenantId) =>
+            entriesWithKeys(
+                "AttributeProvider",
+                await this.repo.listForTenant(tenantId),
             ),
         );
         this.configImportOrchestrator.register(

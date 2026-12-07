@@ -179,6 +179,59 @@ export function tenantSecretRepositoryContract(getDb: () => DataSource) {
             ).toBe(false);
         });
 
+        it("finds the secret of a tenant that reads a source by its identity", async () => {
+            const env = { type: "env" as const, name: "EUDIPLO_A__TOKEN" };
+            await adapter.create(secret({ id: "env", source: env }));
+            await adapter.create(
+                secret({ id: "other", tenantId: "tenant-b", source: env }),
+            );
+            await adapter.create(secret(), VALUE);
+
+            expect(
+                await adapter.findIdBySourceIdentity(
+                    "tenant-a",
+                    "env:EUDIPLO_A__TOKEN",
+                ),
+            ).toBe("env");
+            expect(
+                await adapter.findIdBySourceIdentity(
+                    "tenant-b",
+                    "env:EUDIPLO_A__TOKEN",
+                ),
+            ).toBe("other");
+            expect(
+                await adapter.findIdBySourceIdentity("tenant-a", "env:OTHER"),
+            ).toBeUndefined();
+
+            // A replace moves the identity with the source.
+            await adapter.replace(
+                secret({
+                    id: "env",
+                    revision: 1,
+                    source: {
+                        type: "vault",
+                        mount: "kv",
+                        path: "eudiplo/a/crm",
+                        key: "token",
+                        version: 2,
+                    },
+                }),
+                null,
+            );
+            expect(
+                await adapter.findIdBySourceIdentity(
+                    "tenant-a",
+                    "env:EUDIPLO_A__TOKEN",
+                ),
+            ).toBeUndefined();
+            expect(
+                await adapter.findIdBySourceIdentity(
+                    "tenant-a",
+                    "vault:kv/eudiplo/a/crm#token",
+                ),
+            ).toBe("env");
+        });
+
         it("refuses a replace of a revision it did not read", async () => {
             await adapter.create(secret(), VALUE);
             await adapter.replace(secret({ revision: 1 }), undefined);

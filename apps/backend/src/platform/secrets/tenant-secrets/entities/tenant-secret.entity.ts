@@ -1,12 +1,16 @@
-import { Column, Entity, ManyToOne, PrimaryColumn } from "typeorm";
+import { Column, Entity, Index, ManyToOne, PrimaryColumn } from "typeorm";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { epochMilliseconds } from "../../../../database/epoch-milliseconds.transformer.js";
 import { EncryptedStringTransformer } from "../../../data-encryption/encrypted-column.transformer.js";
 import type { SecretField } from "../../domain/secret-fields.js";
 import type { TenantSecretSource } from "../domain/tenant-secret.js";
 
+/** The index that finds the secret of a tenant reading a source. */
+const TENANT_SECRET_SOURCE_INDEX = "IDX_tenant_secret_entity_tenant_source";
+
 /** A secret a tenant defined (`/api/secrets`). */
 @Entity("tenant_secret_entity")
+@Index(TENANT_SECRET_SOURCE_INDEX, ["tenantId", "sourceIdentity"])
 export class TenantSecretEntity {
     @PrimaryColumn("varchar")
     id!: string;
@@ -23,6 +27,14 @@ export class TenantSecretEntity {
     /** Where the value is read; never the value. */
     @Column("json")
     source!: TenantSecretSource;
+
+    /**
+     * What names the source of an `env` or `vault` secret
+     * (`secretSourceIdentity`), so that the secret reading a source is
+     * found by an index; null for a stored secret. Written with `source`.
+     */
+    @Column("varchar", { nullable: true })
+    sourceIdentity?: string | null;
 
     /**
      * The value of a `stored` secret, encrypted at rest. Not selected by

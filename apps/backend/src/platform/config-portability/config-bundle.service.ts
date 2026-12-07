@@ -21,6 +21,7 @@ import {
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
 import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import { secretSourceRefusal } from "@eudiplo/config-format/secret-policy.js";
 import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
@@ -169,6 +170,11 @@ import {
     storedSourceValue,
 } from "./secret-document.js";
 import { SecretFieldReferenceError } from "./secret-field-reference.js";
+import {
+    directSourceReferences,
+    rewrittenByPlan,
+    secretSourcesAfter,
+} from "./secret-source-conflicts.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
 const OMITTED_FIELDS = new Set([
@@ -1215,6 +1221,11 @@ export class ConfigBundleService {
         }
         issues.push(
             ...(await this.blockRefusedNamedSecrets(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
+            ...(await this.blockSecretSourceConflicts(
                 tenantId,
                 upgradedDocuments,
                 items,
@@ -3265,6 +3276,92 @@ export class ConfigBundleService {
                         }),
                     );
             }
+        }
+        return issues;
+    }
+
+    /**
+     * Keeps a secret's source to the secret, judged by the secrets and fields
+     * as they are after the plan, not only by what is stored:
+     *
+     * - A document the plan writes whose secret field names the source of a
+     *   secret of the tenant directly, as a secret reference
+     *   (`SECRET_REFERENCE_REFUSED`): a secret the bundle creates or changes
+     *   counts, one it deletes does not, and a secret document the plan
+     *   skips or blocks leaves the stored secret. Saving the document would
+     *   be refused, or the field would not be read.
+     * - A secret document the plan writes whose new source a stored field
+     *   names directly, unless the plan rewrites that field's resource
+     *   (`SECRET_SOURCE_NAMED`): the field would stop being read. A bundle
+     *   that defines the secret and changes the field to name it passes.
+     *
+     * Every issue blocks the whole apply, so the order of the two checks
+     * only decides which documents a plan reports.
+     */
+    private async blockSecretSourceConflicts(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const itemOf = (document: ConfigDocument) =>
+            items.find(
+                (item) =>
+                    item.kind === document.kind &&
+                    item.id === resourceId(document),
+            );
+        const written = (document: ConfigDocument) => {
+            const item = itemOf(document);
+            return item?.action === "create" || item?.action === "update"
+                ? item
+                : undefined;
+        };
+        const stored = await this.tenantSecrets.getAll(tenantId);
+        const owners = secretSourcesAfter(stored, documents, items);
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of documents) {
+            const item = written(document);
+            if (!item) continue;
+            for (const named of directSourceReferences(
+                document,
+                tenantId,
+                owners,
+            ))
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: named.path,
+                        message: `${named.reference} is refused: ${secretSourceRefusal(named.owner)}`,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    }),
+                );
+        }
+        const rewrites = rewrittenByPlan(items, documents);
+        for (const document of documents) {
+            if (document.kind !== "Secret") continue;
+            const item = written(document);
+            if (!item) continue;
+            const id = resourceId(document);
+            const message = await this.tenantSecrets.sourceNamedRefusal(
+                tenantId,
+                id,
+                (document.spec as { source?: unknown }).source,
+                stored.find((secret) => secret.id === id)?.source,
+                { rewrites },
+            );
+            if (message)
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_SOURCE_NAMED",
+                        path: "/spec/source",
+                        message,
+                        resource: { kind: "Secret", id },
+                    }),
+                );
         }
         return issues;
     }
