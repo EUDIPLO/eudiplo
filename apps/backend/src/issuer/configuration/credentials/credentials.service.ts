@@ -17,7 +17,6 @@ import {
 import { KeyChainService } from "../../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../../crypto/key/types/key-usage-type.js";
 import type { SessionData as Session } from "../../../session/domain/session-data.js";
-import { VCT } from "../../issuance/oid4vci/metadata/dto/vct.dto.js";
 import type { IssuedStatusEntry } from "../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../status-list/domain/wallet-unit-reference.js";
 import { IssueCredential } from "./application/issue-credential.js";
@@ -30,7 +29,7 @@ import {
     InvalidCredentialClaims,
 } from "./domain/credential-claims-validation.js";
 import type { CredentialConfiguration as CredentialConfig } from "./domain/credential-configuration.js";
-import { hostedVctUrl } from "./domain/hosted-vct.js";
+import { hostedVctDocument, hostedVctUrl } from "./domain/hosted-vct.js";
 import { requiresKeyProof } from "./domain/key-proof-requirement.js";
 import {
     CredentialFormat,
@@ -556,12 +555,14 @@ export class CredentialsService {
     }
 
     /**
-     * Retrieves the VCT (Verifiable Credential Type) for a specific credential configuration.
-     * @param credentialId
-     * @param tenantId
-     * @returns
+     * The type metadata document EUDIPLO hosts for a credential configuration
+     * whose `vct` is an object, as the exact string the endpoint serves. The
+     * SD-JWT VC issuer hashes the same string for `vct#integrity`.
      */
-    async getVCT(credentialId: string, tenantId: string): Promise<VCT> {
+    async getHostedVctDocument(
+        credentialId: string,
+        tenantId: string,
+    ): Promise<string> {
         const credentialConfig = await this.credentialConfigurationRepository
             .getForTenant(tenantId, credentialId)
             .catch(() => {
@@ -580,12 +581,14 @@ export class CredentialsService {
                 `VCT for credential configuration with id ${credentialId} is a URI, not hosted by this server`,
             );
         }
-        credentialConfig.vct.vct = hostedVctUrl(
-            this.settings.publicUrl,
-            tenantId,
-            credentialConfig.id,
+        return hostedVctDocument(
+            credentialConfig.vct,
+            hostedVctUrl(
+                this.settings.publicUrl,
+                tenantId,
+                credentialConfig.id,
+            ),
         );
-        return credentialConfig.vct;
     }
 }
 

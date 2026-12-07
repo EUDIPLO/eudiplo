@@ -23,6 +23,7 @@ const RESERVED_CLAIMS = new Set([
     "sid",
     "credentials",
     "vct",
+    "vct#integrity",
     "cnf",
     "status",
     "_sd",

@@ -8,6 +8,7 @@ import type { SessionData } from "../../../../../session/domain/session-data.js"
 import type { StatusListService } from "../../../../status-list/status-list.service.js";
 import type { CredentialSettings } from "../../credential-settings.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import { hostedVctDocument } from "../../domain/hosted-vct.js";
 import { CredentialOutlivesSigningCertificate } from "../../domain/signing-certificate-coverage.js";
 import { SdjwtvcIssuerService } from "./sdjwtvc-issuer.service.js";
 
@@ -58,12 +59,13 @@ function issue(
     issuer: SdjwtvcIssuerService,
     lifeTime?: number,
     offerLifetimeSeconds?: number,
+    vct: unknown = "urn:example:pid",
 ) {
     return issuer.issue({
         credentialConfiguration: {
             id: "pid",
             config: { format: "dc+sd-jwt" },
-            vct: "urn:example:pid",
+            vct,
             lifeTime,
             fields: [],
         } as unknown as CredentialConfiguration,
@@ -73,7 +75,7 @@ function issue(
     });
 }
 
-function payloadOf(sdJwt: string): { exp?: number } {
+function payloadOf(sdJwt: string): Record<string, any> {
     const jwt = sdJwt.split("~")[0];
     return JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
 }
@@ -173,5 +175,101 @@ describe("SdjwtvcIssuerService certificate headers with OpenID Federation", () =
         expect(header).not.toHaveProperty("x5c");
         expect(header).not.toHaveProperty("x5u");
         expect(header).not.toHaveProperty("x5t#S256");
+    });
+});
+
+describe("SdjwtvcIssuerService validity period", () => {
+    it("sets nbf to the issuance time, rounded like iat", async () => {
+        const now = Math.floor(Date.now() / 1000);
+        const { iat, nbf, exp } = payloadOf(await issue(service(30), 7 * DAY));
+        expect(nbf).toBe(iat);
+        expect(nbf).toBeLessThanOrEqual(now);
+        expect(nbf % 3600).toBe(0);
+        expect(exp).toBeGreaterThan(nbf);
+    });
+
+    it("keeps nbf at the issuance time when a claim names nbf", async () => {
+        const payload = payloadOf(
+            await service(30).issue({
+                credentialConfiguration: {
+                    id: "pid",
+                    config: { format: "dc+sd-jwt" },
+                    vct: "urn:example:pid",
+                    fields: [],
+                } as unknown as CredentialConfiguration,
+                session: { id: "session", tenantId: "tenant" } as SessionData,
+                claims: { nbf: 4_102_444_800 },
+            }),
+        );
+        expect(payload.nbf).toBe(payload.iat);
+    });
+
+    it("sets nbf also without lifeTime", async () => {
+        const { iat, nbf } = payloadOf(await issue(service(30)));
+        expect(nbf).toBe(iat);
+    });
+});
+
+describe("SdjwtvcIssuerService vct#integrity", () => {
+    const vctUrl =
+        "https://issuer.example/issuers/tenant/credentials-metadata/vct/pid";
+
+    it("sets vct#integrity from the hosted type metadata document", async () => {
+        const typeMetadata = { name: "PID", description: "Person ID" };
+        const payload = payloadOf(
+            await issue(service(30), undefined, undefined, typeMetadata),
+        );
+        const served = hostedVctDocument(typeMetadata, vctUrl);
+        expect(payload.vct).toBe(vctUrl);
+        expect(payload["vct#integrity"]).toBe(
+            `sha256-${createHash("sha256").update(served).digest("base64")}`,
+        );
+    });
+
+    it("sets no vct#integrity without type metadata to pin", async () => {
+        const payload = payloadOf(
+            await issue(service(30), undefined, undefined, null),
+        );
+        expect(payload.vct).toBe(vctUrl);
+        expect(payload).not.toHaveProperty("vct#integrity");
+    });
+
+    it("drops vct#integrity when a claim replaces the hosted vct", async () => {
+        const payload = payloadOf(
+            await service(30).issue({
+                credentialConfiguration: {
+                    id: "pid",
+                    config: { format: "dc+sd-jwt" },
+                    vct: { name: "PID" },
+                    fields: [],
+                } as unknown as CredentialConfiguration,
+                session: { id: "session", tenantId: "tenant" } as SessionData,
+                claims: { vct: "urn:example:other" },
+            }),
+        );
+        expect(payload.vct).toBe("urn:example:other");
+        expect(payload).not.toHaveProperty("vct#integrity");
+    });
+
+    it("ignores a vct#integrity claim", async () => {
+        const payload = payloadOf(
+            await service(30).issue({
+                credentialConfiguration: {
+                    id: "pid",
+                    config: { format: "dc+sd-jwt" },
+                    vct: "urn:example:pid",
+                    fields: [],
+                } as unknown as CredentialConfiguration,
+                session: { id: "session", tenantId: "tenant" } as SessionData,
+                claims: { "vct#integrity": "sha256-x" },
+            }),
+        );
+        expect(payload).not.toHaveProperty("vct#integrity");
+    });
+
+    it("leaves a vct URI without vct#integrity", async () => {
+        const payload = payloadOf(await issue(service(30)));
+        expect(payload.vct).toBe("urn:example:pid");
+        expect(payload).not.toHaveProperty("vct#integrity");
     });
 });
