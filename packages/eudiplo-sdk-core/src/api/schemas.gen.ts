@@ -2646,7 +2646,7 @@ export const KmsConfigDtoSchema = {
                                         description: 'Names a secret of the tenant (`/api/secrets`) instead of holding the value.'
                                     }
                                 ],
-                                description: 'User PIN used for C_Login. Supports ${ENV_VAR} placeholders. In a tenant\'s own provider, `{ "secretRef": "<id>" }` names a secret of the tenant instead.',
+                                description: 'User PIN used for C_Login. Supports ${ENV_VAR} placeholders.',
                                 examples: [
                                     '${PKCS11_PIN}'
                                 ]
@@ -4576,7 +4576,6 @@ export const SecretResponseDtoSchema = {
                     'Client:secret',
                     'KmsConfig:providers.*.vaultToken',
                     'KmsConfig:providers.*.secretAccessKey',
-                    'KmsConfig:providers.*.pin',
                     'KmsConfig:providers.*.auth.token',
                     'KmsConfig:providers.*.auth.clientSecret',
                     'KmsConfig:providers.*.clientSecret',
@@ -4706,7 +4705,6 @@ export const CreateSecretDtoSchema = {
                     'Client:secret',
                     'KmsConfig:providers.*.vaultToken',
                     'KmsConfig:providers.*.secretAccessKey',
-                    'KmsConfig:providers.*.pin',
                     'KmsConfig:providers.*.auth.token',
                     'KmsConfig:providers.*.auth.clientSecret',
                     'KmsConfig:providers.*.clientSecret',
@@ -4864,7 +4862,6 @@ export const UpdateSecretDtoSchema = {
                     'Client:secret',
                     'KmsConfig:providers.*.vaultToken',
                     'KmsConfig:providers.*.secretAccessKey',
-                    'KmsConfig:providers.*.pin',
                     'KmsConfig:providers.*.auth.token',
                     'KmsConfig:providers.*.auth.clientSecret',
                     'KmsConfig:providers.*.clientSecret',

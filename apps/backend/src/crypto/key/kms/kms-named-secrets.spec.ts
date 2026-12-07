@@ -245,7 +245,7 @@ describe("KMS credentials that name a secret of the tenant", () => {
         expect((await store.read("acme")).config).toEqual(named());
     });
 
-    it("refuses a PKCS#11 provider whose PIN names a secret: only the global kms.json holds pkcs11", async () => {
+    it("refuses a PKCS#11 provider, also one whose PIN names a secret: only the global kms.json holds pkcs11", async () => {
         const hsm = {
             providers: [
                 {
@@ -257,17 +257,6 @@ describe("KMS credentials that name a secret of the tenant", () => {
                 },
             ],
         } as KmsConfig;
-        secrets.put(
-            "acme",
-            "hsm-pin",
-            {
-                source: { type: "stored" },
-                uses: ["KmsConfig:providers.*.pin"],
-                allowAnyDestination: true,
-            },
-            "1234",
-        );
-
         await expect(
             service.saveTenantConfig("acme", hsm, { operator: true }),
         ).rejects.toThrow(/providers\[0\] \('hsm'\) is a pkcs11 provider/);
