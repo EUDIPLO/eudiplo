@@ -736,15 +736,31 @@ describe("classifyVerificationError", () => {
             uri: "https://status.example/1",
             idx: 5,
             status: 1,
+            expected: "credential_revoked",
+        },
+        {
+            type: "statusListEntryNotValid" as const,
+            uri: "https://status.example/1",
+            idx: 5,
+            status: 2,
+            expected: "credential_suspended",
+        },
+        {
+            type: "statusListEntryNotValid" as const,
+            uri: "https://status.example/1",
+            idx: 5,
+            status: 3,
+            expected: "verification_error",
         },
         {
             type: "identifierListEntryRevoked" as const,
             uri: "https://status.example/ids",
             id: new Uint8Array([1, 2, 3]),
+            expected: "credential_revoked",
         },
     ])(
-        "classifies a revoked mDOC ($type) as verification_error, not as an unavailable trust list",
-        (result) => {
+        "classifies an mDOC its list refuses ($type) as $expected, not as an unavailable trust list",
+        ({ expected, ...result }) => {
             const reason = `Verifying the status list ${result.uri} failed: revoked`;
             const error = new VerificationError(reason, {
                 status: "FAILED",
@@ -759,7 +775,7 @@ describe("classifyVerificationError", () => {
                         classifyVerificationError(e: unknown): string;
                     }
                 ).classifyVerificationError(error),
-            ).toBe("verification_error");
+            ).toBe(expected);
         },
     );
 

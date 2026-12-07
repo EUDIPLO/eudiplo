@@ -474,8 +474,8 @@ describe("MdocverifierService status list fetch", () => {
             const result = await verify(service, statusListAt(uri), failClosed);
             expect(result.verified).toBe(false);
             expect(result.failureReason).toContain("is not Valid");
-            // Issue #1792: a revocation, not an unavailable trust list.
-            expect(result.failureType).toBe("verification_error");
+            // A revocation, not an unavailable trust list.
+            expect(result.failureType).toBe("credential_revoked");
         }
     });
 
@@ -487,7 +487,7 @@ describe("MdocverifierService status list fetch", () => {
             const result = await verify(service, statusListAt(uri), failClosed);
             expect(result.verified).toBe(false);
             expect(result.failureReason).toContain("is not Valid");
-            expect(result.failureType).toBe("verification_error");
+            expect(result.failureType).toBe("credential_suspended");
         }
     });
 
@@ -1300,7 +1300,7 @@ describe("MdocverifierService status list fetch", () => {
             expect(result.failureReason).toContain(
                 "found in the revoked identifier list",
             );
-            expect(result.failureType).toBe("verification_error");
+            expect(result.failureType).toBe("credential_revoked");
         });
     });
 });

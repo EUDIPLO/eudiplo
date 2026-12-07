@@ -103,6 +103,8 @@ const KNOWN_FAILURE_CODES = [
   'certificate_expired',
   'credential_deleted',
   'credential_failure',
+  'credential_revoked',
+  'credential_suspended',
   'no_trust_chain_to_root',
   'signature_invalid',
   'trust_chain_not_trusted',
