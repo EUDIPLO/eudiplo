@@ -4,7 +4,9 @@
 # Usage: scripts/smoke-test-image.sh <backend|client> <image reference>
 #
 # The backend also has to load every native module: the health check does not
-# load pkcs11js, which is only required on first PKCS#11 use. It gets throwaway
+# load pkcs11js, which is only required on first PKCS#11 use. better-sqlite3
+# loads its binary only when a database is opened, so the check opens one in
+# memory. The backend gets throwaway
 # secrets and an SQLite database inside the container.
 #
 # Used by CI (ci-and-release.yml) for every new backend image and by Rebuild
@@ -22,7 +24,7 @@ ENV_ARGS=()
 case "$KIND" in
   backend)
     docker run --rm -w /app --entrypoint node "$IMAGE" \
-      -e "require('better-sqlite3'); require('bcrypt'); require('pkcs11js')"
+      -e "new (require('better-sqlite3'))(':memory:').close(); require('bcrypt'); require('pkcs11js')"
     ENV_ARGS=(
       -e MASTER_SECRET=ci-docker-test-secret-min-32-chars
       -e AUTH_CLIENT_ID=ci-docker-client
