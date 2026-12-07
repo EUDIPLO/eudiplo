@@ -107,7 +107,7 @@ export class KmsProviderMoveService {
 type ProviderRef = { id: string; type: string; tenants?: readonly string[] };
 
 /** The provider `from` of the tenant's own configuration, or undefined. */
-export function kmsProviderMoveSource(
+function kmsProviderMoveSource(
     own: { providers: readonly ProviderRef[] } | null | undefined,
     from: string,
 ): ProviderRef | undefined {

@@ -2,7 +2,7 @@ import { ApiProperty } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 
-export const KmsProviderMoveSchema = z
+const KmsProviderMoveSchema = z
     .object({
         to: z
             .string()
