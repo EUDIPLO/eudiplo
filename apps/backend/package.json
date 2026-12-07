@@ -34,6 +34,7 @@
         "test:e2e:local": "pnpm build:deps && vitest run --config ./test/vitest.config.ts",
         "test:e2e:watch": "pnpm build:deps && vitest --coverage --config ./test/vitest.config.ts",
         "test:oidf": "pnpm build:deps && vitest run --config ./test/vitest.oidf.config.ts",
+        "test:eudi-dev": "pnpm build:deps && vitest run --config ./test/vitest.eudi-dev.config.ts",
         "typeorm": "tsx ./node_modules/typeorm/cli.js -d ./src/database/data-source.ts",
         "migration:create": "tsx ./node_modules/typeorm/cli.js migration:create",
         "migration:run": "pnpm typeorm migration:run",
