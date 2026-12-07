@@ -424,12 +424,12 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(statusSigner)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
         });
 
         it("rejects a status list signed by an untrusted key", async () => {
@@ -440,12 +440,12 @@ describe("CredentialChainValidationService — status list signer", () => {
             const attacker = await selfSigned("Attacker", false);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(attacker)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
 
         it("rejects a status list signed under another trusted issuer", async () => {
@@ -456,12 +456,12 @@ describe("CredentialChainValidationService — status list signer", () => {
             const otherSigner = await issuedBy(otherCa, "Other Status List");
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(otherSigner)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
 
         it("rejects a status list without x5c", async () => {
@@ -471,12 +471,88 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     undefined,
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
+        });
+
+        // The SD-JWT VC verifier turns these into the failure code of the
+        // session, as the mDOC verifier does for its status lists.
+        describe("checkStatusListSignature", () => {
+            it("names no reason for an accepted status list", async () => {
+                const matched = await credentialMatch(service, [
+                    b64(await issuedBy(issuerCa, "Credential")),
+                ]);
+
+                await expect(
+                    service.checkStatusListSignature(
+                        [b64(await issuedBy(issuerCa, "Status List"))],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toEqual({ verified: true });
+            });
+
+            it("reports a status list under another trusted issuer as no_trusted_entity_match", async () => {
+                const matched = await credentialMatch(service, [
+                    b64(await issuedBy(issuerCa, "Credential")),
+                ]);
+
+                await expect(
+                    service.checkStatusListSignature(
+                        [b64(await issuedBy(otherCa, "Other Status List"))],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    error: "no_trusted_entity_match",
+                    errorDetails: expect.stringMatching(
+                        /^Status list is not signed under a .* certificate of TrustedEntity issuer /,
+                    ),
+                });
+            });
+
+            it("passes the chain error through for a status list whose x5c cannot be parsed", async () => {
+                const matched = await credentialMatch(service, [
+                    b64(await issuedBy(issuerCa, "Credential")),
+                ]);
+
+                await expect(
+                    service.checkStatusListSignature(
+                        ["not a certificate"],
+                        matched,
+                        LOTE_SOURCE,
+                    ),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    error: "invalid_x5c",
+                    errorDetails: expect.stringMatching(
+                        /^Status list chain validation failed for TrustedEntity issuer: /,
+                    ),
+                });
+            });
+
+            it("reports a status list without x5c without a chain error", async () => {
+                const matched = await credentialMatch(service, [
+                    b64(await issuedBy(issuerCa, "Credential")),
+                ]);
+
+                const result = await service.checkStatusListSignature(
+                    undefined,
+                    matched,
+                    LOTE_SOURCE,
+                );
+
+                expect(result).toEqual({
+                    verified: false,
+                    errorDetails:
+                        "Status list JWT missing x5c, but credential had x5c trust chain",
+                });
+            });
         });
     });
 
@@ -495,19 +571,19 @@ describe("CredentialChainValidationService — status list signer", () => {
             const other = await selfSigned("Other", false);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(pinned)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(other)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
     });
 
@@ -532,19 +608,19 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(revocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await selfSigned("Attacker", false))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
     });
 
@@ -782,19 +858,19 @@ describe("CredentialChainValidationService — status list signer", () => {
             expect(matched?.issuanceServiceType).toBe(PID_ISSUANCE);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(pidRevocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(walletRevocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
 
         it("requires the issuance certificate when only another profile's revocation service is listed", async () => {
@@ -815,19 +891,19 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                onlyWalletRevocation.verifyStatusListSignature(
+                onlyWalletRevocation.checkStatusListSignature(
                     [b64(await issuedBy(walletRevocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
             await expect(
-                onlyWalletRevocation.verifyStatusListSignature(
+                onlyWalletRevocation.checkStatusListSignature(
                     [b64(await issuedBy(pidCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
         });
 
         it("gives the mdoc library one entry per credential issuer service with its paired status signers", async () => {
@@ -1004,21 +1080,21 @@ describe("CredentialChainValidationService — status list signer", () => {
             expect(matched?.matchMode).toBe("pathEnd-pinned");
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(pinned)],
                     matched,
                     LOTE_SOURCE,
                     policy,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await selfSigned("Attacker", false))],
                     matched,
                     LOTE_SOURCE,
                     policy,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
 
         it("rejects a credential and a status list issued by the pinned certificate, which is no CA", async () => {
@@ -1051,13 +1127,13 @@ describe("CredentialChainValidationService — status list signer", () => {
                 policy,
             );
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(pinned, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                     policy,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
     });
 
@@ -1203,12 +1279,18 @@ describe("CredentialChainValidationService — status list signer", () => {
             expect(matched?.entity.entityId).toBe("issuer");
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(statusSigner), b64(notCa)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_path_invalid",
+                errorDetails: expect.stringContaining(
+                    "Certificate path constraint",
+                ),
+            });
         });
     });
 
@@ -1250,26 +1332,26 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(revocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(issuerCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(otherRevocationCa, "Status List"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
 
         it("accepts a pinned revocation certificate as leaf, not as the issuer of the status list signer", async () => {
@@ -1297,22 +1379,22 @@ describe("CredentialChainValidationService — status list signer", () => {
             ];
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(pinnedRevocation)],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
             await expect(
-                service.verifyStatusListSignature(below, matched, LOTE_SOURCE),
-            ).resolves.toBe(false);
+                service.checkStatusListSignature(below, matched, LOTE_SOURCE),
+            ).resolves.toMatchObject({ verified: false });
             // In pathEnd mode the path ends at the pinned certificate, but a
             // certificate that is no CA issues no certificates.
             await expect(
-                service.verifyStatusListSignature(below, matched, LOTE_SOURCE, {
+                service.checkStatusListSignature(below, matched, LOTE_SOURCE, {
                     pinnedCertMode: "pathEnd",
                 }),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
     });
 
@@ -1386,12 +1468,12 @@ describe("CredentialChainValidationService — status list signer", () => {
                 );
 
                 await expect(
-                    service.verifyStatusListSignature(
+                    service.checkStatusListSignature(
                         [b64(await issuedBy(revocationRoot, "Demo Tenant"))],
                         credentialResult.matchedEntity,
                         LOTE_SOURCE,
                     ),
-                ).resolves.toBe(true);
+                ).resolves.toMatchObject({ verified: true });
             });
         }
 
@@ -1435,12 +1517,12 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(revocationRoot, "Demo Tenant"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toMatchObject({ verified: true });
         });
 
         it("rejects a status list signed under another entity's root with the same subject", async () => {
@@ -1451,12 +1533,12 @@ describe("CredentialChainValidationService — status list signer", () => {
             ]);
 
             await expect(
-                service.verifyStatusListSignature(
+                service.checkStatusListSignature(
                     [b64(await issuedBy(otherRoot, "Demo Tenant"))],
                     matched,
                     LOTE_SOURCE,
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({ verified: false });
         });
     });
 
@@ -1567,8 +1649,8 @@ describe("CredentialChainValidationService — status list signer", () => {
             const verify = vi.spyOn(x509.X509Certificate.prototype, "verify");
 
             await expect(
-                service.verifyStatusListSignature(x5c, matched, LOTE_SOURCE),
-            ).resolves.toBe(false);
+                service.checkStatusListSignature(x5c, matched, LOTE_SOURCE),
+            ).resolves.toMatchObject({ verified: false });
             expect(verify).toHaveBeenCalledTimes(64);
         });
     });
@@ -1652,8 +1734,8 @@ describe("CredentialChainValidationService — status list signer", () => {
             const build = vi.spyOn(CertificatePathBuilder.prototype, "build");
 
             await expect(
-                service.verifyStatusListSignature(x5c, matched, LOTE_SOURCE),
-            ).resolves.toBe(false);
+                service.checkStatusListSignature(x5c, matched, LOTE_SOURCE),
+            ).resolves.toMatchObject({ verified: false });
             expect(build).not.toHaveBeenCalled();
         });
     });

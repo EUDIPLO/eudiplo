@@ -112,10 +112,10 @@ Generate another request for `membership-check` and approve it in the wallet. So
 
 ```bash
 curl -s "$EUDIPLO/api/session/<presentation session ID>" -H "Authorization: Bearer $ADMIN_TOKEN" \
-  | jq '{status, errorReason}'
+  | jq '{status, failureCode, errorReason}'
 ```
 
-`errorReason` is "Presentation validation failed: Status is not valid". A webhook, if configured, receives `status: failed` and no credentials.
+`failureCode` is `verification_error` and `errorReason` "The credential could not be verified." The server log says `Status is not valid: status 1 at index ... of ...`, with 2 for a suspended credential. A webhook, if configured, receives `status: failed` and no credentials.
 
 ## Step 8: Suspend and reinstate
 
@@ -142,7 +142,7 @@ EUDIPLO recognizes "the same person" by the issuer and subject that an **externa
 2. Turn on **Single Active Credential** for `membership` under **Credential Features**.
 3. Issue two credentials to the same user through that server, then present the first one.
 
-**Checkpoint:** the presentation of the first credential fails with "Status is not valid", and the second one passes.
+**Checkpoint:** the presentation of the first credential fails with `verification_error` (the server log says `Status is not valid`), and the second one passes.
 
 ## Troubleshooting
 

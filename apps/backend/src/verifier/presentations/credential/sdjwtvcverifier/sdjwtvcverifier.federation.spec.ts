@@ -296,7 +296,7 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
                     signature,
                     resolutionWith([statusKey.jwk]),
                 ),
-            ).resolves.toBe(true);
+            ).resolves.toEqual({ verified: true });
         });
 
         it("rejects a status list signed with a key the issuer does not list", async () => {
@@ -315,7 +315,10 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
                     signature,
                     resolutionWith([credentialKey.jwk]),
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "trust_chain_not_trusted",
+            });
         });
 
         it("rejects a status list signed with another key under a listed kid", async () => {
@@ -334,7 +337,10 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
                     signature,
                     resolutionWith([statusKey.jwk]),
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "signature_invalid",
+            });
         });
 
         it("rejects a status list without kid", async () => {
@@ -352,7 +358,10 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
                     signature,
                     resolutionWith([statusKey.jwk]),
                 ),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "verification_error",
+            });
         });
 
         it("rejects a status list when no issuer entity was resolved", async () => {
@@ -366,7 +375,10 @@ describe("SdjwtvcverifierService — OpenID Federation", () => {
 
             await expect(
                 verifyStatusList(data, signature, undefined),
-            ).resolves.toBe(false);
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "verification_error",
+            });
         });
     });
 });

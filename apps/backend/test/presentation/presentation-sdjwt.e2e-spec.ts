@@ -466,8 +466,15 @@ describe("Presentation - SD-JWT Credential", () => {
                 .expect(200);
 
             expect(sessionRes.body.status).toBe("failed");
-            expect(sessionRes.body.errorReason).toContain(
-                "Status is not valid",
+            // Revocation is reported with the code an mDOC gets (issue
+            // #1792); the status itself stays in the log.
+            expect(sessionRes.body.failureCode).toBe("verification_error");
+            expect(sessionRes.body.outcome).toMatchObject({
+                result: "failed",
+                error: "verification_error",
+            });
+            expect(sessionRes.body.errorReason).toBe(
+                "The credential could not be verified.",
             );
 
             // The status list is recorded for the verifier's tenant.
@@ -604,9 +611,7 @@ describe("Presentation - SD-JWT Credential", () => {
                 .expect(200);
 
             expect(sessionRes.body.status).toBe("failed");
-            expect(sessionRes.body.errorReason).toContain(
-                "Status List JWT verification failed",
-            );
+            expect(sessionRes.body.failureCode).toBe("signature_invalid");
         } finally {
             nock.cleanAll();
             // The verifier cached the forged list under the real URI.
