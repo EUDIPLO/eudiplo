@@ -8,7 +8,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AllExceptionsFilter } from "../../src/all-exceptions.filter.js";
-import { KmsConfigService } from "../../src/crypto/key/kms/kms-config.service.js";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 import { documentsBundle } from "../shared/config-bundle.js";
 
@@ -96,7 +96,6 @@ describe("Secret fields of a tenant folder as references", () => {
                 ],
             }),
         );
-        app?.get(KmsConfigService).invalidateTenantCache(tenant);
     };
 
     beforeAll(async () => {
@@ -324,12 +323,27 @@ describe("Secret fields of a tenant folder as references", () => {
     it("refuses a default in a credential of kms.json", async () => {
         try {
             writeKms("${EUDIPLO_FIELDS_OWN__VAULT_TOKEN:fallback}");
-            const response = await get("/key-chain/providers/config");
-            expect(response.status).toBe(400);
-            expect(JSON.stringify(response.body)).toContain("has no default");
-            expect(JSON.stringify(response.body)).not.toContain(
+            // As the next startup import applies the folder.
+            const applied = await app
+                .get(ConfigFolderBundleService)
+                .applyTenantFolder(tenant, "upsert")
+                .then(
+                    (result) => JSON.stringify(result),
+                    (error: Error) => error.message,
+                );
+            expect(applied).toContain(
+                "a kms.json does not support ${VAR:default} placeholders",
+            );
+            expect(applied).not.toContain(
                 variables.EUDIPLO_FIELDS_OWN__VAULT_TOKEN,
             );
+            // The stored reference is kept.
+            const stored = await app.get(KmsTenantProviderStore).read(tenant);
+            expect(stored.config?.providers[0]).toMatchObject({
+                vaultToken: "${env:EUDIPLO_FIELDS_OWN__VAULT_TOKEN}",
+            });
+            const response = await get("/key-chain/providers/config");
+            expect(response.status).toBe(200);
         } finally {
             writeKms("${EUDIPLO_FIELDS_OWN__VAULT_TOKEN}");
         }

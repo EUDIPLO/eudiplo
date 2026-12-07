@@ -9,6 +9,8 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import type {
     ConfigBundle,
     ConfigDocument,
@@ -25,6 +27,8 @@ import { getTenantAdminToken } from "../utils.js";
  */
 describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => {
     const SHARED = "shared";
+    /** The ID of a provider of OTHER's own, which no global provider has. */
+    const OWN = "own-kms";
     const OWNER = "kms-shared-owner";
     const OTHER = "kms-shared-other";
     let app: INestApplication;
@@ -95,14 +99,18 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
             .expect(201);
         expect(plan.body.issues).toEqual([]);
     };
-    /** A bundle that gives OTHER its own `shared` provider and a key chain on it. */
-    const ownProviderBundle = (id: string, keySource: unknown) =>
+    /** A bundle that gives OTHER a provider of its own and a key chain on it. */
+    const ownProviderBundle = (
+        id: string,
+        keySource: unknown,
+        providerId = OWN,
+    ) =>
         documentsBundle(OTHER, [
             {
                 kind: "KmsConfig",
                 id: "kms",
                 path: "kms.json",
-                spec: { providers: [ownProvider()] },
+                spec: { providers: [ownProvider(providerId)] },
             },
             {
                 kind: "KeyChain",
@@ -115,11 +123,19 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
                 },
             },
         ]);
-    const ownProvider = () => ({
-        id: SHARED,
+    const ownProvider = (id = OWN) => ({
+        id,
         type: "http",
         baseUrl: ownKms.baseUrl,
     });
+    /**
+     * Store OTHER's own providers directly, as another backend process, or
+     * a version before 11.0, wrote them: this process is not told. Before
+     * 11.0, a tenant provider could take the ID of a global one; such a
+     * stored provider is kept and hides the global one.
+     */
+    const storeOwnProviders = (config: KmsConfig | null) =>
+        app.get(KmsTenantProviderStore).replace(OTHER, config);
 
     beforeAll(async () => {
         sharedKms = await startKmsServer();
@@ -279,7 +295,7 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
         };
         const bundle = ownProviderBundle("brought-along", {
             type: "external-reference",
-            provider: SHARED,
+            provider: OWN,
             externalKeyId: "brought-along",
             publicJwk,
         });
@@ -301,7 +317,7 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
         const keyChain = await api(otherToken)
             .get("/key-chain/brought-along")
             .expect(200);
-        expect(keyChain.body.kmsProvider).toBe(SHARED);
+        expect(keyChain.body.kmsProvider).toBe(OWN);
         // An imported resource is managed by its bundle until detached.
         for (const resource of ["KeyChain/brought-along", "KmsConfig/kms"]) {
             await api(otherToken)
@@ -312,19 +328,35 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
         await api(otherToken).delete("/key-chain/providers/config").expect(204);
     });
 
-    test("a plan does not sign with a shared key for a provider the bundle would make the tenant's own", async () => {
+    test("a bundle cannot make the shared provider's ID the tenant's own, and its plan does not sign with a shared key", async () => {
         const source = (ownerKeyChain.spec as Record<string, any>).keySource;
         const signsBefore = mockKms.signCount;
 
         const plan = await api(otherToken)
             .post("/config-bundles/plan?mode=upsert")
-            .send(ownProviderBundle("probe", source))
+            .send(ownProviderBundle("probe", source, SHARED))
             .expect(201);
 
-        expect(plan.body.issues).toEqual([
+        expect(plan.body.applicable).toBe(false);
+        expect(plan.body.issues).toContainEqual(
+            expect.objectContaining({
+                code: "KMS_PROVIDER_ID_TAKEN",
+                severity: "error",
+                resource: { kind: "KmsConfig", id: "kms" },
+            }),
+        );
+        expect(plan.body.issues).not.toContainEqual(
             expect.objectContaining({ code: "KMS_PREFLIGHT_DEFERRED" }),
-        ]);
+        );
         expect(mockKms.signCount).toBe(signsBefore);
+        // Nor through the API.
+        const put = await api(otherToken)
+            .put("/key-chain/providers/config")
+            .send({ providers: [ownProvider(SHARED)] })
+            .expect(400);
+        expect(put.body.message).toContain(
+            "cannot take the id of one of the catalogue",
+        );
     });
 
     test("a tenant's own provider cannot give way to the shared one under its key chains", async () => {
@@ -338,11 +370,19 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
                 { providers },
                 generation,
             );
-        const own = kmsBundle([ownProvider()], 20);
+        // A provider of the tenant's own with the shared provider's ID, as
+        // stored before 11.0: it hides the shared one.
+        await storeOwnProviders({
+            providers: [ownProvider(SHARED)],
+        } as KmsConfig);
+        // A bundle may keep the ID the stored provider already has; the
+        // import makes the configuration the bundle's.
+        const own = kmsBundle([ownProvider(SHARED)], 20);
         const ownPlan = await api(otherToken)
             .post("/config-bundles/plan?mode=upsert")
             .send(own)
             .expect(201);
+        expect(ownPlan.body.issues).toEqual([]);
         await importBundle(
             otherToken,
             own,
@@ -378,11 +418,14 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
             .put("/key-chain/providers/config")
             .send({ providers: [] })
             .expect(409);
-        // Pointing the provider at another server of its own is no hand-over.
+        // Pointing the provider at another server of its own is no hand-over,
+        // and a stored provider keeps its ID.
         await api(otherToken)
             .put("/key-chain/providers/config")
             .send({
-                providers: [{ ...ownProvider(), description: "still own" }],
+                providers: [
+                    { ...ownProvider(SHARED), description: "still own" },
+                ],
             })
             .expect(200);
 
@@ -438,10 +481,7 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
         expect(keyChain.body.kmsProvider).toBe(SHARED);
     });
 
-    test("a tenant file another backend process wrote is used without a restart", async () => {
-        // As a second replica on the same CONFIG_FOLDER would write it: this
-        // process is not told.
-        const tenantFile = join(tmpConfigDir, OTHER, "kms.json");
+    test("tenant providers another backend process stored are used without a restart", async () => {
         const sharedBefore = sharedKms.keyIds();
         const importKey = (kid: string) =>
             api(otherToken)
@@ -464,13 +504,11 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
                     .get("/config-bundles/operations")
                     .expect(200)
             ).body.map((run: { id: string }) => run.id) as string[];
-        mkdirSync(join(tmpConfigDir, OTHER), { recursive: true });
-        writeFileSync(
-            tenantFile,
-            JSON.stringify({
-                providers: [{ ...ownProvider(), canImport: true }],
-            }),
-        );
+        // Loads the tenant's providers into this process's cache first.
+        await api(otherToken).get("/key-chain/providers/config").expect(200);
+        await storeOwnProviders({
+            providers: [{ ...ownProvider(SHARED), canImport: true }],
+        } as KmsConfig);
         try {
             const keyChainId = await createKeyChain(otherToken);
             const before = await operationIds();
@@ -499,10 +537,10 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
                 await api(otherToken).delete(`/key-chain/${id}`).expect(204);
             }
         } finally {
-            rmSync(tenantFile);
+            await storeOwnProviders(null);
         }
 
-        // And the other way round: without the file, the ID names the
+        // And the other way round: without the provider, the ID names the
         // global provider again, where a request does not choose key names.
         const onShared = await createKeyChain(otherToken);
         const sharedImport = await importKey("chosen-on-shared");

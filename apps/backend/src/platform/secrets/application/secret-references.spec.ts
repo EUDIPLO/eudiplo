@@ -87,30 +87,30 @@ describe("SecretReferences", () => {
         const scope = "acme";
         const fields = ["WebhookEndpoint:auth.config.value"];
 
-        it("accepts a reference of the tenant's namespace without reading it", () => {
+        it("accepts a reference of the tenant's namespace without reading it", async () => {
             const { secrets, vault } = stubSecretReferences();
 
-            secrets.assertOwn(own, scope, fields);
+            await secrets.assertOwn(own, scope, fields);
 
             expect(vault.reads).toBe(0);
         });
 
-        it("refuses a reference outside it, a malformed one, and every one without a policy", () => {
+        it("refuses a reference outside it, a malformed one, and every one without a policy", async () => {
             const { secrets } = stubSecretReferences();
 
-            expect(() =>
+            await expect(
                 secrets.assertOwn(
                     "${vault:kv/eudiplo/other/x#y}",
                     scope,
                     fields,
                 ),
-            ).toThrow(SecretReferenceRefusedError);
-            expect(() =>
+            ).rejects.toThrow(SecretReferenceRefusedError);
+            await expect(
                 secrets.assertOwn("${vault:kv}", scope, fields),
-            ).toThrow(SecretReferenceInvalidError);
-            expect(() =>
+            ).rejects.toThrow(SecretReferenceInvalidError);
+            await expect(
                 new SecretReferences().assertOwn(own, scope, fields),
-            ).toThrow(/secret sources are not read here/);
+            ).rejects.toThrow(/secret sources are not read here/);
         });
     });
 

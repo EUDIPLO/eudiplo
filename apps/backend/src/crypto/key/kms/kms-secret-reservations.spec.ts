@@ -30,17 +30,32 @@ const acme = {
     field: webhook,
 } as const;
 
-const reservationsOf = (
-    getTenantFile: (tenantId: string) => KmsConfig | null,
-) =>
-    new KmsSecretReservations(
-        { getTenantFile } as unknown as KmsConfigService,
+/**
+ * Reservations over a KmsConfigService whose stored configuration of each
+ * tenant `read` gives, loaded for `acme` and `other` as a check would
+ * (prepare).
+ */
+const reservationsOf = async (read: (tenantId: string) => KmsConfig | null) => {
+    const loaded = new Map<string, KmsConfig | null>();
+    const reservations = new KmsSecretReservations(
+        {
+            getTenantFile: async (tenantId: string) => {
+                const file = read(tenantId);
+                loaded.set(tenantId, file);
+                return file;
+            },
+            loadedTenantFile: (tenantId: string) => loaded.get(tenantId),
+        } as unknown as KmsConfigService,
         { reserve: () => {} } as never,
     );
+    await reservations.prepare("acme");
+    await reservations.prepare("other");
+    return reservations;
+};
 
 describe("KmsSecretReservations", () => {
-    it("reserves the references a tenant's kms.json names for KmsConfig", () => {
-        const reservations = reservationsOf((tenantId) =>
+    it("reserves the references a tenant's kms.json names for KmsConfig", async () => {
+        const reservations = await reservationsOf((tenantId) =>
             tenantId === "acme" ? file : null,
         );
 
@@ -56,8 +71,8 @@ describe("KmsSecretReservations", () => {
         ).toBe("KmsConfig");
     });
 
-    it("reserves the variable of a ${VAR} placeholder as ${env:VAR}", () => {
-        const reservations = reservationsOf(() =>
+    it("reserves the variable of a ${VAR} placeholder as ${env:VAR}", async () => {
+        const reservations = await reservationsOf(() =>
             fileWith("${ACME_CSC_SECRET}"),
         );
 
@@ -68,14 +83,16 @@ describe("KmsSecretReservations", () => {
             reservations.reservedFor(reference("${env:ACME_OTHER}"), acme),
         ).toBeUndefined();
         expect(
-            reservationsOf(() =>
-                fileWith("${ACME_CSC_SECRET:fallback}"),
+            (
+                await reservationsOf(() =>
+                    fileWith("${ACME_CSC_SECRET:fallback}"),
+                )
             ).reservedFor(reference("${env:ACME_CSC_SECRET}"), acme),
         ).toBe("KmsConfig");
     });
 
-    it("reserves nothing else, nor for another tenant or the instance", () => {
-        const reservations = reservationsOf((tenantId) =>
+    it("reserves nothing else, nor for another tenant or the instance", async () => {
+        const reservations = await reservationsOf((tenantId) =>
             tenantId === "acme" ? file : null,
         );
 
@@ -99,12 +116,15 @@ describe("KmsSecretReservations", () => {
         ).toBeUndefined();
     });
 
-    it("does not read the file for a use in KmsConfig itself", () => {
-        let reads = 0;
-        const reservations = reservationsOf(() => {
-            reads++;
-            return file;
-        });
+    it("does not look up the configuration for a use in KmsConfig itself", async () => {
+        const reservations = new KmsSecretReservations(
+            {
+                loadedTenantFile: () => {
+                    throw new Error("looked up");
+                },
+            } as unknown as KmsConfigService,
+            { reserve: () => {} } as never,
+        );
 
         expect(
             reservations.reservedFor(reference(KMS_TOKEN), {
@@ -112,11 +132,10 @@ describe("KmsSecretReservations", () => {
                 field: "KmsConfig:providers.*.clientSecret",
             }),
         ).toBeUndefined();
-        expect(reads).toBe(0);
     });
 
-    it("keeps every reference to KmsConfig while the tenant's kms.json cannot be read", () => {
-        const reservations = reservationsOf(() => {
+    it("keeps every reference to KmsConfig while the tenant's kms.json cannot be read", async () => {
+        const reservations = await reservationsOf(() => {
             throw new Error("invalid kms.json");
         });
 
@@ -127,6 +146,37 @@ describe("KmsSecretReservations", () => {
             expect(reservations.reservedFor(reference(text), acme)).toBe(
                 "KmsConfig",
             );
+    });
+
+    it("keeps every reference to KmsConfig for a tenant whose configuration was not loaded", () => {
+        const reservations = new KmsSecretReservations(
+            {
+                loadedTenantFile: () => undefined,
+            } as unknown as KmsConfigService,
+            { reserve: () => {} } as never,
+        );
+
+        expect(
+            reservations.reservedFor(
+                reference("${vault:kv/eudiplo/acme/webhook#token}"),
+                acme,
+            ),
+        ).toBe("KmsConfig");
+    });
+
+    it("sees what another process stored since the last check", async () => {
+        let stored: KmsConfig | null = null;
+        const reservations = await reservationsOf(() => stored);
+        expect(
+            reservations.reservedFor(reference(KMS_TOKEN), acme),
+        ).toBeUndefined();
+
+        stored = file;
+        await reservations.prepare("acme");
+
+        expect(reservations.reservedFor(reference(KMS_TOKEN), acme)).toBe(
+            "KmsConfig",
+        );
     });
 
     it("registers itself with the secret references on module init", () => {

@@ -47,8 +47,8 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
-        const ref = this.refFromEntity(keyChain);
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        const ref = this.refFromEntity(adapter, keyChain);
 
         return async (data: string): Promise<string> => {
             const signature = await adapter.sign(
@@ -70,8 +70,8 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
-        const ref = this.refFromEntity(keyChain);
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        const ref = this.refFromEntity(adapter, keyChain);
 
         const { b64: _b64, ...compatibleHeader } = header;
         // The key decides the algorithm; a caller's alg is only a hint.
@@ -105,8 +105,8 @@ export class KeyChainSigningService {
             ? await this.getKeyChain(tenantId, keyId)
             : await this.getFirstKeyChain(tenantId);
 
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
-        const ref = this.refFromEntity(keyChain);
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        const ref = this.refFromEntity(adapter, keyChain);
 
         return adapter.sign(ref, data, alg);
     }
@@ -123,8 +123,8 @@ export class KeyChainSigningService {
         subject?: x509.Name,
     ): Promise<string> {
         const keyChain = await this.getKeyChain(tenantId, keyId);
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
-        const ref = this.refFromEntity(keyChain);
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        const ref = this.refFromEntity(adapter, keyChain);
         const publicKey = await importPublicCryptoKey(ref.publicJwk, ref.alg);
         const signingKey = makeKmsSigningKey(adapter, ref, ref.alg);
 
@@ -208,8 +208,10 @@ export class KeyChainSigningService {
         return keyChain;
     }
 
-    private refFromEntity(keyChain: KeyChainEntity): KmsKeyRef {
-        const adapter = this.kmsRegistry.resolveForKeyChain(keyChain);
+    private refFromEntity(
+        adapter: KmsAdapter,
+        keyChain: KeyChainEntity,
+    ): KmsKeyRef {
         return this.refForStoredKey(
             adapter,
             keyChain.activeJwk,

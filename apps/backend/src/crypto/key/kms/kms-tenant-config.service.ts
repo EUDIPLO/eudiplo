@@ -1,13 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
-import { atomicWriteFileSync } from "@eudiplo/config-format/config-io.js";
-import {
-    BadRequestException,
-    Inject,
-    Injectable,
-    NotFoundException,
-} from "@nestjs/common";
-import { ConfigService } from "@nestjs/config";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import {
     SECRET_REFERENCES,
     SecretReferences,
@@ -20,12 +11,12 @@ import {
     type KmsConfig,
     parseRawKmsConfig,
 } from "../schemas/kms-config.schema.js";
-import { KmsConfigService, mergeConfigs } from "./kms-config.service.js";
 import {
-    kmsConfigFilePath,
-    kmsCredentialReferences,
-    parseKmsConfigFile,
-} from "./kms-config-file.js";
+    combineKmsConfigs,
+    hiddenProviderIds,
+    KmsConfigService,
+} from "./kms-config.service.js";
+import { kmsCredentialReferences } from "./kms-config-file.js";
 import {
     assertNoNewKmsInstanceCredentials,
     assertNoNewKmsPlaceholders,
@@ -43,38 +34,37 @@ import {
     kmsCredentialUse,
 } from "./kms-credential-references.js";
 import { KmsProviderRegistry } from "./kms-provider.registry.js";
+import { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
 import { KMS_TENANT_RESTRICTION_CODES } from "./kms-tenant-restrictions.js";
 
 /** Why a tenant KMS configuration sent through the API is refused. */
 export interface RefusedKmsSetting {
-    code: "KMS_PLACEHOLDER_REFUSED" | "KMS_SETTING_REFUSED";
+    code:
+        | "KMS_PLACEHOLDER_REFUSED"
+        | "KMS_SETTING_REFUSED"
+        | "KMS_PROVIDER_ID_TAKEN";
     message: string;
 }
 
-/**
- * Why a stored tenant `kms.json` is refused, from the BadRequestException
- * that reading or loading it throws; any other error, such as a file that
- * cannot be read, is thrown again.
- */
-function refusalOf(error: unknown): string {
-    if (error instanceof BadRequestException) return error.message;
-    throw error;
-}
-
-/** The stored tenant `kms.json` as the API shows it, with why it is not loaded. */
-export interface StoredKmsTenantConfigView {
-    /** Whether the tenant has a `kms.json`, also one that is not loaded. */
-    stored: boolean;
-    /** Redacted, placeholders as stored; null without a valid file. */
-    tenantConfig: KmsConfig | null;
-    /** Why the stored file is not loaded; absent when it loads. */
-    refusedReason?: string;
+/** Who writes a tenant configuration, which decides what it may hold. */
+export interface KmsTenantConfigWriter {
+    /**
+     * The operator, through a file of the tenant's configuration folder: it
+     * may bring in `${VAR}` placeholders and files of the backend's host,
+     * which the API refuses.
+     */
+    operator?: boolean;
+    /**
+     * The one-time import of a tenant `kms.json`: written only while nothing
+     * else wrote the tenant's configuration (KmsTenantProviderStore.replace).
+     */
+    fileImport?: boolean;
 }
 
 @Injectable()
 export class KmsTenantConfigService {
     constructor(
-        private readonly configService: ConfigService,
+        private readonly store: KmsTenantProviderStore,
         private readonly kmsConfigService: KmsConfigService,
         private readonly kmsProviderRegistry: KmsProviderRegistry,
         @Inject(SECRET_REFERENCES)
@@ -130,64 +120,21 @@ export class KmsTenantConfigService {
         return undefined;
     }
 
-    /**
-     * The tenant's own `kms.json`, or null when it has none. A tenant whose ID
-     * is no folder name never has one, so reads such as bundle exports keep
-     * working for it.
-     */
-    getTenantConfig(tenantId: string): KmsConfig | null {
-        const configFolder = this.configService.get<string>("CONFIG_FOLDER");
-        const path = configFolder && kmsConfigFilePath(configFolder, tenantId);
-        if (!path || !existsSync(path)) {
-            return null;
-        }
-        const source = `tenant '${tenantId}' kms.json`;
-        return parseRawKmsConfig(
-            parseKmsConfigFile(readFileSync(path, "utf8"), source, {
-                type: "tenant",
-                tenantId,
-            }),
-            source,
-        );
+    /** The tenant's own configuration as stored, or null when it has none. */
+    getTenantConfig(tenantId: string): Promise<KmsConfig | null> {
+        return this.kmsConfigService.getTenantFile(tenantId);
     }
 
-    /**
-     * The stored file as what a write through the API may keep of it: its
-     * placeholders, host files and credentials. A file that is not JSON or
-     * no valid KMS configuration gives nothing to keep, so the tenant can
-     * replace it; only the operator can store such a file.
-     */
-    private keptTenantConfig(tenantId: string): KmsConfig | null {
-        try {
-            return this.getTenantConfig(tenantId);
-        } catch (error) {
-            if (error instanceof BadRequestException) return null;
-            throw error;
-        }
-    }
-
-    /**
-     * False for a tenant whose ID is no folder name: it cannot store a
-     * `kms.json`. True when no CONFIG_FOLDER is configured, which a save
-     * reports itself.
-     */
-    canStoreTenantConfig(tenantId: string): boolean {
-        const configFolder = this.configService.get<string>("CONFIG_FOLDER");
-        return (
-            !configFolder || kmsConfigFilePath(configFolder, tenantId) !== null
-        );
-    }
-
-    getEffectiveConfig(tenantId: string): KmsConfig {
+    getEffectiveConfig(tenantId: string): Promise<KmsConfig> {
         return this.kmsConfigService.getConfig(tenantId);
     }
 
     /**
      * The tenant configuration for API responses: credentials are redacted,
-     * `${ENV_VAR}` placeholders of the stored file are kept.
+     * `${ENV_VAR}` placeholders of the stored configuration are kept.
      */
-    getTenantConfigView(tenantId: string): KmsConfig | null {
-        const config = this.getTenantConfig(tenantId);
+    async getTenantConfigView(tenantId: string): Promise<KmsConfig | null> {
+        const config = await this.getTenantConfig(tenantId);
         return (
             config &&
             redactKmsConfig(config, {
@@ -198,48 +145,17 @@ export class KmsTenantConfigService {
     }
 
     /**
-     * The stored tenant file for API responses, also when it is not loaded:
-     * shown like getTenantConfigView, with the reason the backend refuses it.
-     * Nothing of the file is resolved or used; only whether it loads is
-     * checked, as getEffectiveConfigView does.
-     */
-    getStoredTenantConfigView(tenantId: string): StoredKmsTenantConfigView {
-        let tenantConfig: KmsConfig | null;
-        try {
-            tenantConfig = this.getTenantConfigView(tenantId);
-        } catch (error) {
-            // Not JSON or no valid KMS configuration: nothing can be shown.
-            return {
-                stored: true,
-                tenantConfig: null,
-                refusedReason: refusalOf(error),
-            };
-        }
-        if (!tenantConfig) return { stored: false, tenantConfig: null };
-        try {
-            this.getEffectiveConfig(tenantId);
-        } catch (error) {
-            return {
-                stored: true,
-                tenantConfig,
-                refusedReason: refusalOf(error),
-            };
-        }
-        return { stored: true, tenantConfig };
-    }
-
-    /**
      * The effective configuration for API responses. Tenant providers are
      * shown as stored (credentials redacted, placeholders kept); providers of
      * the global configuration only with their non-secret settings, only
-     * those assigned to the tenant and without their `tenants`, which name
-     * other tenants.
+     * those assigned to the tenant that no provider of the tenant hides, and
+     * without their `tenants`, which name other tenants.
      */
-    getEffectiveConfigView(tenantId: string): KmsConfig {
-        // Throws the reason when the stored tenant file does not load.
-        this.getEffectiveConfig(tenantId);
-        // Built from the stored tenant file, never from its resolved form: a
-        // resolved value is an environment variable of the backend.
+    async getEffectiveConfigView(tenantId: string): Promise<KmsConfig> {
+        // Throws the reason when the tenant's providers do not load.
+        await this.getEffectiveConfig(tenantId);
+        // Built from the stored configuration, never from its resolved form:
+        // a resolved value is an environment variable of the backend.
         const catalogue = this.kmsConfigService.getCatalogue(tenantId);
         const globalView = redactKmsConfig(
             {
@@ -250,8 +166,10 @@ export class KmsTenantConfigService {
             },
             { keepEnvPlaceholders: false },
         );
-        const tenantView = this.getTenantConfigView(tenantId);
-        return tenantView ? mergeConfigs(globalView, tenantView) : globalView;
+        const tenantView = await this.getTenantConfigView(tenantId);
+        return tenantView
+            ? combineKmsConfigs(globalView, tenantView)
+            : globalView;
     }
 
     /**
@@ -267,7 +185,7 @@ export class KmsTenantConfigService {
         try {
             restored = restoreKmsSecrets(
                 config,
-                this.keptTenantConfig(tenantId),
+                await this.getTenantConfig(tenantId),
             );
         } catch (error) {
             if (
@@ -278,7 +196,10 @@ export class KmsTenantConfigService {
             }
             throw error;
         }
-        return this.saveTenantConfig(tenantId, restored);
+        return (
+            (await this.saveTenantConfig(tenantId, restored)) ??
+            this.getEffectiveConfig(tenantId)
+        );
     }
 
     /**
@@ -296,7 +217,7 @@ export class KmsTenantConfigService {
         config: unknown,
     ): Promise<RefusedKmsSetting | undefined> {
         try {
-            const stored = this.getTenantConfig(tenantId);
+            const stored = await this.getTenantConfig(tenantId);
             assertNoNewKmsPlaceholders(config as KmsConfig, stored);
             assertNoNewKmsServerFiles(config as KmsConfig, stored);
             assertNoNewKmsInstanceCredentials(config as KmsConfig, stored);
@@ -315,6 +236,11 @@ export class KmsTenantConfigService {
             }
             return undefined;
         }
+        const taken = await this.takenProviderIdRefusal(
+            tenantId,
+            config as KmsConfig,
+        );
+        if (taken) return { code: "KMS_PROVIDER_ID_TAKEN", message: taken };
         // A shape the schema refuses is reported elsewhere.
         const referenceRefusal = Array.isArray(
             (config as Partial<KmsConfig> | null)?.providers,
@@ -370,22 +296,75 @@ export class KmsTenantConfigService {
     }
 
     /**
+     * The refusal of a plan for a provider of `config` that takes the `id` of
+     * a provider of the catalogue the tenant can use, or undefined. For the
+     * plan of a folder's `kms.json`, which may hold what refusedSetting
+     * refuses for a request, as the operator's.
+     */
+    async takenProviderId(
+        tenantId: string,
+        config: unknown,
+    ): Promise<RefusedKmsSetting | undefined> {
+        const message = await this.takenProviderIdRefusal(
+            tenantId,
+            config as Partial<KmsConfig> | null,
+            true,
+        );
+        return message ? { code: "KMS_PROVIDER_ID_TAKEN", message } : undefined;
+    }
+
+    /**
+     * Why a provider of `config` may not have its `id`, or undefined: it is
+     * the `id` of a provider of the global `kms.json` the tenant can use. A
+     * tenant provider does not replace a global one, and key chains name
+     * their provider by `id`. Kept are a provider the stored configuration
+     * already holds with that `id` (the operator assigned the global
+     * provider later), and every provider of the operator's first write of
+     * the tenant's configuration, the upgrade of a 10.x `kms.json` in which a
+     * tenant provider replaced a global one: the tenant's key chains use it.
+     * KmsConfigService logs such a provider at startup.
+     *
+     * @param operator whether the operator writes it (a folder's `kms.json`)
+     */
+    private async takenProviderIdRefusal(
+        tenantId: string,
+        config: Partial<KmsConfig> | null,
+        operator = false,
+    ): Promise<string | undefined> {
+        if (!Array.isArray(config?.providers)) return undefined;
+        // One read, so that the exemption and the kept IDs agree.
+        const stored = await this.store.read(tenantId);
+        if (operator && (stored.revision === 0 || stored.fileImportError))
+            return undefined;
+        const catalogue = this.kmsConfigService.getCatalogue(tenantId);
+        const kept = new Set(
+            (stored.config?.providers ?? []).map((provider) => provider.id),
+        );
+        const taken = hiddenProviderIds(catalogue, config as KmsConfig).filter(
+            (id) => !kept.has(id),
+        );
+        if (taken.length === 0) return undefined;
+        return `KMS provider ${taken.map((id) => `'${id}'`).join(", ")} of the instance's catalogue is already available to this tenant. A provider of the tenant's own cannot take the id of one of the catalogue: use another id.`;
+    }
+
+    /**
      * Write the tenant configuration sent through the API, by an update or a
      * configuration bundle. It may keep the `${VAR}` placeholders and the
-     * files of the backend's host the stored file holds but not bring in new
-     * ones, nor an `aws-kms` provider without credentials (see
+     * files of the backend's host the stored configuration holds but not
+     * bring in new ones, nor an `aws-kms` provider without credentials (see
      * assertNoNewKmsPlaceholders, assertNoNewKmsServerFiles,
-     * assertNoNewKmsInstanceCredentials).
+     * assertNoNewKmsInstanceCredentials), unless the operator writes it.
+     * No provider may take the `id` of a provider of the catalogue the tenant
+     * can use (takenProviderIdRefusal).
+     *
+     * @returns the effective configuration, or null when `fileImport`
+     * kept it from being written
      */
     async saveTenantConfig(
         tenantId: string,
         config: KmsConfig,
-    ): Promise<KmsConfig> {
-        const path = this.getTenantConfigPath(tenantId);
-        if (!path) {
-            throw new NotFoundException("CONFIG_FOLDER is not configured");
-        }
-
+        writer: KmsTenantConfigWriter = {},
+    ): Promise<KmsConfig | null> {
         // A whole ${NAME} in a credential is the reference ${env:NAME},
         // checked below against the tenant's own references.
         const validatedConfig = kmsCredentialReferences(
@@ -393,24 +372,32 @@ export class KmsTenantConfigService {
             "tenant KMS configuration",
             { type: "tenant", tenantId },
         ) as KmsConfig;
-        try {
-            const stored = this.keptTenantConfig(tenantId);
-            assertNoNewKmsPlaceholders(validatedConfig, stored);
-            assertNoNewKmsServerFiles(validatedConfig, stored);
-            assertNoNewKmsInstanceCredentials(validatedConfig, stored);
-        } catch (error) {
-            if (
-                error instanceof KmsPlaceholderRefusedError ||
-                error instanceof KmsServerFileRefusedError ||
-                error instanceof KmsInstanceCredentialsRefusedError
-            ) {
-                throw new BadRequestException(error.message);
+        if (!writer.operator) {
+            try {
+                const stored = await this.getTenantConfig(tenantId);
+                assertNoNewKmsPlaceholders(validatedConfig, stored);
+                assertNoNewKmsServerFiles(validatedConfig, stored);
+                assertNoNewKmsInstanceCredentials(validatedConfig, stored);
+            } catch (error) {
+                if (
+                    error instanceof KmsPlaceholderRefusedError ||
+                    error instanceof KmsServerFileRefusedError ||
+                    error instanceof KmsInstanceCredentialsRefusedError
+                ) {
+                    throw new BadRequestException(error.message);
+                }
+                throw error;
             }
-            throw error;
+            // Every reference, also one the stored configuration holds: its
+            // address may have changed, or the policy since it was stored.
+            await this.assertCredentialReferences(tenantId, validatedConfig);
         }
-        // Every reference, also one the stored file holds: its address may
-        // have changed, or the policy since it was stored.
-        await this.assertCredentialReferences(tenantId, validatedConfig);
+        const taken = await this.takenProviderIdRefusal(
+            tenantId,
+            validatedConfig,
+            writer.operator,
+        );
+        if (taken) throw new BadRequestException(taken);
         // Nothing is written that the tenant could not load afterwards.
         this.kmsConfigService.resolveTenantConfig(
             validatedConfig,
@@ -418,43 +405,22 @@ export class KmsTenantConfigService {
             tenantId,
         );
 
-        mkdirSync(dirname(path), { recursive: true });
-        atomicWriteFileSync(
-            path,
-            `${JSON.stringify(validatedConfig, null, 4)}\n`,
-        );
-
+        const written = await this.store.replace(tenantId, validatedConfig, {
+            fileImport: writer.fileImport,
+        });
+        if (!written) return null;
         this.refreshTenantConfig(tenantId);
         return this.getEffectiveConfig(tenantId);
     }
 
-    deleteTenantConfig(tenantId: string): void {
-        const path = this.getTenantConfigPath(tenantId);
-        if (path && existsSync(path)) {
-            rmSync(path);
-        }
-
+    async deleteTenantConfig(tenantId: string): Promise<void> {
+        await this.store.replace(tenantId, null);
         this.refreshTenantConfig(tenantId);
     }
 
     private refreshTenantConfig(tenantId: string): void {
         this.kmsConfigService.invalidateTenantCache(tenantId);
         this.kmsProviderRegistry.invalidateTenant(tenantId);
-    }
-
-    /** Path to write or delete; refuses a tenant ID that is no folder name. */
-    private getTenantConfigPath(tenantId: string): string | null {
-        const configFolder = this.configService.get<string>("CONFIG_FOLDER");
-        if (!configFolder) {
-            return null;
-        }
-        const path = kmsConfigFilePath(configFolder, tenantId);
-        if (!path) {
-            throw new BadRequestException(
-                `Tenant ID '${tenantId}' cannot have a kms.json: it is not a folder name. Export the tenant's configuration and import it into a tenant with a valid ID.`,
-            );
-        }
-        return path;
     }
 
     private validateConfig(config: KmsConfig): KmsConfig {

@@ -163,8 +163,8 @@ The variables are described in [Database](database.md),
 [Object storage](object-storage.md), [Encryption keys](encryption-keys.md) and
 [KMS](kms.md). The base deployment mounts `/app/config` as an `emptyDir`; mount
 a ConfigMap or volume there if you use a global `kms.json` or tenant config
-folders. Tenant KMS configurations saved through the API are written there too,
-so several backend replicas need the same writable volume
+folders. Tenant KMS providers saved through the API are stored in the database,
+so the volume can be read-only
 ([Per-tenant providers](kms.md#per-tenant-providers)).
 
 The base deployment runs the backend as UID `1000` (`runAsUser`), the `node`

@@ -86,7 +86,7 @@ export class TenantSecretService {
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
     ): Promise<TenantSecret> {
-        const { spec, value } = this.readSpec(tenantId, input);
+        const { spec, value } = await this.readSpec(tenantId, input);
         if (spec.source.type === "stored" && value === undefined)
             throw new BadRequestException(NEW_VALUE_REQUIRED);
         const now = new Date();
@@ -129,7 +129,7 @@ export class TenantSecretService {
         requestMeta?: AuditLogRequestMeta,
     ): Promise<TenantSecret> {
         const existing = await this.getById(tenantId, id);
-        const { spec, value } = this.readSpec(tenantId, input);
+        const { spec, value } = await this.readSpec(tenantId, input);
         const now = new Date();
         let nextValue: string | null | undefined;
         let valueUpdatedAt: Date | null;
@@ -194,7 +194,7 @@ export class TenantSecretService {
     > {
         let read: { spec: TenantSecretSpec; value?: string };
         try {
-            read = this.readSpec(tenantId, input);
+            read = await this.readSpec(tenantId, input);
         } catch (error) {
             if (error instanceof BadRequestException)
                 return { reason: "refused", message: error.message };
@@ -257,10 +257,10 @@ export class TenantSecretService {
      * @throws BadRequestException for a destination that is no origin, or a
      * source that is not one of the tenant's own
      */
-    private readSpec(
+    private async readSpec(
         tenantId: string,
         input: UpdateSecret,
-    ): { spec: TenantSecretSpec; value?: string } {
+    ): Promise<{ spec: TenantSecretSpec; value?: string }> {
         let destinations: string[] | null = null;
         if (input.destinations) {
             const read = readDestinations(input.destinations);
@@ -286,7 +286,7 @@ export class TenantSecretService {
             value = input.source.value;
         } else {
             source = input.source;
-            this.assertSource(tenantId, source, input.uses);
+            await this.assertSource(tenantId, source, input.uses);
         }
         return {
             spec: {
@@ -300,11 +300,11 @@ export class TenantSecretService {
         };
     }
 
-    private assertSource(
+    private async assertSource(
         tenantId: string,
         source: TenantSecretSource,
         uses: readonly string[],
-    ): void {
+    ): Promise<void> {
         const reference = sourceReference(source);
         if (reference === undefined) return;
         try {
@@ -312,7 +312,7 @@ export class TenantSecretService {
             // itself, such as a credential of the tenant's kms.json, cannot
             // become a secret, whatever its uses. Every field naming the
             // reference would stop reading it once the secret exists.
-            this.references.assertOwn(reference, tenantId, [
+            await this.references.assertOwn(reference, tenantId, [
                 ...uses,
                 SECRET_SOURCE_USE,
             ]);

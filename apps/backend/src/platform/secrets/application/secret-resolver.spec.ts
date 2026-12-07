@@ -293,30 +293,75 @@ describe("SecretResolver", () => {
                 DEFAULT_SECRET_RESOLVER_OPTIONS,
             );
 
-        it("asks the registered reservations for every field", () => {
+        it("asks the registered reservations for every field", async () => {
             const resolver = ownResolver();
             resolver.reserve({ reservedFor: () => "KmsConfig" });
 
-            expect(() =>
+            await expect(
                 resolver.checkOwn(own, scope, [
                     "KmsConfig:providers.*.vaultToken",
                     "WebhookEndpoint:auth.config.value",
                 ]),
-            ).toThrow(SecretReferenceRefusedError);
-            expect(() =>
+            ).rejects.toThrow(SecretReferenceRefusedError);
+            await expect(
                 resolver.checkOwn(own, scope, [
                     "KmsConfig:providers.*.vaultToken",
                 ]),
-            ).not.toThrow();
+            ).resolves.toBeUndefined();
         });
 
-        it("refuses a malformed reference as invalid", () => {
+        it("has the reservations load the tenant's state before they answer", async () => {
+            const resolver = ownResolver();
+            const loaded: string[] = [];
+            let kept = false;
+            resolver.reserve({
+                prepare: async (tenantId) => {
+                    loaded.push(tenantId);
+                    kept = true;
+                },
+                reservedFor: () => (kept ? "KmsConfig" : undefined),
+            });
+
+            await expect(
+                resolver.checkOwn(own, scope, [
+                    "WebhookEndpoint:auth.config.value",
+                ]),
+            ).rejects.toThrow(SecretReferenceRefusedError);
+            expect(loaded).toEqual([scope]);
+        });
+
+        it("has the reservations load the tenant's state before check and resolveOwn too", async () => {
+            const resolver = ownResolver();
+            const loaded: string[] = [];
+            let kept = false;
+            resolver.reserve({
+                prepare: async (tenantId) => {
+                    loaded.push(tenantId);
+                    kept = true;
+                },
+                reservedFor: () => (kept ? "KmsConfig" : undefined),
+            });
+            const use = {
+                scope: { type: "tenant", tenantId: scope },
+                field: "WebhookEndpoint:auth.config.value",
+            } as const;
+
+            await expect(resolver.check(own, use)).rejects.toThrow(
+                SecretReferenceRefusedError,
+            );
+            await expect(resolver.resolveOwn(own, use)).rejects.toThrow(
+                SecretReferenceRefusedError,
+            );
+            expect(loaded).toEqual([scope, scope]);
+        });
+
+        it("refuses a malformed reference as invalid", async () => {
             const resolver = ownResolver();
 
-            expect(() => resolver.checkOwn("${vault:kv}", scope, [])).toThrow(
-                SecretReferenceInvalidError,
-            );
-            expect(() => resolver.checkOwn("plain", scope, [])).toThrow(
+            await expect(
+                resolver.checkOwn("${vault:kv}", scope, []),
+            ).rejects.toThrow(SecretReferenceInvalidError);
+            await expect(resolver.checkOwn("plain", scope, [])).rejects.toThrow(
                 SecretReferenceInvalidError,
             );
         });

@@ -227,16 +227,16 @@ key to the reference of an upstream client secret and send its value to its
 own server. Three exceptions are built in, and they hold for every secret
 field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
-other field can name them. A secret that the tenant's `kms.json`
+other field can name them. A secret that the tenant's KMS configuration
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
 credentials, which only `keys:export` may set. Writing a webhook endpoint,
 attribute provider or other field that names it from the tenant's own
 namespace is refused with `400`. A webhook endpoint or attribute provider
-stored before the `kms.json` named it fails when it is sent and sends
-nothing. While the tenant's `kms.json` cannot be read or is no valid KMS
-configuration, no field
+stored before the KMS configuration named it fails when it is sent and sends
+nothing. While the tenant's KMS configuration cannot be read from the
+database, no field
 outside the KMS configuration may name a reference of the tenant's own
-namespace, because EUDIPLO cannot tell which secrets the file names. A
+namespace, because EUDIPLO cannot tell which secrets it names. A
 reference that one of the tenant's [secrets](secrets.md#sources) reads is
 kept to that secret: no secret field of the tenant may name it, and a field
 written before the secret existed fails when its value is used and sends
@@ -290,9 +290,10 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
 - A file that names another variable fails the import of its tenant, as any
   refused placeholder does; other tenants continue. The log names the
   variable and the name to rename it to, such as
-  `EUDIPLO_ACME__SHOP_URL` for `${SHOP_URL}` in a file of `acme`. A tenant
-  `kms.json` stored through the API that names one outside a credential is
-  not loaded, and the tenant's key operations fail until it is replaced.
+  `EUDIPLO_ACME__SHOP_URL` for `${SHOP_URL}` in a file of `acme`. Stored
+  tenant KMS providers that name one outside a credential, because the
+  variable was refused only after they were stored, do not load, and the
+  tenant's key operations fail until they are replaced.
 - Settings of EUDIPLO keep their own rules: `PUBLIC_URL` is always available,
   the others never.
 - The global `kms.json` keeps its own rules, and the CLI resolves placeholders

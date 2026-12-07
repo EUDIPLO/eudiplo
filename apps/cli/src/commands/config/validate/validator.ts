@@ -380,7 +380,7 @@ async function validateResourceFile(
         return false;
     }
 
-    // A bare kms.json, which the backend writes in this form: wrapped and
+    // A bare kms.json, which 10.x wrote in this form: wrapped and
     // upgraded as the backend's folder import does (bareFileVersion). Its
     // issues still name paths of the file as written, without `/spec`.
     const bare = !isConfigDocument(resolved);

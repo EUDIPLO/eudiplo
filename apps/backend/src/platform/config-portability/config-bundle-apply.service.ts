@@ -411,14 +411,7 @@ export class ConfigBundleApplyService {
                 );
                 continue;
             }
-            // A startup KMS document is already the backing file. Only record ownership.
-            if (
-                write &&
-                !(
-                    document.kind === "KmsConfig" &&
-                    isFolderSource(ownershipSource)
-                )
-            ) {
+            if (write) {
                 add(
                     {
                         stage: "resource",
@@ -542,7 +535,7 @@ export class ConfigBundleApplyService {
                 await this.clientsProvider.removeClient(tenantId, id);
                 return;
             case "KmsConfig":
-                await this.writeTenantKmsFile(tenantId, null, fromRequest, () =>
+                await this.writeTenantKmsFile(tenantId, null, () =>
                     this.kmsTenantConfigService.deleteTenantConfig(tenantId),
                 );
                 return;
@@ -723,15 +716,14 @@ export class ConfigBundleApplyService {
                     : undefined;
             }
             case "KmsConfig":
-                await this.writeTenantKmsFile(
-                    tenantId,
-                    spec as any,
-                    fromRequest,
-                    () =>
-                        this.kmsTenantConfigService.saveTenantConfig(
-                            tenantId,
-                            spec as any,
-                        ),
+                await this.writeTenantKmsFile(tenantId, spec as any, () =>
+                    this.kmsTenantConfigService.saveTenantConfig(
+                        tenantId,
+                        spec as any,
+                        // A folder's kms.json is the operator's: it may hold
+                        // placeholders and files of the backend's host.
+                        { operator: !fromRequest },
+                    ),
                 );
                 return;
             case "KeyChain":
@@ -961,7 +953,7 @@ export class ConfigBundleApplyService {
             return;
         }
         // The plan blocks on this too; the importer would only catch the private-jwk import path.
-        const unsupported = this.kmsReferenceService.unsupportedAlgorithm(
+        const unsupported = await this.kmsReferenceService.unsupportedAlgorithm(
             tenantId,
             spec,
         );
@@ -1067,20 +1059,15 @@ export class ConfigBundleApplyService {
     }
 
     /**
-     * Write or delete the tenant's `kms.json`. For a request, not while key
+     * Write or delete the tenant's own KMS configuration, not while key
      * chains would lose a provider of their own: the plan blocks on that,
      * but a key chain may have been stored since.
      */
     private async writeTenantKmsFile(
         tenantId: string,
         next: Pick<KmsConfig, "providers"> | null,
-        fromRequest: boolean,
         write: () => unknown,
     ): Promise<void> {
-        if (!fromRequest) {
-            await write();
-            return;
-        }
         await this.kmsKeyOwnershipService.replaceTenantFile(
             tenantId,
             next,

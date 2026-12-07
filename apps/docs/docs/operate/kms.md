@@ -167,13 +167,10 @@ keeps working as before.
   has `tenants` stops the startup with a message that names the provider.
 - Only the global file sets `tenants`. `PUT /api/key-chain/providers/config`
   and a configuration bundle with a `KmsConfig` document that sets it are
-  refused with `400` (`KMS_SETTING_REFUSED` in a plan). A stored tenant file
-  that sets it is not loaded: the tenant's key operations and
-  `GET /api/key-chain/providers/config` answer `400` with the reason, and the
-  startup logs the file
-  ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
-- A provider of a tenant's own `kms.json` with the same `id` as a provider the
-  tenant is not assigned to stays the tenant's own provider.
+  refused with `400` (`KMS_SETTING_REFUSED` in a plan).
+- A tenant's own provider may have the `id` of a provider the tenant is not
+  assigned to, but not of one it is assigned to
+  ([per-tenant providers](#per-tenant-providers)).
 
 The file is read at startup, so a change to `tenants` applies after a
 restart. When you remove a tenant from `tenants` while it has key chains on
@@ -300,51 +297,82 @@ target provider and switch the configurations that reference it.
 
 ## Per-tenant providers
 
-A tenant can add or override providers without touching the global file. Its
-`kms.json` is stored at `<CONFIG_FOLDER>/<tenant-id>/kms.json` and merged over
-the providers of the global one that are
-[assigned to the tenant](#assign-providers-to-tenants): providers with the
-same `id` replace the global entry, and the tenant's `defaultProvider` wins.
-A tenant file cannot set `tenants`. A tenant created before 10.0 whose ID is no
-folder name has no tenant file and always uses the providers of the global
-file assigned to it; `PUT`
-and `DELETE` below answer `400` for it
-([upgrade guide](../upgrade/9.x-to-10.0.md#tenants-ids-must-be-a-folder-name)).
-The backend reads a tenant file again whenever the file changed, so a file you
-write yourself applies from the tenant's next key operation, without a restart
-(the global `kms.json` is read at startup only). A file that is invalid or
-half written applies at once too, and the tenant's key operations fail until
-it is valid: write a temporary file and rename it. While the file is not JSON
-or no valid KMS configuration, the tenant's key operations,
-`GET /api/key-chain/providers/config` and the export and the plan of a
-configuration bundle, which an import needs, answer `400` with the reason.
-`PUT /api/key-chain/providers/config` replaces such a file and `DELETE`
-removes it; `PUT` keeps nothing of it, so it answers `400` for `<redacted>`,
-a placeholder outside a credential or a file of the backend's host. For a file
-that is not JSON, the reason gives the line and column where reading stopped
-when the parser reports them, never text of the file, and the startup log
-names the file only when the backend sees it for the first time. A file you
-write while the backend runs is not in the startup log; a problem with it is
-logged as a warning when the tenant next needs a key. When a tenant file changes, the
-backend connects to the tenant's providers anew. For `pkcs11`, `aws-kms` and
-`http` providers with mTLS, operations that already run have one minute to
-finish on the earlier connections, which are then closed (for PKCS#11: the
-session); one that still runs after that fails and can be retried. With
-several backend replicas, mount the same `CONFIG_FOLDER` volume into all of them: a tenant file exists
-only where it was written, and a replica that does not see it would use the
-global provider with the same `id` for the tenant's key chains, or fail them
-as on an unknown provider when the tenant is not assigned to that provider.
+A tenant can add providers of its own to the providers of the global file
+[assigned to it](#assign-providers-to-tenants). They are stored in the
+database, with their credentials encrypted at rest, so every backend replica
+uses the same providers and no writable `CONFIG_FOLDER` is needed. The tenant
+uses both sets together, and its `defaultProvider` wins. Two rules keep the
+sets apart:
 
-Manage it through the API (role `keys:export`, which `tenant:admin` and
+- **No provider of the tenant takes the `id` of a global provider the tenant
+  can use.** Key chains name their provider by `id`, so the tenant's keys must
+  never be looked up in another provider. `PUT /api/key-chain/providers/config`
+  answers `400`, and the plan of a configuration bundle, also a `kms.json` of
+  the tenant's folder, is blocked (`KMS_PROVIDER_ID_TAKEN`). A tenant `db`
+  provider may have the `id` of a global `db` provider: the keys of both are
+  stored with their key chain. A provider the tenant already has under that
+  `id` is kept: when you later assign a global provider with the same `id` to
+  the tenant, or the tenant's 10.x `kms.json` had one (the first import of a
+  folder's `kms.json` keeps it), the tenant keeps its own provider, does not
+  see the global one, and the startup logs an error that names the tenant and
+  the provider. Leave the tenant out of the global provider's `tenants`, or
+  rename one of the two.
+- **A tenant provider cannot set `tenants`.** Only the global file assigns
+  providers to tenants.
+
+A tenant's providers come from three places, all of which write the same
+stored configuration:
+
+- `PUT` and `DELETE /api/key-chain/providers/config` (below).
+- A `KmsConfig` document in a [configuration bundle](configuration-as-code.md),
+  for example `kms.json` in the tenant's folder
+  `<CONFIG_FOLDER>/<tenant-id>/kms.json`. The startup import applies it like
+  every other file of the folder and records it as file-managed. Because you
+  write that file, it may hold what the API refuses: `${VAR}` placeholders
+  outside a credential ([below](#placeholders-in-a-tenant-kmsjson)) and files
+  of the backend's host ([below](#files-and-aws-credentials-in-a-tenant-kmsjson)).
+  The backend does not read the file while it runs: a change applies at the
+  next startup import or a [reattach](configuration-as-code.md).
+- From 10.x: a tenant `kms.json` that exists when you upgrade. The startup
+  import applies it. With `CONFIG_IMPORT_MODE=disabled`, or for a tenant
+  whose folder plan did not apply, for example because another file blocked
+  it, the backend imports it once at startup instead, as you wrote it, and
+  logs that it did. The file stays where it is: the backend never writes or
+  renames it, and no longer reads it while it runs. It is imported only while
+  nothing else wrote the tenant's KMS configuration, so a later `DELETE`
+  sticks with `CONFIG_IMPORT_MODE=disabled`. A file it cannot import, for
+  example one that is not JSON or no valid KMS configuration, is logged as an
+  error, without its content, and tried again at the next start. Until then
+  every key operation of the tenant and `GET /api/key-chain/providers/config`
+  answer `400` with the reason, as when a 10.x tenant file did not load: a key
+  chain on a provider of the file must not find its key in a global provider
+  with the same `id`. `PUT` or `DELETE` ends the retries. A file you add later
+  is imported at the next start only while nothing has written the tenant's
+  KMS configuration yet; otherwise use the API or an import
+  ([upgrade guide](../upgrade/10.x-to-11.0.md#operators-and-integrators-tenant-kms-providers-are-stored-in-the-database)).
+
+When the tenant's providers change, every backend process connects to them
+anew at the tenant's next key operation. For `pkcs11`, `aws-kms` and `http`
+providers with mTLS, operations that already run have one minute to finish on
+the earlier connections, which are then closed (for PKCS#11: the session); one
+that still runs after that fails and can be retried.
+
+Placeholders are resolved when the providers are loaded, not when they are
+stored. While a variable they name is refused or unset, or a host file is no
+longer listed, the providers do not load: the tenant's key operations and
+`GET /api/key-chain/providers/config` answer `400` with the reason, and the
+startup logs the tenant. Set the variable, or replace the providers with `PUT`
+or remove them with `DELETE`.
+
+Manage them through the API (role `keys:export`, which `tenant:admin` and
 `tenants:manage` include, because the configuration contains provider
 credentials):
 
-| Request                                     | Effect                                                                    |
-| ------------------------------------------- | ------------------------------------------------------------------------- |
-| `GET /api/key-chain/providers/config`       | `tenantConfig` (the tenant file or `null`) and `effectiveConfig` (merged) |
-| `GET /api/key-chain/providers/config/stored` | The stored tenant file, also one that is not loaded: `stored`, `tenantConfig` and `refusedReason` ([below](#a-tenant-file-that-is-not-loaded)) |
-| `PUT /api/key-chain/providers/config`       | Validate and write the tenant file, body as in `kms.json`                 |
-| `DELETE /api/key-chain/providers/config`    | Remove the tenant file; the providers of the global file assigned to the tenant apply again. `409` while key chains use a provider of its own ([shared providers](#keys-of-a-provider-that-tenants-share)) |
+| Request                                  | Effect                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| `GET /api/key-chain/providers/config`    | `tenantConfig` (the tenant's own providers or `null`) and `effectiveConfig` (the global providers the tenant uses and its own) |
+| `PUT /api/key-chain/providers/config`    | Validate and store the tenant's providers, body as in `kms.json`           |
+| `DELETE /api/key-chain/providers/config` | Remove the tenant's providers; only the providers of the global file assigned to the tenant apply. `409` while key chains use a provider of its own ([shared providers](#keys-of-a-provider-that-tenants-share)) |
 
 The API never returns credentials (`vaultToken`, `secretAccessKey`, `pin`,
 `auth.token`, `auth.clientSecret`, `clientSecret`, `sad` and
@@ -353,19 +381,20 @@ The API never returns credentials (`vaultToken`, `secretAccessKey`, `pin`,
 [secret reference](#secret-references-in-a-tenant-kmsjson) is returned as the
 reference, a whole `${VAR}` as `${env:VAR}`, and a placeholder in another
 setting as written. In `effectiveConfig`, the tenant's providers appear as in
-`tenantConfig`, so a placeholder of the tenant file is never returned as the
-variable's value; providers of the global file appear with their non-secret
-settings only.
+`tenantConfig`, so a placeholder is never returned as the variable's value;
+providers of the global file appear with their non-secret settings only.
 
-A `PUT` replaces the whole tenant file. To keep a stored credential, send
-`<redacted>` back unchanged: it is replaced by the stored value of the provider
-with the same `id` and `type`. Any other value replaces the credential.
-`<redacted>` for a credential the tenant file does not store, for example of a
-global provider copied from `effectiveConfig`, is rejected with `400`. So are a
-new `${VAR}` placeholder outside a credential ([below](#placeholders-in-a-tenant-kmsjson)), a PKCS#11
-`library` or mTLS file, and an `aws-kms` provider without credentials
-([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), and a server the
-outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)).
+A `PUT` replaces all of the tenant's providers. To keep a stored credential,
+send `<redacted>` back unchanged: it is replaced by the stored value of the
+provider with the same `id` and `type`. Any other value replaces the
+credential. `<redacted>` for a credential that is not stored, for example of
+a global provider copied from `effectiveConfig`, is rejected with `400`. So
+are a new `${VAR}` placeholder outside a credential
+([below](#placeholders-in-a-tenant-kmsjson)), a PKCS#11 `library` or mTLS
+file, and an `aws-kms` provider without credentials
+([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
+outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), and the
+`id` of a global provider the tenant uses.
 
 A stored credential is also kept only while the setting that says where it is
 sent stays the same: `vaultUrl` for `vaultToken`, `baseUrl` for an `http`
@@ -376,53 +405,18 @@ credential again; with `<redacted>` it is rejected with `400`, so that nobody
 who may edit the configuration can redirect a credential they cannot read. The
 AWS secret access key only signs requests and is kept when `region` changes.
 
-The API needs `CONFIG_FOLDER` to be writable. The tenant `kms.json` is also part
-of [configuration bundles](configuration-as-code.md). An export writes each
-credential as a reference to one of the tenant's own variables, such as
+An export of a [configuration bundle](configuration-as-code.md) writes the
+tenant's providers as `kms.json`, each credential as a reference to one of the
+tenant's own variables, such as
 `${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}`; set the variables
 before the provider is used
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
-
-### A tenant file that is not loaded
-
-The backend does not load a stored tenant file that is not JSON, is no valid
-KMS configuration (also a document of another kind or format version), or
-holds what a tenant file may not hold: a placeholder in an identifier, a
-variable outside a credential that is unset or not the tenant's
-([below](#placeholders-in-a-tenant-kmsjson)), a default in a credential, a host file that is not listed
-or an `aws-kms` provider without credentials
-([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
-outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), a path
-that leaves `baseUrl`, or `tenants` on a provider
-([assign providers to tenants](#assign-providers-to-tenants)). `GET /api/key-chain/providers/config` then keeps
-answering `400`. `GET /api/key-chain/providers/config/stored` answers `200`
-with `stored: true`, the reason in `refusedReason` and the file in
-`tenantConfig`, redacted like `tenantConfig` above (`null` for a file that is
-not JSON or no valid KMS configuration). The reason names every variable that
-is refused or unset at once, so that one attempt shows all of them, and every
-placeholder in an identifier with them when the schema accepts the file; the
-plan of a reattach and a startup import always name all of them. The file is
-still not loaded, and nothing of it is resolved. A file that loads but fails
-when a provider is used, for example an mTLS file that is not a regular file of
-at most 1 MiB, a host name that resolves to a private address, or a secret
-reference the policy refuses, has no `refusedReason`; the key operation reports
-that failure.
-
-The **KMS Providers** page of the Web Client shows the reason in the
-**Tenant KMS Configuration** card: **Show tenant config JSON** opens the
-stored file to correct it (with an empty provider list for a file that is not
-JSON or no valid KMS configuration, which a save replaces), and
-**Use global configuration** removes it. Both need `keys:export`. While a
-configuration bundle manages the file, both are locked: **View stored file**
-shows it read-only, and you correct it in the bundle's file or detach
-`KmsConfig/kms` under **Settings > Config Portability**. A file corrected with
-`PUT` applies at once.
 
 ### Placeholders in a tenant `kms.json`
 
 A placeholder makes the backend read a variable of its own environment and
 send the value to the provider the file names. A tenant's administrators can
-write that file through the API, so three rules keep them away from the
+set the tenant's KMS configuration through the API, so three rules keep them away from the
 instance's environment:
 
 - **Only the variables of every tenant file resolve.** A tenant `kms.json`
@@ -434,22 +428,22 @@ instance's environment:
   `${VAR}` is no placeholder but the
   [secret reference](#secret-references-in-a-tenant-kmsjson) `${env:VAR}`,
   read when the provider is used. This applies to
-  every tenant `kms.json`, whoever wrote it. A file that names
-  another variable outside a credential is not loaded: the tenant's key operations and
-  `GET /api/key-chain/providers/config` answer `400` with the variable's name,
-  the startup import of that tenant's folder and a reattach of its KMS
-  configuration fail, and the backend logs the file at startup. The tenant can still read the
-  file and the reason, and replace it with `PUT` or remove it with `DELETE`
-  ([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
+  every tenant `kms.json`, whoever wrote it. A file that names another
+  variable outside a credential is refused by the startup import of that
+  tenant's folder and a reattach of its KMS configuration. Stored providers
+  whose variable is no longer allowed, or unset, do not load: the tenant's key
+  operations and `GET /api/key-chain/providers/config` answer `400` with the
+  variable's name, and the backend logs the tenant at startup. Replace them
+  with `PUT` or remove them with `DELETE`.
 - **The API accepts no new placeholders.** `PUT /api/key-chain/providers/config`
   and the import of a configuration bundle reject a setting other than a
   credential that contains `${VAR}` with `400` (plan issue
   `KMS_PLACEHOLDER_REFUSED`), also for one of the tenant's own variables.
   Secret references are accepted, and a whole `${VAR}` in a credential is
   stored as the reference `${env:VAR}`. Write
-  placeholders to `<CONFIG_FOLDER>/<tenant-id>/kms.json` yourself, or have
-  the tenant send the value. A value that the stored file
-  already holds in the same field of the provider with the same `id` and
+  placeholders to the `kms.json` of the tenant's configuration folder
+  yourself, which the startup import applies, or have the tenant send the
+  value. A value that the stored configuration already holds in the same field of the provider with the same `id` and
   `type` is accepted unchanged, as long as the settings that say where the
   provider's credentials are sent (listed above) stay the same and its
   variable is allowed and set. This does not hold for an identifier (next
@@ -457,7 +451,7 @@ instance's environment:
 - **No placeholder in an identifier.** `defaultProvider` and the `id` of a
   provider cannot contain a placeholder, also not for one of the tenant's own
   variables and not in a file you wrote: the API returns identifiers as they
-  are. Such a file is not loaded, with the same effects as for a refused
+  are. Such a file is refused, with the same effects as for a refused
   variable.
 
 Whoever can write a tenant's `kms.json` on disk, for example through a Git
@@ -558,8 +552,9 @@ placeholders:
   every tenant use the instance's AWS identity, define the provider in the
   global `kms.json`. To give it to single tenants, set
   `KMS_TENANT_AWS_DEFAULT_CREDENTIALS=true` and write the provider without
-  credentials to `<CONFIG_FOLDER>/<tenant-id>/kms.json` yourself. The setting
-  is not per tenant: every tenant file that holds such a provider then loads.
+  credentials to the `kms.json` of the tenant's configuration folder
+  yourself. The setting is not per tenant: every tenant configuration that
+  holds such a provider then loads.
   A tenant provider with only one of the two values is never loaded.
   All these tenants, and the tenants that use a global `aws-kms` provider,
   act as the same AWS identity; which keys of it a tenant can use is described
@@ -568,28 +563,27 @@ placeholders:
   `PUT /api/key-chain/providers/config` and the import of a configuration
   bundle reject a `library`, `certFile`, `keyFile` or `caFile` with `400`
   (plan issue `KMS_SETTING_REFUSED`), also for a listed file: every tenant
-  could otherwise use every file on the list. Write the provider to
-  `<CONFIG_FOLDER>/<tenant-id>/kms.json` yourself. A
-  path that the stored file already holds in the same setting of the provider
+  could otherwise use every file on the list. Write the provider to the
+  `kms.json` of the tenant's configuration folder yourself. A path that the
+  stored configuration already holds in the same setting of the provider
   with the same `id` and `type` is accepted unchanged, as long as the file is
   still listed; for an `http` provider only while `baseUrl` stays the same,
   so the client certificate is not presented to another server.
 
   They reject an `aws-kms` provider without credentials in the same way, also
-  with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS`. One that the stored file already
+  with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS`. One that the stored configuration already
   holds without credentials is accepted while the setting is on and its `id`
   and `region` stay the same.
 
-This applies to every tenant `kms.json`, whoever wrote it. A file that breaks
-one of the first two rules is not loaded. All key use of that tenant then
+This applies to every tenant configuration, whoever wrote it. A `kms.json`
+of the tenant's folder that breaks one of the first two rules is refused by
+the startup import. Stored providers that break them later, for example once
+a file is no longer listed, do not load. All key use of that tenant then
 answers `400`, also for key chains of other providers such as `db`: issuance,
-presentation and status list signing stop until the file is corrected, an
-import of key chains from the tenant's folder fails, and so does
-`GET /api/key-chain/providers/config`. The backend logs the file at startup,
-unless the path is written as a `${VAR}` placeholder: that is checked when the
-tenant first needs a key. The tenant can still read the file and the reason,
-and replace it with `PUT` or remove it with `DELETE`
-([a tenant file that is not loaded](#a-tenant-file-that-is-not-loaded)).
+presentation and status list signing stop until the configuration is
+corrected, an import of key chains from the tenant's folder fails, and so does
+`GET /api/key-chain/providers/config`. The backend logs the tenant at
+startup. Replace the providers with `PUT` or remove them with `DELETE`.
 
 Two rules hold for every `kms.json`, the global one included:
 
@@ -601,9 +595,8 @@ Two rules hold for every `kms.json`, the global one included:
   value that makes the request go to another server, such as
   `@other.example/keys`, is refused, because the provider's credentials and
   client certificate belong to `baseUrl`: the API answers `400` (plan issue
-  `KMS_SETTING_REFUSED`), a stored
-  tenant file with such a provider is not loaded, and a global file stops the
-  startup.
+  `KMS_SETTING_REFUSED`), the startup import refuses a tenant `kms.json`
+  with such a provider, and a global file stops the startup.
 
 ### Servers in a tenant `kms.json`
 
@@ -622,9 +615,9 @@ provider of its own.
 
 `PUT /api/key-chain/providers/config` and the import of a configuration bundle
 answer `400` (plan issue `KMS_SETTING_REFUSED`) for a server the policy
-refuses. A stored tenant `kms.json` with one is not loaded, as described
+refuses. Stored providers with one do not load, as described
 [above](#files-and-aws-credentials-in-a-tenant-kmsjson), and the backend logs
-the file at startup, unless the server is written as a `${VAR}` placeholder.
+the tenant at startup.
 A host name that resolves to a private address passes
 these checks and fails when the provider is used.
 
@@ -685,10 +678,11 @@ On a shared provider, EUDIPLO keeps a tenant to its own keys:
   chains.** While key chains of the tenant use a provider of its own, the
   provider cannot be removed or changed into a shared one. `PUT` and
   `DELETE /api/key-chain/providers/config` answer `409`, and the plan of a
-  bundle is blocked (`KMS_PROVIDER_IN_USE`). Delete the key chains first.
-  Without this, the key names the tenant chose in its own provider would be
-  looked up in a shared provider with the same `id`: the one of the global
-  file it replaced, or one you add later. `db` providers are not concerned,
+  bundle, also of the tenant folder's `kms.json`, is blocked
+  (`KMS_PROVIDER_IN_USE`). Delete the key chains first. Without this, the key
+  names the tenant chose in its own provider would be looked up in a shared
+  provider with the same `id`: a global one its own provider hid, or one you
+  add later. `db` providers are not concerned,
   on either side.
 - **EUDIPLO chooses the names of imported keys.** A private key that a
   request imports into a shared provider, with `POST /api/key-chain/import`
