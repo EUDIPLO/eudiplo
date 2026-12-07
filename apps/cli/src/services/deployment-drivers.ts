@@ -639,13 +639,12 @@ export async function ensureComposeProject(
         await removeDemoProjectAssets(cwd);
     }
 
-    if (!(await exists(composePath)) || options.force === true) {
-        await writeFile(composePath, await createComposeFile(), "utf8");
-    }
-    const envFileWritten = !(await exists(envPath)) || options.force === true;
-    if (envFileWritten) {
-        await writeFile(
-            envPath,
+    const force = options.force === true;
+    await writeUnlessPresent(composePath, force, createComposeFile);
+    const envFileWritten = await writeUnlessPresent(
+        envPath,
+        force,
+        async () =>
             createComposeEnv({
                 mode,
                 imageTagOverride: options.imageTagOverride,
@@ -658,20 +657,14 @@ export async function ensureComposeProject(
                 user: await composeUser(configPath),
                 client: options.noClient === true ? undefined : options.client,
             }),
-            {
-                encoding: "utf8",
-                mode: 0o600,
-            },
-        );
-    }
-
-    if (!(await exists(globalKmsPath)) || options.force === true) {
-        await writeFile(
-            globalKmsPath,
-            createGlobalKmsConfig(options.kms ?? "db"),
-            { encoding: "utf8", mode: 0o600 },
-        );
-    }
+        0o600,
+    );
+    await writeUnlessPresent(
+        globalKmsPath,
+        force,
+        async () => createGlobalKmsConfig(options.kms ?? "db"),
+        0o600,
+    );
 
     if (mode === "demo" || options.demoTenant === true) {
         const demoConfigPath = join(cwd, demoConfigDirectory);
@@ -713,6 +706,26 @@ export async function ensureComposeProject(
         },
         envFileWritten,
     };
+}
+
+/**
+ * Writes a file the CLI manages unless it exists; `force` replaces it.
+ * Returns whether the file was written.
+ */
+async function writeUnlessPresent(
+    path: string,
+    force: boolean,
+    content: () => Promise<string>,
+    mode?: number,
+): Promise<boolean> {
+    if (!force && (await exists(path))) {
+        return false;
+    }
+    await writeFile(path, await content(), {
+        encoding: "utf8",
+        ...(mode === undefined ? {} : { mode }),
+    });
+    return true;
 }
 
 async function ensureProjectDirectory(directory: string): Promise<void> {
