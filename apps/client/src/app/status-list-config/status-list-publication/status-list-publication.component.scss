@@ -1,0 +1,57 @@
+@use 'page';
+
+// Back link, heading, sections and action bar, as on the status list default settings
+@include page.base;
+@include page.form-page;
+
+.form-avatar mat-icon {
+  width: 28px;
+  height: 28px;
+  font-size: 28px;
+}
+
+// The ownership notice shows only when it applies; without content it takes no gap
+app-config-ownership-notice {
+  display: contents;
+}
+
+// Whether a target is set, and how many lists are served from it
+.target-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--mat-sys-surface-container-high);
+  font: var(--mat-sys-body-medium);
+
+  mat-icon {
+    flex-shrink: 0;
+    color: var(--mat-sys-primary);
+  }
+
+  &.warning {
+    background: color-mix(in srgb, var(--mat-sys-error) 12%, transparent);
+
+    mat-icon {
+      color: var(--mat-sys-error);
+    }
+  }
+}
+
+.button-spinner {
+  display: inline-block;
+  margin-right: 8px;
+}
+
+// Remove stops the pushes, so it is shown in red while it can be used
+.remove-button:not([aria-disabled='true']):not(.mat-mdc-button-disabled) {
+  color: var(--mat-sys-error);
+}
+
+// The change state sits between Remove and Save
+.action-bar .change-state {
+  margin-left: auto;
+  margin-right: 8px;
+}

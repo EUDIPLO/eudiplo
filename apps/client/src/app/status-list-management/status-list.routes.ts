@@ -19,6 +19,14 @@ export const statusListRoutes: Routes = [
     canDeactivate: [unsavedChangesGuard],
   },
   {
+    path: 'publication',
+    loadComponent: () =>
+      import('../status-list-config/status-list-publication/status-list-publication.component').then(
+        (m) => m.StatusListPublicationComponent
+      ),
+    canDeactivate: [unsavedChangesGuard],
+  },
+  {
     path: 'create',
     ...requireRole(ISSUANCE_WRITE_ROLES),
     loadComponent: () =>
