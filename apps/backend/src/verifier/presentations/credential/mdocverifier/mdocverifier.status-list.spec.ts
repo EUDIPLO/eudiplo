@@ -132,6 +132,13 @@ describe("MdocverifierService status list fetch", () => {
                 statuses: [0, 1, 0, 0, 0, 0, 0, 0],
             }),
         });
+        published.set("/status/suspended", {
+            contentType: "application/statuslist+cwt",
+            token: await signStatusListCwt(`${loopbackIp}/status/suspended`, {
+                statuses: [0, 2, 0, 0],
+                bits: 2,
+            }),
+        });
         published.set("/status/oversized", {
             contentType: "application/statuslist+cwt",
             // Decompresses to 1 MiB and one byte.
@@ -467,6 +474,20 @@ describe("MdocverifierService status list fetch", () => {
             const result = await verify(service, statusListAt(uri), failClosed);
             expect(result.verified).toBe(false);
             expect(result.failureReason).toContain("is not Valid");
+            // A revocation, not an unavailable trust list.
+            expect(result.failureType).toBe("credential_revoked");
+        }
+    });
+
+    it("rejects a credential its status list suspends", async () => {
+        const service = verifier(policy(), loopbackIp);
+        const uri = `${loopbackIp}/status/suspended`;
+
+        for (const failClosed of [true, false]) {
+            const result = await verify(service, statusListAt(uri), failClosed);
+            expect(result.verified).toBe(false);
+            expect(result.failureReason).toContain("is not Valid");
+            expect(result.failureType).toBe("credential_suspended");
         }
     });
 
@@ -1279,6 +1300,7 @@ describe("MdocverifierService status list fetch", () => {
             expect(result.failureReason).toContain(
                 "found in the revoked identifier list",
             );
+            expect(result.failureType).toBe("credential_revoked");
         });
     });
 });

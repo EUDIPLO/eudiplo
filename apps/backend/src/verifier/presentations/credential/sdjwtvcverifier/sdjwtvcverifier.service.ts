@@ -37,6 +37,7 @@ import { CredentialChainValidationService } from "../credential-chain-validation
 import {
     mapChainErrorToFailureType,
     shortVerificationMessage,
+    statusFailureType,
     type VerificationFailureType,
 } from "../verification-failure.js";
 import { toProvenance } from "../verification-provenance.js";
@@ -337,8 +338,8 @@ export class SdjwtvcverifierService {
      * so a signed list of about a megabyte could take gigabytes.
      *
      * A revoked or suspended credential is rejected with
-     * `verification_error`, the code the mDOC verifier gives it too (issue
-     * #1792); a list that does not verify with
+     * `credential_revoked` or `credential_suspended`, the codes the mDOC
+     * verifier gives it too; a list that does not verify with
      * the failure type of its signature or signer check, or
      * `verification_error`.
      *
@@ -420,6 +421,7 @@ export class SdjwtvcverifierService {
             // list that could not be checked.
             this.rejectStatus(
                 `Status is not valid: status ${read.status} at index ${idx} of ${uri}`,
+                statusFailureType(read.status),
             );
         }
     }

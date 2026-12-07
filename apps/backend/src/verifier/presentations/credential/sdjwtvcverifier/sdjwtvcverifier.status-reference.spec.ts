@@ -123,6 +123,7 @@ function credential(
 function statusList(
     signer: Issuer,
     {
+        bits = 1,
         list = new Uint8Array(16),
         lst = deflateSync(list),
         sub = STATUS_URI,
@@ -131,6 +132,7 @@ function statusList(
         exp,
         x5c,
     }: {
+        bits?: 1 | 2;
         list?: Uint8Array;
         lst?: Uint8Array;
         sub?: string;
@@ -154,7 +156,7 @@ function statusList(
             ...(nbf === undefined ? {} : { nbf }),
             ...(exp === undefined ? {} : { exp }),
             ttl: 300,
-            status_list: { bits: 1, lst: b64url(lst) },
+            status_list: { bits, lst: b64url(lst) },
         },
     );
 }
@@ -425,11 +427,26 @@ describe("SdjwtvcverifierService status reference", () => {
                 await statusList(issuer, { list }),
             );
 
-            // A revocation, reported as for an mDOC (issue #1792).
+            // A revocation, reported as for an mDOC.
             await expectFailure(
                 verify(reference, { failClosed }),
-                "verification_error",
+                "credential_revoked",
                 `Status is not valid: status 1 at index 7 of ${STATUS_URI}`,
+            );
+        });
+
+        it("rejects a credential its status list suspends", async () => {
+            const { verify, issuer, getStatusListJwt } = await setup();
+            const list = new Uint8Array(32);
+            list[1] = 0b1000_0000; // idx 7 with 2 bits: 0x02, SUSPENDED
+            getStatusListJwt.mockResolvedValue(
+                await statusList(issuer, { bits: 2, list }),
+            );
+
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "credential_suspended",
+                `Status is not valid: status 2 at index 7 of ${STATUS_URI}`,
             );
         });
 
