@@ -110,8 +110,12 @@ curl -X POST https://eudiplo.example.com/api/client \
   }'
 ```
 
-The response contains the generated secret once; it is stored as a bcrypt hash
-and cannot be read again. Rotate it with `POST /api/client/:id/rotate-secret`;
+To set the secret yourself, add `"secret": "<value>"`; without it, EUDIPLO
+generates a random one. The response contains the secret once and EUDIPLO
+cannot show it again; the built-in server stores only a bcrypt hash, Keycloak
+keeps the secret in the realm. When EUDIPLO takes over an existing Keycloak
+client ([Keycloak](keycloak.md)) without `secret`, the client keeps its
+secret and the response contains none. Rotate it with `POST /api/client/:id/rotate-secret`;
 with the built-in server, tokens issued with the old secret stop working at
 once ([revoke access](#revoke-access)).
 Client IDs may contain letters, digits, `.`, `_`, `:` and `-`, and are unique
@@ -256,7 +260,8 @@ client's tokens at once, also a token requested while the secret changed:
 - `POST /api/tenant` with `roles` for an existing tenant, which gives
   `<tenant>-admin` a new secret;
 - a configuration bundle import with another secret, or with `!generate` for
-  an existing client;
+  an existing client, unless the same source already applied that document
+  unchanged;
 - a startup import with another secret. A client file without `secret` gets a
   new random secret on every start in `upsert` or `replace` mode, so set the
   secret in the file.

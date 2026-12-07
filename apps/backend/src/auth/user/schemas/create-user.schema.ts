@@ -13,7 +13,13 @@ export const CreateUserSchema = z.strictObject({
 });
 
 export const UpdateUserSchema = CreateUserSchema.partial().extend({
-    password: z.string().min(8).optional(),
+    password: z
+        .string()
+        .min(8)
+        .optional()
+        .describe(
+            "New permanent password for the user, at least 8 characters. Only with Keycloak.",
+        ),
 });
 
 export type CreateUser = z.infer<typeof CreateUserSchema>;
