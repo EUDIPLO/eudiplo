@@ -94,7 +94,7 @@ curl -fsSL https://eudiplo.dev/install.sh | bash
 eudiplo demo
 ```
 
-No local Node.js installation is required.
+No local Node.js installation is required on glibc-based Linux and Apple-silicon Macs; other platforms, including Alpine, fall back to the npm package. Minimal Linux images may first need the system library `libatomic.so.1`; the installer prints the command that installs it.
 
 ### Already using Node.js 22.12+?
 

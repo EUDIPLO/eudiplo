@@ -34,7 +34,7 @@ curl -fsSL https://eudiplo.dev/install.sh | bash
 eudiplo --version
 ```
 
-If the shell does not find `eudiplo`, add `~/.local/bin` to your `PATH`, as the installer prints. Other installer caveats are listed in [Install and connect](foundation.md#step-1-install-the-cli).
+If the shell does not find `eudiplo`, add `~/.local/bin` to your `PATH`, as the installer prints. If the installer reports that `libatomic.so.1` is missing, as on many minimal server images, run the command it prints, then `eudiplo --version` again. Other installer caveats are listed in [Install and connect](foundation.md#step-1-install-the-cli).
 
 **Checkpoint:** `eudiplo --version` prints a version number.
 
