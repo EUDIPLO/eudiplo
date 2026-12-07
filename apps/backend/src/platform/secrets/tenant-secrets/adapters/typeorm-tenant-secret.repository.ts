@@ -1,6 +1,7 @@
 import type { Repository } from "typeorm";
 import { insertNew } from "../../../../database/insert-new.js";
 import { ResourceIdTaken } from "../../../../shared/domain/conflict-error.js";
+import { secretSourceIdentity } from "../../domain/secret-identity.js";
 import {
     type TenantSecret,
     TenantSecretChanged,
@@ -26,6 +27,18 @@ export class TypeOrmTenantSecretRepository implements TenantSecretRepository {
     ): Promise<TenantSecret | null> {
         const secret = await this.repository.findOneBy({ id, tenantId });
         return secret ? toData(secret) : null;
+    }
+
+    async findIdBySourceIdentity(
+        tenantId: string,
+        identity: string,
+    ): Promise<string | undefined> {
+        const secret = await this.repository.findOne({
+            select: { id: true },
+            where: { tenantId, sourceIdentity: identity },
+            order: { id: "ASC" },
+        });
+        return secret?.id;
     }
 
     async create(secret: TenantSecret, value?: string): Promise<TenantSecret> {
@@ -84,6 +97,7 @@ function columns(secret: TenantSecret) {
         tenantId: secret.tenantId,
         description: secret.description ?? null,
         source: secret.source,
+        sourceIdentity: secretSourceIdentity(secret.source) ?? null,
         uses: secret.uses,
         destinations: secret.destinations ?? null,
         allowAnyDestination: secret.allowAnyDestination === true,

@@ -334,6 +334,130 @@ describe("TenantSecretService", () => {
             await service.create("acme", stored());
         });
 
+        describe("over a source a stored field names directly", () => {
+            const CRM = "${vault:kv/eudiplo/acme/crm#token}";
+            const named = {
+                kind: "WebhookEndpoint" as const,
+                id: "orders",
+                property: "auth",
+                description: "webhook endpoint 'orders' (auth.config.value)",
+                value: CRM,
+            };
+            const naming = (value = CRM) => {
+                const context = setup();
+                context.usage.registerFields(async (tenantId) =>
+                    tenantId === "acme" ? [{ ...named, value }] : [],
+                );
+                return context;
+            };
+
+            it("refuses to create the secret, naming the field", async () => {
+                const { service } = naming();
+
+                await expect(
+                    service.create("acme", vault("eudiplo/acme/crm")),
+                ).rejects.toThrow(
+                    `source: ${CRM} is named directly by webhook endpoint 'orders' (auth.config.value), which would stop being read once a secret reads it. Change these fields first, or import the secret in one bundle with these fields naming it ({ "secretRef": "crm" })`,
+                );
+                expect(await service.getAll("acme")).toEqual([]);
+            });
+
+            it("counts another version of the Vault key", async () => {
+                const { service } = naming(
+                    "${vault:kv/eudiplo/acme/crm#token@3}",
+                );
+
+                await expect(
+                    service.create("acme", vault("eudiplo/acme/crm")),
+                ).rejects.toThrow(/is named directly by webhook endpoint/);
+            });
+
+            it("refuses to change a secret to that source, not to keep it", async () => {
+                const { service, repo } = naming();
+                await service.create("acme", stored());
+
+                await expect(
+                    service.replace("acme", "crm", vault("eudiplo/acme/crm")),
+                ).rejects.toThrow(/is named directly by webhook endpoint/);
+
+                // A secret stored over the source before the field named it
+                // can still be edited.
+                const now = new Date();
+                await repo.replace(
+                    {
+                        ...(await service.getById("acme", "crm")),
+                        source: {
+                            type: "vault",
+                            mount: "kv",
+                            path: "eudiplo/acme/crm",
+                            key: "token",
+                        },
+                        revision: 1,
+                        updatedAt: now,
+                    },
+                    null,
+                );
+                await service.replace("acme", "crm", {
+                    ...vault("eudiplo/acme/crm"),
+                    description: "edited",
+                });
+            });
+
+            it("leaves a field an import rewrites to the import's plan", async () => {
+                const { service } = naming();
+
+                await service.create(
+                    "acme",
+                    vault("eudiplo/acme/crm"),
+                    undefined,
+                    undefined,
+                    { rewrites: (field) => field.id === "orders" },
+                );
+            });
+
+            it("tells a plan why, for the tenant's own fields only", async () => {
+                const { service } = naming();
+                const source = {
+                    type: "vault",
+                    mount: "kv",
+                    path: "eudiplo/acme/crm",
+                    key: "token",
+                };
+
+                expect(
+                    await service.sourceNamedRefusal(
+                        "acme",
+                        "crm",
+                        source,
+                        undefined,
+                    ),
+                ).toMatch(/is named directly by webhook endpoint 'orders'/);
+                expect(
+                    await service.sourceNamedRefusal(
+                        "other",
+                        "crm",
+                        source,
+                        undefined,
+                    ),
+                ).toBeUndefined();
+                // Unchanged source, or a stored secret: nothing to refuse.
+                expect(
+                    await service.sourceNamedRefusal("acme", "crm", source, {
+                        ...source,
+                        version: 2,
+                    }),
+                ).toBeUndefined();
+                expect(
+                    await service.sourceNamedRefusal(
+                        "acme",
+                        "crm",
+                        { type: "stored" },
+                        undefined,
+                    ),
+                ).toBeUndefined();
+            });
+        });
+
         it("removes the stored value when the source changes", async () => {
             const { service, valueOf } = setup();
             await service.create("acme", stored());

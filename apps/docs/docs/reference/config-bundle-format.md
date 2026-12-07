@@ -533,7 +533,13 @@ configuration that names a [secret of the tenant](../operate/secrets.md#use-a-se
 tenant does not have, or one not meant for the field or its address
 (`NAMED_SECRET_REFUSED`); a secret the same bundle defines counts. It also
 blocks a `Secret` document that would be refused
-([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)).
+([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)),
+a document whose secret field names the source of a secret the tenant has
+after the import directly as a secret reference
+(`SECRET_REFERENCE_REFUSED`, naming the secret; a secret the same bundle
+creates or changes counts), and a `Secret` document whose new source a
+stored field of the tenant names directly, unless the import also writes
+the resource that holds that field (`SECRET_SOURCE_NAMED`).
 References in the other fields are checked when the resource is stored. Another tenant cannot
 use a reference of this tenant: it is refused, and the import fails with the
 reference and the reason, never the value.

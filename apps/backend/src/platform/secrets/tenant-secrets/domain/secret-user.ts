@@ -19,3 +19,25 @@ export interface SecretUser {
     /** The resource in a sentence, such as `webhook endpoint 'shop'`. */
     description: string;
 }
+
+/**
+ * A stored secret field of a tenant's resource that holds a string: a value
+ * or a secret reference such as `${env:…}`.
+ */
+export interface StoredSecretField {
+    /** The kind of the resource that holds the field. */
+    kind: SecretUser["kind"] | "Tenant";
+    /**
+     * The ID of the webhook endpoint or attribute provider, of the
+     * authorization server in the issuance configuration, or the tenant's.
+     */
+    id: string;
+    /**
+     * The top-level property of the resource's spec that holds the field,
+     * such as `auth`: an import that leaves it out keeps the stored value.
+     */
+    property: string;
+    /** The field in a sentence, such as `webhook endpoint 'shop'`. */
+    description: string;
+    value: string;
+}

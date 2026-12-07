@@ -80,6 +80,20 @@ export function sourceReference(
 }
 
 /**
+ * Why the secret `id` may not read the source `reference` (its text): stored
+ * fields of the tenant, `fields` in sentences, name that source directly and
+ * would stop being read once a secret reads it. A field can name the secret
+ * only once it exists, so the way without a gap is one import of both.
+ */
+export function sourceNamedMessage(
+    id: string,
+    reference: string,
+    fields: readonly string[],
+): string {
+    return `source: ${reference} is named directly by ${fields.join(", ")}, which would stop being read once a secret reads it. Change these fields first, or import the secret in one bundle with these fields naming it ({ "secretRef": "${id}" })`;
+}
+
+/**
  * Whether `next` lets the value go where `stored` did not: a field more, an
  * origin more, or any address where the origins were limited before.
  */
