@@ -1262,9 +1262,13 @@ describe("MdocverifierService status list fetch", () => {
             const blocked = verifier(policy({ OUTBOUND_URL_ALLOW_HTTP: true }));
             const uri = `${loopbackIp}/status/1`;
 
+            // Strict mode: an unavailable list, not a revocation.
             await expect(
                 verify(blocked, statusListAt(uri)),
-            ).resolves.toMatchObject({ verified: false });
+            ).resolves.toMatchObject({
+                verified: false,
+                failureType: "trust_list_unavailable",
+            });
 
             await expect(
                 verify(blocked, statusListAt(uri), false),
@@ -1285,22 +1289,24 @@ describe("MdocverifierService status list fetch", () => {
 
         it("rejects a credential its identifier list revokes", async () => {
             // The error names the list's URI, which here reads like an
-            // availability problem. The list was fetched, so best-effort mode
-            // must not treat it as unavailable.
-            const result = await verify(
-                verifier(policy(), loopbackIp),
-                identifierListAt(
-                    `${loopbackIp}${identifierListPath}`,
-                    revokedId,
-                ),
-                false,
-            );
+            // availability problem. The list was fetched, so neither mode
+            // may treat it as unavailable.
+            for (const failClosed of [true, false]) {
+                const result = await verify(
+                    verifier(policy(), loopbackIp),
+                    identifierListAt(
+                        `${loopbackIp}${identifierListPath}`,
+                        revokedId,
+                    ),
+                    failClosed,
+                );
 
-            expect(result.verified).toBe(false);
-            expect(result.failureReason).toContain(
-                "found in the revoked identifier list",
-            );
-            expect(result.failureType).toBe("verification_error");
+                expect(result.verified).toBe(false);
+                expect(result.failureReason).toContain(
+                    "found in the revoked identifier list",
+                );
+                expect(result.failureType).toBe("verification_error");
+            }
         });
     });
 });
