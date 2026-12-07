@@ -1962,7 +1962,7 @@ export type SecretResponseDto = {
  */
 export type CreateSecretDto = {
     /**
-     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.
+     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters. `create` is reserved.
      */
     id: string;
     /**

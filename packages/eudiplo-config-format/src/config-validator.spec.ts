@@ -47,3 +47,38 @@ describe("validateConfigFile", () => {
         expect(validateConfigFile(kms)).toEqual(validateConfigDocument(kms));
     });
 });
+
+describe("validateConfigDocument: secret IDs", () => {
+    const secret = (id: string): ConfigDocument => ({
+        kind: "Secret",
+        $schema: schemaUrl("Secret"),
+        metadata: { generation: 1 },
+        spec: {
+            id,
+            uses: ["WebhookEndpoint:auth.config.value"],
+            allowAnyDestination: true,
+            source: { type: "stored", value: "v" },
+        },
+    });
+
+    it("refuses the reserved ID create with the reason", () => {
+        expect(validateConfigDocument(secret("create"))).toEqual([
+            expect.objectContaining({
+                code: "CONFIG_SCHEMA_VALIDATION_FAILED",
+                path: "/spec/id",
+                message: expect.stringContaining(
+                    '"create" is reserved and cannot be the ID of a secret',
+                ),
+            }),
+        ]);
+    });
+
+    it("keeps the pattern message for another invalid ID", () => {
+        const [issue] = validateConfigDocument(secret("Create"));
+        expect(issue?.message).toContain("must match pattern");
+    });
+
+    it("accepts an ID that only contains the word", () => {
+        expect(validateConfigDocument(secret("create-crm"))).toEqual([]);
+    });
+});
