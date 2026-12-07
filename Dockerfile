@@ -14,6 +14,24 @@ FROM build AS build-backend
 RUN pnpm --filter @eudiplo/config-format build
 RUN pnpm --filter @eudiplo/backend build
 RUN pnpm deploy --filter=@eudiplo/backend --prod /prod/backend
+# Drop what the deploy carries but the running backend never loads (about 60 MB):
+# - typescript, ts-node and @swc: the deploy keeps the optional peers that
+#   @nestjs/swagger (its CLI plugin, see packageExtensions in
+#   pnpm-workspace.yaml) and typeorm (its ts-node CLI) resolved in the
+#   workspace. Links that pointed at them are removed too.
+# - better-sqlite3: its C source and the prebuilt binaries of other platforms.
+#   It loads prebuilds/<platform>-<arch>.node; the build stage runs on the
+#   same platform and libc (glibc, trixie) as the runtime image.
+# The last line fails the build if SQLite no longer loads.
+WORKDIR /prod/backend
+RUN rm -rf node_modules/typescript node_modules/ts-node node_modules/@swc \
+        node_modules/.pnpm/typescript@* node_modules/.pnpm/ts-node@* node_modules/.pnpm/@swc+* \
+    && find node_modules/.pnpm -type l \( -name typescript -o -name ts-node -o -path '*/node_modules/@swc/*' \) \
+        ! -exec test -e {} \; -delete \
+    && sqlite="$(node -p 'path.dirname(require.resolve("better-sqlite3/package.json"))')" \
+    && rm -rf "$sqlite/deps" "$sqlite/src" "$sqlite/build" "$sqlite/binding.gyp" \
+    && find "$sqlite/prebuilds" -type f ! -name "$(node -p 'process.platform + "-" + process.arch').node" -delete \
+    && node -e 'new (require("better-sqlite3"))(":memory:").close()'
 
 FROM build AS build-frontend
 # Build SDK first (required by both Angular apps), then client
