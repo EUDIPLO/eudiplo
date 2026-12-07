@@ -2,19 +2,23 @@
 title: Who uses EUDIPLO
 ---
 
-Projects and platforms that run EUDIPLO.
+Organizations that run EUDIPLO. The list comes from
+[ADOPTERS.md](https://github.com/EUDIPLO/eudiplo/blob/main/ADOPTERS.md) in the
+repository, where each organization added or confirmed its own entry.
 
-## Deployments
+## Adopters
 
-| Deployment                                                     | Description                                                                                       | Use case                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| [EUDI Wallet Playground](https://playground.eudi-wallet.org/)  | Playground of the German EUDI ecosystem for testing wallets and their interoperability             | Wallet testing and interoperability              |
-| [EUDI Web Client Demo](https://eudi-web-client.h.aioblak.com/) | Public instance of the EUDIPLO Web Client for issuance and presentation flows                     | Demo and testing                                 |
-| [espuni](https://www.espuni.com/)                              | Multi-tenant age verification as a service for online platforms subject to DSA Article 28         | EU age verification blueprint                    |
+import Adopters from "@site/docs/_generated/adopters.md";
 
-## Add your project
+<Adopters />
 
-[Edit this page](https://github.com/EUDIPLO/eudiplo/edit/main/apps/docs/docs/showcase.md) and open a pull request, or [open an issue](https://github.com/EUDIPLO/eudiplo/issues/new) with the project or organization name, a URL if public, and one sentence on how you use EUDIPLO. Private deployments can be listed with a description only.
+## Add your organization
+
+Add a row to
+[ADOPTERS.md](https://github.com/EUDIPLO/eudiplo/blob/main/ADOPTERS.md#add-your-organization)
+with a pull request, or ask a maintainer in
+[Discord](https://discord.gg/5Q4bgBQABa) to add it for you. The file describes
+what to include and how the entry is confirmed.
 
 ## Community
 

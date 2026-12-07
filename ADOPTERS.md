@@ -1,8 +1,11 @@
 # EUDIPLO Adopters
 
 This page lists organizations that use EUDIPLO to issue or verify credentials
-for EUDI Wallets. Each organization added itself, so every entry is a public
-statement by that organization.
+for EUDI Wallets. Each entry was added or confirmed by the organization, so
+every entry is a public statement by that organization. The
+[Who uses EUDIPLO](https://docs.eudiplo.dev/showcase) page of the
+documentation is generated from this list when the documentation is
+published.
 
 If your organization uses EUDIPLO, please add it. The list shows the project's
 maintainers and the
@@ -14,7 +17,9 @@ before they adopt it.
 
 | Organization | Role | Stage | Description |
 | --- | --- | --- | --- |
-| _Your organization here_ | | | |
+| Aioblak | Issuer and verifier | Evaluation | [EUDI Web Client Demo](https://eudi-web-client.h.aioblak.com/): public instance of the EUDIPLO Web Client for trying issuance and presentation flows. |
+| espuni | Verifier | Production | [Multi-tenant age verification as a service](https://www.espuni.com/) for online platforms subject to DSA Article 28, following the EU age verification blueprint. |
+| German EUDI Wallet Ecosystem | Issuer and verifier | Pilot | [EUDI Wallet Playground](https://playground.eudi-wallet.org/) for testing wallets of the German EUDI ecosystem and their interoperability. |
 
 **Role**: `Issuer`, `Verifier` or `Issuer and verifier`.
 
@@ -25,14 +30,13 @@ before they adopt it.
   pilot or a sandbox.
 - `Production`: serving real users in a live service.
 
-**Description**: one or two sentences on what you issue or verify and for
-whom. You may link to a public page about the service, a case study or a blog
-post.
-
 ## Add your organization
 
 1. Fork the repository and add a row to the table above, in alphabetical order
-   by organization name.
+   by organization name. In **Description**, write one or two sentences on what
+   you issue or verify and for whom, with an optional link to a public page
+   about the service, a case study or a blog post. Use absolute `https://`
+   links: the table is also shown in the documentation.
 2. Open a pull request titled `docs: add <organization> to adopters`.
 3. Open the pull request from an account that belongs to the organization, or
    say in the pull request description how we can confirm the entry, for

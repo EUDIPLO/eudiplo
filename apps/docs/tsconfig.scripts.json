@@ -8,8 +8,10 @@
   "include": [
     "scripts/generate-schema-docs.ts",
     "scripts/generate-roles-docs.ts",
+    "scripts/generate-adopters.ts",
     "scripts/schema-docs/**/*.ts",
     "scripts/roles-docs/**/*.ts",
+    "scripts/adopters-docs/**/*.ts",
     "src/components/WalletQaResults/model*.ts",
     "scripts/check-sidebar-orphans.ts"
   ]
