@@ -28,12 +28,30 @@ resolve_latest_tag() {
   [[ -n "$TAG" ]] || fail "Could not resolve the latest EUDIPLO release tag. Install the npm package instead: npm install -g @eudiplo/cli"
 }
 
+# The standalone Linux binaries are built against glibc and do not run on musl
+# systems such as Alpine Linux, not even with gcompat.
+# A glibc host may carry a musl loader too (Debian's musl package), so only a
+# host without a glibc loader counts as musl.
+is_musl() {
+  local loader found_musl=1
+  for loader in /lib/ld-linux-*.so.* /lib64/ld-linux-*.so.*; do
+    [[ -e "$loader" ]] && return 1
+  done
+  for loader in /lib/ld-musl-*.so.1; do
+    [[ -e "$loader" ]] && found_musl=0
+  done
+  return "$found_musl"
+}
+
 detect_platform() {
   OS="$(uname -s)"
   ARCH="$(uname -m)"
 
   case "$OS" in
     Linux)
+      if is_musl; then
+        fallback_to_npm_install "Standalone CLI builds need glibc and do not run on musl-based Linux such as Alpine."
+      fi
       case "$ARCH" in
         x86_64|amd64)
           ASSET="eudiplo-${TAG}-linux-x64.tar.gz"
@@ -85,6 +103,58 @@ fallback_to_npm_install() {
   npm install -g "@eudiplo/cli@${TAG#v}"
   echo "Installed @eudiplo/cli via npm"
   exit 0
+}
+
+# Prints the command that installs libatomic on this distribution, or the
+# commands for the common distribution families when it is not recognized.
+libatomic_install_commands() {
+  local os_release="$1" ids="" prefix=""
+  if [[ -r "$os_release" ]]; then
+    # shellcheck disable=SC1090
+    ids="$(. "$os_release" && echo "${ID:-} ${ID_LIKE:-}")"
+  fi
+  [[ "$(id -u)" == 0 ]] || prefix="sudo "
+
+  case " ${ids} " in
+    *" debian "*|*" ubuntu "*)
+      echo "${prefix}apt-get install -y libatomic1"
+      ;;
+    *" fedora "*|*" rhel "*|*" centos "*)
+      echo "${prefix}dnf install -y libatomic"
+      ;;
+    *" suse "*|*" opensuse "*)
+      echo "${prefix}zypper install -y libatomic1"
+      ;;
+    *)
+      echo "${prefix}apt-get install -y libatomic1   # Debian, Ubuntu"
+      echo "${prefix}dnf install -y libatomic        # Fedora, RHEL and its clones"
+      echo "${prefix}zypper install -y libatomic1    # openSUSE"
+      ;;
+  esac
+}
+
+# The standalone binary embeds the Node.js runtime, which links against shared
+# system libraries such as libatomic.so.1. Minimal cloud and container images
+# do not always ship them, so run the installed binary once and explain what is
+# missing instead of leaving the user with a loader error on first use.
+check_binary_runs() {
+  local binary="$1" output
+
+  if output="$("$binary" --version 2>&1)"; then
+    return 0
+  fi
+
+  echo >&2
+  if [[ "$output" == *"libatomic.so.1"* ]]; then
+    echo "The EUDIPLO CLI was installed, but it cannot start: the system library libatomic.so.1 is missing." >&2
+    echo "Install it, then run eudiplo --version again:" >&2
+    libatomic_install_commands /etc/os-release | sed 's/^/  /' >&2
+  else
+    echo "The EUDIPLO CLI was installed to ${binary}, but it does not start:" >&2
+    head -n 5 <<<"$output" | sed 's/^/  /' >&2
+    echo "If a shared library is missing, install it with your package manager. Otherwise install the npm package instead: npm install -g @eudiplo/cli" >&2
+  fi
+  exit 1
 }
 
 verify_archive_checksum() {
@@ -142,7 +212,14 @@ main() {
     echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
   fi
 
+  if [[ "$OS" == Linux ]]; then
+    check_binary_runs "$install_path"
+  fi
+
   echo "Run: eudiplo --help"
 }
 
-main "$@"
+# Run only when executed (also through curl | bash), not when sourced by tests.
+if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then
+  main "$@"
+fi

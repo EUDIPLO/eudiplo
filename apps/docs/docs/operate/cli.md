@@ -29,9 +29,20 @@ the installer prints the line to add to your shell profile:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-**Intel Macs and other architectures:** no standalone binary is published. The
-installer falls back to `npm install -g @eudiplo/cli`, which needs Node.js 22.12
-or newer and npm.
+On Linux, the binary needs the system library `libatomic.so.1`. Most desktop
+distributions ship it, but minimal server and container images often do not.
+The installer runs the binary once and, if the library is missing, stops with
+the command that installs it (it has already printed the `PATH` line, if one is
+needed), for example:
+
+```bash
+sudo apt-get install -y libatomic1   # Debian, Ubuntu
+sudo dnf install -y libatomic        # Fedora, RHEL and its clones
+```
+
+**Intel Macs, other architectures and musl-based Linux such as Alpine:** no
+standalone binary is published that runs there. The installer falls back to
+`npm install -g @eudiplo/cli`, which needs Node.js 22.12 or newer and npm.
 
 **Windows, or with Node.js:** use the npm package, or the Windows x64 archive
 from the [GitHub releases](https://github.com/EUDIPLO/eudiplo/releases).
