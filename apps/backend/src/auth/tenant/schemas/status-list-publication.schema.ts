@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretRefSchema } from "../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 
 /** S3 bucket names: 3 to 63 lowercase letters, digits, dots and hyphens. */
 const S3_BUCKET_PATTERN = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
@@ -87,10 +88,9 @@ export const S3StatusListPublicationSchema = z
                 "Access key ID of the credentials that may write the objects.",
             ),
         secretAccessKey: z
-            .string()
-            .min(1)
+            .union([z.string().min(1), SecretRefSchema])
             .describe(
-                "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference.",
+                'Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference. `{ "secretRef": "<id>" }` names a secret of the tenant instead, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written.',
             ),
         publicBaseUrl: z
             .string()

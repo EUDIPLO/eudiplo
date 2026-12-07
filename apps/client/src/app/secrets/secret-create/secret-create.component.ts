@@ -63,6 +63,7 @@ import {
   type Secret,
   SECRET_ID_PATTERN,
   secretIdRouteValidator,
+  clientSecretAloneValidator,
   type SecretField,
   secretFieldLabel,
   secretFieldText,
@@ -182,7 +183,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     }),
     uses: new FormControl<SecretField[]>([], {
       nonNullable: true,
-      validators: [Validators.required],
+      validators: [Validators.required, clientSecretAloneValidator],
     }),
     /** Only the listed origins, or any address (`allowAnyDestination`). */
     destinationMode: new FormControl<'origins' | 'any'>('origins', { nonNullable: true }),

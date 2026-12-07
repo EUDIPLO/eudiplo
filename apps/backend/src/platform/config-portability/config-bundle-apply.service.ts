@@ -45,6 +45,7 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import { isSecretRef } from "../secrets/domain/secret-field-value.js";
 import type { CreateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { clientSecretValue } from "./client-secret-reference.js";
@@ -172,7 +173,8 @@ export class ConfigBundleApplyService {
     /**
      * Refuses an API caller's import whose plan changes or deletes a client
      * with a role the caller neither holds nor may grant, or creates one
-     * that takes over such a client.
+     * that takes over such a client, or changes a secret that is the secret
+     * of such a client (TenantSecretService.assertMayChange).
      */
     async assertCallerMayChangeClients(
         tenantId: string,
@@ -196,6 +198,16 @@ export class ConfigBundleApplyService {
                     );
                 }
             });
+        for (const item of plan.items) {
+            if (item.kind === "Secret" && item.action === "update")
+                checks.push(
+                    this.tenantSecrets.assertMayChange(
+                        tenantId,
+                        item.id,
+                        callerRoles,
+                    ),
+                );
+        }
         // All checks run; the refusal reported is the first in plan order.
         const refused = (await Promise.allSettled(checks)).find(
             (check) => check.status === "rejected",
@@ -354,6 +366,22 @@ export class ConfigBundleApplyService {
             .sort(
                 (left, right) => this.order(left.kind) - this.order(right.kind),
             );
+        // Secrets this apply writes after the tenant document (import phase
+        // 5 after 0), which its publication target may name: the plan
+        // judged the target by them.
+        const laterSecrets = new Set(
+            ordered
+                .filter((document) => {
+                    const action = items.get(
+                        `Secret/${resourceId(document)}`,
+                    )?.action;
+                    return (
+                        document.kind === "Secret" &&
+                        (action === "create" || action === "update")
+                    );
+                })
+                .map((document) => resourceId(document)),
+        );
         for (const input of ordered) {
             const { document } = this.migrationService.upgradeFile(input);
             // As in the plan: a whole ${NAME} in a secret field is the
@@ -384,7 +412,11 @@ export class ConfigBundleApplyService {
                 sourceHash: documentSourceHash(document),
             };
             if (write && document.kind === "Tenant") {
-                await this.assertTenantDocument(tenantId, document);
+                await this.assertTenantDocument(
+                    tenantId,
+                    document,
+                    laterSecrets,
+                );
                 // These writes share a database, so commit the config and ownership together.
                 add(
                     {
@@ -667,7 +699,10 @@ export class ConfigBundleApplyService {
                             resourceId(document),
                             spec.secret,
                         )
-                      : undefined;
+                      : // A secret of the tenant, which the client names.
+                        isSecretRef(spec.secret)
+                        ? { secretRef: spec.secret.secretRef }
+                        : undefined;
                 delete spec.secret;
                 const client = {
                     ...spec,
@@ -685,6 +720,8 @@ export class ConfigBundleApplyService {
                             await this.clientsProvider.rotateClientSecret(
                                 tenantId,
                                 resourceId(document),
+                                // The document replaces a named secret.
+                                { replaceNamed: true },
                             );
                         return {
                             kind: "Client",
@@ -706,7 +743,7 @@ export class ConfigBundleApplyService {
                         secret,
                     });
                 }
-                return generated && secret
+                return generated && typeof secret === "string"
                     ? {
                           kind: "Client",
                           id: resourceId(document),
@@ -1037,9 +1074,13 @@ export class ConfigBundleApplyService {
 
     /**
      * Checks the status list publication target of a Tenant document: the
-     * endpoint against the outbound URL policy and a secret reference
-     * against the secret policy.
+     * endpoint against the outbound URL policy, a secret reference against
+     * the secret policy and a named secret of the tenant against its `uses`
+     * and `destinations`.
      *
+     * @param laterSecrets secrets the apply writes after this document, which
+     * its publication target may name although the tenant does not have
+     * them yet
      * @throws BadRequestException naming the field
      * @throws ConflictException when a list served from the target would
      * lose its URI
@@ -1047,6 +1088,7 @@ export class ConfigBundleApplyService {
     private async assertTenantDocument(
         tenantId: string,
         document: ConfigDocument,
+        laterSecrets: ReadonlySet<string> = new Set(),
     ): Promise<void> {
         const target = (document.spec as { statusListPublication?: unknown })
             .statusListPublication;
@@ -1055,6 +1097,7 @@ export class ConfigBundleApplyService {
                 tenantId,
                 target as StatusListPublication,
                 "spec.statusListPublication",
+                { later: (id) => laterSecrets.has(id) },
             );
     }
 

@@ -80,8 +80,14 @@ describe("namedSecretUses", () => {
                 "acme",
             ),
         ).toEqual([]);
+        expect(namedSecretUses("Client", { secret: "literal" }, "acme")).toEqual(
+            [],
+        );
         expect(
-            namedSecretUses("Client", { secret: { secretRef: "x" } }, "acme"),
+            namedSecretUses("Tenant", { statusListPublication: null }, "acme"),
+        ).toEqual([]);
+        expect(
+            namedSecretUses("KeyChain", { secret: { secretRef: "x" } }, "acme"),
         ).toEqual([]);
         expect(namedSecretUses("IssuanceConfig", null, "acme")).toEqual([]);
     });
@@ -142,6 +148,50 @@ describe("namedSecretUses", () => {
                     scope: tenant,
                     field: "KmsConfig:providers.*.authorizeAuthData.*.value",
                     destination: "https://csc.example",
+                },
+            },
+        ]);
+    });
+    it("finds a client secret that names a secret, sent nowhere", () => {
+        expect(
+            namedSecretUses(
+                "Client",
+                { roles: ["issuance:offer"], secret: { secretRef: "api" } },
+                "acme",
+            ),
+        ).toEqual([
+            {
+                path: "/spec/secret",
+                value: { secretRef: "api" },
+                use: {
+                    scope: { type: "tenant", tenantId: "acme" },
+                    field: "Client:secret",
+                },
+            },
+        ]);
+    });
+    it("finds the publication key that names a secret, sent to the endpoint", () => {
+        expect(
+            namedSecretUses(
+                "Tenant",
+                {
+                    name: "Acme",
+                    statusListPublication: {
+                        type: "s3",
+                        endpoint: "https://s3.example/path",
+                        secretAccessKey: { secretRef: "s3" },
+                    },
+                },
+                "acme",
+            ),
+        ).toEqual([
+            {
+                path: "/spec/statusListPublication/secretAccessKey",
+                value: { secretRef: "s3" },
+                use: {
+                    scope: { type: "tenant", tenantId: "acme" },
+                    field: "Tenant:statusListPublication.secretAccessKey",
+                    destination: "https://s3.example/path",
                 },
             },
         ]);

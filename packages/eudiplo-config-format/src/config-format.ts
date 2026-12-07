@@ -241,7 +241,9 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * then stops at the v2 -> v3 step, which asks for the scheme. A file that
  * names a secret of the tenant (`{ "secretRef": … }`) gets the first version
  * that allows it: WebhookEndpoint v3 and AttributeProvider v2 for the API
- * key, IssuanceConfig v8 for an upstream client secret.
+ * key, IssuanceConfig v8 for an upstream client secret, ClientConfig v4 for
+ * a client secret (TenantConfig v6, which added `statusListPublication`,
+ * allows it for the publication key).
  */
 export function bareFileVersion(
     kind: ConfigResourceKind,
@@ -261,6 +263,7 @@ export function bareFileVersion(
     }
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
     if (kind === "IssuanceConfig") return namesUpstreamSecret(spec) ? 8 : 1;
+    if (kind === "Client") return holdsSecretRef(spec.secret) ? 4 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
         if ("scheme" in spec || "profile" in spec) return 3;
@@ -1237,7 +1240,8 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 3,
         to: 4,
         // v4 only accepts two more roles, issuance:approve (approval of
-        // deferred issuance) and secrets:manage: a v3 spec is a valid v4
+        // deferred issuance) and secrets:manage, and a secret that names a
+        // secret of the tenant ({ "secretRef": … }): a v3 spec is a valid v4
         // spec.
         migrate: (spec) => ({ spec }),
     },
@@ -1311,8 +1315,10 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         kind: "Tenant",
         from: 5,
         to: 6,
-        // v6 only adds the optional statusListPublication: a v5 spec is a
-        // valid v6 spec, whose status lists stay served by EUDIPLO alone.
+        // v6 only adds the optional statusListPublication, whose
+        // secretAccessKey may name a secret of the tenant
+        // ({ "secretRef": … }): a v5 spec is a valid v6 spec, whose status
+        // lists stay served by EUDIPLO alone.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -103,3 +103,4 @@ export { AddTenantStatusListPublication1788400000001 } from "./1788400000001-Add
 export { AddSignedMetadataToIssuanceConfig1788500000000 } from "./1788500000000-AddSignedMetadataToIssuanceConfig.js";
 export { AddTenantSecret1788600000000 } from "./1788600000000-AddTenantSecret.js";
 export { AddTenantKmsProviders1788700000000 } from "./1788700000000-AddTenantKmsProviders.js";
+export { AddClientSecretRef1788800000000 } from "./1788800000000-AddClientSecretRef.js";

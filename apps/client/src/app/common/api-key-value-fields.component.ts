@@ -37,11 +37,14 @@ import { fromFormQueryParams } from './return-to-form';
       class="key-sources"
       [attr.aria-label]="sourceLabel"
     >
-      <mat-radio-button value="value">Enter a value</mat-radio-button>
-      <mat-radio-button value="secret">Use a secret</mat-radio-button>
+      <mat-radio-button value="value">{{ valueChoiceLabel }}</mat-radio-button>
+      <mat-radio-button value="secret">{{ secretChoiceLabel }}</mat-radio-button>
     </mat-radio-group>
 
-    @if (valueSource.value === 'value') {
+    @if (valueSource.value === 'value' && !headerValue) {
+      <!-- No value to enter, such as a client secret that EUDIPLO generates -->
+      <p class="hint">{{ valueHint }}</p>
+    } @else if (valueSource.value === 'value' && headerValue) {
       <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <!-- Not the required attribute: it would add a validator that outlives this input. -->
         <mat-label
@@ -167,7 +170,8 @@ import { fromFormQueryParams } from './return-to-form';
 })
 export class ApiKeyValueFieldsComponent {
   @Input({ required: true }) valueSource!: FormControl<AuthFormValue['authValueSource']>;
-  @Input({ required: true }) headerValue!: FormControl<string | null>;
+  /** The value field; without it, the value choice has no field, only {@link valueHint}. */
+  @Input() headerValue: FormControl<string | null> | undefined;
   @Input({ required: true }) secretRef!: FormControl<string>;
   /** Whether the loaded endpoint has a stored value, which the empty field keeps. */
   @Input() loadedStoredValue = false;
@@ -201,6 +205,10 @@ export class ApiKeyValueFieldsComponent {
   @Input() keptHint = 'Kept unless you enter a new key; enter it again for a new URL.';
   /** Further hint for a secret, such as which origins it must list. */
   @Input() secretHint = '';
+  /** Label of the choice that gives the value here. */
+  @Input() valueChoiceLabel = 'Enter a value';
+  /** Label of the choice that names a secret of the tenant. */
+  @Input() secretChoiceLabel = 'Use a secret';
   /** Name of the choice between a value and a secret. */
   @Input() sourceLabel = 'How the API key is given';
   /** Hint under a chosen secret that may go to any address. */

@@ -138,9 +138,28 @@
               "description": "Access key ID of the credentials that may write the objects."
             },
             "secretAccessKey": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference."
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "secretRef": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                      "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                    }
+                  },
+                  "required": [
+                    "secretRef"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                }
+              ],
+              "description": "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference. `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written."
             },
             "publicBaseUrl": {
               "description": "HTTPS URL under which the bucket's objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.",

@@ -383,9 +383,7 @@ test('locks a file-managed secret on the list, its page and the edit form', asyn
 
   // The list: Edit and Delete are locked and say why; Delete asks nothing.
   await page.goto('/secrets');
-  await expect(
-    page.getByText('API client: client secret (cannot name a secret yet)', { exact: true })
-  ).toBeVisible();
+  await expect(page.getByText('API client: client secret', { exact: true })).toBeVisible();
   for (const name of ['Edit secret bundled-key', 'Delete secret bundled-key']) {
     const action = page.getByRole(name.startsWith('Edit') ? 'link' : 'button', { name });
     await expect(action).not.toHaveAttribute('aria-busy', 'true');

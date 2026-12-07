@@ -21,6 +21,7 @@ import {
     restoreStatusListPublicationSecret,
     statusListKeyPrefix,
     statusListPublicationFingerprint,
+    statusListPublicationSecretRef,
     statusListPublicationSecretUse,
 } from "../../auth/tenant/status-list-publication-target.js";
 import type { TokenPayload } from "../../auth/token.decorator.js";
@@ -33,6 +34,15 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../../platform/secrets/application/secret-references.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import type { SecretUser } from "../../platform/secrets/tenant-secrets/domain/secret-user.js";
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import {
     externalStatusListUris,
@@ -107,11 +117,35 @@ export class StatusListPublicationService {
         private readonly auditLog: AuditLogService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        @Inject(SECRET_USAGE)
+        secretUsage: SecretUsage,
     ) {
         this.publishers = new Map(publishers.map((p) => [p.type, p]));
+        secretUsage.register((tenantId, secretId) =>
+            this.targetNaming(tenantId, secretId),
+        );
         statusLists.registerFirstPush((tenantId, listId) =>
             this.firstPush(tenantId, listId),
         );
+    }
+
+    /** The tenant's target, when its secret is the secret, for its `usedBy`. */
+    private async targetNaming(
+        tenantId: string,
+        secretId: string,
+    ): Promise<SecretUser[]> {
+        const target = await this.storedTarget(tenantId);
+        return statusListPublicationSecretRef(target) === secretId
+            ? [
+                  {
+                      kind: "Tenant",
+                      id: tenantId,
+                      description: "the status list publication target",
+                  },
+              ]
+            : [];
     }
 
     /** The tenant's target with a literal secret redacted, or null. */
@@ -234,9 +268,12 @@ export class StatusListPublicationService {
 
     /**
      * Checks a target before any path stores it: the endpoint against the
-     * outbound URL policy, a secret reference against the secret policy, and
+     * outbound URL policy, a secret reference against the secret policy, a
+     * named secret of the tenant against its `uses` and `destinations`, and
      * that every list served from the target keeps its URI.
      *
+     * @param options.later secrets stored after the target, as by a bundle
+     * that brings both (assertStatusListPublicationTarget)
      * @throws BadRequestException naming the field
      * @throws ConflictException when a served list would lose its URI
      */
@@ -244,13 +281,15 @@ export class StatusListPublicationService {
         tenantId: string,
         target: StatusListPublication,
         path?: string,
+        options: { later?: (secretId: string) => boolean } = {},
     ): Promise<void> {
         await assertStatusListPublicationTarget(
-            this.secrets,
+            this.secretValues,
             this.outbound,
             tenantId,
             target,
             path,
+            options,
         );
         const stranded = await this.strandedLists(tenantId, target);
         if (stranded.length > 0) {
@@ -519,7 +558,9 @@ export class StatusListPublicationService {
                 );
             }
             const objects = await this.objects(target, list, now);
-            const secret = await this.secrets.valueOf(
+            // A named secret is read and checked again at every push, so a
+            // replaced secret is used at once.
+            const secret = await this.secretValues.valueOf(
                 target.secretAccessKey,
                 statusListPublicationSecretUse(tenantId, target),
             );

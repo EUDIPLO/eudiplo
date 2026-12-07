@@ -1,3 +1,7 @@
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,10 +33,6 @@ import {
     sourceInScope,
 } from "../../platform/config-portability/config-ownership.service.js";
 import {
-    SECRET_REFERENCES,
-    type SecretReferences,
-} from "../../platform/secrets/application/secret-references.js";
-import {
     TENANT_VARIABLE_NAMESPACES,
     TenantVariableNamespaceRegistry,
 } from "../../platform/secrets/application/tenant-variable-namespaces.js";
@@ -63,7 +63,10 @@ import type {
 } from "./schemas/create-tenant.schema.js";
 import { ImportTenantSchema } from "./schemas/create-tenant.schema.js";
 import type { StatusListPublication } from "./schemas/status-list-publication.schema.js";
-import { assertStatusListPublicationTarget } from "./status-list-publication-target.js";
+import {
+    assertStatusListPublicationTarget,
+    statusListPublicationSecretRef,
+} from "./status-list-publication-target.js";
 
 @Injectable()
 export class TenantService implements OnModuleInit, OnApplicationBootstrap {
@@ -84,8 +87,8 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         private readonly configMigrationService: ConfigMigrationService,
         private readonly configImportModeService: ConfigImportModeService,
         private readonly keyChainService: KeyChainService,
-        @Inject(SECRET_REFERENCES)
-        private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
         private readonly outboundUrlPolicy: OutboundUrlPolicyService,
         @Inject(TENANT_VARIABLE_NAMESPACES)
         private readonly variableNamespaces: TenantVariableNamespaceRegistry,
@@ -583,7 +586,10 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
     /**
      * Checks the status list publication target of an `info.json`: its
      * endpoint against the outbound URL policy, a secret reference against
-     * the secret policy.
+     * the secret policy, and a secret of the tenant it names against the
+     * secret's `uses` and `destinations`. The folder's secrets are imported
+     * after `info.json`, so one the tenant does not have yet passes; every
+     * push checks it again.
      *
      * @throws BadRequestException naming the field
      */
@@ -591,13 +597,16 @@ export class TenantService implements OnModuleInit, OnApplicationBootstrap {
         tenantId: string,
         target: StatusListPublication | undefined,
     ): Promise<void> {
-        if (target)
-            await assertStatusListPublicationTarget(
-                this.secrets,
-                this.outboundUrlPolicy,
-                tenantId,
-                target,
-            );
+        if (!target) return;
+        const named = statusListPublicationSecretRef(target);
+        await assertStatusListPublicationTarget(
+            this.secretValues,
+            this.outboundUrlPolicy,
+            tenantId,
+            target,
+            undefined,
+            { later: (id) => id === named },
+        );
     }
 
     private sanitizeTenantForLog(tenant: TenantData): Record<string, unknown> {

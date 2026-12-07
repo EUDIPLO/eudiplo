@@ -80,6 +80,19 @@ export class TenantSecretService {
         return this.usage.usedBy(tenantId, id);
     }
 
+    /**
+     * Refuses a caller who may not change the secret: one that may not
+     * grant the roles of a client whose secret it is, who could otherwise
+     * set its value and sign in as that client.
+     */
+    assertMayChange(
+        tenantId: string,
+        id: string,
+        callerRoles: readonly string[],
+    ): Promise<void> {
+        return this.usage.assertMayChange(tenantId, id, callerRoles);
+    }
+
     async create(
         tenantId: string,
         input: CreateSecret,
@@ -129,6 +142,8 @@ export class TenantSecretService {
         requestMeta?: AuditLogRequestMeta,
     ): Promise<TenantSecret> {
         const existing = await this.getById(tenantId, id);
+        if (actorToken)
+            await this.assertMayChange(tenantId, id, actorToken.roles ?? []);
         const { spec, value } = await this.readSpec(tenantId, input);
         const now = new Date();
         let nextValue: string | null | undefined;
@@ -159,6 +174,7 @@ export class TenantSecretService {
             },
             nextValue,
         );
+        await this.usage.replaced(tenantId, id);
         if (actorToken) {
             const before = describeForLog(existing);
             const after = describeForLog(saved);

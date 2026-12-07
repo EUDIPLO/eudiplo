@@ -162,18 +162,15 @@
               </button>
             }
             @if (rotatesSecrets) {
+              @let rotateLock = rotateDeniedHint(client);
               <button
                 matIconButton
-                [disabled]="!manageable"
+                [disabled]="!!rotateLock"
                 disabledInteractive
                 [matTooltip]="
-                  manageable
-                    ? 'Rotate Secret - Generate a new secret (invalidates current)'
-                    : manageDeniedHint
+                  rotateLock || 'Rotate Secret - Generate a new secret (invalidates current)'
                 "
-                [attr.aria-label]="
-                  manageable ? 'Rotate Secret' : 'Rotate Secret: ' + manageDeniedHint
-                "
+                [attr.aria-label]="rotateLock ? 'Rotate Secret: ' + rotateLock : 'Rotate Secret'"
                 (click)="rotateSecret(client)"
                 appConfigManaged
                 managedKind="Client"

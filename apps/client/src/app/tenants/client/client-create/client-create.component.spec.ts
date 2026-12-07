@@ -1,3 +1,4 @@
+import { type AuthMode, FrontendConfigService } from '../../../services/frontend-config.service';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -5,12 +6,13 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { client } from '@eudiplo/sdk-core';
+import { client, type SecretResponseDto } from '@eudiplo/sdk-core';
 import { of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigOwnershipService } from '../../../config-portability/config-ownership.service';
 import { ApiService } from '../../../core';
+import { SecretService } from '../../../secrets/secret.service';
 import { PresentationManagementService } from '../../../presentation/presentation-config/presentation-management.service';
 import { JwtService } from '../../../services/jwt.service';
 import { effectiveRoles, grantHint } from '../../../services/role-grants';
@@ -207,6 +209,7 @@ describe('ClientCreateComponent config restrictions', () => {
         provideRouter([]),
         { provide: ActivatedRoute, useValue: {} },
         { provide: ApiService, useValue: { getClientId: () => 'admin' } },
+        { provide: FrontendConfigService, useValue: { authMode: 'builtin' } },
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
       ],
     })
@@ -639,6 +642,7 @@ describe('ClientCreateComponent back button', () => {
           useValue: { snapshot: { paramMap: convertToParamMap(params) } },
         },
         { provide: ApiService, useValue: { getClientId: () => 'admin' } },
+        { provide: FrontendConfigService, useValue: { authMode: 'builtin' } },
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
           provide: JwtService,
@@ -732,6 +736,7 @@ describe('ClientCreateComponent Save', () => {
         ]),
         { provide: MatSnackBar, useValue: snackBar },
         { provide: ApiService, useValue: {} },
+        { provide: FrontendConfigService, useValue: { authMode: 'builtin' } },
         { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
         {
           provide: PresentationManagementService,
@@ -977,5 +982,182 @@ describe('ClientCreateComponent create', () => {
     expect(snackBar.open).toHaveBeenCalledWith('Client created successfully', 'Close', {
       duration: 3000,
     });
+  });
+});
+
+describe('ClientCreateComponent secret', () => {
+  const named = {
+    id: 'client-key',
+    source: { type: 'stored' },
+    uses: ['Client:secret'],
+    destinations: null,
+    allowAnyDestination: true,
+  } as SecretResponseDto;
+  const bound = {
+    ...named,
+    id: 'bound-key',
+    destinations: ['https://crm.example'],
+    allowAnyDestination: false,
+  } as SecretResponseDto;
+
+  let create: ReturnType<typeof vi.fn>;
+  let dialog: MatDialog;
+  let snackBar: { open: ReturnType<typeof vi.fn> };
+
+  /**
+   * Opens the create page (or the edit page with `id`) as a caller who may list secrets, with the
+   * instance's `authMode` when given.
+   */
+  async function render(id?: string, authMode?: AuthMode) {
+    create = vi.fn(async () => ({
+      clientId: 'shop',
+      roles: ['issuance:offer'],
+      secret: { secretRef: 'client-key' },
+    }));
+    snackBar = { open: vi.fn() };
+    const getAll = vi.fn(async () => [named, bound]);
+    await TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: 'clients/create', component: ClientCreateComponent },
+          { path: 'clients/:id/edit', component: ClientCreateComponent },
+        ]),
+        { provide: MatSnackBar, useValue: snackBar },
+        { provide: ApiService, useValue: { getBaseUrl: () => 'http://backend.test' } },
+        {
+          provide: ApiClientService,
+          useValue: {
+            create,
+            getById: async () => ({
+              clientId: 'shop',
+              roles: ['issuance:offer'],
+              secret: { secretRef: 'client-key' },
+            }),
+          },
+        },
+        { provide: SecretService, useValue: { getAll } },
+        ...(authMode ? [{ provide: FrontendConfigService, useValue: { authMode } }] : []),
+        { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
+        {
+          provide: PresentationManagementService,
+          useValue: { loadConfigurations: async () => [] },
+        },
+        {
+          provide: JwtService,
+          useValue: {
+            getRoles: () => ['clients:manage', 'issuance:offer', 'secrets:manage'],
+            hasRole: (role: string | string[]) =>
+              (Array.isArray(role) ? role : [role]).includes('secrets:manage'),
+            grantHint: () => '',
+            canUseConfigPortability: () => false,
+          },
+        },
+      ],
+    }).compileComponents();
+    const harness = await RouterTestingHarness.create();
+    const component = await harness.navigateByUrl(
+      id ? `/clients/${id}/edit` : '/clients/create',
+      ClientCreateComponent
+    );
+    dialog = harness.routeDebugElement!.injector.get(MatDialog);
+    vi.spyOn(dialog, 'open').mockReturnValue({
+      afterClosed: () => of(undefined),
+    } as ReturnType<MatDialog['open']>);
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      if (id) expect(component.loading).toBe(false);
+      else if (!authMode) expect(component.secretPicker.secrets).toBeDefined();
+    });
+    harness.detectChanges();
+    return { component, harness, page: harness.routeNativeElement as HTMLElement, getAll };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  it('offers to generate the secret or to use a secret of the tenant, generating by default', async () => {
+    const { component, page } = await render();
+    expect(
+      [
+        ...page.querySelectorAll(
+          'section[aria-labelledby="client-secret-heading"] mat-radio-button'
+        ),
+      ].map((radio) => radio.textContent?.trim())
+    ).toEqual(['Generate a secret', 'Use a secret of the tenant']);
+
+    component.clientForm.patchValue({ clientId: 'shop', roles: ['issuance:offer'] });
+    await component.onSubmit();
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0][0]).not.toHaveProperty('secret');
+  });
+
+  it('names a secret of the tenant and opens no secret dialog, as nothing is generated', async () => {
+    const { component, harness, page } = await render();
+    component.clientForm.patchValue({
+      clientId: 'shop',
+      roles: ['issuance:offer'],
+      secretSource: 'secret',
+      secretRef: 'client-key',
+    });
+    harness.detectChanges();
+    // Only the secrets the field may use are offered, and the page says where it works.
+    expect(component.secretPicker.options.map((secret) => secret.id)).toEqual([
+      'client-key',
+      'bound-key',
+    ]);
+    expect(page.textContent).toContain('This works only with the built-in authorization server');
+
+    await component.onSubmit();
+
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: 'shop', secret: { secretRef: 'client-key' } })
+    );
+    expect(dialog.open).not.toHaveBeenCalled();
+    expect(snackBar.open).toHaveBeenCalledWith('Client created successfully', 'Close', {
+      duration: 3000,
+    });
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalled();
+  });
+
+  it('refuses a secret that does not allow any address and sends nothing', async () => {
+    const { component, harness, page } = await render();
+    component.clientForm.patchValue({
+      clientId: 'shop',
+      roles: ['issuance:offer'],
+      secretSource: 'secret',
+      secretRef: 'bound-key',
+    });
+    harness.detectChanges();
+
+    expect(component.secretRefError).toBe(
+      'Secret "bound-key" must allow any address: API client: client secret is sent to no address with an origin. Edit the secret first.'
+    );
+    expect(page.querySelector('mat-error')?.textContent).toContain('must allow any address');
+    await component.onSubmit();
+    expect(create).not.toHaveBeenCalled();
+
+    // Back to a generated secret, the named one no longer matters.
+    component.clientForm.patchValue({ secretSource: 'value' });
+    expect(component.clientForm.valid).toBe(true);
+  });
+
+  it('offers no secret choice with Keycloak, which keeps its own copy of the secret', async () => {
+    const { component, page, getAll } = await render(undefined, 'keycloak');
+    expect(page.querySelector('#client-secret-heading')).toBeNull();
+    expect(getAll).not.toHaveBeenCalled();
+
+    component.clientForm.patchValue({ clientId: 'shop', roles: ['issuance:offer'] });
+    await component.onSubmit();
+    expect(create.mock.calls[0][0]).not.toHaveProperty('secret');
+  });
+
+  it('offers no secret choice when editing, which keeps the secret', async () => {
+    const { page, getAll } = await render('shop');
+    expect(page.querySelector('#client-secret-heading')).toBeNull();
+    expect(getAll).not.toHaveBeenCalled();
   });
 });

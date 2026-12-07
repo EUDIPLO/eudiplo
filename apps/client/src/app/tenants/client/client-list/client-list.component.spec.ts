@@ -67,6 +67,7 @@ describe('ClientListComponent role limits', () => {
     showClients(component, [
       { clientId: 'offer', roles: ['issuance:offer'] },
       { clientId: 'registrar', roles: ['registrar:manage'] },
+      { clientId: 'shop', roles: ['issuance:offer'], secret: { secretRef: 'named-key' } },
     ] as ClientEntity[]);
     fixture.detectChanges();
   });
@@ -102,6 +103,21 @@ describe('ClientListComponent role limits', () => {
     expect(edit.getAttribute('aria-label')).toBe(`Edit Client: ${hint}`);
     expect(rotate.getAttribute('aria-label')).toBe(`Rotate Secret: ${hint}`);
     expectAvailable(fixture, actions(0)[0], 'Edit Client');
+  });
+
+  it('locks only Rotate for a client that names a secret of the tenant, and says why', () => {
+    const hint =
+      'This client\'s secret is the secret "named-key" of the tenant: replace that secret\'s value instead';
+    const [edit, rotate, remove] = actions(2);
+    expect([edit, rotate, remove].map(disabled)).toEqual([false, true, false]);
+    expectUnavailable(fixture, rotate, hint);
+    expect(rotate.getAttribute('aria-label')).toBe(`Rotate Secret: ${hint}`);
+
+    const rotateSecret = vi.spyOn(TestBed.inject(ApiClientService), 'rotateSecret');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    rotate.click();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(rotateSecret).not.toHaveBeenCalled();
   });
 
   it('sends nothing and goes nowhere when a locked action is clicked', () => {

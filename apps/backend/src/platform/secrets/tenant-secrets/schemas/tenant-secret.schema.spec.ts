@@ -107,6 +107,25 @@ describe("CreateSecretSchema", () => {
         ).toContain("uses.0");
         expect(issuePaths(stored({ value: "v" }))).toContain("");
     });
+
+    // A private key is named with a key reference: `d` is read once, when
+    // the key chain is imported, so a secret's checks would not apply.
+    it("refuses a client secret that is also meant for another field", () => {
+        expect(issuePaths(stored({ uses: ["Client:secret"] }))).toEqual([]);
+        expect(
+            issuePaths(stored({ uses: ["Client:secret", WEBHOOK] })),
+        ).toContain("uses");
+    });
+
+    it("refuses the private keys of key chains in uses", () => {
+        for (const field of [
+            "KeyChain:keySource.jwk.d",
+            "KeyChain:keySource.activeJwk.d",
+        ])
+            expect(issuePaths(stored({ uses: [WEBHOOK, field] }))).toContain(
+                "uses.1",
+            );
+    });
 });
 
 describe("UpdateSecretSchema", () => {

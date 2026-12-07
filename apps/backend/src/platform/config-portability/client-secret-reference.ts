@@ -1,5 +1,6 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
 import { CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
+import { clientSecretUse } from "../../auth/client/domain/client-secret-use.js";
 import type { SecretReferences } from "../secrets/application/secret-references.js";
 import {
     SecretFieldReferenceError,
@@ -56,7 +57,7 @@ export async function clientSecretValue(
     return secretFieldValue(
         secrets,
         value,
-        { scope: { type: "tenant", tenantId }, field: CLIENT_SECRET_FIELD },
+        clientSecretUse(tenantId),
         `Client '${clientId}'`,
     );
 }

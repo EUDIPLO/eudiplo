@@ -25,7 +25,16 @@ export class ClientEntity {
      */
     @ApiHideProperty()
     @Column("varchar", { nullable: true })
-    secret?: string;
+    secret?: string | null;
+
+    /**
+     * The ID of the secret of the tenant that is the client's secret, instead
+     * of a hashed `secret`. Only clients of the built-in authorization server
+     * have one: each login reads the secret's value and compares it.
+     */
+    @ApiHideProperty()
+    @Column("varchar", { nullable: true })
+    secretRef?: string | null;
 
     /**
      * The unique identifier for the tenant that the client belongs to. Only null for accounts that manage tenants, that do not belong to a client

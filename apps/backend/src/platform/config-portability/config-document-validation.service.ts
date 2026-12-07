@@ -3,7 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { z } from "zod";
 import { CreateClientSchema } from "../../auth/client/schemas/client.schema.js";
-import { UpdateTenantSchema } from "../../auth/tenant/schemas/create-tenant.schema.js";
+import { TenantDocumentSpecSchema } from "../../auth/tenant/schemas/create-tenant.schema.js";
 import { DefaultKeyChainsSchema } from "../../auth/tenant/schemas/key-chain-defaults.schema.js";
 import { KEY_CHAIN_TYPES } from "../../crypto/key/domain/key-chain-import-type.js";
 import { KeyChainImportSchema } from "../../crypto/key/schemas/key-chain.schema.js";
@@ -357,7 +357,7 @@ export class ConfigDocumentValidationService {
     ): z.ZodType | undefined {
         switch (kind) {
             case "Tenant":
-                return UpdateTenantSchema;
+                return TenantDocumentSpecSchema;
             case "Client":
                 return CreateClientSchema;
             case "KmsConfig":

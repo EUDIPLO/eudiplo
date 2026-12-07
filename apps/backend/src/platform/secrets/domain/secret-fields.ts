@@ -8,6 +8,7 @@ export const SECRET_FIELDS = [
     "AttributeProvider:auth.config.value",
     "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
     "Client:secret",
+    "Tenant:statusListPublication.secretAccessKey",
     "KmsConfig:providers.*.vaultToken",
     "KmsConfig:providers.*.secretAccessKey",
     "KmsConfig:providers.*.pin",

@@ -52,6 +52,7 @@ import { AddTenantStatusListPublication1788400000001 } from "../src/database/mig
 import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../src/database/migrations/1788500000000-AddSignedMetadataToIssuanceConfig.js";
 import { AddTenantSecret1788600000000 } from "../src/database/migrations/1788600000000-AddTenantSecret.js";
 import { AddTenantKmsProviders1788700000000 } from "../src/database/migrations/1788700000000-AddTenantKmsProviders.js";
+import { AddClientSecretRef1788800000000 } from "../src/database/migrations/1788800000000-AddClientSecretRef.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1700,6 +1701,21 @@ describe("Migration tests", () => {
                 `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
             ],
             row: `"id" = 't'`,
+        },
+    );
+
+    describeNullableColumn(
+        "AddClientSecretRef1788800000000",
+        new AddClientSecretRef1788800000000(),
+        {
+            table: "client_entity",
+            column: "secretRef",
+            entities: statusListPublicationEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "client_entity" ("clientId", "tenantId", "secret", "roles") VALUES ('app', 't', 'hash', '[]')`,
+            ],
+            row: `"clientId" = 'app'`,
         },
     );
 

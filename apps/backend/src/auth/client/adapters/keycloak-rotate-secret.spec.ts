@@ -142,3 +142,28 @@ describe("KeycloakClientsProvider.rotateClientSecret", () => {
         expect(kc.clients.generateNewClientSecret).not.toHaveBeenCalled();
     });
 });
+
+describe("KeycloakClientsProvider and secrets of the tenant", () => {
+    // Keycloak checks the logins with its own copy of the secret, which a
+    // replaced secret of the tenant would not reach.
+    it("refuses a client secret that names a secret of the tenant", async () => {
+        const { clients, kc } = provider({
+            mirror: { clientId: "app", tenantId: "tenant-1" },
+            kcClient: { id: "kc-app", attributes: { tenant_id: ["tenant-1"] } },
+        });
+
+        await expect(
+            clients.addClient("tenant-1", {
+                clientId: "app",
+                roles: ["issuance:offer" as never],
+                secret: { secretRef: "api-client" },
+            }),
+        ).rejects.toThrow("only with the built-in authorization server");
+        await expect(
+            clients.setClientSecret("tenant-1", "app", {
+                secretRef: "api-client",
+            }),
+        ).rejects.toThrow("only with the built-in authorization server");
+        expect(kc.clients.find).not.toHaveBeenCalled();
+    });
+});

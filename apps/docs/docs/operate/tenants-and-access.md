@@ -117,6 +117,18 @@ once ([revoke access](#revoke-access)).
 Client IDs may contain letters, digits, `.`, `_`, `:` and `-`, and are unique
 across all tenants: an ID that is already taken answers `409`.
 
+With the built-in server, the secret can instead be a
+[secret of the tenant](secrets.md#use-a-secret-in-a-field), for example one
+read from Vault: send `"secret": { "secretRef": "shop-backend-secret" }`.
+The secret's `uses` must list `Client:secret` and it must allow any
+destination, as the value is sent nowhere. The client then stores no secret
+of its own: each login reads the secret's value and compares it, so a
+replaced value takes effect at the next login. The response has no
+`clientSecret`, and `GET /api/client/:id` shows the `secretRef`.
+`POST /api/client/:id/rotate-secret` answers `409` for such a client: change
+the secret's value instead. With Keycloak, which keeps its own copy of the
+secret, a `secretRef` is refused with `400`.
+
 `allowedIssuanceConfigs` limits the credential configuration IDs the client may
 put in offers, `allowedPresentationConfigs` the presentation configurations it
 may request. Other IDs are rejected with `403`. A missing or `null` list allows
@@ -262,7 +274,13 @@ client's tokens at once, also a token requested while the secret changed:
   secret in the file.
 
 Importing the secret the client already has keeps its tokens, also when the
-startup import in `upsert` or `replace` mode re-creates the client. To change a
+startup import in `upsert` or `replace` mode re-creates the client; so does
+naming the same secret of the tenant again. A client whose secret names a
+secret of the tenant loses its tokens when that secret is replaced through
+`PUT /api/secrets/{id}` or a bundle. A value that changes in the secret's
+`env` or `vault` source is used from the next login, but the tokens the
+client has stay valid until they expire (24 hours); replace the secret in
+EUDIPLO, or delete the client, to end them at once. To change a
 secret without interrupting an integration, create a second client, switch the
 integration to it, then delete the first one.
 

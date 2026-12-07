@@ -105,7 +105,8 @@ export class ClientController {
      * their tenant whose roles they hold or may grant.
      *
      * With the built-in authorization server, tokens issued with the old secret
-     * are rejected at once (HTTP 401).
+     * are rejected at once (HTTP 401). A client whose secret names a secret of
+     * the tenant answers 409: its secret changes with that secret.
      *
      * @param id
      * @param user
@@ -115,6 +116,11 @@ export class ClientController {
     @Secured([Role.Clients, Role.Tenants], { tenant: "optional" })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
     @ApiResponse({ status: 404, description: "Client not found" })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The client's secret names a secret of the tenant: replace the value of that secret instead",
+    })
     @Post(":id/rotate-secret")
     async rotateClientSecret(
         @Param("id") id: string,
@@ -186,6 +192,11 @@ export class ClientController {
     @ApiOperation({ summary: "Create a new client" })
     @ApiBody({ type: CreateClientDto })
     @ApiResponse({ status: 201, type: CreatedClientResponseDto })
+    @ApiResponse({
+        status: 400,
+        description:
+            "`secret` names a secret of the tenant that does not exist, whose `uses` do not list `Client:secret` or that does not allow any destination, or EUDIPLO uses Keycloak, which keeps its own copy of the secret",
+    })
     @ApiResponse({
         status: 403,
         description: `${GRANT_DENIED_DESCRIPTION}. ${TAKEOVER_DENIED_DESCRIPTION}`,

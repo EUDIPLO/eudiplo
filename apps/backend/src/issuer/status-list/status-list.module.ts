@@ -1,3 +1,4 @@
+import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -44,6 +45,7 @@ import { SubjectKeyService } from "./subject-key.service.js";
         CryptoModule,
         AuditLogModule,
         SecretsModule,
+        TenantSecretModule,
         OutboundUrlPolicyModule,
         TypeOrmModule.forFeature([
             StatusMapping,

@@ -1,4 +1,6 @@
 import type { ConfigResourceKind } from "@eudiplo/config-format";
+import { clientSecretUse } from "../../auth/client/domain/client-secret-use.js";
+import { statusListPublicationSecretUse } from "../../auth/tenant/status-list-publication-target.js";
 import {
     kmsCredentialUse,
     kmsSecretRefCredentials,
@@ -28,8 +30,10 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
  * (`{ "secretRef": "<id>" }`), with the use the storing service checks: the
  * API key of a webhook endpoint or attribute provider, sent to `url`, the
  * upstream client secret of a chained authorization server, sent to its
- * `issuer`, and the credentials of the tenant's own KMS providers, sent to
- * the address their destination setting names (kmsCredentialUse). For a
+ * `issuer`, the credentials of the tenant's own KMS providers, sent to
+ * the address their destination setting names (kmsCredentialUse), the secret
+ * of a client, sent nowhere, and the secret access key of the tenant's
+ * status list publication target, sent to its `endpoint`. For a
  * `KmsConfig`, pass the spec with its placeholders resolved, as the KMS
  * service checks it.
  */
@@ -51,6 +55,34 @@ export function namedSecretUses(
                     { kind, tenantId },
                     typeof spec.url === "string" ? spec.url : "",
                 ),
+            },
+        ];
+    }
+    if (kind === "Client") {
+        if (!isSecretRef(spec.secret)) return [];
+        return [
+            {
+                path: "/spec/secret",
+                value: spec.secret,
+                use: clientSecretUse(tenantId),
+            },
+        ];
+    }
+    if (kind === "Tenant") {
+        const target = isObject(spec.statusListPublication)
+            ? spec.statusListPublication
+            : {};
+        if (!isSecretRef(target.secretAccessKey)) return [];
+        return [
+            {
+                path: "/spec/statusListPublication/secretAccessKey",
+                value: target.secretAccessKey,
+                use: statusListPublicationSecretUse(tenantId, {
+                    endpoint:
+                        typeof target.endpoint === "string"
+                            ? target.endpoint
+                            : "",
+                }),
             },
         ];
     }
