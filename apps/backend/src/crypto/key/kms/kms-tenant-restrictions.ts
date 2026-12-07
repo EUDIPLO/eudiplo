@@ -1,4 +1,5 @@
 import { isAbsolute, normalize } from "node:path";
+import { kmsTenantFileTenantsIssues } from "@eudiplo/config-format/kms-catalogue.js";
 import type { ValidationIssue } from "../../../shared/common/zod/zod-schema.util.js";
 import type {
     KmsConfig,
@@ -100,6 +101,7 @@ export const KMS_TENANT_RESTRICTION_CODES: readonly string[] = [
     "missing_aws_credentials",
     "refused_request_path",
     "refused_outbound_url",
+    "refused_catalogue_setting",
 ];
 
 /**
@@ -184,6 +186,9 @@ function valueAt(node: unknown, path: string): unknown {
  *   authenticate the backend, as a provider of its own, and use every key it
  *   holds.
  *
+ * - `tenants` assigns a provider of the global file, the operator's KMS
+ *   catalogue, to tenants; a tenant file cannot assign providers.
+ *
  * It also reports a path setting that leaves the provider's `baseUrl`
  * ({@link kmsPathLeavesBaseUrl}). The adapters refuse that for every file;
  * reported here, the API answers 400 before anything is stored.
@@ -194,7 +199,9 @@ export function findTenantKmsRestrictionIssues(
     config: KmsConfig,
     allowed: TenantKmsAllowances,
 ): ValidationIssue[] {
-    const issues: ValidationIssue[] = [];
+    const issues: ValidationIssue[] = kmsTenantFileTenantsIssues(config).map(
+        (issue) => ({ ...issue, code: "refused_catalogue_setting" }),
+    );
     for (const [index, provider] of config.providers.entries()) {
         for (const field of kmsServerFileFields(provider)) {
             const file = valueAt(provider, field);
@@ -251,4 +258,15 @@ export function findTenantKmsRestrictionIssues(
         }
     }
     return issues;
+}
+
+/**
+ * Why the keys of a key chain on a provider of the global `kms.json` that is
+ * not assigned to its tenant cannot be used.
+ */
+export function kmsProviderNotAssignedMessage(
+    providerId: string,
+    tenantId: string,
+): string {
+    return `KMS provider '${providerId}' of the global kms.json is not assigned to tenant '${tenantId}': its tenants do not list the tenant, so the keys of the tenant's key chains on it cannot be used. The operator adds the tenant to the provider's tenants to use them again.`;
 }

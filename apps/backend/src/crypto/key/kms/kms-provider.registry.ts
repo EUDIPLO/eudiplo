@@ -37,6 +37,7 @@ import {
     kmsCredentialUse,
 } from "./kms-credential-references.js";
 import { KmsCryptoProvider } from "./kms-crypto-provider.js";
+import { kmsProviderNotAssignedMessage } from "./kms-tenant-restrictions.js";
 
 const DEFAULT_PROVIDER_ID = "db";
 
@@ -167,6 +168,39 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
     /** Resolve an adapter by provider id. Throws if not registered. */
     resolve(providerId?: string, tenantId?: string): KmsAdapter {
         return this.adapterOf(this.getBundle(tenantId), providerId);
+    }
+
+    /**
+     * Resolve the adapter of a key chain the tenant already has. Like
+     * resolve, but when the key chain's provider is one of the global
+     * `kms.json` whose `tenants` no longer list the tenant, the error says
+     * so: the key chain was created while the tenant was assigned to it, so
+     * naming the provider discloses nothing new.
+     */
+    resolveForKeyChain(keyChain: {
+        kmsProvider: string;
+        tenantId: string;
+    }): KmsAdapter {
+        try {
+            return this.resolve(keyChain.kmsProvider, keyChain.tenantId);
+        } catch (error) {
+            if (
+                error instanceof BadRequestException &&
+                keyChain.kmsProvider &&
+                this.kmsConfig.isUnassignedCatalogueProvider(
+                    keyChain.kmsProvider,
+                    keyChain.tenantId,
+                )
+            ) {
+                throw new BadRequestException(
+                    kmsProviderNotAssignedMessage(
+                        keyChain.kmsProvider,
+                        keyChain.tenantId,
+                    ),
+                );
+            }
+            throw error;
+        }
     }
 
     private adapterOf(

@@ -385,6 +385,21 @@ describe("portable schema identity and migrations", () => {
             2,
         ],
         ["KmsConfig", { providers: [{ id: "db", type: "db" }] }, 1],
+        [
+            "KmsConfig",
+            {
+                providers: [
+                    { id: "db", type: "db" },
+                    {
+                        id: "hsm",
+                        type: "pkcs11",
+                        algorithms: ["ES256"],
+                        tenants: ["tenant-a"],
+                    },
+                ],
+            },
+            3,
+        ],
         ["Tenant", { name: "Demo", defaultKeyChains: { access: "access" } }, 3],
         ["Tenant", { name: "Demo", defaultAccessKeyChainId: "access" }, 2],
         ["Tenant", { name: "Demo" }, 1],
@@ -1573,7 +1588,7 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("upgrades a v1 KMS configuration to v2 unchanged", () => {
+    it("upgrades a v1 KMS configuration to v3 unchanged", () => {
         const v1 = {
             $schema: schemaUrl("KmsConfig", 1),
             metadata: { generation: 1 },
@@ -1581,9 +1596,41 @@ describe("portable schema identity and migrations", () => {
         };
         const result = migrateDocument(v1, validateConfigDocument);
         expect(result.issues).toEqual([]);
-        expect(result.migrations).toEqual(["kms-config-v2-algorithms"]);
-        expect(result.document.$schema).toBe(schemaUrl("KmsConfig", 2));
+        expect(result.migrations).toEqual([
+            "kms-config-v2-algorithms",
+            "kms-config-v3-tenants",
+        ]);
+        expect(result.document.$schema).toBe(schemaUrl("KmsConfig", 3));
         expect(result.document.spec).toEqual(v1.spec);
+        expect(
+            migrateDocument(result.document, validateConfigDocument).migrations,
+        ).toEqual([]);
+    });
+
+    it("upgrades a v2 KMS configuration to v3 unchanged", () => {
+        const v2 = {
+            $schema: schemaUrl("KmsConfig", 2),
+            metadata: { generation: 2 },
+            spec: {
+                defaultProvider: "vault",
+                providers: [
+                    { id: "db", type: "db" },
+                    {
+                        id: "vault",
+                        type: "vault",
+                        vaultUrl: "${VAULT_URL}",
+                        vaultToken: "${VAULT_TOKEN}",
+                        algorithms: ["ES256", "ES384"],
+                    },
+                ],
+            },
+        };
+        const result = migrateDocument(v2, validateConfigDocument);
+        expect(result.issues).toEqual([]);
+        expect(result.migrations).toEqual(["kms-config-v3-tenants"]);
+        expect(result.document.$schema).toBe(schemaUrl("KmsConfig", 3));
+        expect(result.document.spec).toEqual(v2.spec);
+        expect(result.document.metadata).toEqual(v2.metadata);
         expect(
             migrateDocument(result.document, validateConfigDocument).migrations,
         ).toEqual([]);
@@ -2023,6 +2070,31 @@ describe("portable schema identity and migrations", () => {
         expect(
             validateConfigDocument(
                 normalizeDocument({ $schema: schemaUrl("KmsConfig", 1), spec }),
+            ).length,
+        ).toBeGreaterThan(0);
+    });
+
+    it("accepts provider tenants only from KMS configuration v3 on", () => {
+        const spec = {
+            providers: [
+                { id: "db", type: "db" },
+                {
+                    id: "hsm",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: "${VAULT_TOKEN}",
+                    tenants: ["tenant-a"],
+                },
+            ],
+        };
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("KmsConfig", 3), spec }),
+            ),
+        ).toEqual([]);
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("KmsConfig", 2), spec }),
             ).length,
         ).toBeGreaterThan(0);
     });

@@ -95,6 +95,13 @@ describe("KmsKeyOwnershipService", () => {
                 getConfig: () => ({
                     providers: options.global ?? [vault("shared")],
                 }),
+                getCatalogue: (tenantId: string) => ({
+                    providers: (options.global ?? [vault("shared")]).filter(
+                        (provider) =>
+                            !provider.tenants ||
+                            provider.tenants.includes(tenantId),
+                    ),
+                }),
                 getTenantFile: () => {
                     if (options.storedThrows) {
                         throw new Error("expected a KmsConfig document");

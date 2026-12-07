@@ -333,7 +333,10 @@ describe("KeyChainService creation of the authorization server key chain", () =>
             findOneByOrFail: vi.fn(async () => ({ id: "tenant", name: "t" })),
         };
         svc.configService = { getOrThrow: () => "https://issuer.example" };
-        svc.kmsRegistry = { resolve: () => adapter };
+        svc.kmsRegistry = {
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
+        };
         svc.certBuilder = { createSelfSignedCert: vi.fn(async () => "PEM") };
         svc.keyChainRepository = {
             findOne: vi.fn(async () => null),
