@@ -4352,8 +4352,8 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
-            "description": "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters."
+            "pattern": "^(?!(?:create)$)[a-z0-9][a-z0-9_-]{0,62}$",
+            "description": "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters. `create` is reserved."
           },
           "description": {
             "anyOf": [

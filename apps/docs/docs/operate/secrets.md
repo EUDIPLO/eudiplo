@@ -31,7 +31,10 @@ curl -X POST https://eudiplo.example.com/api/secrets \
 <SchemaReference name="secret" mode="table" />
 
 A second secret with the same `id` is answered with `409`. The `id` cannot
-be changed.
+be changed. The ID `create` is reserved, because the Web Client opens
+`/secrets/create` as the create form: the API answers `400`, a bundle plan
+blocks the document and gives the reason, and a tenant folder with such a
+file does not import.
 
 ## Sources
 
@@ -206,6 +209,8 @@ define a secret and name it.
   the import (`SECRET_IN_USE`). A secret created through the API stays.
 - A secret that a tenant folder manages cannot be changed through the API
   until it is [detached](configuration-as-code.md).
+- An import writes no `secret_*` entry; the
+  [audit log](logging.md#audit-log) records the import itself.
 
 ## What the API returns
 
