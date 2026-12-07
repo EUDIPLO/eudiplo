@@ -904,18 +904,8 @@ export class WalletAttestationService {
         try {
             const x5c = this.revocationListChain(revocationList);
 
-            // Extract public key from x5c and verify signature
             if (!x5c || x5c.length === 0) {
-                // If no x5c in status list, we can't verify against trust chain
-                // Accept if no trust validation is configured. An identifier
-                // list must carry x5chain (EAA-6.2.10.1-08) in any case.
-                if (!matchedEntity && revocationList.type === "statusList") {
-                    return true;
-                }
-                this.logger.warn(
-                    `${revocationList.type === "statusList" ? "Status list JWT missing x5c header" : "Identifier list missing protected x5chain header"} - cannot verify against trust chain`,
-                );
-                return false;
+                return this.acceptWithoutChain(revocationList, matchedEntity);
             }
 
             const sigOk = await this.revocationListSignatureValid(
@@ -991,6 +981,25 @@ export class WalletAttestationService {
             );
             return false;
         }
+    }
+
+    /**
+     * Whether a revocation list without certificate chain is accepted: a
+     * status list JWT without `x5c` only when no trust validation is
+     * configured (no matched entity); an identifier list never, as it must
+     * carry `x5chain` (EAA-6.2.10.1-08).
+     */
+    private acceptWithoutChain(
+        revocationList: ProviderRevocationList,
+        matchedEntity: MatchedTrustedEntity | null,
+    ): boolean {
+        if (!matchedEntity && revocationList.type === "statusList") {
+            return true;
+        }
+        this.logger.warn(
+            `${revocationList.type === "statusList" ? "Status list JWT missing x5c header" : "Identifier list missing protected x5chain header"} - cannot verify against trust chain`,
+        );
+        return false;
     }
 
     /**

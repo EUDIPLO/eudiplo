@@ -138,10 +138,13 @@ export function parseIdentifierListReference(
             "The identifier_list claim has no uri that is an absolute URI",
         );
     }
-    const unpadded =
+    let unpadded =
         typeof entry.id === "string" && BASE64.test(entry.id)
-            ? entry.id.replace(/=+$/, "")
+            ? entry.id
             : undefined;
+    while (unpadded?.endsWith("=")) {
+        unpadded = unpadded.slice(0, -1);
+    }
     if (!unpadded || unpadded.length % 4 === 1) {
         throw new MalformedStatusReferenceError(
             "The identifier_list claim has no id that is a base64url string",
