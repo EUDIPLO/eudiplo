@@ -39,8 +39,11 @@ export function removedSettingError(
     env: Record<string, unknown>,
 ): string | undefined {
     const set = Object.keys(REMOVED_SETTINGS).filter((key) => {
-        if (env[key] === undefined) return false;
-        const value = String(env[key]).trim();
+        const raw = env[key];
+        if (raw === undefined || raw === null) return false;
+        const value = (
+            typeof raw === "string" ? raw : JSON.stringify(raw)
+        ).trim();
         return (
             value !== "" && !GRANTED_NOTHING[key]?.includes(value.toLowerCase())
         );

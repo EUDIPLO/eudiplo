@@ -987,18 +987,20 @@ export class ConfigBundleService {
             // it may hold placeholders, but no host-bound setting, which only
             // the global kms.json may hold, and no provider may take the id
             // of one of the catalogue.
-            const refusedSetting =
-                result.document.kind === "KmsConfig" && !skipped
-                    ? startupFolder
-                        ? await this.kmsTenantConfigService.refusedFolderSetting(
-                              tenantId,
-                              result.document.spec,
-                          )
-                        : await this.kmsTenantConfigService.refusedSetting(
-                              tenantId,
-                              result.document.spec,
-                          )
-                    : undefined;
+            let refusedSetting: Awaited<
+                ReturnType<KmsTenantConfigService["refusedSetting"]>
+            >;
+            if (result.document.kind === "KmsConfig" && !skipped) {
+                refusedSetting = startupFolder
+                    ? await this.kmsTenantConfigService.refusedFolderSetting(
+                          tenantId,
+                          result.document.spec,
+                      )
+                    : await this.kmsTenantConfigService.refusedSetting(
+                          tenantId,
+                          result.document.spec,
+                      );
+            }
             if (refusedSetting) {
                 itemIssues.push({
                     severity: "error",

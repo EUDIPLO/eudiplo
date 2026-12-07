@@ -92,7 +92,7 @@ export class JsonViewDialogComponent {
   private updateEditorErrors(): void {
     this.editorErrors =
       this.refusal && this.refusal.json === this.jsonControl.value
-        ? { ...(this.jsonControl.errors ?? {}), refused: this.refusal.reason }
+        ? { ...this.jsonControl.errors, refused: this.refusal.reason }
         : this.jsonControl.errors;
   }
 
@@ -116,9 +116,7 @@ export class JsonViewDialogComponent {
     if (this.saving) return;
     const refusal = this.checkProblem();
     if (refusal) {
-      this.refusal = { reason: refusal, json: this.jsonControl.value };
-      this.updateEditorErrors();
-      if (this.jsonEditor) focusField(this.jsonEditor.nativeElement);
+      this.showRefusal(refusal);
       return;
     }
     const problem = this.jsonProblem();
@@ -137,23 +135,32 @@ export class JsonViewDialogComponent {
       this.snackBar.open('Invalid JSON format', 'OK', { duration: 3000 });
       return;
     }
-    if (this.data.save) {
-      this.saving = true;
-      let saved: boolean | string;
-      try {
-        saved = await this.data.save(json);
-      } finally {
-        this.saving = false;
-      }
-      if (typeof saved === 'string') {
-        this.refusal = { reason: saved, json: this.jsonControl.value };
-        this.updateEditorErrors();
-        if (this.jsonEditor) focusField(this.jsonEditor.nativeElement);
-        return;
-      }
-      if (!saved) return;
-    }
+    if (this.data.save && !(await this.saved(this.data.save, json))) return;
     this.dialogRef.close(json);
+  }
+
+  /** Whether `save` took `json`; shows its refusal under the editor. */
+  private async saved(
+    save: (json: unknown) => Promise<boolean | string>,
+    json: unknown
+  ): Promise<boolean> {
+    this.saving = true;
+    let saved: boolean | string;
+    try {
+      saved = await save(json);
+    } finally {
+      this.saving = false;
+    }
+    if (typeof saved !== 'string') return saved;
+    this.showRefusal(saved);
+    return false;
+  }
+
+  /** Shows why the JSON in the editor cannot be saved under the editor, and moves focus there. */
+  private showRefusal(reason: string): void {
+    this.refusal = { reason, json: this.jsonControl.value };
+    this.updateEditorErrors();
+    if (this.jsonEditor) focusField(this.jsonEditor.nativeElement);
   }
 
   /** What `data.check` says about the JSON in the editor, when it parses. */

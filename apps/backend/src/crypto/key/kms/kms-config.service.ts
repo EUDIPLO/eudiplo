@@ -467,28 +467,33 @@ export class KmsConfigService {
                 );
                 continue;
             }
-            if (snapshot.fileImportError) {
-                this.logger.error(
-                    fileImportMessage(tenantId, snapshot.fileImportError),
-                );
-            }
-            if (!snapshot.file) continue;
-            for (const id of snapshot.hidden) {
-                this.logger.error(
-                    snapshot.blocked.has(id)
-                        ? `Tenant '${tenantId}' still has its own KMS provider '${id}', which cannot be used since 11.0, and the global kms.json now assigns it a provider with the same id. Remove the tenant's own provider (DELETE or PUT /api/key-chain/providers/config, or the tenant's kms.json) so that the tenant's key chains on '${id}' use the global one.`
-                        : `Tenant '${tenantId}' has a KMS provider '${id}' of its own, and the global kms.json assigns it a provider with the same id. The tenant keeps its own provider and does not see the global one. Leave the tenant out of the global provider's tenants, or rename one of the two.`,
-                );
-            }
-            for (const [id, message] of snapshot.blocked) {
-                if (!snapshot.hidden.includes(id)) this.logger.error(message);
-            }
-            if (snapshot.configError) {
-                const err = snapshot.configError;
-                this.logger.error(
-                    `The KMS providers of tenant '${tenantId}' cannot be loaded, so the tenant's key operations fail: ${reasonOf(err)}. Correct them with PUT /api/key-chain/providers/config or the tenant's kms.json.`,
-                );
-            }
+            this.reportSnapshot(tenantId, snapshot);
+        }
+    }
+
+    /** Log what {@link reportTenantProviders} reports for one tenant. */
+    private reportSnapshot(tenantId: string, snapshot: TenantKmsSnapshot) {
+        if (snapshot.fileImportError) {
+            this.logger.error(
+                fileImportMessage(tenantId, snapshot.fileImportError),
+            );
+        }
+        if (!snapshot.file) return;
+        for (const id of snapshot.hidden) {
+            this.logger.error(
+                snapshot.blocked.has(id)
+                    ? `Tenant '${tenantId}' still has its own KMS provider '${id}', which cannot be used since 11.0, and the global kms.json now assigns it a provider with the same id. Remove the tenant's own provider (DELETE or PUT /api/key-chain/providers/config, or the tenant's kms.json) so that the tenant's key chains on '${id}' use the global one.`
+                    : `Tenant '${tenantId}' has a KMS provider '${id}' of its own, and the global kms.json assigns it a provider with the same id. The tenant keeps its own provider and does not see the global one. Leave the tenant out of the global provider's tenants, or rename one of the two.`,
+            );
+        }
+        for (const [id, message] of snapshot.blocked) {
+            if (!snapshot.hidden.includes(id)) this.logger.error(message);
+        }
+        if (snapshot.configError) {
+            const err = snapshot.configError;
+            this.logger.error(
+                `The KMS providers of tenant '${tenantId}' cannot be loaded, so the tenant's key operations fail: ${reasonOf(err)}. Correct them with PUT /api/key-chain/providers/config or the tenant's kms.json.`,
+            );
         }
     }
 
