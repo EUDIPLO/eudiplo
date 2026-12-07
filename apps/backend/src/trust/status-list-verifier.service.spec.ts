@@ -2,7 +2,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { deflateSync, gzipSync } from "node:zlib";
 import { Logger } from "@nestjs/common";
-import { CoseKey, SignatureAlgorithm } from "@owf/mdoc";
+import {
+    CoseKey,
+    IdentifierList,
+    IdentifierListCwt,
+    SignatureAlgorithm,
+} from "@owf/mdoc";
 import {
     StatusList,
     StatusListCbor,
@@ -23,6 +28,7 @@ import { MAX_STATUS_LIST_CAPACITY } from "../shared/domain/status-list-capacity.
 import { mdocContext } from "../verifier/presentations/mdoc-context.js";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
 import { MalformedStatusReferenceError } from "./domain/status-list-reference.js";
+import { RevocationListUnavailableError } from "./revocation-policy.util.js";
 import {
     InvalidStatusListTokenError,
     StatusListVerifierService,
@@ -677,5 +683,303 @@ describe("StatusListVerifierService.getAttestationStatusEntries", () => {
         expect(() =>
             statusLists.getAttestationStatusEntries("not-a-jwt", "wallet"),
         ).toThrow();
+    });
+});
+
+/**
+ * Identifier lists of wallet and key attestations (ETSI TS 119 472-1
+ * EAA-6.2.10.1-09 to -11): fetched with the status list limits, cached by
+ * ttl and exp, and read as revoked when the identifier is listed.
+ */
+describe("StatusListVerifierService identifier lists", () => {
+    let server: Server;
+    let origin: string;
+    let requests: string[];
+    let responses: Map<string, { type: string; body: Uint8Array | string }>;
+    let signingJwk: Record<string, unknown>;
+    const revokedId = new Uint8Array([1, 2, 3, 4]);
+    const validId = new Uint8Array([5, 6, 7, 8]);
+
+    beforeAll(async () => {
+        server = createServer((request, response) => {
+            const path = request.url ?? "";
+            requests.push(path);
+            const served = responses.get(path);
+            if (!served) {
+                response.writeHead(404);
+                response.end();
+                return;
+            }
+            response.writeHead(
+                200,
+                served.type ? { "content-type": served.type } : {},
+            );
+            response.end(served.body);
+        });
+        await new Promise<void>((resolve) =>
+            server.listen(0, "127.0.0.1", resolve),
+        );
+        origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const keys = await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            true,
+            ["sign", "verify"],
+        );
+        signingJwk = (await exportJWK(keys.privateKey)) as Record<
+            string,
+            unknown
+        >;
+    });
+
+    afterAll(async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+
+    beforeEach(() => {
+        requests = [];
+        responses = new Map();
+        vi.spyOn(Logger.prototype, "debug").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const service = () =>
+        new StatusListVerifierService(
+            new TrustFetchService(
+                new OutboundUrlPolicyService({
+                    get: vi.fn((_key: string, fallback?: unknown) => fallback),
+                } as never),
+                { publicUrl: origin },
+            ),
+        );
+
+    /** Identifier list token for `uri`, listing `revokedId`. */
+    async function identifierList(
+        uri: string,
+        claims: { exp?: number; ttl?: number } = {},
+        identifiers: Uint8Array[] = [revokedId],
+    ): Promise<Uint8Array> {
+        const now = Math.floor(Date.now() / 1000);
+        const cwt = new IdentifierListCwt({
+            payload: {
+                uri,
+                issuedAt: new Date((now - 60) * 1000),
+                expirationTime: new Date((claims.exp ?? now + 3600) * 1000),
+                identifierList: IdentifierList.create({ identifiers }),
+                ...(claims.ttl === undefined
+                    ? {}
+                    : { additionalClaims: new Map([[65534, claims.ttl]]) }),
+            },
+        });
+        return cwt.signAndEncode(
+            {
+                signingKey: CoseKey.fromJwk(signingJwk),
+                algorithm: SignatureAlgorithm.ES256,
+            },
+            { sign: mdocContext.cose.sign1.sign },
+        );
+    }
+
+    async function serve(path: string, token?: Uint8Array) {
+        const uri = `${origin}${path}`;
+        responses.set(path, {
+            type: "application/identifierlist+cwt",
+            body: token ?? (await identifierList(uri)),
+        });
+        return uri;
+    }
+
+    it("reads a listed identifier as revoked and another as valid", async () => {
+        const uri = await serve("/ids");
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "tenant-a");
+
+        expect(
+            verifier.getStatusFromIdentifierList(list, { uri, id: revokedId }),
+        ).toEqual({
+            status: 1,
+            isValid: false,
+            description: "Invalid/Revoked",
+        });
+        expect(
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId }),
+        ).toEqual({ status: 0, isValid: true, description: "Valid" });
+    });
+
+    it("asks for an identifier list and caches it", async () => {
+        const uri = await serve("/ids");
+        const verifier = service();
+
+        const first = await verifier.getIdentifierList(uri, "tenant-a");
+        const second = await verifier.getIdentifierList(uri, "tenant-a");
+
+        expect(second).toBe(first);
+        expect(requests).toEqual(["/ids"]);
+        expect(verifier.getCacheStats("tenant-a").uris).toEqual([uri]);
+        expect(verifier.getCacheStats("tenant-b").uris).toEqual([]);
+        verifier.clearTenantCache("tenant-a");
+        await verifier.getIdentifierList(uri, "tenant-a");
+        expect(requests).toEqual(["/ids", "/ids"]);
+    });
+
+    it("fetches the list again once one URI is cleared", async () => {
+        const uri = await serve("/ids");
+        const verifier = service();
+
+        await verifier.getIdentifierList(uri, "tenant-a");
+        verifier.clearCache(uri);
+        await verifier.getIdentifierList(uri, "tenant-a");
+
+        expect(requests).toEqual(["/ids", "/ids"]);
+    });
+
+    it("fetches a list again after a failed fetch", async () => {
+        const uri = `${origin}/later`;
+        const verifier = service();
+
+        await expect(verifier.getIdentifierList(uri, "t")).rejects.toThrow(
+            RevocationListUnavailableError,
+        );
+        await serve("/later");
+        await expect(verifier.getIdentifierList(uri, "t")).resolves.toEqual(
+            expect.objectContaining({ identifiers: expect.any(Set) }),
+        );
+        expect(requests).toEqual(["/later", "/later"]);
+    });
+
+    it("fetches a list once for concurrent checks", async () => {
+        const uri = await serve("/ids");
+        const verifier = service();
+
+        const [first, second] = await Promise.all([
+            verifier.getIdentifierList(uri, "tenant-a"),
+            verifier.getIdentifierList(uri, "tenant-b"),
+        ]);
+
+        expect(second).toBe(first);
+        expect(requests).toEqual(["/ids"]);
+        expect(verifier.getCacheStats("tenant-b").uris).toEqual([uri]);
+    });
+
+    it.each([
+        { case: "for its ttl", claims: { ttl: 120 }, cachedFor: 120 },
+        { case: "until its exp", claims: { exp: 90 }, cachedFor: 90 },
+        { case: "for five minutes without a ttl", claims: {}, cachedFor: 300 },
+        {
+            case: "for at most one hour, whatever its ttl",
+            claims: { ttl: 86_400, exp: 7200 },
+            cachedFor: 3600,
+        },
+    ])("caches a list $case", async ({ claims, cachedFor }) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-10-05T12:00:00Z"));
+        const now = Math.floor(Date.now() / 1000);
+        const uri = `${origin}/ids`;
+        await serve(
+            "/ids",
+            await identifierList(uri, {
+                ...claims,
+                exp: "exp" in claims ? now + claims.exp : undefined,
+            }),
+        );
+        const verifier = service();
+
+        await verifier.getIdentifierList(uri, "t");
+        vi.setSystemTime((now + cachedFor - 1) * 1000);
+        await verifier.getIdentifierList(uri, "t");
+        expect(requests).toEqual(["/ids"]);
+        vi.setSystemTime((now + cachedFor) * 1000);
+        await verifier.getIdentifierList(uri, "t");
+        expect(requests).toEqual(["/ids", "/ids"]);
+    });
+
+    it("rejects a list of more than a million identifiers", async () => {
+        const uri = `${origin}/many`;
+        const identifiers = Array.from({ length: 1_000_001 }, (_, i) => {
+            const id = new Uint8Array(4);
+            new DataView(id.buffer).setUint32(0, i);
+            return id;
+        });
+        await serve("/many", await identifierList(uri, {}, identifiers));
+
+        await expect(service().getIdentifierList(uri, "t")).rejects.toThrow(
+            /holds 1000001 identifiers, more than 1000000$/,
+        );
+    }, 60_000);
+
+    it("throws a list that cannot be fetched as unavailable", async () => {
+        await expect(
+            service().getIdentifierList(`${origin}/missing`, "tenant-a"),
+        ).rejects.toThrow(RevocationListUnavailableError);
+    });
+
+    it("rejects a response that is not served as an identifier list", async () => {
+        const uri = `${origin}/status`;
+        responses.set("/status", {
+            type: "application/statuslist+cwt",
+            body: await identifierList(uri),
+        });
+
+        await expect(service().getIdentifierList(uri, "t")).rejects.toThrow(
+            InvalidStatusListTokenError,
+        );
+    });
+
+    it("reads a list served without a content type", async () => {
+        const uri = `${origin}/untyped`;
+        responses.set("/untyped", {
+            type: "",
+            body: await identifierList(uri),
+        });
+
+        await expect(
+            service().getIdentifierList(uri, "t"),
+        ).resolves.toBeDefined();
+    });
+
+    it("rejects a token that is not an identifier list", async () => {
+        const uri = `${origin}/garbage`;
+        responses.set("/garbage", {
+            type: "application/identifierlist+cwt",
+            body: new Uint8Array([1, 2, 3]),
+        });
+
+        await expect(service().getIdentifierList(uri, "t")).rejects.toThrow(
+            /^Identifier list token cannot be decoded/,
+        );
+    });
+
+    it("rejects a list published for another URI", async () => {
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/other-ids`),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        expect(() =>
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId }),
+        ).toThrow(InvalidStatusListTokenError);
+    });
+
+    it("rejects an expired list, outside the clock tolerance only", async () => {
+        const exp = Math.floor(Date.now() / 1000) - 10;
+        const uri = await serve(
+            "/ids",
+            await identifierList(`${origin}/ids`, { exp }),
+        );
+        const verifier = service();
+        const list = await verifier.getIdentifierList(uri, "t");
+
+        expect(() =>
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId }, 0),
+        ).toThrow(/^Identifier list token rejected/);
+        expect(
+            verifier.getStatusFromIdentifierList(list, { uri, id: validId }, 30)
+                .isValid,
+        ).toBe(true);
     });
 });

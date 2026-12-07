@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
     isAbsoluteUri,
     MalformedStatusReferenceError,
+    parseIdentifierListReference,
     parseStatusListReference,
 } from "./status-list-reference.js";
 
@@ -95,5 +96,58 @@ describe("isAbsoluteUri", () => {
         "https://issuer.example:99999/status/1",
     ])("rejects %j", (value) => {
         expect(isAbsoluteUri(value)).toBe(false);
+    });
+});
+
+describe("parseIdentifierListReference", () => {
+    it("returns the uri and the base64url-decoded id", () => {
+        expect(
+            parseIdentifierListReference({
+                identifier_list: { uri: URI, id: "AQID_w", certificate: "x" },
+            }),
+        ).toEqual({ uri: URI, id: new Uint8Array([1, 2, 3, 255]) });
+    });
+
+    it.each([
+        ["padded base64url", "-_8="],
+        ["base64", "+/8"],
+        ["padded base64", "+/8="],
+    ])("reads an id in %s as the same bytes", (_case, id) => {
+        expect(
+            parseIdentifierListReference({ identifier_list: { uri: URI, id } }),
+        ).toEqual({ uri: URI, id: new Uint8Array([0xfb, 0xff]) });
+    });
+
+    it.each([
+        ["no status claim", undefined],
+        ["only a status_list", { status_list: { uri: URI, idx: 1 } }],
+    ])("returns undefined for %s", (_case, status) => {
+        expect(parseIdentifierListReference(status)).toBeUndefined();
+    });
+
+    it.each([
+        ["an empty status claim", {}],
+        ["an identifier_list that is not an object", { identifier_list: "a" }],
+        ["a relative uri", { identifier_list: { uri: "/ids", id: "AQ" } }],
+        ["no id", { identifier_list: { uri: URI } }],
+        ["an empty id", { identifier_list: { uri: URI, id: "" } }],
+        ["an id with a dot", { identifier_list: { uri: URI, id: "AQ.D" } }],
+        [
+            "an id with padding inside",
+            { identifier_list: { uri: URI, id: "AQ=D" } },
+        ],
+        [
+            "an id that is only padding",
+            { identifier_list: { uri: URI, id: "==" } },
+        ],
+        [
+            "an id of impossible length",
+            { identifier_list: { uri: URI, id: "AQIDB" } },
+        ],
+        ["a numeric id", { identifier_list: { uri: URI, id: 1 } }],
+    ])("throws for %s", (_case, status) => {
+        expect(() => parseIdentifierListReference(status)).toThrow(
+            MalformedStatusReferenceError,
+        );
     });
 });
