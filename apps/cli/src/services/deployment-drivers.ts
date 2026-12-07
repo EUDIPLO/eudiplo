@@ -9,6 +9,7 @@ import type {
     DriverCommandOptions,
     InstanceConfig,
 } from "../types.js";
+import { type ClientLocation, defaultClientUrl } from "./client-url.js";
 import {
     assertKnownService,
     assertServiceName,
@@ -613,11 +614,13 @@ export async function ensureComposeProject(
         authClientSecret?: string;
         demoTenant?: boolean;
         noClient?: boolean;
+        /** Where the web client is served; ignored with `noClient`. */
+        client?: ClientLocation;
         force?: boolean;
         reset?: boolean;
         imageTagOverride?: string;
     },
-): Promise<InstanceConfig> {
+): Promise<{ instance: InstanceConfig; envFileWritten: boolean }> {
     await ensureProjectDirectory(cwd);
     const mode = options.mode ?? "standard";
     const composeFileName =
@@ -639,7 +642,8 @@ export async function ensureComposeProject(
     if (!(await exists(composePath)) || options.force === true) {
         await writeFile(composePath, await createComposeFile(), "utf8");
     }
-    if (!(await exists(envPath)) || options.force === true) {
+    const envFileWritten = !(await exists(envPath)) || options.force === true;
+    if (envFileWritten) {
         await writeFile(
             envPath,
             createComposeEnv({
@@ -652,6 +656,7 @@ export async function ensureComposeProject(
                 authClientId: options.authClientId,
                 authClientSecret: options.authClientSecret,
                 user: await composeUser(configPath),
+                client: options.noClient === true ? undefined : options.client,
             }),
             {
                 encoding: "utf8",
@@ -692,16 +697,21 @@ export async function ensureComposeProject(
     }
 
     return {
-        target: "compose",
-        url: "http://localhost:3000",
-        clientUrl:
-            options.noClient === true ? undefined : "http://localhost:4200",
-        composeFile: defaultComposeFileName,
-        composeFiles,
-        composeProfiles: composeProfiles(options),
-        envFile: envFileName,
-        projectName: mode === "demo" ? "eudiplo-demo" : "eudiplo",
-        projectDirectory: resolve(cwd),
+        instance: {
+            target: "compose",
+            url: "http://localhost:3000",
+            clientUrl:
+                options.noClient === true
+                    ? undefined
+                    : (options.client?.url ?? defaultClientUrl),
+            composeFile: defaultComposeFileName,
+            composeFiles,
+            composeProfiles: composeProfiles(options),
+            envFile: envFileName,
+            projectName: mode === "demo" ? "eudiplo-demo" : "eudiplo",
+            projectDirectory: resolve(cwd),
+        },
+        envFileWritten,
     };
 }
 

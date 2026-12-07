@@ -1,10 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { readStringFlag } from "../../options.js";
 import { saveConfig, upsertInstance } from "../../services/cli-config.js";
-import type {
-    ComposeDatabase,
-    ComposeKms,
-    ComposeStorage,
+import {
+    type ClientLocation,
+    defaultClientUrl,
+    resolveClientLocation,
+} from "../../services/client-url.js";
+import {
+    type ComposeDatabase,
+    type ComposeKms,
+    type ComposeStorage,
+    defaultEnvFileName,
 } from "../../services/compose-project.js";
 import {
     drivers,
@@ -27,6 +33,8 @@ interface ComposeInitOptions {
     authClientSecret: string;
     demoTenant: boolean;
     noClient: boolean;
+    /** Where the web client is served; undefined with `noClient` and in demo mode. */
+    client?: ClientLocation;
     start: boolean;
 }
 
@@ -72,12 +80,15 @@ export async function runInit(
         } finally {
             prompter.close();
         }
-        const instance = await ensureComposeProject(projectDirectory, {
-            mode: useDemoMode ? "demo" : "standard",
-            ...initOptions,
-            force,
-            imageTagOverride,
-        });
+        const { instance, envFileWritten } = await ensureComposeProject(
+            projectDirectory,
+            {
+                mode: useDemoMode ? "demo" : "standard",
+                ...initOptions,
+                force,
+                imageTagOverride,
+            },
+        );
         const nextConfig = upsertInstance(config, name, {
             ...instance,
             url: url ?? initOptions.publicUrl,
@@ -91,6 +102,14 @@ export async function runInit(
         context.stdout.write(
             `Environment: ${projectDirectory}/${instance.envFile}\n`,
         );
+        if (initOptions.client) {
+            context.stdout.write(`Web client: ${initOptions.client.url}\n`);
+        }
+        if (!envFileWritten && !useDemoMode) {
+            context.stderr.write(
+                `Kept the existing ${defaultEnvFileName}: its settings, including API_BASE_URL, CORS_ORIGINS and CLIENT_BASE_HREF, are unchanged. Edit them by hand or run init with --force to write a new file.\n`,
+            );
+        }
         context.stdout.write(`Auth client ID: ${initOptions.authClientId}\n`);
         context.stdout.write(
             "Auth client secret: saved in the environment file\n",
@@ -138,6 +157,9 @@ export async function runInit(
 function demoInitOptions(parsed: ParsedArgs): ComposeInitOptions {
     if (parsed.flags.client === true && parsed.flags["no-client"] === true) {
         throw new Error("Use either --client or --no-client, not both.");
+    }
+    if (readStringFlag(parsed.flags, "client-url") !== undefined) {
+        throw new Error("--client-url is not available with --demo.");
     }
 
     return {
@@ -187,6 +209,15 @@ async function resolveComposeInitOptions(
     }
     let noClient = parsed.flags["no-client"] === true ? true : undefined;
     if (parsed.flags.client === true) {
+        noClient = false;
+    }
+    let clientUrl = readStringFlag(parsed.flags, "client-url");
+    if (clientUrl !== undefined) {
+        if (noClient === true) {
+            throw new Error(
+                "Use either --client-url or --no-client, not both.",
+            );
+        }
         noClient = false;
     }
     let start = parsed.flags.start === true ? true : undefined;
@@ -281,6 +312,16 @@ async function resolveComposeInitOptions(
     }
     noClient ??= false;
 
+    if (shouldPrompt && !noClient && clientUrl === undefined) {
+        const answer = (
+            await prompter.ask(
+                `Web client URL (own host or a path, e.g. https://eudiplo.example.com/console/) [${defaultClientUrl}]: `,
+            )
+        ).trim();
+        // An empty answer keeps the default, as --yes does.
+        clientUrl = answer || undefined;
+    }
+
     if (shouldPrompt && start === undefined) {
         start = await promptBoolean(
             prompter.ask,
@@ -294,6 +335,13 @@ async function resolveComposeInitOptions(
     validateEnvInput(publicUrl, "Public URL");
     validateEnvInput(authClientId, "Auth client ID");
     validateEnvInput(authClientSecret, "Auth client secret");
+    let client: ClientLocation | undefined;
+    if (!noClient) {
+        client =
+            clientUrl === undefined
+                ? resolveClientLocation(defaultClientUrl)
+                : resolveClientLocation(clientUrl, publicUrl);
+    }
 
     return {
         database,
@@ -304,6 +352,7 @@ async function resolveComposeInitOptions(
         authClientSecret,
         demoTenant,
         noClient,
+        client,
         start,
     };
 }

@@ -119,11 +119,34 @@ versions, and format versions also rise in minor releases, so older images may
 refuse them.
 
 `init` asks for the directory, [preset](index.md#presets-and-profiles), public
-URL and auth client; in scripts pass them as flags with `--no-interactive`. It
-writes `.eudiplo.env` (owner-only permissions), `eudiplo.compose.yaml` and a
-`config/` folder that is mounted at `/app/config` and imported on start
-(`CONFIG_IMPORT_MODE=create`). The
+URL, auth client and web client URL; in scripts pass them as flags with
+`--no-interactive`. It writes `.eudiplo.env` (owner-only permissions),
+`eudiplo.compose.yaml` and a `config/` folder that is mounted at `/app/config`
+and imported on start (`CONFIG_IMPORT_MODE=create`). The
 [production VM cookbook](../cookbooks/production-vm.md) walks through it.
+
+The web client URL (`--client-url`, default `http://localhost:4200`) says where
+your users open the web client: on its own host, such as
+`https://console.example.com`, or under a path of the backend's host, such as
+`https://eudiplo.example.com/console/`. `init` registers it as the instance's
+client URL and writes the matching settings to `.eudiplo.env`:
+
+| Setting            | Written when                       | Value                                   |
+| ------------------ | ---------------------------------- | --------------------------------------- |
+| `API_BASE_URL`     | the client is not on `localhost` or a loopback address | the public URL, prefilled on the login page |
+| `CORS_ORIGINS`     | the client is not on `localhost` or a loopback address | the client's origin, the only browser origin the management API accepts |
+| `CLIENT_BASE_HREF` | the URL has a path                 | the path, for example `/console/`       |
+
+The reverse proxy in front still has to route the client's host or path to
+port 4200 ([TLS and reverse proxies](tls.md)). A client URL you give cannot be
+the backend's address without a path, and `--client-url` is not available with
+`--demo`.
+
+Like every other value in it, these settings are written only when `init`
+creates `.eudiplo.env`, or replaces it with `--force`. Running `init` again with
+another client URL in an existing project updates the registered client URL
+only; change the three variables in `.eudiplo.env` by hand and run
+`eudiplo up`.
 
 ## Compose instances
 

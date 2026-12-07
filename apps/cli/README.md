@@ -102,7 +102,9 @@ In an interactive terminal, `init` opens a wizard for the project directory,
 preset, components, public URL, authentication, client, and startup choices.
 For scripts and CI, the same values can be supplied with `--directory`,
 `--preset`, `--database`, `--storage`, `--kms`, `--public-url`,
-`--auth-client-id`, and `--auth-client-secret`. The directory can also be passed
+`--auth-client-id`, `--auth-client-secret`, and `--client-url` (where the web
+client is served: its own host or a path on the backend's host; `init` derives
+`API_BASE_URL`, `CORS_ORIGINS` and `CLIENT_BASE_HREF` from it). The directory can also be passed
 positionally. When it is omitted, the wizard suggests `./`; non-interactive and
 `--yes` runs use `./` automatically. Its absolute path is saved with the
 instance, allowing later Compose commands to run from a different working

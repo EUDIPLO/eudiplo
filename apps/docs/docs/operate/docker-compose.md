@@ -109,8 +109,8 @@ The Compose file also reads these variables from `.env`:
 | `EUDIPLO_CONFIG_MOUNT`  | named volume `eudiplo-config:/app/config`            | What is mounted at `/app/config`                            |
 | `EUDIPLO_USER`          | `1000:1000`                                          | `<uid>:<gid>` the backend runs as (`user:`); the owner of a bind-mounted data folder ([Non-root user](#non-root-user)) |
 | `EUDIPLO_ENV_FILE`      | `.env`                                               | Environment file passed to the backend                     |
-| `API_BASE_URL`          | `http://localhost:3000`                              | Backend URL prefilled on the web client's login page; set it to the URL your browser uses for the backend. The login page asks before signing in at another instance that a link (`?apiUrl=`) chose |
-| `CLIENT_BASE_HREF`      | `/`                                                  | Path of the web client behind a reverse proxy ([TLS and reverse proxy](tls.md#serving-the-client-from-a-subpath)) |
+| `API_BASE_URL`          | `http://localhost:3000`                              | Backend URL prefilled on the web client's login page; set it to the URL your browser uses for the backend. The login page asks before signing in at another instance that a link (`?apiUrl=`) chose. `eudiplo init --client-url` sets it to the public URL for a client that is not on `localhost` or a loopback address |
+| `CLIENT_BASE_HREF`      | `/`                                                  | Path of the web client behind a reverse proxy ([TLS and reverse proxy](tls.md#serving-the-client-from-a-subpath)); `eudiplo init --client-url` sets it from the URL's path |
 
 ### Web client addresses
 

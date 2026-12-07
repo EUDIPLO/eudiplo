@@ -1,5 +1,6 @@
 import { readStringFlag } from "../../options.js";
 import { saveConfig, upsertInstance } from "../../services/cli-config.js";
+import { defaultClientUrl } from "../../services/client-url.js";
 import {
     demoProjectExists,
     drivers,
@@ -56,7 +57,7 @@ export async function runDemo(
             instance: {
                 target: "compose",
                 url: "http://localhost:3000",
-                clientUrl: "http://localhost:4200",
+                clientUrl: defaultClientUrl,
                 composeFiles: ["eudiplo.demo.compose.yaml"],
                 envFile: ".eudiplo.demo.env",
                 projectName: "eudiplo-demo",
@@ -68,7 +69,7 @@ export async function runDemo(
         });
     }
 
-    const instance = await ensureComposeProject(projectDirectory, {
+    const { instance } = await ensureComposeProject(projectDirectory, {
         mode: "demo",
         force,
         reset,
@@ -89,7 +90,7 @@ export async function runDemo(
     if (exitCode === 0) {
         context.stdout.write("\nDemo mode - not for production.\n");
         context.stdout.write("API URL: http://localhost:3000\n");
-        context.stdout.write("Client URL: http://localhost:4200\n");
+        context.stdout.write(`Client URL: ${defaultClientUrl}\n`);
         context.stdout.write("Demo credentials:\n");
         context.stdout.write("  Client ID: root\n");
         context.stdout.write("  Client Secret: root\n");
