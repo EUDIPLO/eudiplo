@@ -1404,6 +1404,7 @@ export const AuditLogResponseDtoSchema = {
                 'key_chain_deleted',
                 'key_chain_rotated',
                 'key_chain_retired_key_withdrawn',
+                'key_chain_provider_moved',
                 'trust_list_created',
                 'trust_list_updated',
                 'trust_list_deleted',
@@ -4469,6 +4470,56 @@ export const KeyChainInUseDtoSchema = {
         'code',
         'message',
         'references'
+    ]
+} as const;
+
+export const KmsProviderMoveDtoSchema = {
+    type: 'object',
+    properties: {
+        to: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'ID of the provider of the global kms.json the key chains move to. Its tenants must list only this tenant, and it must have the source\'s type.',
+            example: 'hsm-globex'
+        }
+    },
+    required: [
+        'to'
+    ],
+    description: 'Moves the tenant\'s key chains on one of its own KMS providers to a provider of the global kms.json.',
+    additionalProperties: false
+} as const;
+
+export const KmsProviderMoveResponseDtoSchema = {
+    type: 'object',
+    properties: {
+        from: {
+            type: 'string',
+            description: 'ID of the tenant\'s own provider the key chains left.',
+            example: 'hsm'
+        },
+        to: {
+            type: 'string',
+            description: 'ID of the provider of the global kms.json they now use.',
+            example: 'hsm-globex'
+        },
+        keyChains: {
+            description: 'IDs of the key chains that moved, sorted. Empty when no key chain of the tenant used the source.',
+            example: [
+                'pid-signing',
+                'status-list'
+            ],
+            type: 'array',
+            items: {
+                type: 'string'
+            }
+        }
+    },
+    required: [
+        'from',
+        'to',
+        'keyChains'
     ]
 } as const;
 

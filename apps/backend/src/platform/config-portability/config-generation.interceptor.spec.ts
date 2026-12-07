@@ -1,7 +1,10 @@
 import { ConflictException } from "@nestjs/common";
 import { firstValueFrom, of } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
-import { ConfigGenerationInterceptor } from "./config-generation.interceptor.js";
+import {
+    ConfigGenerationInterceptor,
+    kmsProviderMoveTenant,
+} from "./config-generation.interceptor.js";
 
 function context(request: Record<string, unknown>) {
     return {
@@ -116,6 +119,58 @@ describe("ConfigGenerationInterceptor", () => {
             expect(ownership.recordApiMutation).not.toHaveBeenCalled();
         },
     );
+
+    it.each([
+        "/api/tenant/globex/kms-providers/hsm/move",
+        "/tenant/globex/kms-providers/hsm/move/",
+        // Express matches routes without regard to case.
+        "/API/Tenant/globex/KMS-Providers/hsm/Move",
+    ])(
+        "runs a KMS provider move under the configuration lock of the tenant in the path (%s)",
+        async (path) => {
+            const writes = journal();
+            const interceptor = new ConfigGenerationInterceptor(
+                { assertMutable: vi.fn(), recordApiMutation: vi.fn() } as any,
+                { match: vi.fn(() => undefined) } as any,
+                writes as any,
+                { getClientById: vi.fn() } as any,
+            );
+
+            await expect(
+                firstValueFrom(
+                    interceptor.intercept(
+                        context({
+                            method: "POST",
+                            path,
+                            body: { to: "hsm-globex" },
+                            // The operator's token names no tenant.
+                            user: { roles: ["tenants:manage"] },
+                        }),
+                        { handle: () => of({ keyChains: [] }) },
+                    ),
+                ),
+            ).resolves.toEqual({ keyChains: [] });
+            expect(writes.run).toHaveBeenCalledWith(
+                "globex",
+                "api",
+                expect.any(Function),
+            );
+        },
+    );
+
+    it("names a tenant for every KMS provider move path, also one that does not decode", () => {
+        expect(
+            kmsProviderMoveTenant(
+                "/api/tenant/glo%20bex/kms-providers/hsm/move",
+            ),
+        ).toBe("glo bex");
+        expect(
+            kmsProviderMoveTenant("/api/tenant/%E0/kms-providers/hsm/move"),
+        ).toBe("%E0");
+        expect(
+            kmsProviderMoveTenant("/api/tenant/globex/kms-providers/config"),
+        ).toBeUndefined();
+    });
 
     it("blocks a file-managed mutation before invoking the handler", async () => {
         const ownership = {

@@ -20,6 +20,7 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
 import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import { secretSourceRefusal } from "@eudiplo/config-format/secret-policy.js";
 import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
@@ -158,6 +159,7 @@ import {
     appliedKmsProvider,
     appliedRotationPolicy,
     externalKeyIds,
+    keyChainProviderChange,
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
@@ -2697,6 +2699,70 @@ export class ConfigBundleService {
                     },
                 });
             }
+        }
+        issues.push(
+            ...(await this.keyChainProviderChanges(tenantId, documents, items)),
+        );
+        return issues;
+    }
+
+    /**
+     * Issues for key chain documents the plan writes that name another KMS
+     * provider than the stored key chain uses (keyChainProviderChange), for
+     * example after the operator moved the tenant's key chains to a
+     * provider of the global kms.json.
+     */
+    private async keyChainProviderChanges(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const actions = planActions(items);
+        // A new key chain has no provider to compare with.
+        const written = documents.filter(
+            (document) =>
+                document.kind === "KeyChain" &&
+                actions.get(`KeyChain/${resourceId(document)}`)?.action ===
+                    "update",
+        );
+        if (written.length === 0) return [];
+        // The tenant's configuration as the import leaves it, the bundle's
+        // or the folder's kms.json included.
+        const own = (await this.tenantKmsFileAfter(
+            tenantId,
+            documents,
+            items,
+        )) as Pick<KmsConfig, "providers" | "defaultProvider"> | null;
+        const blocked = (id: string) =>
+            (own?.providers ?? []).some(
+                (provider) =>
+                    provider.id === id && !!kmsHostBoundSetting(provider),
+            );
+        const stored = new Map(
+            (
+                await this.keyChains.find({
+                    where: {
+                        tenantId,
+                        id: In(written.map((document) => resourceId(document))),
+                    },
+                    select: { id: true, kmsProvider: true },
+                })
+            ).map((keyChain) => [keyChain.id, keyChain.kmsProvider]),
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of written) {
+            const change = keyChainProviderChange(
+                resourceId(document),
+                document.spec as Record<string, any>,
+                stored.get(resourceId(document)),
+                blocked,
+                own?.defaultProvider,
+            );
+            if (change)
+                issues.push({
+                    ...change,
+                    resource: { kind: document.kind, id: resourceId(document) },
+                });
         }
         return issues;
     }
