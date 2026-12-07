@@ -115,7 +115,7 @@ curl -s "$EUDIPLO/api/session/<presentation session ID>" -H "Authorization: Bear
   | jq '{status, failureCode, errorReason}'
 ```
 
-`failureCode` is `verification_error` and `errorReason` "The credential could not be verified." The server log says `Status is not valid: status 1 at index ... of ...`, with 2 for a suspended credential. A webhook, if configured, receives `status: failed` and no credentials.
+`failureCode` is `credential_revoked` and `errorReason` "The credential has been revoked." The server log says `Status is not valid: status 1 at index ... of ...`. A webhook, if configured, receives `status: failed` and no credentials.
 
 ## Step 8: Suspend and reinstate
 
@@ -128,7 +128,7 @@ curl -s -X POST "$EUDIPLO/api/session/revoke" \
   -w '%{http_code}\n'
 ```
 
-Clear the cache and verify: a suspended credential fails like a revoked one. Choose **Reinstate** on the card, or repeat the call with `"status": 0`, to lift the suspension, then clear the cache and verify again. Status management in detail: [Revocation](../issuance/revocation.md).
+Clear the cache and verify: a suspended credential fails with `failureCode` `credential_suspended` and `errorReason` "The credential is suspended."; the server log says `status 2`. Choose **Reinstate** on the card, or repeat the call with `"status": 0`, to lift the suspension, then clear the cache and verify again. Status management in detail: [Revocation](../issuance/revocation.md).
 
 **Checkpoint:** verification fails while the credential is suspended and passes after you reinstate it.
 
@@ -142,7 +142,7 @@ EUDIPLO recognizes "the same person" by the issuer and subject that an **externa
 2. Turn on **Single Active Credential** for `membership` under **Credential Features**.
 3. Issue two credentials to the same user through that server, then present the first one.
 
-**Checkpoint:** the presentation of the first credential fails with `verification_error` (the server log says `Status is not valid`), and the second one passes.
+**Checkpoint:** the presentation of the first credential fails with `credential_revoked` (the server log says `Status is not valid`), and the second one passes.
 
 ## Troubleshooting
 

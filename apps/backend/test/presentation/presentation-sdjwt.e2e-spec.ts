@@ -466,15 +466,15 @@ describe("Presentation - SD-JWT Credential", () => {
                 .expect(200);
 
             expect(sessionRes.body.status).toBe("failed");
-            // Revocation is reported with the code an mDOC gets (issue
-            // #1792); the status itself stays in the log.
-            expect(sessionRes.body.failureCode).toBe("verification_error");
+            // Revocation is reported with the code an mDOC gets; the
+            // status list details stay in the log.
+            expect(sessionRes.body.failureCode).toBe("credential_revoked");
             expect(sessionRes.body.outcome).toMatchObject({
                 result: "failed",
-                error: "verification_error",
+                error: "credential_revoked",
             });
             expect(sessionRes.body.errorReason).toBe(
-                "The credential could not be verified.",
+                "The credential has been revoked.",
             );
 
             // The status list is recorded for the verifier's tenant.

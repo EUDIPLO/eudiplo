@@ -213,6 +213,14 @@ describe('SessionManagementListComponent', () => {
     ]);
   });
 
+  it('suggests the revocation failure codes', async () => {
+    await setup();
+    component.filters.controls.failureCode.setValue('credential_');
+    expect(component.matchingFailureCodes()).toEqual(
+      expect.arrayContaining(['credential_revoked', 'credential_suspended'])
+    );
+  });
+
   it('clears all filters', async () => {
     await setup({ q: 'abc', status: 'failed' });
     expect(component.hasActiveFilters()).toBe(true);

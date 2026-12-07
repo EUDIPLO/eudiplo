@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     mapChainErrorToFailureType,
+    statusFailureType,
     verificationFailureDetails,
 } from "./verification-failure.js";
 
@@ -75,5 +76,25 @@ describe("verificationFailureDetails", () => {
             message: "The credential could not be verified.",
             verbose: undefined,
         });
+    });
+
+    it("gives revocation and suspension their own short messages", () => {
+        expect(verificationFailureDetails("credential_revoked").message).toBe(
+            "The credential has been revoked.",
+        );
+        expect(verificationFailureDetails("credential_suspended").message).toBe(
+            "The credential is suspended.",
+        );
+    });
+});
+
+describe("statusFailureType", () => {
+    it.each([
+        [1, "credential_revoked"],
+        [2, "credential_suspended"],
+        [3, "verification_error"],
+        [15, "verification_error"],
+    ])("classifies status %i as %s", (status, expected) => {
+        expect(statusFailureType(status)).toBe(expected);
     });
 });
