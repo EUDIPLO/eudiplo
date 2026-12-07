@@ -1753,6 +1753,49 @@ describe("eudiplo config validate tenant(s)", () => {
         ]);
     });
 
+    it("accepts a credential that names a secret in a tenant kms.json and refuses it in the global one", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenantInfo(join(cwd, "acme"), { name: "Acme" });
+        const named = {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: { secretRef: "vault-token" },
+                },
+            ],
+        };
+        // A bare file, read as KmsConfig v3.
+        await writeFile(join(cwd, "acme", "kms.json"), JSON.stringify(named));
+        const run = async () => {
+            output.stdout = "";
+            const code = await runCli(
+                ["config", "validate", "tenants", cwd, "--format", "json"],
+                context,
+            );
+            return { code, report: JSON.parse(output.stdout) };
+        };
+
+        const tenantOnly = await run();
+        expect(tenantOnly.code).toBe(0);
+        expect(tenantOnly.report.tenants[0].errors).toEqual([]);
+
+        await writeFile(join(cwd, "kms.json"), JSON.stringify(named));
+        const global = await run();
+        expect(global.code).toBe(1);
+        expect(global.report.tenants[0].errors).toEqual([]);
+        expect(global.report.instance.errors).toEqual([
+            {
+                file: "kms.json",
+                path: "/providers/0/vaultToken",
+                message: expect.stringContaining(
+                    "names the secret 'vault-token' of a tenant, which only a tenant's own KMS provider can do",
+                ),
+            },
+        ]);
+    });
+
     it("checks the global kms.json with or without a policy file, as the instance's", async () => {
         const { context, output, cwd } = await createContext();
         await writeTenantInfo(join(cwd, "acme"), { name: "Acme" });

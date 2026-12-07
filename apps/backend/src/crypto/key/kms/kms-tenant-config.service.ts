@@ -9,6 +9,19 @@ import {
 } from "../../../platform/secrets/domain/secret-errors.js";
 import { createValidationException } from "../../../shared/common/zod/zod-schema.util.js";
 import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import type { SecretUser } from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../../../platform/secrets/tenant-secrets/domain/tenant-secret.js";
+import {
     type KmsConfig,
     parseRawKmsConfig,
 } from "../schemas/kms-config.schema.js";
@@ -29,6 +42,7 @@ import {
 import {
     kmsCredentials,
     kmsCredentialUse,
+    kmsSecretRefCredentials,
 } from "./kms-credential-references.js";
 import { KmsProviderRegistry } from "./kms-provider.registry.js";
 import { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
@@ -71,7 +85,83 @@ export class KmsTenantConfigService {
         private readonly kmsProviderRegistry: KmsProviderRegistry,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences = new SecretReferences(),
-    ) {}
+        // Specs may pass neither: a credential that names a secret is then
+        // refused, and no secret counts as used by a provider.
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues?: SecretFieldValues,
+        @Inject(SECRET_USAGE)
+        secretUsage?: SecretUsage,
+    ) {
+        secretUsage?.register(async (tenantId, secretId) =>
+            kmsProvidersNaming(
+                (await this.store.read(tenantId)).config,
+                secretId,
+            ),
+        );
+    }
+
+    /**
+     * Why a credential of `config` that names a secret of the tenant
+     * (`{ "secretRef": … }`) is refused, or undefined: the tenant has no such
+     * secret, or its `uses` do not list the credential's field or its
+     * `destinations` not the address the provider sends it to
+     * (kmsCredentialUse, the same use as for a secret reference and as when
+     * the provider is used). `config` has its placeholders resolved, as the
+     * provider sends the credential to the resolved address.
+     */
+    private async namedSecretRefusal(
+        tenantId: string,
+        config: Pick<KmsConfig, "providers"> | undefined,
+    ): Promise<string | undefined> {
+        for (const [index, provider] of (config?.providers ?? []).entries()) {
+            for (const { path, secretRef } of kmsSecretRefCredentials(
+                provider,
+            )) {
+                const label = `providers[${index}] ('${provider.id}').${path.join(".")}`;
+                if (!this.secretValues)
+                    return `${label}: the backend reads no secrets of tenants here`;
+                try {
+                    await this.secretValues.assertAllowed(
+                        { secretRef },
+                        kmsCredentialUse(
+                            { type: "tenant", tenantId },
+                            provider,
+                            path,
+                        ),
+                    );
+                } catch (error) {
+                    if (
+                        error instanceof TenantSecretUnknown ||
+                        error instanceof TenantSecretRefused
+                    )
+                        return `${label}: ${error.message}`;
+                    throw error;
+                }
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * `config` with its placeholders resolved as the tenant's providers would
+     * be, or as written when it does not resolve: for a plan, which judges
+     * the secrets a credential names by the address the provider sends it
+     * to, as saveTenantConfig does.
+     */
+    resolvedForPlan(tenantId: string, config: unknown): unknown {
+        try {
+            return this.kmsConfigService.resolveTenantConfig(
+                config,
+                "tenant KMS configuration",
+                tenantId,
+            );
+        } catch (error) {
+            // A configuration that does not resolve: the plan reports why
+            // elsewhere. Anything else is no answer about the configuration.
+            if (error instanceof BadRequestException) return config;
+            throw error;
+        }
+    }
 
     /** Whether a credential value is shown: a secret reference, no secret. */
     private readonly shown = (value: string) => this.secrets.isShown(value);
@@ -177,7 +267,8 @@ export class KmsTenantConfigService {
     /**
      * Replace the tenant configuration from an API request. A credential sent
      * as the redaction marker keeps the stored value of the same provider, as
-     * long as the address it is sent to stays the same.
+     * long as the address it is sent to stays the same. A credential that
+     * names a secret is sent as written and needs neither.
      */
     async updateTenantConfig(
         tenantId: string,
@@ -441,11 +532,15 @@ export class KmsTenantConfigService {
         );
         if (taken) throw new BadRequestException(taken);
         // Nothing is written that the tenant could not load afterwards.
-        this.kmsConfigService.resolveTenantConfig(
+        const resolved = this.kmsConfigService.resolveTenantConfig(
             validatedConfig,
             "tenant KMS configuration",
             tenantId,
         );
+        // For every writer, the operator's folder file too: the secrets are
+        // the tenant's, and their uses and destinations decide.
+        const refusal = await this.namedSecretRefusal(tenantId, resolved);
+        if (refusal) throw new BadRequestException(refusal);
 
         const written = await this.store.replace(tenantId, validatedConfig, {
             fileImport: writer.fileImport,
@@ -468,4 +563,25 @@ export class KmsTenantConfigService {
     private validateConfig(config: KmsConfig): KmsConfig {
         return parseRawKmsConfig(config, "tenant KMS configuration");
     }
+}
+
+/**
+ * The providers of a tenant's own configuration whose credentials name the
+ * secret `secretId`, for `GET /api/secrets/{id}` and the `409` of its delete.
+ */
+export function kmsProvidersNaming(
+    config: Pick<KmsConfig, "providers"> | null | undefined,
+    secretId: string,
+): SecretUser[] {
+    return (config?.providers ?? [])
+        .filter((provider) =>
+            kmsSecretRefCredentials(provider).some(
+                (credential) => credential.secretRef === secretId,
+            ),
+        )
+        .map((provider) => ({
+            kind: "KmsConfig",
+            id: provider.id,
+            description: `KMS provider '${provider.id}'`,
+        }));
 }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
     KEY_CHAIN_PRIVATE_KEY_FIELDS,
+    kmsCredentials,
     kmsNamedSecrets,
     kmsReservedFor,
+    kmsSecretRefCredentials,
     secretFieldReferences,
     STATUS_LIST_PUBLICATION_SECRET_FIELD,
     secretFieldValues,
@@ -447,5 +449,42 @@ describe("secret policy file", () => {
         ['"text"', "the file is no JSON object"],
     ])("refuses %s", (text, message) => {
         expect(() => parseSecretPolicyFile(text)).toThrow(message);
+    });
+});
+
+describe("KMS credentials that name a secret", () => {
+    const provider = {
+        id: "csc",
+        type: "csc",
+        clientSecret: "${env:EUDIPLO_ACME__CSC}",
+        sad: { secretRef: "sad" },
+        authorizeAuthData: [
+            { id: "PIN", value: { secretRef: "pin" } },
+            { id: "OTP", value: "123456" },
+        ],
+    };
+
+    it("finds the credentials that name a secret, and only those", () => {
+        expect(kmsSecretRefCredentials(provider)).toEqual([
+            { path: ["sad"], secretRef: "sad" },
+            { path: ["authorizeAuthData", 0, "value"], secretRef: "pin" },
+        ]);
+    });
+
+    it("leaves them out of the credentials that hold a string", () => {
+        expect(kmsCredentials(provider).map((c) => c.path)).toEqual([
+            ["clientSecret"],
+            ["authorizeAuthData", 1, "value"],
+        ]);
+    });
+
+    it("does not read a secretRef outside a credential field", () => {
+        expect(
+            kmsSecretRefCredentials({
+                id: "vault",
+                type: "vault",
+                description: { secretRef: "x" },
+            }),
+        ).toEqual([]);
     });
 });

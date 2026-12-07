@@ -199,6 +199,32 @@ describe("KmsConfigService", () => {
             warn.mockRestore();
         });
 
+        it("stops the startup for a global file whose credential names a secret of a tenant", () => {
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+            vi.mocked(existsSync).mockImplementation(
+                (path) => String(path) === "/config/kms.json",
+            );
+            vi.mocked(readFileSync).mockReturnValue(
+                JSON.stringify({
+                    providers: [
+                        {
+                            id: "vault",
+                            type: "vault",
+                            vaultUrl: "https://vault.example",
+                            vaultToken: { secretRef: "vault-token" },
+                        },
+                    ],
+                }),
+            );
+
+            expect(() => createService()).toThrow(
+                /providers\[0\] \('vault'\)\.vaultToken names the secret 'vault-token' of a tenant, which only a tenant's own KMS provider can do/,
+            );
+            warn.mockRestore();
+        });
+
         it("hands out configuration and file from one read", async () => {
             const store = new InMemoryKmsTenantProviderStore();
             store.set("tenant-a", {

@@ -85,4 +85,65 @@ describe("namedSecretUses", () => {
         ).toEqual([]);
         expect(namedSecretUses("IssuanceConfig", null, "acme")).toEqual([]);
     });
+    it("finds each KMS credential that names a secret, sent to the address of its provider", () => {
+        const spec = {
+            providers: [
+                { id: "db", type: "db" },
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.acme.example",
+                    vaultToken: { secretRef: "vault-token" },
+                },
+                {
+                    id: "aws",
+                    type: "aws-kms",
+                    region: "eu-central-1",
+                    accessKeyId: "AKIA",
+                    secretAccessKey: { secretRef: "aws" },
+                },
+                {
+                    id: "csc",
+                    type: "csc",
+                    baseUrl: "https://csc.example",
+                    tokenUrl: "https://csc.example/token",
+                    clientId: "eudiplo",
+                    // A value or a reference is no named secret.
+                    clientSecret: "${env:EUDIPLO_ACME__CSC}",
+                    authorizeAuthData: [
+                        { id: "PIN", value: { secretRef: "pin" } },
+                    ],
+                },
+            ],
+        };
+        expect(namedSecretUses("KmsConfig", spec, "acme")).toEqual([
+            {
+                path: "/spec/providers/1/vaultToken",
+                value: { secretRef: "vault-token" },
+                use: {
+                    scope: tenant,
+                    field: "KmsConfig:providers.*.vaultToken",
+                    destination: "https://vault.acme.example",
+                },
+            },
+            {
+                path: "/spec/providers/2/secretAccessKey",
+                value: { secretRef: "aws" },
+                use: {
+                    scope: tenant,
+                    field: "KmsConfig:providers.*.secretAccessKey",
+                    destination: "https://kms.eu-central-1.amazonaws.com",
+                },
+            },
+            {
+                path: "/spec/providers/3/authorizeAuthData/0/value",
+                value: { secretRef: "pin" },
+                use: {
+                    scope: tenant,
+                    field: "KmsConfig:providers.*.authorizeAuthData.*.value",
+                    destination: "https://csc.example",
+                },
+            },
+        ]);
+    });
 });

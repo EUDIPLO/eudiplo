@@ -10,8 +10,8 @@ Define a tenant's secrets as resources of their own with `/api/secrets`,
 the **Secrets** page of the Web Client or a
 [configuration file](#secrets-in-files-and-bundles): where a value comes from, which
 fields may use it and which origins it may be sent to. A webhook endpoint, an
-attribute provider or a chained authorization server then names the secret by
-its ID instead of holding the value. The role is `secrets:manage`, which `tenant:admin` includes.
+attribute provider, a chained authorization server or a KMS provider of the
+tenant then names the secret by its ID instead of holding the value. The role is `secrets:manage`, which `tenant:admin` includes.
 
 ## Create a secret
 
@@ -88,8 +88,10 @@ can name one, or delete the secret.
 
 ## Use a secret in a field
 
-The API key of a webhook endpoint or an attribute provider, and the upstream
-client secret of a chained authorization server, can name a secret:
+The API key of a webhook endpoint or an attribute provider, the upstream
+client secret of a chained authorization server, and the credentials of the
+tenant's own [KMS providers](kms.md#credentials-that-name-a-secret) can name
+a secret:
 
 ```json
 {
@@ -108,12 +110,22 @@ client secret of a chained authorization server, can name a secret:
 | Webhook endpoint (`auth.config.value`) | `WebhookEndpoint:auth.config.value` |
 | Attribute provider (`auth.config.value`) | `AttributeProvider:auth.config.value` |
 | Issuance configuration (`authorizationServers[].upstream.clientSecret` of a `chained` server) | `IssuanceConfig:authorizationServers.*.upstream.clientSecret` |
+| KMS configuration of the tenant: `vaultToken` (`vault`) | `KmsConfig:providers.*.vaultToken` |
+| KMS configuration of the tenant: `secretAccessKey` (`aws-kms`) | `KmsConfig:providers.*.secretAccessKey` |
+| KMS configuration of the tenant: `auth.token`, `auth.clientSecret` (`http`) | `KmsConfig:providers.*.auth.token`, `KmsConfig:providers.*.auth.clientSecret` |
+| KMS configuration of the tenant: `clientSecret`, `sad`, `authorizeAuthData[].value` (`csc`) | `KmsConfig:providers.*.clientSecret`, `KmsConfig:providers.*.sad`, `KmsConfig:providers.*.authorizeAuthData.*.value` |
+| KMS configuration of the tenant: `pin` (`pkcs11`) | `KmsConfig:providers.*.pin` |
 
 - The secret must be one of the same tenant whose `uses` list the field, and
   the origin of the entry's `url` must be one of its `destinations`. For an
   upstream client secret that is the origin of `upstream.issuer` and, when
   the secret is sent, also of the token endpoint the issuer's discovery
-  document names: list both when they differ.
+  document names: list both when they differ. For a KMS credential it is the
+  origin of the setting the credential is sent to (`vaultUrl`, `baseUrl`,
+  `auth.tokenUrl` or `tokenUrl`), and for `aws-kms` the regional endpoint
+  `https://kms.<region>.amazonaws.com`. A PKCS#11 `pin` is passed to a
+  library, which has no origin: only a secret with `allowAnyDestination` can
+  be named there.
 - A secret with `"allowAnyDestination": true` instead of `destinations` goes
   to any address the outbound URL policy allows. Whoever may write a field
   that names the secret then decides where its value is sent, so use it only
@@ -130,9 +142,11 @@ client secret of a chained authorization server, can name a secret:
   Listing secrets needs `secrets:manage` too, so tell the people who
   configure these fields the ID to use. A refused `secretRef` is answered with
   the reason, which names the origins the secret allows.
-- A webhook defined in a session request cannot name a secret.
-- The other values `uses` accepts (a client secret, KMS provider
-  credentials) can be listed, but those fields cannot name a secret.
+- A webhook defined in a session request cannot name a secret, nor can a
+  provider of the global `kms.json`, which belongs to the instance: the
+  backend does not start with one, and `eudiplo config validate` reports it.
+- An API client secret can be listed in `uses`, but that field cannot name a
+  secret.
 - A configuration file or bundle holds the `secretRef` in the entry and the
   secret as a document of its own
   ([secrets in files and bundles](#secrets-in-files-and-bundles)). A plan
@@ -146,9 +160,9 @@ A secret is a configuration document of kind `Secret`
 ([bundle format](../reference/config-bundle-format.md)): a file in
 `<tenant>/secrets/` of a [tenant folder](configuration-as-code.md), and a
 document of an export or bundle. Its `spec` has the fields of the request
-above. Secrets are applied before the webhook endpoints, attribute providers
-and issuance configuration, so one bundle or folder can define a secret and
-name it.
+above. Secrets are applied before the KMS configuration, webhook endpoints,
+attribute providers and issuance configuration, so one bundle or folder can
+define a secret and name it.
 
 ```json
 {
@@ -198,11 +212,12 @@ name it.
 `GET /api/secrets` and `GET /api/secrets/{id}` return the source, `uses`,
 `destinations`, `allowAnyDestination` and, for a stored value, when it was
 last written (`valueUpdatedAt`). `GET /api/secrets/{id}` also lists the
-webhook endpoints, attribute providers and authorization servers that name
-the secret (`usedBy`), each with its `kind` (`WebhookEndpoint`,
-`AttributeProvider` or `IssuanceConfig`; later releases may add kinds), its
-`id` and a `description`. For `IssuanceConfig`, `id` is the ID of the
-authorization server.
+webhook endpoints, attribute providers, authorization servers and KMS
+providers that name the secret (`usedBy`), each with its `kind`
+(`WebhookEndpoint`, `AttributeProvider`, `IssuanceConfig` or `KmsConfig`;
+later releases may add kinds), its `id` and a `description`. For
+`IssuanceConfig`, `id` is the ID of the authorization server, for
+`KmsConfig` the ID of the KMS provider.
 Changing `uses` or `destinations` is not refused while they name it: an entry
 the secret no longer allows stops sending its requests. A value is never returned, by any request, and the
 [audit log](logging.md#audit-log) records that a value was replaced, never the
@@ -223,8 +238,8 @@ removed.
   with `409`. Read the secret again and repeat the change.
 
 `DELETE /api/secrets/{id}` removes the secret and its stored value. While a
-webhook endpoint, attribute provider or authorization server names the
-secret, it answers `409` and lists them; change these first.
+webhook endpoint, attribute provider, authorization server or KMS provider
+names the secret, it answers `409` and lists them; change these first.
 
 ## Who gets the role
 

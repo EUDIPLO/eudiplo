@@ -336,6 +336,57 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     return { fixture, openDialog, button };
   }
 
+  it.each([
+    [['keys:export', 'secrets:manage'], '/secrets/vault-token'],
+    [['keys:export'], null],
+  ])(
+    'shows a credential that names a secret as "Secret: <id>", linked for %j',
+    async (granted, href) => {
+      roles = granted;
+      const named = {
+        providers: [
+          {
+            id: 'vault',
+            type: 'vault',
+            vaultUrl: 'https://vault.example',
+            vaultToken: { secretRef: 'vault-token' },
+          },
+        ],
+      } as unknown as KmsConfigDto;
+      keyChainService['getProviders'].mockResolvedValue({
+        default: 'db',
+        providers: [
+          {
+            name: 'vault',
+            type: 'vault',
+            capabilities: {
+              canCreate: true,
+              canImport: false,
+              canDelete: true,
+              supportedAlgs: ['ES256'],
+              defaultAlg: 'ES256',
+            },
+          },
+        ],
+      });
+      keyChainService['getTenantKmsConfig'].mockResolvedValue({
+        tenantConfig: named,
+        effectiveConfig: named,
+      });
+      const { fixture } = render();
+
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.named-secrets li')).not.toBeNull();
+      });
+      const item = (fixture.nativeElement as HTMLElement).querySelector('.named-secrets li')!;
+      expect(item.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+        'KMS provider (Vault): token (vaultToken) — Secret: vault-token'
+      );
+      expect(item.querySelector('a')?.getAttribute('href') ?? null).toBe(href);
+    }
+  );
+
   /** Clicks are held back until the ownership lookup of the managed resource has answered. */
   async function ownershipAnswered(
     fixture: ReturnType<typeof render>['fixture'],

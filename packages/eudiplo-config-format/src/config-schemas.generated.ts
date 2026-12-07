@@ -4389,7 +4389,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                 "KmsConfig:providers.*.authorizeAuthData.*.value"
               ]
             },
-            "description": "The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ \"secretRef\": \"<id>\" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret."
+            "description": "The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server or a credential of a KMS provider of the tenant names the secret as `{ \"secretRef\": \"<id>\" }` only when its field is listed; a client secret can be listed but cannot name a secret."
           },
           "destinations": {
             "anyOf": [
@@ -14258,15 +14258,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                     "vaultToken": {
                       "anyOf": [
                         {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                            }
+                          ]
                         },
                         {
-                          "type": "string",
-                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                          "type": "object",
+                          "properties": {
+                            "secretRef": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                              "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                            }
+                          },
+                          "required": [
+                            "secretRef"
+                          ],
+                          "additionalProperties": false,
+                          "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                         }
                       ],
-                      "description": "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.",
+                      "description": "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                       "examples": [
                         "${VAULT_TOKEN}"
                       ]
@@ -14402,18 +14421,37 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                       ]
                     },
                     "secretAccessKey": {
-                      "description": "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
+                      "description": "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                       "examples": [
                         "${AWS_SECRET_ACCESS_KEY}"
                       ],
                       "anyOf": [
                         {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                            }
+                          ]
                         },
                         {
-                          "type": "string",
-                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                          "type": "object",
+                          "properties": {
+                            "secretRef": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                              "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                            }
+                          },
+                          "required": [
+                            "secretRef"
+                          ],
+                          "additionalProperties": false,
+                          "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                         }
                       ]
                     }
@@ -14543,15 +14581,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                     "pin": {
                       "anyOf": [
                         {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                            }
+                          ]
                         },
                         {
-                          "type": "string",
-                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                          "type": "object",
+                          "properties": {
+                            "secretRef": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                              "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                            }
+                          },
+                          "required": [
+                            "secretRef"
+                          ],
+                          "additionalProperties": false,
+                          "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                         }
                       ],
-                      "description": "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
+                      "description": "User PIN used for C_Login. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                       "examples": [
                         "${PKCS11_PIN}"
                       ]
@@ -14712,15 +14769,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                             "token": {
                               "anyOf": [
                                 {
-                                  "type": "string",
-                                  "minLength": 1
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "string",
-                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                  "type": "object",
+                                  "properties": {
+                                    "secretRef": {
+                                      "type": "string",
+                                      "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                      "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                                    }
+                                  },
+                                  "required": [
+                                    "secretRef"
+                                  ],
+                                  "additionalProperties": false,
+                                  "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                                 }
                               ],
-                              "description": "Bearer token value. Supports ${ENV_VAR} placeholders.",
+                              "description": "Bearer token value. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                               "examples": [
                                 "${KMS_API_KEY}"
                               ]
@@ -14778,15 +14854,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                             "clientSecret": {
                               "anyOf": [
                                 {
-                                  "type": "string",
-                                  "minLength": 1
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                    }
+                                  ]
                                 },
                                 {
-                                  "type": "string",
-                                  "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                  "type": "object",
+                                  "properties": {
+                                    "secretRef": {
+                                      "type": "string",
+                                      "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                      "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                                    }
+                                  },
+                                  "required": [
+                                    "secretRef"
+                                  ],
+                                  "additionalProperties": false,
+                                  "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                                 }
                               ],
-                              "description": "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.",
+                              "description": "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                               "examples": [
                                 "${KMS_CLIENT_SECRET}"
                               ]
@@ -15072,15 +15167,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                     "clientSecret": {
                       "anyOf": [
                         {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                            }
+                          ]
                         },
                         {
-                          "type": "string",
-                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                          "type": "object",
+                          "properties": {
+                            "secretRef": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                              "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                            }
+                          },
+                          "required": [
+                            "secretRef"
+                          ],
+                          "additionalProperties": false,
+                          "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                         }
                       ],
-                      "description": "OAuth2 client secret. Supports ${ENV_VAR} placeholders.",
+                      "description": "OAuth2 client secret. Supports ${ENV_VAR} placeholders. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                       "examples": [
                         "${CSC_CLIENT_SECRET}"
                       ]
@@ -15182,15 +15296,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                       ]
                     },
                     "sad": {
-                      "description": "Static SAD token. If set, the adapter sends it directly in signatures/signHash requests.",
+                      "description": "Static SAD token. If set, the adapter sends it directly in signatures/signHash requests. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                       "anyOf": [
                         {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                            }
+                          ]
                         },
                         {
-                          "type": "string",
-                          "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                          "type": "object",
+                          "properties": {
+                            "secretRef": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                              "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                            }
+                          },
+                          "required": [
+                            "secretRef"
+                          ],
+                          "additionalProperties": false,
+                          "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                         }
                       ]
                     },
@@ -15226,15 +15359,34 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                           "value": {
                             "anyOf": [
                               {
-                                "type": "string",
-                                "minLength": 1
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                  }
+                                ]
                               },
                               {
-                                "type": "string",
-                                "pattern": "^\\$\\{([A-Z0-9_]+)\\}$"
+                                "type": "object",
+                                "properties": {
+                                  "secretRef": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                                    "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                                  }
+                                },
+                                "required": [
+                                  "secretRef"
+                                ],
+                                "additionalProperties": false,
+                                "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
                               }
                             ],
-                            "description": "Authentication factor value sent to CSC credentials/authorize.",
+                            "description": "Authentication factor value sent to CSC credentials/authorize. In a tenant's own provider, `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead.",
                             "examples": [
                               "123456"
                             ]

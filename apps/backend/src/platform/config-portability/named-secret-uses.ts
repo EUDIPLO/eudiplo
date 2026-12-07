@@ -1,4 +1,8 @@
 import type { ConfigResourceKind } from "@eudiplo/config-format";
+import {
+    kmsCredentialUse,
+    kmsSecretRefCredentials,
+} from "../../crypto/key/kms/kms-credential-references.js";
 import { upstreamClientSecretUse } from "../../issuer/configuration/issuance/domain/upstream-client-secret.js";
 import { storedWebhookSecretUse } from "../../webhook/domain/webhook-configuration.js";
 import {
@@ -22,9 +26,12 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /**
  * The fields of a document's `spec` that name a secret of the tenant
  * (`{ "secretRef": "<id>" }`), with the use the storing service checks: the
- * API key of a webhook endpoint or attribute provider, sent to `url`, and
- * the upstream client secret of a chained authorization server, sent to its
- * `issuer`.
+ * API key of a webhook endpoint or attribute provider, sent to `url`, the
+ * upstream client secret of a chained authorization server, sent to its
+ * `issuer`, and the credentials of the tenant's own KMS providers, sent to
+ * the address their destination setting names (kmsCredentialUse). For a
+ * `KmsConfig`, pass the spec with its placeholders resolved, as the KMS
+ * service checks it.
  */
 export function namedSecretUses(
     kind: ConfigResourceKind,
@@ -46,6 +53,24 @@ export function namedSecretUses(
                 ),
             },
         ];
+    }
+    if (kind === "KmsConfig") {
+        const providers = Array.isArray(spec.providers) ? spec.providers : [];
+        return providers.flatMap((provider, index) =>
+            isObject(provider) && typeof provider.type === "string"
+                ? kmsSecretRefCredentials(provider).map(
+                      ({ path, secretRef }) => ({
+                          path: `/spec/providers/${index}/${path.join("/")}`,
+                          value: { secretRef },
+                          use: kmsCredentialUse(
+                              { type: "tenant", tenantId },
+                              provider as { type: string },
+                              path,
+                          ),
+                      }),
+                  )
+                : [],
+        );
     }
     if (kind === "IssuanceConfig") {
         const servers = Array.isArray(spec.authorizationServers)

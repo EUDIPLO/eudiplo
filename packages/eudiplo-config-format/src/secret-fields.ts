@@ -124,17 +124,38 @@ export function valueAt(node: unknown, path: (string | number)[]): unknown {
     );
 }
 
-/** Every credential of `provider` that holds a string ({@link KMS_CREDENTIAL_PATHS}). */
-export function kmsCredentials(provider: unknown): KmsCredential[] {
-    const found: KmsCredential[] = [];
+/** A credential of a provider that names a secret of the tenant. */
+export interface KmsSecretRefCredential {
+    path: (string | number)[];
+    /** The ID of the secret. */
+    secretRef: string;
+}
+
+/** `{ "secretRef": "<id>" }`, the form of a field that names a secret. */
+const isSecretRefValue = (
+    value: unknown,
+): value is { secretRef: string } =>
+    !!value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    typeof (value as { secretRef?: unknown }).secretRef === "string";
+
+/**
+ * Calls `found` for every credential field of `provider` that holds a value
+ * ({@link KMS_CREDENTIAL_PATHS}), with its path below the provider.
+ */
+function visitKmsCredentials(
+    provider: unknown,
+    found: (path: (string | number)[], value: unknown) => void,
+): void {
     const visit = (node: unknown, path: (string | number)[]): void => {
-        if (typeof node === "string") {
-            if (
-                KMS_CREDENTIAL_PATHS.some((pattern) =>
-                    matches(pattern, ["providers", 0, ...path]),
-                )
+        if (
+            path.length > 0 &&
+            KMS_CREDENTIAL_PATHS.some((pattern) =>
+                matches(pattern, ["providers", 0, ...path]),
             )
-                found.push({ path, value: node });
+        ) {
+            found(path, node);
             return;
         }
         if (Array.isArray(node)) {
@@ -146,6 +167,29 @@ export function kmsCredentials(provider: unknown): KmsCredential[] {
                 visit(item, [...path, key]);
     };
     visit(provider, []);
+}
+
+/** Every credential of `provider` that holds a string ({@link KMS_CREDENTIAL_PATHS}). */
+export function kmsCredentials(provider: unknown): KmsCredential[] {
+    const found: KmsCredential[] = [];
+    visitKmsCredentials(provider, (path, value) => {
+        if (typeof value === "string") found.push({ path, value });
+    });
+    return found;
+}
+
+/**
+ * Every credential of `provider` that names a secret of the tenant
+ * (`{ "secretRef": "<id>" }`). Only a tenant's own provider may hold one.
+ */
+export function kmsSecretRefCredentials(
+    provider: unknown,
+): KmsSecretRefCredential[] {
+    const found: KmsSecretRefCredential[] = [];
+    visitKmsCredentials(provider, (path, value) => {
+        if (isSecretRefValue(value))
+            found.push({ path, secretRef: value.secretRef });
+    });
     return found;
 }
 
@@ -201,7 +245,11 @@ export interface SecretFieldValue {
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === "object" && !Array.isArray(value);
 
-const pathText = (path: (string | number)[]) =>
+/**
+ * `path` as messages write it, such as `providers[0].auth.token`: indexes in
+ * brackets.
+ */
+export const pathText = (path: readonly (string | number)[]) =>
     path
         .map((part, index) =>
             typeof part === "number"

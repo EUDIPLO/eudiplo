@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
     kmsHostBoundSetting,
+    kmsInstanceSecretRefIssues,
     kmsProviderAssignedTo,
 } from "@eudiplo/config-format/kms-catalogue.js";
 import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
@@ -427,11 +428,18 @@ export class KmsConfigService {
         const source = "global kms.json";
         try {
             const raw = readFileSync(globalPath, "utf8");
-            return parseResolvedKmsConfig(
+            const config = parseResolvedKmsConfig(
                 parseKmsConfigFile(raw, source, { type: "instance" }),
                 source,
                 (name) => refusedConfigVariable(name, "global"),
             );
+            // The instance has no secrets of a tenant to name.
+            const named = kmsInstanceSecretRefIssues(config).map((issue) => ({
+                ...issue,
+                code: "refused_secret_ref",
+            }));
+            if (named.length > 0) throw kmsConfigIssuesException(source, named);
+            return config;
         } catch (error_) {
             // The schema's issues in the message, which the startup shows.
             const issues = validationIssuesOf(error_);

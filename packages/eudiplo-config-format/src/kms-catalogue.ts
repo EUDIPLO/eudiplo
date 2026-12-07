@@ -6,6 +6,7 @@
  */
 
 import { TENANT_ID_PATTERN } from "./config-format.js";
+import { kmsSecretRefCredentials } from "./secret-fields.js";
 
 /** Provider ID the backend uses as default when `defaultProvider` is unset. */
 export const KMS_IMPLICIT_DEFAULT_PROVIDER = "db";
@@ -199,4 +200,19 @@ export function kmsTenantFileHostBoundIssues(
             },
         ];
     });
+}
+
+/**
+ * Credentials of the global `kms.json` that name a secret of a tenant
+ * (`{ "secretRef": … }`): the instance's providers have no tenant whose
+ * secrets they could name. Not part of {@link kmsCatalogueIssues}, which the
+ * backend's schema applies to every KMS configuration.
+ */
+export function kmsInstanceSecretRefIssues(spec: unknown): KmsCatalogueIssue[] {
+    return providersOf(spec).flatMap((provider, index) =>
+        kmsSecretRefCredentials(provider).map(({ path, secretRef }) => ({
+            path: ["providers", index, ...path],
+            message: `providers[${index}] ('${String(provider.id)}').${path.join(".")} names the secret '${secretRef}' of a tenant, which only a tenant's own KMS provider can do: the global kms.json belongs to the instance. Write the value, or a secret reference such as \${env:NAME}`,
+        })),
+    );
 }

@@ -3236,9 +3236,18 @@ export class ConfigBundleService {
             const item = itemOf(document);
             if (item?.action !== "create" && item?.action !== "update")
                 continue;
+            // A KMS credential is judged by the address its provider sends
+            // it to, with the operator's placeholders resolved.
+            const spec =
+                document.kind === "KmsConfig"
+                    ? this.kmsTenantConfigService.resolvedForPlan(
+                          tenantId,
+                          document.spec,
+                      )
+                    : document.spec;
             for (const named of namedSecretUses(
                 document.kind,
-                document.spec,
+                spec,
                 tenantId,
             )) {
                 const reason = await this.namedSecretRefusal(
@@ -3374,8 +3383,8 @@ export class ConfigBundleService {
 
     /**
      * Blocks the delete of a secret that replace mode leaves out while a
-     * webhook endpoint, attribute provider or the issuance configuration
-     * still names it after the plan (`SECRET_IN_USE`): the apply would
+     * webhook endpoint, attribute provider, the issuance configuration or
+     * the tenant's KMS configuration still names it after the plan (`SECRET_IN_USE`): the apply would
      * refuse the delete after writing the documents before it.
      */
     private async blockDeletingSecretsInUse(
@@ -3413,9 +3422,12 @@ export class ConfigBundleService {
                 tenantId,
                 item.id,
             )) {
+                // Singletons: one document holds every server or provider.
                 const planned = itemOf(
                     user.kind,
-                    user.kind === "IssuanceConfig" ? undefined : user.id,
+                    user.kind === "IssuanceConfig" || user.kind === "KmsConfig"
+                        ? undefined
+                        : user.id,
                 );
                 if (!planned || planned.action === "skip")
                     users.push(user.description);

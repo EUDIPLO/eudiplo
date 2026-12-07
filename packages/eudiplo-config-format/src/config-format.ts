@@ -179,6 +179,19 @@ function namesUpstreamSecret(spec: Record<string, unknown>): boolean {
     });
 }
 
+/**
+ * Whether `value` holds `{ "secretRef": … }` at any depth: in a KMS provider
+ * only a credential can.
+ */
+function holdsSecretRef(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(holdsSecretRef);
+    if (!object(value)) return false;
+    return (
+        typeof value.secretRef === "string" ||
+        Object.values(value).some(holdsSecretRef)
+    );
+}
+
 /** Whether the API key of a webhook endpoint or attribute provider names a secret. */
 function namesSecret(spec: Record<string, unknown>): boolean {
     const value = (spec.auth as { config?: { value?: unknown } } | undefined)
@@ -204,7 +217,8 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * `credentialHeaders`, which KeyChain v5 added), and a KMS configuration with a provider that sets
  * `algorithms` or `defaultAlgorithm`, which KmsConfig v2 added and which the
  * tenant `kms.json` is saved as, or `tenants`, which KmsConfig v3 added for
- * the global `kms.json`, key chain defaults
+ * the global `kms.json`, or a credential that names a secret of the tenant,
+ * which KmsConfig v3 accepts too, key chain defaults
  * with `authorizationServer`, which KeyChainDefaults v2 added, and a tenant
  * `info.json` with `defaultAccessKeyChainId`, which TenantConfig v2 added, or
  * with `defaultKeyChains`, which TenantConfig v3 replaced it with (TenantConfig
@@ -280,7 +294,13 @@ export function bareFileVersion(
         const providers = (
             Array.isArray(spec.providers) ? spec.providers : []
         ).filter(object);
-        if (providers.some((provider) => "tenants" in provider)) return 3;
+        // `tenants`, and a credential that names a secret of the tenant.
+        if (
+            providers.some(
+                (provider) => "tenants" in provider || holdsSecretRef(provider),
+            )
+        )
+            return 3;
         return providers.some(
             (provider) =>
                 "algorithms" in provider || "defaultAlgorithm" in provider,
@@ -1237,8 +1257,9 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         from: 2,
         to: 3,
         // v3 only adds the optional provider field tenants, which assigns a
-        // provider of the global kms.json to some tenants: a v2 spec is a
-        // valid v3 spec, whose providers every tenant keeps using.
+        // provider of the global kms.json to some tenants, and credentials
+        // that name a secret of the tenant ({ "secretRef": … }): a v2 spec
+        // is a valid v3 spec, whose providers every tenant keeps using.
         migrate: (spec) => ({ spec }),
     },
     {
