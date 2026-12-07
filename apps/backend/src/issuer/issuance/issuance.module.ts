@@ -1,12 +1,19 @@
 import { HttpModule } from "@nestjs/axios";
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { MetricService, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { AuditLogModule } from "../../audit-log/audit-log.module.js";
+import { AuditLogService } from "../../audit-log/audit-log.service.js";
 import { CryptoModule } from "../../crypto/crypto.module.js";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../event-register/ports/event-recorder.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
 import { ChangeSessionState } from "../../session/application/change-session-state.js";
 import { CreateSession } from "../../session/application/create-session.js";
@@ -28,17 +35,27 @@ import { PresentationsModule } from "../../verifier/presentations/presentations.
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { WebhookModule } from "../../webhook/webhook.module.js";
 import { ConfigurationModule } from "../configuration/configuration.module.js";
+import { CheckSubjectBinding } from "../configuration/credentials/application/check-subject-binding.js";
 import { CredentialsService } from "../configuration/credentials/credentials.service.js";
 import {
     CREDENTIAL_CLAIMS_PROVIDER,
     type CredentialClaimsProvider,
 } from "../configuration/credentials/domain/credential-claims.js";
+import {
+    CREDENTIAL_CONFIGURATION_REPOSITORY,
+    type CredentialConfigurationRepository,
+} from "../configuration/credentials/ports/credential-configuration.repository.js";
+import {
+    ISSUANCE_POLICY_LOOKUP,
+    type IssuancePolicyLookup,
+} from "../configuration/credentials/ports/issuance-policy-lookup.js";
 import { IssuanceService } from "../configuration/issuance/issuance.service.js";
 import {
     WEBHOOK_ENDPOINT_REPOSITORY,
     type WebhookEndpointRepository,
 } from "../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
 import { StatusListModule } from "../status-list/status-list.module.js";
+import { StatusListService } from "../status-list/status-list.service.js";
 import { ConfiguredEntityConfigurationSources } from "./federation-entity/adapters/configured-entity-configuration-sources.js";
 import { PublishEntityConfiguration } from "./federation-entity/application/publish-entity-configuration.js";
 import { FederationEntityController } from "./federation-entity/federation-entity.controller.js";
@@ -53,7 +70,9 @@ import { ConfiguredIssuerRegistrationCertificateProvider } from "./oid4vci/adapt
 import { OpenIdCredentialOfferProtocol } from "./oid4vci/adapters/credential-offer-protocol.js";
 import { CredentialsServiceBatchIssuer } from "./oid4vci/adapters/credentials-service-batch-issuer.js";
 import { CredentialsServiceDeferredCredentialIssuer } from "./oid4vci/adapters/credentials-service-deferred-credential-issuer.js";
+import { DeferredDecisionRecorder } from "./oid4vci/adapters/deferred-decision-recorder.js";
 import { DeferredTransactionCleanupJob } from "./oid4vci/adapters/deferred-transaction-cleanup.job.js";
+import { EventEmitterDeferredTransactionEvents } from "./oid4vci/adapters/event-emitter-deferred-transaction-events.js";
 import { HostedAuthorizationServerMetadataAdapter } from "./oid4vci/adapters/hosted-authorization-server-metadata.adapter.js";
 import { HttpExternalAuthorizationServerMetadataResolver } from "./oid4vci/adapters/http-external-authorization-server-metadata-resolver.js";
 import { OpenIdCredentialProofVerifier } from "./oid4vci/adapters/openid-credential-proof-verifier.js";
@@ -63,15 +82,27 @@ import { BuildIssuerMetadata } from "./oid4vci/application/build-issuer-metadata
 import { CompleteDeferredCredential } from "./oid4vci/application/complete-deferred-credential.js";
 import { CorrelateCredentialTokenSession } from "./oid4vci/application/correlate-credential-token-session.js";
 import { CreateCredentialOffer } from "./oid4vci/application/create-credential-offer.js";
+import {
+    ApproveDeferredCredential,
+    RejectDeferredCredential,
+} from "./oid4vci/application/decide-deferred-credential.js";
 import { FailDeferredCredential } from "./oid4vci/application/fail-deferred-credential.js";
 import { HandleCredentialNotification } from "./oid4vci/application/handle-credential-notification.js";
 import { IssueCredentialsForKeys } from "./oid4vci/application/issue-credentials-for-keys.js";
 import { IssueCredentialsFromProofs } from "./oid4vci/application/issue-credentials-from-proofs.js";
+import { IssueDeferredCredential } from "./oid4vci/application/issue-deferred-credential.js";
+import {
+    GetDeferredTransaction,
+    ListDeferredTransactions,
+} from "./oid4vci/application/list-deferred-transactions.js";
 import { RecordCredentialNotification } from "./oid4vci/application/record-credential-notification.js";
 import { ResolveAuthorizedCredentialConfiguration } from "./oid4vci/application/resolve-authorized-credential-configuration.js";
 import { ResolveCredentialProofs } from "./oid4vci/application/resolve-credential-proofs.js";
 import { ResolveCredentialSession } from "./oid4vci/application/resolve-credential-session.js";
 import { ResolveDeferredCredentialRetrieval } from "./oid4vci/application/resolve-deferred-credential-retrieval.js";
+import { ResolveSessionCredentialConfigVersions } from "./oid4vci/application/resolve-session-credential-config-versions.js";
+import { ResolveSessionCredentialLifetimes } from "./oid4vci/application/resolve-session-credential-lifetimes.js";
+import { ResolveSessionIssuancePolicies } from "./oid4vci/application/resolve-session-issuance-policies.js";
 import { RetrieveCredentialOffer } from "./oid4vci/application/retrieve-credential-offer.js";
 import { SelectAuthorizationServer } from "./oid4vci/application/select-authorization-server.js";
 import { AuthorizationModule } from "./oid4vci/authorization/authorization.module.js";
@@ -116,9 +147,23 @@ import {
     type CredentialProofVerifier,
 } from "./oid4vci/ports/credential-proof-verifier.js";
 import {
+    DEFERRED_APPROVAL_SETTINGS,
+    DEFERRED_DECISION_LOG,
+    type DeferredApprovalSettings,
+    type DeferredDecisionLog,
+} from "./oid4vci/ports/deferred-approval.ports.js";
+import {
     DEFERRED_TRANSACTION_REPOSITORY,
     type DeferredTransactionRepository,
 } from "./oid4vci/ports/deferred-transaction.repository.js";
+import {
+    DEFERRED_TRANSACTION_EVENTS,
+    type DeferredTransactionEvents,
+} from "./oid4vci/ports/deferred-transaction-events.js";
+import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+} from "./oid4vci/ports/disabled-credential-configurations.js";
 import {
     ISSUER_METADATA_SOURCES,
     type IssuerMetadataSources,
@@ -139,8 +184,17 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
  * - Authorization and token management
  * - Credential issuance workflows
  */
+/** What an offer records on its session per credential configuration. */
+const OFFER_SESSION_RESOLVERS = Symbol("OFFER_SESSION_RESOLVERS");
+interface OfferSessionResolvers {
+    issuancePolicies: ResolveSessionIssuancePolicies;
+    credentialLifetimes: ResolveSessionCredentialLifetimes;
+    credentialConfigVersions: ResolveSessionCredentialConfigVersions;
+}
+
 @Module({
     imports: [
+        AuditLogModule,
         SecretsModule,
         CryptoModule,
         ConfigurationModule,
@@ -168,13 +222,25 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
     providers: [
         {
             provide: RetrieveCredentialOffer,
-            inject: [SessionStore, ConfigService],
-            useFactory: (sessions: SessionStore, config: ConfigService) =>
-                new RetrieveCredentialOffer(sessions, {
-                    allowMultipleConsumption: config.getOrThrow<boolean>(
-                        "ISSUER_MULTI_CONSUMPTION",
-                    ),
-                }),
+            inject: [
+                SessionStore,
+                ConfigService,
+                DISABLED_CREDENTIAL_CONFIGURATIONS,
+            ],
+            useFactory: (
+                sessions: SessionStore,
+                config: ConfigService,
+                disabled: DisabledCredentialConfigurations,
+            ) =>
+                new RetrieveCredentialOffer(
+                    sessions,
+                    {
+                        allowMultipleConsumption: config.getOrThrow<boolean>(
+                            "ISSUER_MULTI_CONSUMPTION",
+                        ),
+                    },
+                    disabled,
+                ),
         },
         {
             provide: RecordCredentialNotification,
@@ -338,6 +404,48 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 ),
         },
         {
+            provide: ResolveSessionIssuancePolicies,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) => new ResolveSessionIssuancePolicies(configurations, policies),
+        },
+        {
+            provide: ResolveSessionCredentialLifetimes,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                ISSUANCE_POLICY_LOOKUP,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                policies: IssuancePolicyLookup,
+            ) =>
+                new ResolveSessionCredentialLifetimes(configurations, policies),
+        },
+        {
+            provide: OFFER_SESSION_RESOLVERS,
+            inject: [
+                ResolveSessionIssuancePolicies,
+                ResolveSessionCredentialLifetimes,
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+            ],
+            useFactory: (
+                issuancePolicies: ResolveSessionIssuancePolicies,
+                credentialLifetimes: ResolveSessionCredentialLifetimes,
+                configurations: CredentialConfigurationRepository,
+            ): OfferSessionResolvers => ({
+                issuancePolicies,
+                credentialLifetimes,
+                // Refuses offers of disabled configurations.
+                credentialConfigVersions:
+                    new ResolveSessionCredentialConfigVersions(configurations),
+            }),
+        },
+        {
             provide: CreateCredentialOffer,
             inject: [
                 CreateSession,
@@ -345,6 +453,8 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SelectAuthorizationServer,
                 CREDENTIAL_OFFER_PROTOCOL,
                 IssuanceService,
+                OFFER_SESSION_RESOLVERS,
+                EVENT_RECORDER,
             ],
             useFactory: (
                 sessions: CreateSession,
@@ -352,6 +462,12 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 authorizationServers: SelectAuthorizationServer,
                 protocol: CredentialOfferProtocol,
                 issuance: IssuanceService,
+                {
+                    issuancePolicies,
+                    credentialLifetimes,
+                    credentialConfigVersions,
+                }: OfferSessionResolvers,
+                events: EventRecorder,
             ) =>
                 new CreateCredentialOffer(
                     sessions,
@@ -363,6 +479,10 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                         getForTenant: (tenantId) =>
                             issuance.getIssuanceConfiguration(tenantId),
                     },
+                    issuancePolicies,
+                    credentialLifetimes,
+                    credentialConfigVersions,
+                    events,
                 ),
         },
         {
@@ -389,23 +509,181 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 new CredentialsServiceDeferredCredentialIssuer(credentials),
         },
         {
-            provide: CompleteDeferredCredential,
+            provide: DEFERRED_APPROVAL_SETTINGS,
+            inject: [CredentialsService],
+            useFactory: (
+                credentials: CredentialsService,
+            ): DeferredApprovalSettings => ({
+                approvalFor: (tenantId, id) =>
+                    credentials.approvalFor(tenantId, id),
+                assertClaimsValid: (tenantId, id, claims) =>
+                    credentials.validateClaimsForCredential(
+                        id,
+                        claims,
+                        tenantId,
+                    ),
+            }),
+        },
+        {
+            provide: DEFERRED_DECISION_LOG,
+            inject: [
+                AuditLogService,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
+            ],
+            useFactory: (
+                auditLog: AuditLogService,
+                events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new DeferredDecisionRecorder(
+                    auditLog,
+                    events,
+                    transactionEvents,
+                ),
+        },
+        {
+            provide: CheckSubjectBinding,
+            inject: [
+                CREDENTIAL_CONFIGURATION_REPOSITORY,
+                SessionStore,
+                EVENT_RECORDER,
+            ],
+            useFactory: (
+                configurations: CredentialConfigurationRepository,
+                sessions: SessionStore,
+                events: EventRecorder,
+            ) => new CheckSubjectBinding(configurations, sessions, events),
+        },
+        {
+            provide: IssueDeferredCredential,
             inject: [
                 DEFERRED_TRANSACTION_REPOSITORY,
                 SessionStore,
                 CredentialsServiceDeferredCredentialIssuer,
+                StatusListService,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
             ],
             useFactory: (
                 transactions: DeferredTransactionRepository,
                 sessions: SessionStore,
                 issuer: CredentialsServiceDeferredCredentialIssuer,
-            ) => new CompleteDeferredCredential(transactions, sessions, issuer),
+                statusEntries: StatusListService,
+                events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new IssueDeferredCredential(
+                    transactions,
+                    sessions,
+                    issuer,
+                    statusEntries,
+                    events,
+                    transactionEvents,
+                ),
+        },
+        {
+            provide: CompleteDeferredCredential,
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                SessionStore,
+                DEFERRED_APPROVAL_SETTINGS,
+                IssueDeferredCredential,
+                CheckSubjectBinding,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                sessions: SessionStore,
+                settings: DeferredApprovalSettings,
+                issue: IssueDeferredCredential,
+                subjectBinding: CheckSubjectBinding,
+                events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new CompleteDeferredCredential(
+                    transactions,
+                    sessions,
+                    settings,
+                    issue,
+                    subjectBinding,
+                    events,
+                    transactionEvents,
+                ),
+        },
+        {
+            provide: ApproveDeferredCredential,
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                SessionStore,
+                IssueDeferredCredential,
+                DEFERRED_DECISION_LOG,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                sessions: SessionStore,
+                issue: IssueDeferredCredential,
+                decisions: DeferredDecisionLog,
+            ) =>
+                new ApproveDeferredCredential(
+                    transactions,
+                    sessions,
+                    issue,
+                    decisions,
+                ),
+        },
+        {
+            provide: RejectDeferredCredential,
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                SessionStore,
+                DEFERRED_DECISION_LOG,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                sessions: SessionStore,
+                decisions: DeferredDecisionLog,
+            ) =>
+                new RejectDeferredCredential(transactions, sessions, decisions),
+        },
+        {
+            provide: ListDeferredTransactions,
+            inject: [DEFERRED_TRANSACTION_REPOSITORY],
+            useFactory: (transactions: DeferredTransactionRepository) =>
+                new ListDeferredTransactions(transactions),
+        },
+        {
+            provide: GetDeferredTransaction,
+            inject: [DEFERRED_TRANSACTION_REPOSITORY, SessionStore],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                sessions: SessionStore,
+            ) => new GetDeferredTransaction(transactions, sessions),
         },
         {
             provide: FailDeferredCredential,
-            inject: [DEFERRED_TRANSACTION_REPOSITORY],
-            useFactory: (transactions: DeferredTransactionRepository) =>
-                new FailDeferredCredential(transactions),
+            inject: [
+                DEFERRED_TRANSACTION_REPOSITORY,
+                EVENT_RECORDER,
+                DEFERRED_TRANSACTION_EVENTS,
+            ],
+            useFactory: (
+                transactions: DeferredTransactionRepository,
+                events: EventRecorder,
+                transactionEvents: DeferredTransactionEvents,
+            ) =>
+                new FailDeferredCredential(
+                    transactions,
+                    events,
+                    transactionEvents,
+                ),
+        },
+        {
+            provide: DEFERRED_TRANSACTION_EVENTS,
+            inject: [EventEmitter2],
+            useFactory: (emitter: EventEmitter2): DeferredTransactionEvents =>
+                new EventEmitterDeferredTransactionEvents(emitter),
         },
         ResolveDeferredCredentialRetrieval,
         ResolveAuthorizedCredentialConfiguration,
@@ -443,11 +721,16 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
         },
         {
             provide: IssueCredentialsFromProofs,
-            inject: [CREDENTIAL_PROOF_VERIFIER, IssueCredentialsForKeys],
+            inject: [
+                CREDENTIAL_PROOF_VERIFIER,
+                IssueCredentialsForKeys,
+                EVENT_RECORDER,
+            ],
             useFactory: (
                 verifier: CredentialProofVerifier,
                 issuer: IssueCredentialsForKeys,
-            ) => new IssueCredentialsFromProofs(verifier, issuer),
+                events: EventRecorder,
+            ) => new IssueCredentialsFromProofs(verifier, issuer, events),
         },
         {
             provide: HandleCredentialNotification,
@@ -510,6 +793,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 SessionStore,
                 ResolveExternalAuthorizationSession,
                 CREDENTIAL_CLAIMS_PROVIDER,
+                CheckSubjectBinding,
             ],
             useFactory: (
                 correlation: CorrelateCredentialTokenSession,
@@ -517,6 +801,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                 sessions: SessionStore,
                 externalSessions: ResolveExternalAuthorizationSession,
                 claims: CredentialClaimsProvider,
+                subjectBinding: CheckSubjectBinding,
             ) =>
                 new ResolveCredentialSession(
                     correlation,
@@ -524,6 +809,7 @@ import { WellKnownService } from "./oid4vci/well-known/well-known.service.js";
                     sessions,
                     externalSessions,
                     claims,
+                    subjectBinding,
                 ),
         },
         WellKnownService,

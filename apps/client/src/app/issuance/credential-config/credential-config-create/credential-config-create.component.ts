@@ -61,6 +61,10 @@ import {
 } from '@eudiplo/sdk-core';
 import { PresentationManagementService } from '../../../presentation/presentation-config/presentation-management.service';
 import { CredentialConfigService } from '../credential-config.service';
+import {
+  type IssuancePolicy,
+  IssuancePolicyService,
+} from '../../issuance-policy/issuance-policy.service';
 import { KEY_ATTESTATION_LEVELS } from '../credential-config.types';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
@@ -102,7 +106,11 @@ import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events'
 
 /** The sources of the options of the form's selects. */
 type CredentialConfigSource =
-  'keyChains' | 'presentationConfigs' | 'attributeProviders' | 'webhookEndpoints';
+  | 'keyChains'
+  | 'presentationConfigs'
+  | 'attributeProviders'
+  | 'webhookEndpoints'
+  | 'issuancePolicies';
 
 @Component({
   selector: 'app-credential-config-create',
@@ -174,6 +182,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     presentationConfigs: 'loading',
     attributeProviders: 'loading',
     webhookEndpoints: 'loading',
+    issuancePolicies: 'loading',
   };
   public submitAttempted = false;
   guidedMode = true;
@@ -276,6 +285,27 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   presentationConfigs: PresentationConfig[] = [];
   attributeProviders: AttributeProviderEntity[] = [];
   webhookEndpoints: WebhookEndpointEntity[] = [];
+  issuancePolicies: IssuancePolicy[] = [];
+
+  /**
+   * The policies to choose from; the stored one stays an option while the list misses it. A
+   * policy in approval mode says so: the configuration then needs approval.
+   */
+  get issuancePolicyOptions(): { id: string; label: string; disabled: boolean }[] {
+    const options = this.issuancePolicies.map((policy) => {
+      const name = policy.description ? `${policy.description} (${policy.id})` : policy.id;
+      const approval = policy.rules?.issuanceMode === 'deferred-with-approval';
+      return {
+        id: policy.id,
+        label: `${name} · OID ${policy.oid}${approval ? ' (requires approval)' : ''}`,
+        disabled: false,
+      };
+    });
+    const selected = this.form.get('policyId')?.value;
+    if (selected && !options.some((option) => option.id === selected))
+      options.push({ id: selected, label: selected, disabled: false });
+    return options;
+  }
 
   predefinedConfigs = configs;
 
@@ -349,6 +379,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     { value: '', label: 'None (text)' },
     { value: 'date', label: CLAIM_FORMAT_LABELS.date },
     { value: 'date-time', label: CLAIM_FORMAT_LABELS['date-time'] },
+    { value: 'byte', label: CLAIM_FORMAT_LABELS.byte },
   ];
 
   // VCT mode: 'string' for simple URI, 'object' for metadata object
@@ -394,7 +425,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     private readonly presentationManagementService: PresentationManagementService,
     private readonly frontendConfigService: FrontendConfigService,
     private readonly jwtService: JwtService,
-    private readonly injector: Injector
+    private readonly injector: Injector,
+    private readonly issuancePolicyService: IssuancePolicyService
   ) {
     this.form = new FormGroup({
       id: new FormControl('', [Validators.required]),
@@ -422,10 +454,14 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       ),
       attributeProviderId: new FormControl(''),
       webhookEndpointId: new FormControl(''),
+      policyId: new FormControl(''),
       iaeActions: new FormArray([]),
       // Key attestation requirements (per-credential, HAIP compliance)
       keyAttestationEnabled: new FormControl(false),
       revokeWithWalletUnit: new FormControl(false),
+      // Deferred issuance with approval: every credential waits for an approver
+      approvalRequired: new FormControl(false),
+      approvalFourEyes: new FormControl(false),
       keyStorageTypes: new FormControl<string[]>([]),
       userAuthenticationTypes: new FormControl<string[]>([]),
       proofTypesSupported: new FormControl<('attestation' | 'jwt')[]>(
@@ -505,6 +541,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       loadSource(this.loadState, 'webhookEndpoints', 'webhook endpoints', async () => {
         const response = await webhookEndpointControllerGetAll({});
         this.webhookEndpoints = (response.data || []) as WebhookEndpointEntity[];
+      }),
+    issuancePolicies: () =>
+      loadSource(this.loadState, 'issuancePolicies', 'issuance policies', async () => {
+        this.issuancePolicies = await this.issuancePolicyService.getAll();
       }),
   };
 
@@ -887,8 +927,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       statusManagement: normalizedConfig.statusManagement ?? true,
       activeCredentialsEnabled: normalizedConfig.activeCredentials?.enabled ?? false,
       revokeWithWalletUnit: normalizedConfig.revokeWithWalletUnit ?? false,
+      approvalRequired: !!normalizedConfig.approval,
+      approvalFourEyes: !!normalizedConfig.approval?.fourEyes,
       attributeProviderId: normalizedConfig.attributeProviderId || '',
       webhookEndpointId: normalizedConfig.webhookEndpointId || '',
+      policyId: normalizedConfig.policyId || '',
       // SD-JWT specific
       vct:
         typeof normalizedConfig.vct === 'object' ? this.stringifyField(normalizedConfig.vct) : '',
@@ -1580,6 +1623,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     // Single Active Credential or Revoke with Wallet Unit is on, which require it.
     formValue.statusManagement = !!this.form.get('statusManagement')?.value;
     formValue.revokeWithWalletUnit = !!formValue.revokeWithWalletUnit;
+    // null clears the rule on update
+    formValue.approval = formValue.approvalRequired
+      ? { fourEyes: !!formValue.approvalFourEyes }
+      : null;
 
     formValue.fields = this.buildFieldsPayload(formValue.fields || []);
     // Optional, as in the API; null clears a description on update.
@@ -1615,6 +1662,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     // Handle references - use null to clear
     formValue.attributeProviderId = formValue.attributeProviderId?.trim() || null;
     formValue.webhookEndpointId = formValue.webhookEndpointId?.trim() || null;
+    formValue.policyId = formValue.policyId?.trim() || null;
 
     // Handle iaeActions - use null to clear, or transform to proper format
     if (formValue.iaeActions?.length) {
@@ -1655,6 +1703,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     delete formValue.credentialReusePolicyReissueTriggerUnused;
     delete formValue.credentialReusePolicyReissueTriggerLifetimeLeft;
     delete formValue.activeCredentialsEnabled;
+    delete formValue.approvalRequired;
+    delete formValue.approvalFourEyes;
 
     return formValue;
   }

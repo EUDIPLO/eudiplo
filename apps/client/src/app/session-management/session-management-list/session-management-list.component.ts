@@ -51,7 +51,12 @@ import {
 } from '../session-management.service';
 import { maySessionChange, SESSION_CHANGER_ROLES } from '../session-roles';
 import { sessionStatusClass } from '../session-outcome';
-import { sessionDeleteQuestion } from '../session-delete-question';
+import {
+  deletionProtectionLabel,
+  isDeletable,
+  KEPT_SESSIONS_REASON,
+  sessionDeleteQuestion,
+} from '../session-delete-question';
 import { JwtService } from '../../services/jwt.service';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { getApiErrorMessage } from '../../utils/error-message';
@@ -98,6 +103,8 @@ const KNOWN_FAILURE_CODES = [
   'certificate_expired',
   'credential_deleted',
   'credential_failure',
+  'credential_revoked',
+  'credential_suspended',
   'no_trust_chain_to_root',
   'signature_invalid',
   'trust_chain_not_trusted',
@@ -554,12 +561,33 @@ export class SessionManagementListComponent implements OnInit, AfterViewInit {
     return `${this.selection.isSelected(row) ? 'deselect' : 'select'} row ${row.id}`;
   }
 
+  /** "Legal hold" or "Issuance record kept" for a protected row, empty otherwise. */
+  readonly protectionLabel = deletionProtectionLabel;
+
+  /** Selected sessions the backend lets the caller delete: no legal hold, no kept issuance record. */
+  get deletableSelected(): Session[] {
+    return this.selection.selected.filter(isDeletable);
+  }
+
+  /** Delete Selected stays focusable while it cannot be used, so its tooltip says why. */
+  get deleteSelectedTooltip(): string {
+    if (this.runningBulkAction) return this.runningBulkAction;
+    const kept = this.selection.selected.length - this.deletableSelected.length;
+    if (this.deletableSelected.length === 0) {
+      return `None of the selected sessions can be deleted: ${KEPT_SESSIONS_REASON}`;
+    }
+    if (kept === 0) return 'Delete selected sessions';
+    const verb = kept === 1 ? 'is' : 'are';
+    return `Delete the selected sessions; ${kept} of them ${verb} kept: ${KEPT_SESSIONS_REASON}`;
+  }
+
   async deleteSelectedSessions() {
     // `disabledInteractive` keeps Delete Selected clickable while it looks disabled.
     if (this.runningBulkAction) return;
-    const sessions = [...this.selection.selected];
+    const sessions = this.deletableSelected;
     const count = sessions.length;
-    if (count === 0 || !confirm(sessionDeleteQuestion(sessions))) {
+    const kept = this.selection.selected.length - count;
+    if (count === 0 || !confirm(sessionDeleteQuestion(sessions, kept))) {
       return;
     }
 

@@ -11,6 +11,7 @@ import {
   credentialConfigRoutes,
   attributeProviderRoutes,
 } from './issuance/issuance.routes';
+import { issuancePolicyRoutes } from './issuance/issuance-policy/issuance-policy.routes';
 import { webhookEndpointRoutes } from './webhook-endpoint/webhook-endpoint.routes';
 import {
   ISSUANCE_READ_ROLES,
@@ -30,6 +31,9 @@ import { clientRoutes, tenantRoutes } from './tenants/tenants.routes';
 import { trustListRoutes } from './trust-list/trust-list.routes';
 import { federationTrustAnchorRoutes } from './federation-trust-anchor/federation-trust-anchor.routes';
 import { userRoutes } from './users/users.routes';
+import { deferredIssuanceRoutes } from './deferred-issuance/deferred-issuance.routes';
+import { secretRoutes } from './secrets/secrets.routes';
+import { SECRET_ROLES } from './secrets/secret.service';
 
 export const routes: Routes = [
   {
@@ -86,6 +90,14 @@ export const routes: Routes = [
     children: tenantRoutes,
   },
 
+  {
+    // Every secrets endpoint needs secrets:manage, so the forms need no role of their own.
+    path: 'secrets',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: SECRET_ROLES },
+    children: secretRoutes,
+  },
+
   // Admin routes
   {
     path: 'admin/activity-logs',
@@ -119,6 +131,13 @@ export const routes: Routes = [
 
   // Issuance routes
   {
+    // Pending deferred issuance: approvers decide, integrations that complete it read
+    path: 'deferred-issuance',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: ['issuance:approve', 'issuance:offer'] },
+    children: deferredIssuanceRoutes,
+  },
+  {
     path: 'issuance-config',
     canActivate: [AuthGuard, RoleGuard],
     data: { role: ISSUANCE_READ_ROLES },
@@ -129,6 +148,12 @@ export const routes: Routes = [
     canActivate: [AuthGuard, RoleGuard],
     data: { role: ISSUANCE_READ_ROLES },
     children: credentialConfigRoutes,
+  },
+  {
+    path: 'issuance-policies',
+    canActivate: [AuthGuard, RoleGuard],
+    data: { role: ISSUANCE_READ_ROLES },
+    children: issuancePolicyRoutes,
   },
   {
     path: 'attribute-providers',

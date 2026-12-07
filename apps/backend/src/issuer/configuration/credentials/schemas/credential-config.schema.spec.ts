@@ -550,3 +550,170 @@ describe("CredentialConfigCreateSchema claim field format", () => {
         ).toBe(false);
     });
 });
+
+describe("CredentialConfigCreateSchema mDOC image elements", () => {
+    const mdoc = (fields: unknown[], docType = "org.iso.18013.5.1.mDL") =>
+        CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            config: { format: "mso_mdoc", docType, display: [] },
+            fields,
+        });
+
+    test.each([
+        ["in the default namespace", [{ path: ["portrait"] }]],
+        [
+            "with a namespace",
+            [{ namespace: "org.iso.18013.5.1", path: ["portrait"] }],
+        ],
+        [
+            "with the namespace in the path",
+            [{ path: ["org.iso.18013.5.1", "portrait"] }],
+        ],
+    ])("accepts a portrait of format byte %s", (_case, fields) => {
+        const result = mdoc(
+            fields.map((field) => ({
+                ...field,
+                type: "string",
+                format: "byte",
+            })),
+        );
+        expect(result.error?.issues).toBeUndefined();
+    });
+
+    test.each([
+        ["without format", { type: "string" }],
+        ["with another format", { type: "string", format: "date" }],
+        ["of another type", { type: "array" }],
+    ])("refuses a portrait %s, naming the field", (_case, typing) => {
+        expect(
+            mdoc([
+                { path: ["given_name"], type: "string" },
+                { path: ["portrait"], ...typing },
+            ]).error?.issues,
+        ).toEqual([
+            expect.objectContaining({
+                path: ["fields", 1],
+                message: expect.stringContaining(
+                    'org.iso.18013.5.1/portrait carries an image, which mDOC encodes as a byte string: declare it with type "string" and format "byte"',
+                ),
+            }),
+        ]);
+    });
+
+    test("refuses a PID portrait nested under its namespace field", () => {
+        const result = mdoc(
+            [
+                {
+                    path: ["eu.europa.ec.eudi.pid.1"],
+                    type: "object",
+                    children: [{ path: ["portrait"], type: "string" }],
+                },
+            ],
+            "eu.europa.ec.eudi.pid.1",
+        );
+        expect(result.error?.issues).toEqual([
+            expect.objectContaining({ path: ["fields", 0] }),
+        ]);
+    });
+
+    test("leaves other namespaces and SD-JWT VC configurations alone", () => {
+        expect(
+            mdoc([{ path: ["portrait"], type: "string" }], "org.example.card")
+                .success,
+        ).toBe(true);
+        expect(
+            CredentialConfigCreateSchema.safeParse({
+                ...credentialConfig,
+                fields: [{ path: ["portrait"], type: "string" }],
+            }).success,
+        ).toBe(true);
+    });
+
+    test("accepts the byte format on SD-JWT VC string fields", () => {
+        expect(
+            CredentialConfigCreateSchema.safeParse({
+                ...credentialConfig,
+                fields: [{ path: ["picture"], type: "string", format: "byte" }],
+            }).error?.issues,
+        ).toBeUndefined();
+    });
+});
+
+describe("CredentialConfigCreateSchema subject binding", () => {
+    const subjectBinding = {
+        credentialQueryId: "pid",
+        fields: [
+            {
+                presented: ["address", "locality"],
+                source: ["town"],
+                normalize: ["case", "diacritics", "whitespace", "date"],
+            },
+        ],
+        onMatch: "issue",
+        onMismatch: "defer",
+        onIncomplete: "reject",
+    };
+    const parse = (value: unknown) =>
+        CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            subjectBinding: value,
+        });
+
+    test("accepts a rule, and null to clear it", () => {
+        expect(parse(subjectBinding).success).toBe(true);
+        expect(parse(null).success).toBe(true);
+    });
+
+    test.each([
+        ["no pairs", { ...subjectBinding, fields: [] }],
+        ["an unknown key", { ...subjectBinding, threshold: 1 }],
+        [
+            "an unknown key in a pair",
+            {
+                ...subjectBinding,
+                fields: [{ ...subjectBinding.fields[0], weight: 1 }],
+            },
+        ],
+        [
+            "more than 32 pairs",
+            {
+                ...subjectBinding,
+                fields: Array.from(
+                    { length: 33 },
+                    () => subjectBinding.fields[0],
+                ),
+            },
+        ],
+        [
+            "a path deeper than 16 segments",
+            {
+                ...subjectBinding,
+                fields: [
+                    {
+                        presented: Array.from({ length: 17 }, () => "a"),
+                        source: ["town"],
+                    },
+                ],
+            },
+        ],
+        [
+            "an empty path",
+            {
+                ...subjectBinding,
+                fields: [{ presented: [], source: ["town"] }],
+            },
+        ],
+        [
+            "an unknown normalisation",
+            {
+                ...subjectBinding,
+                fields: [
+                    { ...subjectBinding.fields[0], normalize: ["soundex"] },
+                ],
+            },
+        ],
+        ["an unknown action", { ...subjectBinding, onMismatch: "ignore" }],
+    ])("refuses %s", (_name, value) => {
+        expect(parse(value).success).toBe(false);
+    });
+});

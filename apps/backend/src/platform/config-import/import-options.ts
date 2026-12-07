@@ -35,7 +35,7 @@ interface ImportOptions<T extends object> {
     /**
      * Custom data loader (e.g., for JSON files vs binary files)
      */
-    loadData?: (filePath: string) => T | Promise<T>;
+    loadData?: (filePath: string, tenantId: string) => T | Promise<T>;
 
     /**
      * Custom validation error formatter

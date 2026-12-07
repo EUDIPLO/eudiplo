@@ -430,6 +430,8 @@ describe("Presentation - SD-JWT Credential", () => {
             await statusListService.updateStatus(
                 { sessionId: credentialSessionId, status: 1 },
                 "root",
+                undefined,
+                { cause: "api", actor: { type: "system" } },
             );
             // The other tests present credentials from the same list; drop
             // the copy they left in the verifier's cache.
@@ -464,8 +466,15 @@ describe("Presentation - SD-JWT Credential", () => {
                 .expect(200);
 
             expect(sessionRes.body.status).toBe("failed");
-            expect(sessionRes.body.errorReason).toContain(
-                "Status is not valid",
+            // Revocation is reported with the code an mDOC gets; the
+            // status list details stay in the log.
+            expect(sessionRes.body.failureCode).toBe("credential_revoked");
+            expect(sessionRes.body.outcome).toMatchObject({
+                result: "failed",
+                error: "credential_revoked",
+            });
+            expect(sessionRes.body.errorReason).toBe(
+                "The credential has been revoked.",
             );
 
             // The status list is recorded for the verifier's tenant.
@@ -527,6 +536,8 @@ describe("Presentation - SD-JWT Credential", () => {
             await statusListService.updateStatus(
                 { sessionId: credentialSessionId, status: 1 },
                 "root",
+                undefined,
+                { cause: "api", actor: { type: "system" } },
             );
             app.get(StatusListVerifierService).clearCache();
 
@@ -600,9 +611,7 @@ describe("Presentation - SD-JWT Credential", () => {
                 .expect(200);
 
             expect(sessionRes.body.status).toBe("failed");
-            expect(sessionRes.body.errorReason).toContain(
-                "Status List JWT verification failed",
-            );
+            expect(sessionRes.body.failureCode).toBe("signature_invalid");
         } finally {
             nock.cleanAll();
             // The verifier cached the forged list under the real URI.

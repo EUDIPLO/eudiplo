@@ -2,10 +2,18 @@ import {
     type ConfigAllowList,
     configAllowListAllows,
 } from "../../../../auth/client/domain/config-allow-list.js";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type {
     DeferredTransactionData,
     DeferredTransactionRepository,
 } from "../ports/deferred-transaction.repository.js";
+import {
+    type DeferredTransactionEvents,
+    NO_DEFERRED_TRANSACTION_EVENTS,
+} from "../ports/deferred-transaction-events.js";
 
 export interface FailDeferredCredentialInput {
     tenantId: string;
@@ -25,6 +33,8 @@ export class FailDeferredCredential {
             DeferredTransactionRepository,
             "find" | "markFailed"
         >,
+        private readonly events: EventRecorder = NO_EVENTS,
+        private readonly transactionEvents: DeferredTransactionEvents = NO_DEFERRED_TRANSACTION_EVENTS,
     ) {}
 
     async execute(
@@ -43,10 +53,34 @@ export class FailDeferredCredential {
         )
             return null;
 
-        return this.transactions.markFailed(
+        const reason = input.errorMessage ?? "Transaction marked as failed";
+        const failed = await this.transactions.markFailed(
             input.tenantId,
             input.transactionId,
-            input.errorMessage ?? "Transaction marked as failed",
+            reason,
         );
+        if (!failed) return failed;
+        await this.events.recordQuietly({
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            type: "deferred.failed",
+            outcome: "failure",
+            reason,
+            details: {
+                transactionId: input.transactionId,
+                credentialConfigurationId:
+                    transaction.credentialConfigurationId,
+            },
+        });
+        await this.transactionEvents.publish({
+            tenantId: transaction.tenantId,
+            sessionId: transaction.sessionId,
+            transactionId: input.transactionId,
+            credentialConfigurationId: transaction.credentialConfigurationId,
+            change: "failed",
+            changedAt: new Date(),
+            reason,
+        });
+        return failed;
     }
 }

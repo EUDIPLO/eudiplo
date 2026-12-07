@@ -1,3 +1,4 @@
+import type { SecretFieldValue } from "../../platform/secrets/domain/secret-field-value.js";
 import type { ClientData, CreatedClient } from "./domain/client-data.js";
 import type { CreateClient, UpdateClient } from "./schemas/client.schema.js";
 
@@ -15,15 +16,24 @@ export abstract class ClientsProvider {
      * Returns the new plain secret for one-time display.
      * @param tenantId - The tenant ID (optional for tenant managers who can rotate any client's secret)
      * @param clientId - The client ID to rotate the secret for
+     * @param options.replaceNamed - Also give a generated secret to a client
+     * whose secret is a secret of the tenant, as a `!generate` document
+     * does; otherwise such a client is refused (ClientSecretNamed).
      */
     abstract rotateClientSecret(
         tenantId: string | null,
         clientId: string,
+        options?: { replaceNamed?: boolean },
     ): Promise<string>;
+
+    /**
+     * Gives a client of the tenant the secret, or makes a secret of the
+     * tenant (`{ secretRef }`) its secret where the adapter supports it.
+     */
     abstract setClientSecret(
         tenantId: string,
         clientId: string,
-        secret: string,
+        secret: SecretFieldValue,
     ): Promise<void>;
 
     abstract getClients(tenantId: string): Promise<ClientData[]>;

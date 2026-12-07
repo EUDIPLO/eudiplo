@@ -9,6 +9,7 @@ import type {
     CredentialClaimsResult,
 } from "../domain/credential-claims.js";
 import { CredentialClaimsResolutionError } from "../domain/credential-claims.js";
+import { assertSourceSession } from "../domain/subject-binding.js";
 import type { CredentialConfigurationRepository } from "../ports/credential-configuration.repository.js";
 import type { RemoteCredentialClaims } from "../ports/remote-credential-claims.js";
 
@@ -89,6 +90,9 @@ export class ConfiguredCredentialClaimsProvider
             identity,
             credentials,
         });
+        // An answer that names another session is refused, whether or not
+        // the configuration checks the subject binding.
+        assertSourceSession(session.id, result.session, false);
         // Sources are not merged: an answer without claims for this
         // configuration fails instead of falling back to the static defaults.
         if (!result.deferred && !isClaimsObject(result.claims)) {

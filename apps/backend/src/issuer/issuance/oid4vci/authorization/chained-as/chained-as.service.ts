@@ -13,9 +13,15 @@ import { v4 } from "uuid";
 import { CryptoService } from "../../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import {
-    SECRET_REFERENCES,
-    type SecretReferences,
-} from "../../../../../platform/secrets/application/secret-references.js";
+    EVENT_RECORDER,
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
 import { FederationTrustSource } from "../../../../../trust/types.js";
@@ -25,11 +31,17 @@ import { AuthorizationIdentity } from "../../../../configuration/credentials/dom
 import { upstreamClientSecretUse } from "../../../../configuration/issuance/domain/upstream-client-secret.js";
 import type { ChainedAsConfig } from "../../../../configuration/issuance/dto/chained-as-config.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
+import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import { toOAuthHttpError } from "../../exceptions/token-error.exception.js";
 import {
     OID4VCI_SETTINGS,
     type Oid4vciSettings,
 } from "../../oid4vci-settings.js";
+import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+    NONE_DISABLED,
+} from "../../ports/disabled-credential-configurations.js";
 import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
@@ -39,6 +51,7 @@ import {
     ResolveIssuerState,
 } from "../application/resolve-issuer-state.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
+import { OAuthError } from "../domain/oauth-error.js";
 import {
     hashAuthorizationCode,
     hostedAccessTokenLifetimeSeconds,
@@ -142,9 +155,13 @@ export class ChainedAsService {
         private readonly cryptoService: CryptoService,
         @Inject(DPOP_PROOF_REPLAY_REGISTRY)
         private readonly dpopProofs: DpopProofReplayRegistry,
-        @Inject(SECRET_REFERENCES)
-        private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secrets: SecretFieldValues,
         @Optional() private readonly metricService?: MetricService,
+        @Inject(EVENT_RECORDER)
+        private readonly events: EventRecorder = NO_EVENTS,
+        @Inject(DISABLED_CREDENTIAL_CONFIGURATIONS)
+        private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
     ) {
         this.discoveryHitsCounter = this.metricService?.getCounter(
             "chained_as_discovery_cache_hits_total",
@@ -629,11 +646,11 @@ export class ChainedAsService {
             upstreamClientSecretUse(session.tenantId, destination);
         let clientSecret: string | undefined;
         if (upstream.clientSecret) {
-            // The client secret may be a secret reference. It goes to the
-            // token endpoint the discovery document names, which may lie on
-            // another origin than the issuer: a reference bound to origins
-            // must allow both.
-            this.secrets.assertAllowed(
+            // The client secret may name a secret of the tenant or be a
+            // secret reference. It goes to the token endpoint the discovery
+            // document names, which may lie on another origin than the
+            // issuer: a secret limited to origins must allow both.
+            await this.secrets.assertAllowed(
                 upstream.clientSecret,
                 use(discovery.token_endpoint),
             );
@@ -751,6 +768,12 @@ export class ChainedAsService {
         this.logger.debug(
             `Upstream auth completed for session ${session.id}, redirecting to wallet`,
         );
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "authorization.completed",
+            details: { method: "chained" },
+        });
 
         return buildAuthorizationCodeRedirect(
             session.redirectUri,
@@ -852,6 +875,14 @@ export class ChainedAsService {
             request,
         );
 
+        // After the grant is checked, so that a code alone does not tell
+        // which configurations are disabled.
+        await this.assertNoDisabledConfiguration(
+            tenantId,
+            session,
+            request.grant_type === "refresh_token" ? "refresh_token" : "code",
+        );
+
         const { tokenType, dpopJkt } = await resolveTokenBinding(
             this.dpopVerification(tenantId),
             config.requireDPoP,
@@ -897,6 +928,17 @@ export class ChainedAsService {
         );
 
         await this.sessionRepository.save(session);
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.issuerState ?? null,
+            type: "token.issued",
+            details: {
+                grantType: request.grant_type,
+                dpopBound: Boolean(dpopJkt),
+                refreshToken: Boolean(refreshToken),
+                authorizationServer: "chained",
+            },
+        });
 
         return {
             access_token: accessToken,
@@ -910,6 +952,54 @@ export class ChainedAsService {
                 }),
             ...(refreshToken && { refresh_token: refreshToken }),
         };
+    }
+
+    /**
+     * Refuses the token request (`invalid_grant`) while a credential
+     * configuration the session authorized is disabled: the published
+     * metadata no longer lists it, which an offer must match (OID4VCI 1.0
+     * Section 4.1.1), and a refresh would issue new credentials of it. The
+     * configurations are those of the offer the session belongs to and of
+     * its `authorization_details`.
+     */
+    private async assertNoDisabledConfiguration(
+        tenantId: string,
+        session: ChainedAsSession,
+        grant: "refresh_token" | "code",
+    ): Promise<void> {
+        const offer = session.issuerState
+            ? await this.sessionStore
+                  .getForTenant(tenantId, session.issuerState)
+                  // A wallet-initiated session names no offer; any other
+                  // failure must not skip the check.
+                  .catch((error: unknown) => {
+                      if (error instanceof SessionNotFound) return undefined;
+                      throw error;
+                  })
+            : undefined;
+        const ids = [
+            ...(offer?.credentialConfigurationIds ?? []),
+            ...(session.authorizationDetails ?? []).flatMap((detail) =>
+                typeof detail.credential_configuration_id === "string"
+                    ? [detail.credential_configuration_id]
+                    : [],
+            ),
+        ];
+        const disabled = await this.disabledConfigurations.disabledAmong(
+            tenantId,
+            ids,
+        );
+        if (disabled.length > 0) {
+            // Through the OAuth error mapping, which keeps error_description
+            // within the characters RFC 6749 allows.
+            throw toOAuthHttpError(
+                new OAuthError(
+                    "invalid_grant",
+                    disabledGrantDescription(grant, disabled),
+                ),
+                this.logger,
+            );
+        }
     }
 
     /**

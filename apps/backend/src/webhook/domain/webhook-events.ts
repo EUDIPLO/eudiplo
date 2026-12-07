@@ -18,6 +18,27 @@ export const WebhookEvent = {
     SessionFetched: "session.fetched",
     /** The session cleanup marked an unfinished session as expired. */
     SessionExpired: "session.expired",
+    /**
+     * The status of issued credentials changed: through the API, a bulk
+     * revocation or automatically (replaced, wallet unit revoked, disclosure
+     * policy changed).
+     */
+    CredentialsStatusChanged: "credentials.status_changed",
+    /**
+     * Issuance was deferred: a deferred transaction was created and the
+     * wallet received its `transaction_id`.
+     */
+    DeferredPending: "deferred.pending",
+    /** The credential of a deferred transaction was issued and waits for the wallet. */
+    DeferredCompleted: "deferred.completed",
+    /** A deferred transaction failed; the wallet receives `credential_request_denied`. */
+    DeferredFailed: "deferred.failed",
+    /** A person approved the dataset of a deferred transaction. */
+    DeferredApproved: "deferred.approved",
+    /** A person rejected a deferred transaction. */
+    DeferredRejected: "deferred.rejected",
+    /** The wallet fetched the credential of a deferred transaction. */
+    DeferredDelivered: "deferred.delivered",
 } as const;
 export type WebhookEvent = (typeof WebhookEvent)[keyof typeof WebhookEvent];
 

@@ -14,7 +14,8 @@ describe('ConfigOwnershipNoticeComponent', () => {
   async function render(
     lookup: () => Promise<ConfigResourceOwnership | undefined>,
     roles: string[] = ['presentation:manage'],
-    kind: ConfigResourceKind = 'PresentationConfig'
+    kind: ConfigResourceKind = 'PresentationConfig',
+    storesValue = false
   ): Promise<HTMLElement> {
     TestBed.configureTestingModule({
       imports: [ConfigOwnershipNoticeComponent],
@@ -34,6 +35,7 @@ describe('ConfigOwnershipNoticeComponent', () => {
     const fixture = TestBed.createComponent(ConfigOwnershipNoticeComponent);
     fixture.componentRef.setInput('kind', kind);
     fixture.componentRef.setInput('resourceId', 'pid');
+    fixture.componentRef.setInput('storesValue', storesValue);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
@@ -102,6 +104,24 @@ describe('ConfigOwnershipNoticeComponent', () => {
     const bundle = await render(async () => resource('detached', 'bundle:acme'), ['tenant:admin']);
     expect(bundle.textContent).toContain('Imports from this source skip this resource.');
     expect(bundle.textContent).not.toContain('Reset');
+  });
+
+  it('tells a tenant admin how the stored value of a managed secret changes', async () => {
+    const sentence = 'To change a stored value, set the environment variable the file names';
+    const stored = await render(
+      async () => resource('file-managed'),
+      ['tenant:admin'],
+      'Secret',
+      true
+    );
+    expect(stored.textContent).toContain(sentence);
+    expect(stored.querySelector('code')?.textContent).toBe('${env:…}');
+    TestBed.resetTestingModule();
+
+    // An environment or Vault secret has no stored value; the sentence would not apply.
+    const env = await render(async () => resource('file-managed'), ['tenant:admin'], 'Secret');
+    expect(env.textContent).toContain('Managed by a configuration bundle');
+    expect(env.textContent).not.toContain(sentence);
   });
 
   it('shows nothing for an unmanaged resource or a failed lookup', async () => {

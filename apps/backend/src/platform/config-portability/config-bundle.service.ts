@@ -20,10 +20,10 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
-import {
-    exportedSecretPrefix,
-    exportedSecretVariable,
-} from "@eudiplo/config-format/tenant-placeholders.js";
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import { secretSourceRefusal } from "@eudiplo/config-format/secret-policy.js";
+import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
     ConflictException,
@@ -36,7 +36,10 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { compare as compareSecret } from "bcrypt";
 import { In, Not, Repository } from "typeorm";
 import { AUTH_SETTINGS, type AuthSettings } from "../../auth/auth-settings.js";
-import { ClientsManagedByIdentityProvider } from "../../auth/client/domain/client-data.js";
+import {
+    ClientsManagedByIdentityProvider,
+    NAMED_CLIENT_SECRET_KEYCLOAK,
+} from "../../auth/client/domain/client-data.js";
 import {
     DEFAULT_KEY_CHAIN_ENTRIES,
     type DefaultKeyChains,
@@ -47,12 +50,15 @@ import {
     KeyChainReferences,
 } from "../../crypto/key/application/key-chain-references.js";
 import { authorizationServerKeyChainUsageRefusal } from "../../crypto/key/domain/authorization-server-keys.js";
+import { isSelfSignedDer } from "../../crypto/key/domain/certificate-issuer.js";
+import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import { defaultKeyChainUsageRefusal } from "../../crypto/key/domain/default-access-key-chain.js";
 import {
     describeKeyChainReferences,
     isKeyChainReferenceKind,
     keyChainReferenceId,
 } from "../../crypto/key/domain/key-chain-reference.js";
+import { privateKeyExportAllowed } from "../../crypto/key/domain/private-key-export.js";
 import {
     type KeyChainEntity,
     KeyUsage,
@@ -62,6 +68,12 @@ import { KmsTenantConfigService } from "../../crypto/key/kms/kms-tenant-config.s
 import type { KmsConfig } from "../../crypto/key/schemas/kms-config.schema.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { withoutRemovedChainedVp } from "../../issuer/configuration/issuance/domain/removed-authorization-servers.js";
+import {
+    signedMetadataKeyChainRefusal,
+    signedMetadataKeyChainUsageRefusal,
+} from "../../issuer/configuration/issuance/domain/signed-metadata.js";
+import type { IssuancePolicyRules } from "../../issuer/configuration/issuance-policy/domain/issuance-policy.js";
+import { issuancePolicyImportConflicts } from "../../issuer/configuration/issuance-policy/domain/issuance-policy-plan.js";
 import {
     type ConfigurationChange,
     TrustListReferences,
@@ -99,10 +111,21 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import { isSecretRef } from "../secrets/domain/secret-field-value.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+    useRefusal,
+} from "../secrets/tenant-secrets/domain/tenant-secret.js";
+import type { UpdateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
+import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import {
     clientSecretValue,
     referenceWithoutPolicy,
-    SecretFieldReferenceError,
 } from "./client-secret-reference.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
@@ -139,8 +162,24 @@ import {
     appliedKmsProvider,
     appliedRotationPolicy,
     externalKeyIds,
+    keyChainProviderChange,
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
+import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { type NamedSecretUse, namedSecretUses } from "./named-secret-uses.js";
+import {
+    normalizedSecretSpec,
+    type SecretDocumentSpec,
+    secretDocumentValue,
+    secretSpec,
+    storedSourceValue,
+} from "./secret-document.js";
+import { SecretFieldReferenceError } from "./secret-field-reference.js";
+import {
+    directSourceReferences,
+    rewrittenByPlan,
+    secretSourcesAfter,
+} from "./secret-source-conflicts.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
 const OMITTED_FIELDS = new Set([
@@ -292,22 +331,17 @@ function exportedValues(kind: ConfigResourceKind, spec: unknown): unknown {
 /**
  * The secret reference an export of `tenantId` writes for the secret at
  * `path` of a resource, and the environment variable it names. The name lies
- * in the tenant's own namespace `<TENANT>__*`, which a per-tenant `env` grant
- * of the secret policy covers without covering another tenant's
- * (exportedSecretVariable).
+ * among the tenant's own variables, `EUDIPLO_<TENANT>__*`, which the tenant
+ * names without a grant (exportedSecretVariable).
  */
 function exportedSecret(
     tenantId: string,
     kind: ConfigResourceKind,
     id: string,
     path: string,
-): { variable: string; reference: string; grant: string } {
+): { variable: string; reference: string } {
     const variable = exportedSecretVariable(tenantId, kind, id, path);
-    return {
-        variable,
-        reference: `\${env:${variable}}`,
-        grant: `${exportedSecretPrefix(tenantId)}*`,
-    };
+    return { variable, reference: `\${env:${variable}}` };
 }
 
 @Injectable()
@@ -333,6 +367,9 @@ export class ConfigBundleService {
         private readonly registrationCertificates: PresentationRegistrationCertificateService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        private readonly tenantSecrets: TenantSecretService,
     ) {}
 
     /**
@@ -397,7 +434,10 @@ export class ConfigBundleService {
     }
 
     async exportBundle(tenantId: string): Promise<ConfigBundle> {
-        const tenant = await this.tenants.findOneByOrFail({ id: tenantId });
+        const tenant = {
+            ...(await this.tenants.findOneByOrFail({ id: tenantId })),
+            statusListPublication: await this.statusListPublication(tenantId),
+        };
         const requirements: ConfigBundleRequirement[] = [];
         const warnings: ConfigMigrationIssue[] = [];
         const documents: ConfigDocument[] = [];
@@ -427,7 +467,8 @@ export class ConfigBundleService {
             );
         }
 
-        const kmsConfig = this.kmsTenantConfigService.getTenantConfig(tenantId);
+        const kmsConfig =
+            await this.kmsTenantConfigService.getTenantConfig(tenantId);
         if (kmsConfig) {
             await this.addDocument(
                 documents,
@@ -525,6 +566,13 @@ export class ConfigBundleService {
             "FederationTrustAnchor",
             await this.federationTrustAnchors.find({ where: { tenantId } }),
         );
+        await this.addEntities(
+            documents,
+            requirements,
+            tenantId,
+            "IssuancePolicy",
+            await this.repos.issuancePolicies.find({ where: { tenantId } }),
+        );
         for (const trustList of await this.trustLists.find({
             where: { tenantId },
         })) {
@@ -548,6 +596,19 @@ export class ConfigBundleService {
                 "StatusList",
                 status.id,
                 this.statusListSpec(status),
+            );
+        }
+
+        for (const secret of await this.tenantSecrets.getAll(tenantId)) {
+            // A stored value stays in the secret: the document names a
+            // variable for it instead, as for every other secret field.
+            await this.addDocument(
+                documents,
+                requirements,
+                tenantId,
+                "Secret",
+                secret.id,
+                secretSpec(secret),
             );
         }
 
@@ -601,9 +662,10 @@ export class ConfigBundleService {
     /**
      * Exports one resource as a configuration document: the format of the
      * files in the config folder and of the documents in a bundle. Secrets
-     * become placeholders like in the bundle export, but a key chain held in
-     * the database keeps its private keys, like `GET /key-chain/{id}/export`,
-     * so importing the document restores the same keys.
+     * become placeholders like in the bundle export. A key chain held in the
+     * database keeps its private keys only with `KEY_CHAIN_PRIVATE_KEY_EXPORT`,
+     * so importing the document restores the same keys; otherwise its key
+     * source is `required`, as in the bundle export.
      */
     async exportDocument(
         tenantId: string,
@@ -626,7 +688,8 @@ export class ConfigBundleService {
             kind,
             id,
             spec,
-            // A client names a placeholder for its secret; key chains keep their keys.
+            // A client names a placeholder for its secret; a key chain names
+            // its keys by its key source.
             kind !== "Client" && kind !== "KeyChain",
         );
         await this.rewriteAssetReferences(tenantId, documents);
@@ -648,16 +711,21 @@ export class ConfigBundleService {
             });
             return client ? this.clientSpec(client, []) : undefined;
         }
-        // The tenant's encryption key chain is system-owned, not configuration.
-        if (
-            kind === "KeyChain" &&
-            (await this.keyChains.countBy({
+        if (kind === "KeyChain") {
+            // The tenant's encryption key chain is system-owned, not configuration.
+            const keyChain = await this.keyChains.findOneBy({
                 tenantId,
                 id,
                 usage: KeyUsage.Sign,
-            })) === 0
-        ) {
-            return undefined;
+            });
+            // Keys held in the database leave only when the operator allows
+            // it; otherwise the key source is `required`, as in a bundle.
+            return keyChain
+                ? this.keyChainSpec(
+                      keyChain,
+                      privateKeyExportAllowed(this.configService),
+                  )
+                : undefined;
         }
         return this.storedSpec(tenantId, kind, id);
     }
@@ -707,11 +775,41 @@ export class ConfigBundleService {
             const input = this.migrationService.normalize(file);
             const sourceVersion = input.$schema!;
             const result = this.migrationService.upgradeFile(input);
+            // A whole ${NAME} in a secret field is the reference ${env:NAME},
+            // as in a folder file: read when it is used, never stored.
+            const secretFields = secretFieldReferences(
+                result.document.kind,
+                result.document.spec,
+                { type: "tenant", tenantId },
+            );
+            result.document.spec =
+                secretFields.spec as typeof result.document.spec;
             // A document is a file: its values are read here, and no variable
             // of the backend with them. In a folder bundle the loader has
             // filled in the placeholders it could.
             const placeholders = readDocumentFile(result.document);
-            const wholePlaceholders = wholePlaceholderPaths(placeholders);
+            // A private key that is a reference is read once, here and on
+            // apply, and checked and compared as the key it reads.
+            const keys = await keyChainPrivateKeys(
+                this.secrets,
+                tenantId,
+                result.document.kind,
+                result.document.spec,
+            );
+            const keyDocument = keys
+                ? {
+                      ...result.document,
+                      spec: keys.spec as typeof result.document.spec,
+                  }
+                : result.document;
+            // A key that cannot be read is no invalid key: its refusal is
+            // reported instead.
+            const wholePlaceholders = keys?.refused.length
+                ? new Set([
+                      ...(wholePlaceholderPaths(placeholders) ?? []),
+                      ...keys.refused.map((refusal) => refusal.path),
+                  ])
+                : wholePlaceholderPaths(placeholders);
             upgradedDocuments.push(result.document);
             const exists = await this.exists(
                 tenantId,
@@ -737,8 +835,15 @@ export class ConfigBundleService {
                 systemOwnedKeyChains.has(reference.id);
             const itemIssues = [...result.issues];
             itemIssues.push(
+                ...secretFields.issues.map((issue) => ({
+                    severity: "error" as const,
+                    code: "SECRET_FIELD_DEFAULT",
+                    path: `/spec/${issue.at.join("/")}`,
+                    message: issue.message,
+                    resource: reference,
+                })),
                 ...this.documentValidationService.validate(
-                    result.document,
+                    keyDocument,
                     wholePlaceholders,
                 ),
             );
@@ -845,6 +950,23 @@ export class ConfigBundleService {
             ) {
                 itemIssues.push(clientDocumentRefusal(reference.id));
             } else if (
+                result.document.kind === "Client" &&
+                this.authSettings.mode === "keycloak" &&
+                isSecretRef(
+                    (result.document.spec as { secret?: unknown }).secret,
+                )
+            ) {
+                itemIssues.push({
+                    severity: "error",
+                    code: "NAMED_SECRET_REFUSED",
+                    path: "/spec/secret",
+                    message: NAMED_CLIENT_SECRET_KEYCLOAK,
+                    resource: {
+                        kind: "Client",
+                        id: resourceId(result.document),
+                    },
+                });
+            } else if (
                 !exists &&
                 result.document.kind === "Client" &&
                 (await this.clients.countBy({
@@ -861,19 +983,6 @@ export class ConfigBundleService {
                         kind: "Client",
                         id: resourceId(result.document),
                     },
-                });
-            }
-            if (
-                result.document.kind === "KmsConfig" &&
-                !this.kmsTenantConfigService.canStoreTenantConfig(tenantId)
-            ) {
-                itemIssues.push({
-                    severity: "error",
-                    code: "KMS_CONFIG_FOLDER_MISSING",
-                    path: "/spec",
-                    message:
-                        "The tenant ID is not a folder name, so the tenant has no configuration folder for a kms.json. Import this configuration into a tenant with a valid ID.",
-                    resource: { kind: "KmsConfig", id: reference.id },
                 });
             }
             const skipExisting =
@@ -902,17 +1011,24 @@ export class ConfigBundleService {
                     ? undefined
                     : await this.readClientSecret(tenantId, result.document);
             // A document the plan skips is not written, so what it would
-            // store does not matter. A folder's kms.json is the operator's
-            // file and is not written either.
-            const refusedSetting =
-                result.document.kind === "KmsConfig" &&
-                !startupFolder &&
-                !skipped
-                    ? this.kmsTenantConfigService.refusedSetting(
+            // store does not matter. A folder's kms.json is the operator's:
+            // it may hold placeholders, but no host-bound setting, which only
+            // the global kms.json may hold, and no provider may take the id
+            // of one of the catalogue.
+            let refusedSetting: Awaited<
+                ReturnType<KmsTenantConfigService["refusedSetting"]>
+            >;
+            if (result.document.kind === "KmsConfig" && !skipped) {
+                refusedSetting = startupFolder
+                    ? await this.kmsTenantConfigService.refusedFolderSetting(
                           tenantId,
                           result.document.spec,
                       )
-                    : undefined;
+                    : await this.kmsTenantConfigService.refusedSetting(
+                          tenantId,
+                          result.document.spec,
+                      );
+            }
             if (refusedSetting) {
                 itemIssues.push({
                     severity: "error",
@@ -948,9 +1064,22 @@ export class ConfigBundleService {
                         ? { unchanged: true, changes: [] }
                         : await this.compareDocument(
                               tenantId,
-                              result.document,
+                              keyDocument,
                               clientSecret,
                           );
+            }
+            // A key whose reference cannot be read fails on apply, unless
+            // the plan leaves the key chain as it is.
+            if (keys?.refused.length && !skipped && !comparison?.unchanged) {
+                for (const refusal of keys.refused)
+                    itemIssues.push({
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: `/spec${refusal.path}`,
+                        message: refusal.message,
+                        resource: reference,
+                    });
+                blocked = true;
             }
             // A client whose reference cannot be read fails on apply, unless
             // the plan leaves it as it is.
@@ -997,7 +1126,15 @@ export class ConfigBundleService {
                     itemIssues.push(...certificateIssues);
                     action = "blocked";
                 }
-                const algorithmIssue = this.keyChainAlgorithmIssue(
+                const secretIssues = await this.secretDocumentIssues(
+                    tenantId,
+                    result.document,
+                );
+                if (secretIssues.length > 0) {
+                    itemIssues.push(...secretIssues);
+                    action = "blocked";
+                }
+                const algorithmIssue = await this.keyChainAlgorithmIssue(
                     tenantId,
                     result.document,
                     includesKmsConfig,
@@ -1100,14 +1237,28 @@ export class ConfigBundleService {
                     upgradedDocuments,
                     items,
                 )),
+                ...(await this.blockDeletingSecretsInUse(
+                    tenantId,
+                    upgradedDocuments,
+                    items,
+                )),
             );
         }
         issues.push(
+            ...(await this.blockRefusedNamedSecrets(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
+            ...(await this.blockSecretSourceConflicts(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
             ...(await this.blockKmsProviderInUse(
                 tenantId,
                 upgradedDocuments,
                 items,
-                ownershipSource,
             )),
             ...(await this.blockTrustListProfileChangesInUse(
                 tenantId,
@@ -1132,6 +1283,11 @@ export class ConfigBundleService {
                 upgradedDocuments,
                 items,
                 trustAnchors,
+            )),
+            ...(await this.blockIssuancePolicyConflicts(
+                tenantId,
+                upgradedDocuments,
+                items,
             )),
         );
         if (revision !== (await this.configurationRevision(tenantId)))
@@ -1570,6 +1726,109 @@ export class ConfigBundleService {
     }
 
     /**
+     * Blocks an import whose issuance policies and the configurations that
+     * reference them contradict each other once it is applied
+     * (ISSUANCE_POLICY_VIOLATION), so apply, which stores them without the
+     * check, does not leave them so.
+     */
+    private async blockIssuancePolicyConflicts(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const actions = planActions(items);
+        const written = (kind: ConfigResourceKind) =>
+            documents.filter((document) => {
+                const action = actions.get(
+                    `${kind}/${resourceId(document)}`,
+                )?.action;
+                return (
+                    document.kind === kind &&
+                    (action === "create" || action === "update")
+                );
+            });
+        const deleted = (kind: ConfigResourceKind) =>
+            new Set(
+                items
+                    .filter(
+                        (item) =>
+                            item.action === "delete" && item.kind === kind,
+                    )
+                    .map((item) => item.id),
+            );
+        const policyDocuments = written("IssuancePolicy");
+        const credentialDocuments = written("CredentialConfig");
+        const [issuanceDocument] = written("IssuanceConfig");
+        const deletedPolicies = deleted("IssuancePolicy");
+        // Only an import that touches a policy or a configuration bound to
+        // one can contradict a policy.
+        const storedCredentialConfigs = await this.credentialConfigs.find({
+            where: { tenantId },
+        });
+        if (
+            policyDocuments.length === 0 &&
+            deletedPolicies.size === 0 &&
+            !credentialDocuments.some(
+                (document) =>
+                    !!(document.spec as { policyId?: unknown }).policyId,
+            ) &&
+            !storedCredentialConfigs.some((config) => !!config.policyId)
+        )
+            return [];
+        const storedIssuance = await this.issuanceConfigs.findOneBy({
+            tenantId,
+        });
+        const conflicts = issuancePolicyImportConflicts(
+            {
+                policies: new Map(
+                    (
+                        await this.repos.issuancePolicies.find({
+                            where: { tenantId },
+                        })
+                    ).map((policy) => [policy.id, policy.rules]),
+                ),
+                credentialConfigs: new Map(
+                    storedCredentialConfigs.map((config) => [
+                        config.id,
+                        config as never,
+                    ]),
+                ),
+                issuance: (storedIssuance as never) ?? null,
+            },
+            {
+                policies: new Map(
+                    policyDocuments.map((document) => [
+                        resourceId(document),
+                        (document.spec as { rules?: IssuancePolicyRules })
+                            .rules ?? {},
+                    ]),
+                ),
+                credentialConfigs: new Map(
+                    credentialDocuments.map((document) => [
+                        resourceId(document),
+                        document.spec as never,
+                    ]),
+                ),
+                issuance: issuanceDocument?.spec,
+                deletedPolicies,
+                deletedCredentialConfigs: deleted("CredentialConfig"),
+                issuanceDeleted: deleted("IssuanceConfig").size > 0,
+            },
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const conflict of conflicts) {
+            block(actions.get(`${conflict.kind}/${conflict.id}`), issues, {
+                severity: "error",
+                code: "ISSUANCE_POLICY_VIOLATION",
+                path: conflict.path,
+                message: conflict.message,
+                resource: { kind: conflict.kind, id: conflict.id },
+            });
+        }
+        return issues;
+    }
+
+    /**
      * IDs of the key chains EUDIPLO manages itself, such as the tenant's
      * encryption key chain. Imports neither change nor delete them.
      */
@@ -1595,12 +1854,15 @@ export class ConfigBundleService {
             this.webhookEndpoints,
             this.trustLists,
             this.federationTrustAnchors,
+            this.repos.issuancePolicies,
         ];
-        const rows = await Promise.all(
+        const rows: object[][] = await Promise.all(
             repositories.map((repository) =>
                 repository.find({ where: { tenantId } }),
             ),
         );
+        // The secrets as their service gives them: without any value.
+        rows.push(await this.tenantSecrets.getAll(tenantId));
         const lists = await this.statusLists.find({ where: { tenantId } });
         const state = {
             tenant: await this.tenants.findOneBy({ id: tenantId }),
@@ -1623,7 +1885,7 @@ export class ConfigBundleService {
                 }))
                 .sort((a, b) => a.id.localeCompare(b.id)),
             ownership: await this.ownershipService.list(tenantId),
-            kms: this.kmsTenantConfigService.getTenantConfig(tenantId),
+            kms: await this.kmsTenantConfigService.getTenantConfig(tenantId),
         };
         return sha256(
             stableConfigJson(canonicalize(state, REVISION_OMITTED_FIELDS)),
@@ -1815,6 +2077,120 @@ export class ConfigBundleService {
     }
 
     /**
+     * `signedMetadata.keyChainId` must name a key chain with usage type
+     * `access`, else the issuance configuration is refused when applied. A
+     * missing key chain is reported as a missing reference, and a stored
+     * key chain also needs a CA-issued certificate
+     * (`KEY_CHAIN_CERTIFICATE_REFUSED`). As for
+     * `token.signingKeyId`, a value the stored configuration already has
+     * only warns, as signed metadata requests fail until it is changed.
+     */
+    private async checkSignedMetadataKeyChain(
+        tenantId: string,
+        documents: ConfigDocument[],
+        availableKeyChains: Set<string> | undefined,
+    ): Promise<ConfigMigrationIssue[]> {
+        const named = documents.flatMap((document) => {
+            if (document.kind !== "IssuanceConfig") return [];
+            const keyChainId = signedMetadataKeyChainId(document.spec);
+            return keyChainId && availableKeyChains?.has(keyChainId)
+                ? [{ document, keyChainId }]
+                : [];
+        });
+        if (named.length === 0) return [];
+        const stored = await this.issuanceConfigs.findOne({
+            where: { tenantId },
+            select: { tenantId: true, signedMetadata: true },
+        });
+        const refusals = await Promise.all(
+            named.map(({ keyChainId }) =>
+                this.signedMetadataKeyChainRefusal(
+                    tenantId,
+                    documents,
+                    keyChainId,
+                ),
+            ),
+        );
+        return named.flatMap(
+            ({ document, keyChainId }, index): ConfigMigrationIssue[] => {
+                const refusal = refusals[index];
+                if (!refusal) return [];
+                return [
+                    {
+                        severity:
+                            signedMetadataKeyChainId(stored) === keyChainId
+                                ? "warning"
+                                : "error",
+                        code: refusal.code,
+                        path: "/spec/signedMetadata/keyChainId",
+                        message: refusal.message,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    },
+                ];
+            },
+        );
+    }
+
+    /**
+     * Why the key chain cannot sign the issuer metadata, with the issue code:
+     * `KEY_CHAIN_USAGE_MISMATCH` for another usage type, else
+     * `KEY_CHAIN_CERTIFICATE_REFUSED` for a self-signed certificate (or an
+     * unreadable one of a stored key chain). A key chain of the bundle
+     * without a certificate gets one when applied, which checks it then.
+     */
+    private async signedMetadataKeyChainRefusal(
+        tenantId: string,
+        documents: ConfigDocument[],
+        keyChainId: string,
+    ): Promise<{ code: string; message: string } | undefined> {
+        const usage = signedMetadataKeyChainUsageRefusal(
+            keyChainId,
+            await this.keyChainUsageType(tenantId, documents, keyChainId),
+        );
+        if (usage) return { code: "KEY_CHAIN_USAGE_MISMATCH", message: usage };
+        const bundled = documents.find(
+            (document) =>
+                document.kind === "KeyChain" &&
+                resourceId(document) === keyChainId,
+        );
+        if (bundled) {
+            // A bundled key chain with a certificate is checked by it; one
+            // without (EUDIPLO creates it) is checked when applied.
+            const spec = bundled.spec as {
+                type?: unknown;
+                crt?: unknown;
+            };
+            const leaf = Array.isArray(spec.crt) ? spec.crt[0] : undefined;
+            return spec.type !== "internalChain" &&
+                typeof leaf === "string" &&
+                isSelfSignedDer(
+                    leaf.replace(/-----(BEGIN|END) CERTIFICATE-----|\s/g, ""),
+                )
+                ? {
+                      code: "KEY_CHAIN_CERTIFICATE_REFUSED",
+                      message: `Key chain ${JSON.stringify(keyChainId)} has a self-signed certificate; signed issuer metadata needs a certificate issued by a CA (HAIP 1.0 Section 4.1).`,
+                  }
+                : undefined;
+        }
+        const keyChain = await this.keyChains.findOne({
+            where: { tenantId, id: keyChainId },
+            select: {
+                id: true,
+                usageType: true,
+                activeCertificate: true,
+                rootCertificate: true,
+            },
+        });
+        const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
+        return refusal
+            ? { code: "KEY_CHAIN_CERTIFICATE_REFUSED", message: refusal }
+            : undefined;
+    }
+
+    /**
      * The key chain that signs a trust list the import writes, the one in
      * `keyChainId` or else the one the stored list is signed with, must have
      * usage type `trustList`, else applying the document fails. A document
@@ -1996,15 +2372,15 @@ export class ConfigBundleService {
     }
 
     /**
-     * The tenant's own `kms.json` once the plan is applied: the `KmsConfig`
-     * document the plan writes, nothing when the plan deletes the file, else
-     * the stored file.
+     * The tenant's own KMS configuration once the plan is applied: the
+     * `KmsConfig` document the plan writes, nothing when the plan deletes
+     * it, else the stored one.
      */
-    private tenantKmsFileAfter(
+    private async tenantKmsFileAfter(
         tenantId: string,
         documents: ConfigDocument[],
         items: ConfigImportPlanItem[],
-    ): Pick<KmsConfig, "providers"> | null {
+    ): Promise<Pick<KmsConfig, "providers"> | null> {
         const action = items.find((item) => item.kind === "KmsConfig")?.action;
         if (action === "delete") return null;
         const document = documents.find(
@@ -2013,12 +2389,12 @@ export class ConfigBundleService {
         if (document && (action === "create" || action === "update")) {
             return document.spec as unknown as Pick<KmsConfig, "providers">;
         }
-        return this.kmsKeyOwnershipService.storedFile(tenantId) ?? null;
+        return (await this.kmsKeyOwnershipService.storedFile(tenantId)) ?? null;
     }
 
     /**
-     * Blocks writing or deleting the tenant's `kms.json` for a request while
-     * key chains would lose a provider of their own
+     * Blocks writing or deleting the tenant's own KMS configuration, also
+     * from a folder's `kms.json`, while key chains would lose a provider of their own
      * (KmsKeyOwnershipService.keyChainsLosingOwnProvider). Runs once the
      * deletions of `replace` are planned.
      */
@@ -2026,14 +2402,11 @@ export class ConfigBundleService {
         tenantId: string,
         documents: ConfigDocument[],
         items: ConfigImportPlanItem[],
-        ownershipSource: string,
     ): Promise<ConfigMigrationIssue[]> {
-        // A folder's kms.json is the operator's and is not written.
-        if (isFolderSource(ownershipSource)) return [];
         const inUse =
             await this.kmsKeyOwnershipService.keyChainsLosingOwnProvider(
                 tenantId,
-                this.tenantKmsFileAfter(tenantId, documents, items),
+                await this.tenantKmsFileAfter(tenantId, documents, items),
             );
         if (!inUse) return [];
         const issue: ConfigMigrationIssue = {
@@ -2107,6 +2480,15 @@ export class ConfigBundleService {
             ).map((item) => item.id),
         );
         load(
+            "IssuancePolicy",
+            (
+                await this.repos.issuancePolicies.find({
+                    where: { tenantId },
+                    select: { id: true },
+                })
+            ).map((item) => item.id),
+        );
+        load(
             "TrustList",
             (
                 await this.trustLists.find({
@@ -2144,6 +2526,7 @@ export class ConfigBundleService {
             presentationconfigid: "PresentationConfig",
             webhookendpointid: "WebhookEndpoint",
             attributeproviderid: "AttributeProvider",
+            policyid: "IssuancePolicy",
             trustlistid: "TrustList",
         };
         const arrayReferenceFields: Record<string, ConfigResourceKind> = {
@@ -2233,6 +2616,11 @@ export class ConfigBundleService {
                 written,
                 available.get("KeyChain"),
             )),
+            ...(await this.checkSignedMetadataKeyChain(
+                tenantId,
+                written,
+                available.get("KeyChain"),
+            )),
             ...(await this.checkTrustListKeyChains(
                 tenantId,
                 written,
@@ -2253,7 +2641,7 @@ export class ConfigBundleService {
         // A folder is the operator's: it may name any key.
         const fromRequest = !isFolderSource(ownershipSource);
         const tenantKmsFile = fromRequest
-            ? this.tenantKmsFileAfter(tenantId, documents, items)
+            ? await this.tenantKmsFileAfter(tenantId, documents, items)
             : null;
         for (const document of documents.filter(
             (candidate) => candidate.kind === "KeyChain",
@@ -2332,6 +2720,70 @@ export class ConfigBundleService {
                 });
             }
         }
+        issues.push(
+            ...(await this.keyChainProviderChanges(tenantId, documents, items)),
+        );
+        return issues;
+    }
+
+    /**
+     * Issues for key chain documents the plan writes that name another KMS
+     * provider than the stored key chain uses (keyChainProviderChange), for
+     * example after the operator moved the tenant's key chains to a
+     * provider of the global kms.json.
+     */
+    private async keyChainProviderChanges(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const actions = planActions(items);
+        // A new key chain has no provider to compare with.
+        const written = documents.filter(
+            (document) =>
+                document.kind === "KeyChain" &&
+                actions.get(`KeyChain/${resourceId(document)}`)?.action ===
+                    "update",
+        );
+        if (written.length === 0) return [];
+        // The tenant's configuration as the import leaves it, the bundle's
+        // or the folder's kms.json included.
+        const own = (await this.tenantKmsFileAfter(
+            tenantId,
+            documents,
+            items,
+        )) as Pick<KmsConfig, "providers" | "defaultProvider"> | null;
+        const blocked = (id: string) =>
+            (own?.providers ?? []).some(
+                (provider) =>
+                    provider.id === id && !!kmsHostBoundSetting(provider),
+            );
+        const stored = new Map(
+            (
+                await this.keyChains.find({
+                    where: {
+                        tenantId,
+                        id: In(written.map((document) => resourceId(document))),
+                    },
+                    select: { id: true, kmsProvider: true },
+                })
+            ).map((keyChain) => [keyChain.id, keyChain.kmsProvider]),
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of written) {
+            const change = keyChainProviderChange(
+                resourceId(document),
+                document.spec as Record<string, any>,
+                stored.get(resourceId(document)),
+                blocked,
+                own?.defaultProvider,
+            );
+            if (change)
+                issues.push({
+                    ...change,
+                    resource: { kind: document.kind, id: resourceId(document) },
+                });
+        }
         return issues;
     }
 
@@ -2340,13 +2792,13 @@ export class ConfigBundleService {
      * the algorithm of one of its keys, checked against the configuration in
      * place; only a warning when the bundle also changes KMS configuration.
      */
-    private keyChainAlgorithmIssue(
+    private async keyChainAlgorithmIssue(
         tenantId: string,
         document: ConfigDocument,
         includesKmsConfig: boolean,
-    ): ConfigMigrationIssue | undefined {
+    ): Promise<ConfigMigrationIssue | undefined> {
         if (document.kind !== "KeyChain") return undefined;
-        const unsupported = this.kmsReferenceService.unsupportedAlgorithm(
+        const unsupported = await this.kmsReferenceService.unsupportedAlgorithm(
             tenantId,
             document.spec,
         );
@@ -2423,6 +2875,8 @@ export class ConfigBundleService {
                     txCodeMaxAttempts: entity.txCodeMaxAttempts,
                     offerLifetimeSeconds:
                         entity.offerLifetimeSeconds ?? undefined,
+                    // The schema accepts null, and applying null clears it.
+                    signedMetadata: entity.signedMetadata ?? null,
                 };
             case "CredentialConfig":
                 return {
@@ -2444,6 +2898,9 @@ export class ConfigBundleService {
                     fields: sanitizeClaimFields(entity.fields ?? []).fields,
                     attributeProviderId: entity.attributeProviderId,
                     webhookEndpointId: entity.webhookEndpointId,
+                    // Only when set, so that exports of configurations
+                    // without a policy stay as they were
+                    policyId: entity.policyId ?? undefined,
                     vct: entity.vct,
                     keyBinding: entity.keyBinding,
                     keyChainId: entity.keyChainId ?? undefined,
@@ -2458,6 +2915,14 @@ export class ConfigBundleService {
                     lifeTime: entity.lifeTime ?? undefined,
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
+                    // Only when set, so that exports of configurations
+                    // without them keep the content of an earlier CredentialConfig export
+                    subjectBinding: entity.subjectBinding ?? undefined,
+                    approval: entity.approval ?? undefined,
+                    // Only when disabled (CredentialConfig v10), so that
+                    // exports of enabled configurations stay v9 content. The
+                    // version is instance state and never exported.
+                    disabled: entity.disabled ? true : undefined,
                 };
             case "PresentationConfig":
                 return {
@@ -2507,11 +2972,32 @@ export class ConfigBundleService {
                     description: entity.description ?? undefined,
                     jwks: entity.jwks,
                 };
+            // The version is the instance's own revision count, not part
+            // of the document: an import of changed rules starts a new one.
+            case "IssuancePolicy":
+                return {
+                    id: entity.id,
+                    oid: entity.oid,
+                    description: entity.description ?? undefined,
+                    rules: entity.rules,
+                };
             default:
                 throw new Error(
                     `No entity export mapper registered for ${kind}`,
                 );
         }
+    }
+
+    /**
+     * The tenant's status list publication target, which a plain load of
+     * the tenant leaves out (`select: false`).
+     */
+    private async statusListPublication(tenantId: string) {
+        const row = await this.tenants.findOne({
+            select: { id: true, statusListPublication: true },
+            where: { id: tenantId },
+        });
+        return row?.statusListPublication ?? null;
     }
 
     private tenantSpec(tenant: Record<string, any>): Record<string, unknown> {
@@ -2520,6 +3006,7 @@ export class ConfigBundleService {
             description: tenant.description ?? undefined,
             sessionConfig: tenant.sessionConfig ?? undefined,
             statusListConfig: tenant.statusListConfig ?? undefined,
+            statusListPublication: tenant.statusListPublication ?? undefined,
         };
     }
 
@@ -2541,7 +3028,11 @@ export class ConfigBundleService {
             allowedPresentationConfigs: client.allowedPresentationConfigs,
             allowedIssuanceConfigs: client.allowedIssuanceConfigs,
         });
-        if (client.secret || this.authSettings.mode === "keycloak") {
+        if (client.secretRef) {
+            // The ID of a secret of the tenant is no secret: exported as
+            // written, it names the same secret on import.
+            spec.secret = { secretRef: client.secretRef };
+        } else if (client.secret || this.authSettings.mode === "keycloak") {
             const secret = exportedSecret(
                 client.tenantId,
                 "Client",
@@ -2555,7 +3046,7 @@ export class ConfigBundleService {
                 path: "/spec/secret",
                 placeholder: secret.variable,
                 reference: secret.reference,
-                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), replace the reference with a secret, or set secret to !generate during import.`,
+                message: `Client secrets are one-way hashed. Set ${secret.variable} in the backend's environment, replace the reference with a secret, or set secret to !generate during import.`,
             });
         }
         return spec;
@@ -2696,6 +3187,8 @@ export class ConfigBundleService {
                         ? item.slice(1)
                         : item;
                 // A reference is no secret: the export keeps it as written.
+                // Nor is the ID of a secret of the tenant.
+                if (isSecretRef(stored)) return stored;
                 if (typeof stored === "string" && this.secrets.isShown(stored))
                     return stored;
                 const secret = exportedSecret(
@@ -2710,7 +3203,7 @@ export class ConfigBundleService {
                     path: `/spec/${path.join("/")}`,
                     placeholder: secret.variable,
                     reference: secret.reference,
-                    message: `Set ${secret.variable} in the backend's environment and grant ${secret.grant} to the tenant in the secret policy (tenants.<id>.env), or replace the reference with the value.`,
+                    message: `Set ${secret.variable} in the backend's environment, or replace the reference with the value.`,
                 });
                 return secret.reference;
             },
@@ -2804,6 +3297,343 @@ export class ConfigBundleService {
 
     private assertBundle(bundle: ConfigBundle): void {
         assertConfigBundle(bundle);
+    }
+
+    /**
+     * Blocks a document the plan would write whose field names a secret the
+     * tenant will not have after the plan, or one that is not meant for the
+     * field or its address (`NAMED_SECRET_REFUSED`): saving the document
+     * would be refused. A secret counts as its document of this bundle
+     * writes it, when the plan writes that document; a secret document the
+     * plan skips or blocks leaves the stored secret, which then counts.
+     */
+    private async blockRefusedNamedSecrets(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const itemOf = (document: ConfigDocument) =>
+            items.find(
+                (item) =>
+                    item.kind === document.kind &&
+                    item.id === resourceId(document),
+            );
+        const written = new Map<string, SecretDocumentSpec>();
+        for (const document of documents) {
+            const action = itemOf(document)?.action;
+            if (
+                document.kind === "Secret" &&
+                (action === "create" ||
+                    action === "update" ||
+                    action === "unchanged")
+            )
+                written.set(
+                    resourceId(document),
+                    normalizedSecretSpec(document.spec),
+                );
+        }
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of documents) {
+            const item = itemOf(document);
+            if (item?.action !== "create" && item?.action !== "update")
+                continue;
+            // A KMS credential is judged by the address its provider sends
+            // it to, with the operator's placeholders resolved.
+            const spec =
+                document.kind === "KmsConfig"
+                    ? this.kmsTenantConfigService.resolvedForPlan(
+                          tenantId,
+                          document.spec,
+                      )
+                    : document.spec;
+            for (const named of namedSecretUses(
+                document.kind,
+                spec,
+                tenantId,
+            )) {
+                const reason = await this.namedSecretRefusal(
+                    named,
+                    written.get(named.value.secretRef),
+                );
+                if (reason)
+                    issues.push(
+                        this.block(item, {
+                            severity: "error",
+                            code: "NAMED_SECRET_REFUSED",
+                            path: named.path,
+                            message: `${reason}. Define the secret in the tenant or in this bundle before you apply this document.`,
+                            resource: {
+                                kind: document.kind,
+                                id: resourceId(document),
+                            },
+                        }),
+                    );
+            }
+        }
+        return issues;
+    }
+
+    /**
+     * Keeps a secret's source to the secret, judged by the secrets and fields
+     * as they are after the plan, not only by what is stored:
+     *
+     * - A document the plan writes whose secret field names the source of a
+     *   secret of the tenant directly, as a secret reference
+     *   (`SECRET_REFERENCE_REFUSED`): a secret the bundle creates or changes
+     *   counts, one it deletes does not, and a secret document the plan
+     *   skips or blocks leaves the stored secret. Saving the document would
+     *   be refused, or the field would not be read.
+     * - A secret document the plan writes whose new source a stored field
+     *   names directly, unless the plan rewrites that field's resource
+     *   (`SECRET_SOURCE_NAMED`): the field would stop being read. A bundle
+     *   that defines the secret and changes the field to name it passes.
+     *
+     * Every issue blocks the whole apply, so the order of the two checks
+     * only decides which documents a plan reports.
+     */
+    private async blockSecretSourceConflicts(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const itemOf = (document: ConfigDocument) =>
+            items.find(
+                (item) =>
+                    item.kind === document.kind &&
+                    item.id === resourceId(document),
+            );
+        const written = (document: ConfigDocument) => {
+            const item = itemOf(document);
+            return item?.action === "create" || item?.action === "update"
+                ? item
+                : undefined;
+        };
+        const stored = await this.tenantSecrets.getAll(tenantId);
+        const owners = secretSourcesAfter(stored, documents, items);
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of documents) {
+            const item = written(document);
+            if (!item) continue;
+            for (const named of directSourceReferences(
+                document,
+                tenantId,
+                owners,
+            ))
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: named.path,
+                        message: `${named.reference} is refused: ${secretSourceRefusal(named.owner)}`,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    }),
+                );
+        }
+        const rewrites = rewrittenByPlan(items, documents);
+        for (const document of documents) {
+            if (document.kind !== "Secret") continue;
+            const item = written(document);
+            if (!item) continue;
+            const id = resourceId(document);
+            const message = await this.tenantSecrets.sourceNamedRefusal(
+                tenantId,
+                id,
+                (document.spec as { source?: unknown }).source,
+                stored.find((secret) => secret.id === id)?.source,
+                { rewrites },
+            );
+            if (message)
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_SOURCE_NAMED",
+                        path: "/spec/source",
+                        message,
+                        resource: { kind: "Secret", id },
+                    }),
+                );
+        }
+        return issues;
+    }
+
+    /**
+     * Why the field `named` may not use the secret it names, or undefined:
+     * judged by `planned`, the secret as this plan writes it, or else by
+     * the secret the tenant has.
+     */
+    private async namedSecretRefusal(
+        named: NamedSecretUse,
+        planned: SecretDocumentSpec | undefined,
+    ): Promise<string | undefined> {
+        const id = named.value.secretRef;
+        if (planned) {
+            const refusal = useRefusal(
+                planned,
+                named.use.field,
+                named.use.destination,
+            );
+            return refusal && new TenantSecretRefused(id, refusal).message;
+        }
+        try {
+            await this.secretValues.assertAllowed(named.value, named.use);
+            return undefined;
+        } catch (error) {
+            if (
+                error instanceof TenantSecretUnknown ||
+                error instanceof TenantSecretRefused
+            )
+                return error.message;
+            throw error;
+        }
+    }
+
+    /**
+     * The value a secret document gives for a stored secret, for the issue
+     * and the comparison of a plan; the resolver keeps a value it read, so
+     * its source is asked once. A reference that cannot be read is a
+     * refusal; a document without a stored value gives undefined.
+     */
+    private async readSecretValue(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<{ value: string } | { refusal: string } | undefined> {
+        const value = storedSourceValue(document.spec);
+        if (value === undefined) return undefined;
+        try {
+            return {
+                value: await secretDocumentValue(
+                    this.secrets,
+                    tenantId,
+                    resourceId(document),
+                    value,
+                ),
+            };
+        } catch (error) {
+            if (error instanceof SecretFieldReferenceError)
+                return { refusal: error.message };
+            throw error;
+        }
+    }
+
+    /**
+     * Why applying a secret document would be refused: a stored secret that
+     * needs a value the document does not give (`SECRET_VALUE_REQUIRED`), a
+     * value that is a reference which cannot be read
+     * (`SECRET_REFERENCE_REFUSED`), or a source, origin or combination the
+     * secret service refuses (`SECRET_REFUSED`).
+     */
+    private async secretDocumentIssues(
+        tenantId: string,
+        document: ConfigDocument,
+    ): Promise<ConfigMigrationIssue[]> {
+        if (document.kind !== "Secret") return [];
+        const resource = { kind: document.kind, id: resourceId(document) };
+        const spec = document.spec as unknown as UpdateSecret;
+        const read = await this.readSecretValue(tenantId, document);
+        if (read && "refusal" in read)
+            return [
+                {
+                    severity: "error",
+                    code: "SECRET_REFERENCE_REFUSED",
+                    path: "/spec/source/value",
+                    message: read.refusal,
+                    resource,
+                },
+            ];
+        const refusal = await this.tenantSecrets.refusal(
+            tenantId,
+            resource.id,
+            spec,
+        );
+        if (!refusal) return [];
+        return [
+            refusal.reason === "value-required"
+                ? {
+                      severity: "required-input",
+                      code: "SECRET_VALUE_REQUIRED",
+                      path: "/spec/source/value",
+                      message: refusal.message,
+                      resource,
+                  }
+                : {
+                      severity: "error",
+                      code: "SECRET_REFUSED",
+                      path: "/spec",
+                      message: refusal.message,
+                      resource,
+                  },
+        ];
+    }
+
+    /**
+     * Blocks the delete of a secret that replace mode leaves out while a
+     * webhook endpoint, attribute provider, client, the issuance
+     * configuration, the tenant's KMS configuration or its status list
+     * publication target still names it after the plan (`SECRET_IN_USE`): the apply would
+     * refuse the delete after writing the documents before it.
+     */
+    private async blockDeletingSecretsInUse(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const deleted = items.filter(
+            (item) => item.action === "delete" && item.kind === "Secret",
+        );
+        if (deleted.length === 0) return [];
+        const itemOf = (kind: string, id?: string) =>
+            items.find(
+                (item) =>
+                    item.kind === kind && (id === undefined || item.id === id),
+            );
+        // What the bundle's documents name, unless the plan skips them.
+        const namedByBundle = documents.flatMap((document) =>
+            itemOf(document.kind, resourceId(document))?.action === "skip"
+                ? []
+                : namedSecretUses(document.kind, document.spec, tenantId).map(
+                      (named) => ({
+                          secret: named.value.secretRef,
+                          by: `${document.kind} ${JSON.stringify(resourceId(document))}`,
+                      }),
+                  ),
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const item of deleted) {
+            const users = namedByBundle
+                .filter((named) => named.secret === item.id)
+                .map((named) => named.by);
+            // What is stored and stays as it is.
+            for (const user of await this.tenantSecrets.usedBy(
+                tenantId,
+                item.id,
+            )) {
+                // Singletons: one document holds every server or provider.
+                const planned = itemOf(
+                    user.kind,
+                    user.kind === "IssuanceConfig" ||
+                        user.kind === "KmsConfig" ||
+                        user.kind === "Tenant"
+                        ? undefined
+                        : user.id,
+                );
+                if (!planned || planned.action === "skip")
+                    users.push(user.description);
+            }
+            if (users.length === 0) continue;
+            issues.push(
+                this.block(item, {
+                    severity: "error",
+                    code: "SECRET_IN_USE",
+                    path: "/metadata/id",
+                    message: `Secret ${JSON.stringify(item.id)} is left out of this import, so replace mode deletes it, but it is still named by ${[...new Set(users)].join(", ")}. Keep the secret in the bundle or folder, or change these first.`,
+                    resource: { kind: "Secret", id: item.id },
+                }),
+            );
+        }
+        return issues;
     }
 
     /**
@@ -2979,6 +3809,9 @@ export class ConfigBundleService {
             desired.rotationPolicy = appliedRotationPolicy(desired);
             desired.kmsProvider = appliedKmsProvider(desired);
             desired.type = appliedKeyChainType(desired);
+            desired.credentialHeaders = normalizedCredentialHeaders(
+                desired.credentialHeaders,
+            );
         }
         if (
             document.kind === "Client" &&
@@ -3002,6 +3835,33 @@ export class ConfigBundleService {
                 }
             }
         }
+        if (document.kind === "Secret") {
+            desired = normalizedSecretSpec(desired);
+            const given = desired.source?.value;
+            if (
+                desired.source?.type === "stored" &&
+                current.source?.type === "stored"
+            ) {
+                if (given === undefined) {
+                    // Left out: the stored value is kept.
+                    desired.source = current.source;
+                } else {
+                    // Compared by the value the apply would store; one that
+                    // cannot be read is a change, which the plan blocks.
+                    const read = await this.readSecretValue(tenantId, document);
+                    if (
+                        read &&
+                        "value" in read &&
+                        (await this.tenantSecrets.hasValue(
+                            tenantId,
+                            resourceId(document),
+                            read.value,
+                        ))
+                    )
+                        current.source = desired.source;
+                }
+            }
+        }
         const before = this.documentValidationService.normalizeForComparison({
             ...document,
             spec: current,
@@ -3009,7 +3869,9 @@ export class ConfigBundleService {
         const replacesSpec =
             document.kind === "KmsConfig" ||
             document.kind === "KeyChain" ||
-            document.kind === "KeyChainDefaults";
+            document.kind === "KeyChainDefaults" ||
+            // Applying a secret replaces it: a field left out is removed.
+            document.kind === "Secret";
         const after = this.documentValidationService.normalizeForComparison({
             ...document,
             spec: replacesSpec ? desired : { ...current, ...desired },
@@ -3055,7 +3917,9 @@ export class ConfigBundleService {
     /**
      * The persisted configuration of one resource in the fields of its spec.
      * Client secrets are the stored hashes and key chains held in the
-     * database carry their private keys.
+     * database carry their private keys, which only the plan comparison may
+     * see: an export of a key chain goes through `exportSpec`, which follows
+     * `KEY_CHAIN_PRIVATE_KEY_EXPORT`.
      */
     private async storedSpec(
         tenantId: string,
@@ -3066,6 +3930,9 @@ export class ConfigBundleService {
         switch (kind) {
             case "Tenant": {
                 entity = await this.tenants.findOneBy({ id: tenantId });
+                if (entity)
+                    entity.statusListPublication =
+                        await this.statusListPublication(tenantId);
                 return entity ? this.tenantSpec(entity) : undefined;
             }
             case "Client": {
@@ -3078,7 +3945,11 @@ export class ConfigBundleService {
                           clientId: entity.clientId,
                           description: entity.description ?? undefined,
                           roles: entity.roles,
-                          secret: entity.secret,
+                          // A named secret as the document gives it; else
+                          // the hash, which only the plan compares.
+                          secret: entity.secretRef
+                              ? { secretRef: entity.secretRef }
+                              : entity.secret,
                           allowedPresentationConfigs:
                               entity.allowedPresentationConfigs,
                           allowedIssuanceConfigs: entity.allowedIssuanceConfigs,
@@ -3087,8 +3958,9 @@ export class ConfigBundleService {
             }
             case "KmsConfig":
                 return (
-                    this.kmsTenantConfigService.getTenantConfig(tenantId) ??
-                    undefined
+                    (await this.kmsTenantConfigService.getTenantConfig(
+                        tenantId,
+                    )) ?? undefined
                 );
             case "KeyChain": {
                 entity = await this.keyChains.findOneBy({ tenantId, id });
@@ -3132,6 +4004,12 @@ export class ConfigBundleService {
                     id,
                 });
                 break;
+            case "IssuancePolicy":
+                entity = await this.repos.issuancePolicies.findOneBy({
+                    tenantId,
+                    id,
+                });
+                break;
             case "TrustList": {
                 entity = await this.trustLists.findOneBy({ tenantId, id });
                 return entity ? { ...trustListConfig(entity), id } : undefined;
@@ -3141,6 +4019,10 @@ export class ConfigBundleService {
                 return entity
                     ? { ...this.statusListSpec(entity), id }
                     : undefined;
+            }
+            case "Secret": {
+                const secret = await this.tenantSecrets.find(tenantId, id);
+                return secret ? secretSpec(secret) : undefined;
             }
         }
         return entity ? this.canonicalEntitySpec(kind, entity) : undefined;
@@ -3176,8 +4058,9 @@ export class ConfigBundleService {
                 );
             case "KmsConfig":
                 return (
-                    this.kmsTenantConfigService.getTenantConfig(tenantId) !==
-                    null
+                    (await this.kmsTenantConfigService.getTenantConfig(
+                        tenantId,
+                    )) !== null
                 );
             case "KeyChain":
                 return (await this.keyChains.countBy({ tenantId, id })) > 0;
@@ -3225,10 +4108,32 @@ export class ConfigBundleService {
                         id,
                     })) > 0
                 );
+            case "IssuancePolicy":
+                return (
+                    (await this.repos.issuancePolicies.countBy({
+                        tenantId,
+                        id,
+                    })) > 0
+                );
             case "StatusList":
                 return (await this.statusLists.countBy({ tenantId, id })) > 0;
+            case "Secret":
+                return (await this.tenantSecrets.find(tenantId, id)) !== null;
         }
     }
+}
+
+/**
+ * The `signedMetadata.keyChainId` of an issuance configuration spec or
+ * entity, if it names one.
+ */
+function signedMetadataKeyChainId(spec: unknown): string | undefined {
+    const keyChainId = (
+        spec as { signedMetadata?: { keyChainId?: unknown } | null } | null
+    )?.signedMetadata?.keyChainId;
+    return typeof keyChainId === "string" && keyChainId !== ""
+        ? keyChainId
+        : undefined;
 }
 
 /**

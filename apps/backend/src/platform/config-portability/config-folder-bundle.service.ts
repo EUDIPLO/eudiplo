@@ -10,6 +10,7 @@ import {
     serializeDocument,
 } from "@eudiplo/config-format/config-format.js";
 import { readConfigFileValues } from "@eudiplo/config-format/config-values.js";
+import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
 import {
     compareCodePoints,
     imageContentType,
@@ -58,8 +59,7 @@ import { CLIENT_MANAGED_BY_IDENTITY_PROVIDER } from "./idp-managed-clients.js";
  * tenant folder cannot be imported. The startup import logs its `message` as
  * "Failed to import tenant".
  */
-interface ConfigFolderInvalidResponse {
-    code: "CONFIG_FOLDER_INVALID";
+interface ConfigFolderInvalidFile {
     /**
      * `<file>: <reason>`; for blocking issues, each as the startup import
      * logs it: `<code> in <kind>/<id> at <path>: <message>`.
@@ -76,6 +76,18 @@ interface ConfigFolderInvalidResponse {
      * kind or has an unresolved placeholder.
      */
     issues: ConfigMigrationIssue[];
+}
+
+/**
+ * Every file of the folder that cannot be imported, so that the operator
+ * fixes them all before the next start instead of one per start. `file` and
+ * `issues` are those of the first of them, kept for callers of the answer
+ * that names one file; `message` names every file.
+ */
+interface ConfigFolderInvalidResponse extends ConfigFolderInvalidFile {
+    code: "CONFIG_FOLDER_INVALID";
+    /** Every file that cannot be imported, in the order they were read. */
+    files: ConfigFolderInvalidFile[];
 }
 
 /** A file whose migration stopped with required inputs or errors. */
@@ -307,21 +319,27 @@ export class ConfigFolderBundleService {
     ): ConfigBundle {
         const documents: ConfigDocument[] = [];
         const warnings: ConfigMigrationIssue[] = [];
+        const invalid: ConfigFolderInvalidFile[] = [];
+        let firstError: unknown;
 
         for (const resource of folderResources) {
             for (const filePath of this.resourceFiles(tenantRoot, resource)) {
                 try {
                     const { document, issues } = this.loadResourceDocument(
+                        tenantId,
                         resource,
                         filePath,
                     );
                     documents.push(document);
                     warnings.push(...issues);
                 } catch (error) {
-                    throw invalidFile(tenantRoot, filePath, error);
+                    // Read on: the operator fixes every file in one go.
+                    firstError ??= error;
+                    invalid.push(invalidFile(tenantRoot, filePath, error));
                 }
             }
         }
+        if (invalid.length > 0) throw invalidFolder(invalid, firstError);
 
         const assets = this.loadAssets(tenantRoot);
         const resources = documents.map((document) => ({
@@ -355,17 +373,51 @@ export class ConfigFolderBundleService {
     }
 
     private loadResourceDocument(
+        tenantId: string,
         resource: TenantFolderResource,
         filePath: string,
     ): { document: ConfigDocument; issues: ConfigMigrationIssue[] } {
-        const rawPayload = parseJsonFile(filePath);
+        const rawPayload = this.secretFieldReferencesOf(
+            tenantId,
+            resource.kind,
+            parseJsonFile(filePath),
+        ) as ReturnType<typeof parseJsonFile>;
+        // Bare and as a document, so that neither form hides one. Checked
+        // before the placeholders, and reported with their errors, so that
+        // one of them does not hide the other.
+        const identifiers =
+            resource.kind === "KmsConfig"
+                ? [
+                      rawPayload,
+                      (rawPayload as { spec?: unknown } | null)?.spec,
+                  ].flatMap((config) =>
+                      findKmsIdentifierPlaceholderIssues(config),
+                  )
+                : [];
         // Filled in, but still a file: the plan reads the escaped form and
         // tells a placeholder left unresolved from stored text.
-        const resolvedPayload = this.configImportService.replacePlaceholders(
-            rawPayload,
-            resource.kind === "KmsConfig" ? "tenant-kms" : "tenant",
-            "keep",
-        );
+        let resolvedPayload: Record<string, unknown>;
+        try {
+            resolvedPayload = this.configImportService.replacePlaceholders(
+                rawPayload,
+                resource.kind === "KmsConfig" ? "tenant-kms" : "tenant",
+                "keep",
+                tenantId,
+            );
+        } catch (error) {
+            if (identifiers.length === 0) throw error;
+            throw new Error(
+                [
+                    ...identifiers.map((issue) => issue.message),
+                    error instanceof Error ? error.message : String(error),
+                ].join("; "),
+            );
+        }
+        if (identifiers.length > 0) {
+            throw new Error(
+                identifiers.map((issue) => issue.message).join("; "),
+            );
+        }
         // A tenant kms.json keeps its placeholders, as the API stores and
         // shows it: KmsConfigService resolves them when the file is loaded.
         // Resolved here, the plan would show the variables' values and the
@@ -373,18 +425,6 @@ export class ConfigFolderBundleService {
         // the variables the file may not use.
         const payload =
             resource.kind === "KmsConfig" ? rawPayload : resolvedPayload;
-        if (resource.kind === "KmsConfig") {
-            // Bare and as a document, so that neither form hides one.
-            const identifiers = [
-                rawPayload,
-                (rawPayload as { spec?: unknown } | null)?.spec,
-            ].flatMap((config) => findKmsIdentifierPlaceholderIssues(config));
-            if (identifiers.length > 0) {
-                throw new Error(
-                    identifiers.map((issue) => issue.message).join("; "),
-                );
-            }
-        }
         const fileName = filePath.split(/[\\/]/).pop()!;
         const input = this.migrationService.documentOfFile(
             resource.kind,
@@ -412,6 +452,37 @@ export class ConfigFolderBundleService {
             );
         }
         return { document: result.document, issues: result.issues };
+    }
+
+    /**
+     * A file's document with each whole `${NAME}` of a secret field read as
+     * the secret reference `${env:NAME}`, before its placeholders are filled
+     * in: a secret field reads its variable when it is used, and the value is
+     * never stored (secretFieldReferences).
+     *
+     * @throws Error naming each `${NAME:default}` in a secret field, which has
+     * no default
+     */
+    private secretFieldReferencesOf(
+        tenantId: string,
+        kind: ConfigResourceKind,
+        payload: unknown,
+    ): unknown {
+        const spec = (payload as { spec?: unknown } | null)?.spec;
+        if (spec === undefined) return payload;
+        const read = secretFieldReferences(kind, spec, {
+            type: "tenant",
+            tenantId,
+        });
+        if (read.issues.length > 0)
+            throw new Error(
+                read.issues
+                    .map((issue) => `spec.${issue.path}: ${issue.message}`)
+                    .join("; "),
+            );
+        return read.spec === spec
+            ? payload
+            : { ...(payload as object), spec: read.spec };
     }
 
     /**
@@ -478,24 +549,36 @@ export class ConfigFolderBundleService {
 }
 
 /**
- * A file of the tenant folder cannot be imported. The operator fixes the file,
- * so the API answers `400`, not `500`; the startup import logs the message.
+ * Files of the tenant folder cannot be imported. The operator fixes them, so
+ * the API answers `400`, not `500`; the startup import logs the message.
  */
+function invalidFolder(
+    invalid: ConfigFolderInvalidFile[],
+    cause: unknown,
+): BadRequestException {
+    const response: ConfigFolderInvalidResponse = {
+        code: "CONFIG_FOLDER_INVALID",
+        ...invalid[0],
+        message: invalid.map(({ message }) => message).join(" | "),
+        files: invalid,
+    };
+    return new BadRequestException(response, { cause });
+}
+
 function invalidFile(
     tenantRoot: string,
     filePath: string,
     error: unknown,
-): BadRequestException {
+): ConfigFolderInvalidFile {
     const file = relative(tenantRoot, filePath).split(sep).join("/");
-    const invalid = (reason: string, issues: ConfigMigrationIssue[]) => {
-        const response: ConfigFolderInvalidResponse = {
-            code: "CONFIG_FOLDER_INVALID",
-            message: `${file}: ${reason}`,
-            file,
-            issues,
-        };
-        return new BadRequestException(response, { cause: error });
-    };
+    const invalid = (
+        reason: string,
+        issues: ConfigMigrationIssue[],
+    ): ConfigFolderInvalidFile => ({
+        message: `${file}: ${reason}`,
+        file,
+        issues,
+    });
     // Its message names the file, which the response names already.
     if (error instanceof BareConfigFileError)
         return invalid(error.issue.message, [error.issue]);

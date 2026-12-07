@@ -23,8 +23,11 @@ export class MdocCredentialIssuerFormat implements CredentialIssuerFormat {
             deviceKey: context.holderKey,
             session: context.session,
             claims: context.claims,
+            issuancePolicy: context.issuancePolicy,
+            offerLifetimeSeconds: context.offerLifetimeSeconds,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
+            issuedStatusEntries: context.issuedStatusEntries,
         });
     }
 }

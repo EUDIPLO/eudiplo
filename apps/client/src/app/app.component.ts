@@ -164,7 +164,7 @@ export class AppComponent implements OnInit, OnDestroy {
   /** Whether the Administration section has an entry for the caller on this instance. */
   get hasAdministration(): boolean {
     return (
-      this.hasRole(['tenants:manage', 'audit:read']) ||
+      this.hasRole(['tenants:manage', 'secrets:manage', 'audit:read']) ||
       (this.hasRole('clients:manage') && this.managesClients) ||
       (this.hasRole('users:manage') && this.managesUsers)
     );

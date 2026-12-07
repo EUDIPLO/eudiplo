@@ -21,6 +21,7 @@ import {
     ApiTags,
 } from "@nestjs/swagger";
 import type * as x509 from "@peculiar/x509";
+import { Audited, resultField } from "../../audit-log/audited.decorator.js";
 import { Role } from "../../auth/roles/role.enum.js";
 import { Secured } from "../../auth/secure.decorator.js";
 import { requireTenantContext } from "../../auth/tenant-context.util.js";
@@ -45,7 +46,6 @@ import { KeyChainResponseDto } from "./dto/key-chain-response.dto.js";
 import { KeyChainUpdateDto } from "./dto/key-chain-update.dto.js";
 import { KmsConfigDto } from "./dto/kms-config.dto.js";
 import { KmsProvidersResponseDto } from "./dto/kms-providers-response.dto.js";
-import { KmsStoredTenantConfigResponseDto } from "./dto/kms-stored-tenant-config-response.dto.js";
 import { KmsTenantConfigResponseDto } from "./dto/kms-tenant-config-response.dto.js";
 import { ProviderHealthResponseDto } from "./dto/provider-health-response.dto.js";
 import { KeyChainService } from "./key-chain.service.js";
@@ -100,7 +100,9 @@ export class KeyChainController {
         description: "List of available KMS providers with capabilities",
         type: KmsProvidersResponseDto,
     })
-    getProviders(@Token() token: TokenPayload): KmsProvidersResponseDto {
+    getProviders(
+        @Token() token: TokenPayload,
+    ): Promise<KmsProvidersResponseDto> {
         return this.keyChainService.getProviders(token.entity!.id);
     }
 
@@ -131,7 +133,7 @@ export class KeyChainController {
     @ApiOperation({
         summary: "Get tenant KMS provider configuration",
         description:
-            "Returns tenant-specific KMS config (if present) and the effective merged config. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) of the tenant file as written; `${ENV_VAR}` placeholders of the tenant file are returned as stored. Answers 400 with the reason when the stored tenant `kms.json` is not JSON or no valid KMS configuration, or names a variable, a file or a server it may not use; `GET /api/key-chain/providers/config/stored` returns such a file with the reason. Requires the `keys:export` role.",
+            "Returns the tenant's own KMS configuration (`tenantConfig`, null without one) and the effective configuration: the providers of the global `kms.json` assigned to the tenant and the tenant's own, which cannot share an `id`. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) and a credential that names a secret of the tenant (`{ \"secretRef\": \"<id>\" }`) as stored, and a whole `${ENV_VAR}` in a credential as the reference `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders, which only a file of the tenant's configuration folder can bring in, are returned as stored. Answers 400 with the reason when the tenant's providers do not load, for example because a variable they name is unset or no longer allowed; replace them with `PUT` or remove them with `DELETE`. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,
@@ -141,53 +143,31 @@ export class KeyChainController {
     @ApiResponse({
         status: 400,
         description:
-            "The stored tenant kms.json is not JSON, is no valid KMS configuration or holds a setting it may not use.",
+            "The tenant's providers do not load: they name a variable, a file or a server they may not use.",
     })
     @ApiResponse({ status: 403, description: KEYS_EXPORT_REQUIRED })
-    getTenantKmsConfig(
+    async getTenantKmsConfig(
         @Token() token: TokenPayload,
-    ): KmsTenantConfigResponseDto {
+    ): Promise<KmsTenantConfigResponseDto> {
         const tenantId = requireTenantContext(token);
         return {
-            tenantConfig:
-                this.kmsTenantConfigService.getTenantConfigView(tenantId),
             effectiveConfig:
-                this.kmsTenantConfigService.getEffectiveConfigView(tenantId),
+                await this.kmsTenantConfigService.getEffectiveConfigView(
+                    tenantId,
+                ),
+            tenantConfig:
+                await this.kmsTenantConfigService.getTenantConfigView(tenantId),
         };
     }
 
-    /**
-     * The stored tenant file, also while it is not loaded, so that the tenant
-     * can correct it: GET providers/config then answers 400.
-     */
-    @Get("providers/config/stored")
-    @Secured([Role.KeysExport])
-    @ApiOperation({
-        summary: "Get the stored tenant KMS provider configuration",
-        description:
-            "Returns the tenant's stored `kms.json` (`tenantConfig`, redacted as in `GET /api/key-chain/providers/config`: credentials as `<redacted>`, `${ENV_VAR}` placeholders and secret references as stored) and, when the backend does not load the file, the reason in `refusedReason`. Unlike `GET /api/key-chain/providers/config`, it answers 200 for a stored file that is not JSON, no valid KMS configuration or holds a setting it may not use; the file is still not loaded and nothing of it is resolved. Correct it with `PUT` or remove it with `DELETE /api/key-chain/providers/config`. Requires the `keys:export` role.",
-    })
-    @ApiResponse({
-        status: 200,
-        description:
-            "The stored tenant KMS configuration and why it is not loaded, if it is not.",
-        type: KmsStoredTenantConfigResponseDto,
-    })
-    @ApiResponse({ status: 403, description: KEYS_EXPORT_REQUIRED })
-    getStoredTenantKmsConfig(
-        @Token() token: TokenPayload,
-    ): KmsStoredTenantConfigResponseDto {
-        return this.kmsTenantConfigService.getStoredTenantConfigView(
-            requireTenantContext(token),
-        );
-    }
-
     @Put("providers/config")
+    // Names of the configuration's fields only: it can hold credentials.
+    @Audited("kms_config_updated", { bodyFields: true })
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Create or replace tenant KMS provider configuration",
         description:
-            "A credential sent as `<redacted>` keeps the stored value of the provider with the same `id` and `type`; send a new value to replace it. `<redacted>` for a credential that is not stored is rejected with 400. A `${ENV_VAR}` placeholder is rejected with 400, unless the stored configuration holds the same value in the same field of the provider and the address its credentials are sent to stays the same, and never in `defaultProvider` or the `id` of a provider: only the operator writes placeholders, to the tenant's `kms.json` file. The same holds for a file of the backend's host (`library` of a `pkcs11` provider, `certFile`, `keyFile` and `caFile` of mTLS authentication): a new path is rejected with 400, and a stored one is kept only while it is listed in `KMS_TENANT_FILES`. An `aws-kms` provider without `accessKeyId` and `secretAccessKey` is rejected with 400, unless the stored configuration holds it without credentials and with the same `region` and `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is set. The servers of the providers (`vaultUrl`; `baseUrl` and `auth.tokenUrl` of an `http` provider; `baseUrl` and `tokenUrl` of a `csc` provider) must pass the outbound URL policy of the instance (HTTPS, a public address and, when set, a host of `OUTBOUND_URL_ALLOWED_HOSTS`); another server is rejected with 400. A stored tenant `kms.json` that is not JSON or no valid KMS configuration is replaced; nothing of it is kept, so `<redacted>`, a placeholder or a file of the backend's host is rejected with 400. A provider that holds its own credentials and is not a `db` provider cannot be removed, or changed into one that uses a `${ENV_VAR}` placeholder, mTLS files or the AWS credentials of the backend's environment, while key chains of the tenant use it: the request is rejected with 409. A credential that is a secret reference is rejected with 400 when the operator's secret policy does not let the tenant name it for the server it is sent to. The response is redacted like GET. Requires the `keys:export` role.",
+            "A credential sent as `<redacted>` keeps the stored value of the provider with the same `id` and `type`; send a new value to replace it. `<redacted>` for a credential that is not stored is rejected with 400. A whole `${ENV_VAR}` in a credential is the secret reference `${env:ENV_VAR}` and stored in that form. A `${ENV_VAR}` placeholder outside a credential, or with a default in a credential, is rejected with 400, unless the stored configuration holds the same value in the same field of the provider and the address its credentials are sent to stays the same, and never in `defaultProvider` or the `id` of a provider: only the operator writes placeholders, through a `kms.json` of the tenant's configuration folder. A provider that uses the backend's own host or cloud account is rejected with 400: a `pkcs11` provider, an `http` provider with mTLS authentication (`certFile`, `keyFile`, `caFile`), or an `aws-kms` provider without both `accessKeyId` and `secretAccessKey`. Only the global `kms.json`, the operator's KMS catalogue, holds such a provider and assigns it to tenants with `tenants`. A provider of this kind that the stored configuration holds unchanged, from before 11.0, is kept but cannot be used. It can be removed; while key chains of the tenant use it, only once a provider with its `id` in the global `kms.json` lists only this tenant in `tenants` (409 otherwise), which then takes the key chains over. The servers of the providers (`vaultUrl`; `baseUrl` and `auth.tokenUrl` of an `http` provider; `baseUrl` and `tokenUrl` of a `csc` provider) must pass the outbound URL policy of the instance (HTTPS, a public address and, when set, a host of `OUTBOUND_URL_ALLOWED_HOSTS`); another server is rejected with 400. A provider that holds its own credentials and is not a `db` provider cannot be removed, or changed into one that uses a `${ENV_VAR}` placeholder, while key chains of the tenant use it: the request is rejected with 409. `tenants` on a provider is rejected with 400: only the global `kms.json` assigns providers to tenants. A provider whose `id` is that of a provider of the global `kms.json` the tenant can use is rejected with 400, unless the stored configuration already holds a provider with that `id`. A credential that is a secret reference is rejected with 400 unless it is one of the tenant's own references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/`) or a bound grant of the operator's secret policy lets the tenant name it for the server it is sent to. A credential can name a secret of the tenant as `{ \"secretRef\": \"<id>\" }`: it is rejected with 400 unless the secret exists, its `uses` list the credential's field and its `destinations` the origin the credential is sent to (or it allows any destination). Such a credential needs no `<redacted>` and may be sent to a new address, which the secret's `destinations` decide. The response is redacted like GET. Requires the `keys:export` role.",
     })
     @ApiBody({ type: KmsConfigDto })
     @ApiResponse({
@@ -215,19 +195,24 @@ export class KeyChainController {
         );
 
         return {
-            tenantConfig:
-                this.kmsTenantConfigService.getTenantConfigView(tenantId),
             effectiveConfig:
-                this.kmsTenantConfigService.getEffectiveConfigView(tenantId),
+                await this.kmsTenantConfigService.getEffectiveConfigView(
+                    tenantId,
+                ),
+            tenantConfig:
+                await this.kmsTenantConfigService.getTenantConfigView(tenantId),
         };
     }
 
     @Delete("providers/config")
+    // Recorded also when the tenant had no file: the request still
+    // confirms the global configuration applies from now on.
+    @Audited("kms_config_reset")
     @Secured([Role.KeysExport])
     @ApiOperation({
         summary: "Delete tenant KMS provider configuration",
         description:
-            "Removes <CONFIG_FOLDER>/<tenantId>/kms.json and falls back to global KMS config. Rejected with 409 while key chains of the tenant use a provider of the file that holds its own credentials and is not a `db` provider. Requires the `keys:export` role.",
+            "Removes the tenant's own KMS providers; the providers of the global `kms.json` assigned to the tenant apply again. Rejected with 409 while key chains of the tenant use one of these providers that holds its own credentials and is not a `db` provider. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 204,
@@ -292,7 +277,8 @@ export class KeyChainController {
 
     /**
      * Export a key chain in config-import-compatible format.
-     * The response includes private key material; `eudiplo config upgrade`
+     * The response includes private key material, so a database-held key
+     * chain is exported only with `KEY_CHAIN_PRIVATE_KEY_EXPORT`; `eudiplo config upgrade`
      * turns a saved export into a configuration document. Because of that it
      * requires the same roles as the configuration export instead of the
      * key chain management roles.
@@ -302,14 +288,17 @@ export class KeyChainController {
     @ApiOperation({
         summary: "Export a key chain as an import request body",
         description:
-            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key; for external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
+            "Returns the key chain as the body of `POST /api/key-chain/import` takes it, with the key as `key`. It is the bare form of a `KeyChain` configuration file, which `eudiplo config upgrade` turns into a document with the key as `keySource`; for a file in a config folder, use `GET /api/config-bundles/resources/KeyChain/{id}/document` instead. For keys held in the database (`db` provider) the response includes the private key, and only when the operator set `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`; without it, which is the default, the export is refused with 403. For external KMS providers only the public key is returned because the private key never leaves the KMS. As in every configuration file, a `${` in a stored value is written as `$${`, which a config import reads as `${` and `POST /api/key-chain/import` stores as sent. Requires the `keys:export` role.",
     })
     @ApiResponse({
         status: 200,
         description: "Key chain export data",
         type: KeyChainExportDto,
     })
-    @ApiResponse({ status: 403, description: KEYS_EXPORT_REQUIRED })
+    @ApiResponse({
+        status: 403,
+        description: `${KEYS_EXPORT_REQUIRED} Also returned for a key chain held in the database while \`KEY_CHAIN_PRIVATE_KEY_EXPORT\` is not set.`,
+    })
     @ApiResponse({ status: 404, description: "Key chain not found" })
     export(
         @Token() token: TokenPayload,
@@ -372,6 +361,10 @@ export class KeyChainController {
      * Create a new key chain.
      */
     @Post()
+    @Audited("key_chain_created", {
+        objectId: resultField("id"),
+        bodyFields: true,
+    })
     @ApiOperation({ summary: "Create a new key chain" })
     @ApiResponse({
         status: 201,
@@ -390,6 +383,10 @@ export class KeyChainController {
      * Import an existing key chain with provided key material and optional certificate.
      */
     @Post("import")
+    @Audited("key_chain_imported", {
+        objectId: resultField("id"),
+        bodyFields: true,
+    })
     @ApiOperation({
         summary: "Import an existing key chain",
         description:
@@ -425,6 +422,7 @@ export class KeyChainController {
      * Update a key chain.
      */
     @Put(":id")
+    @Audited("key_chain_updated", { bodyFields: true })
     @ApiOperation({ summary: "Update key chain metadata and rotation policy" })
     @ApiResponse({ status: 204, description: "Key chain updated successfully" })
     @ApiResponse({
@@ -446,6 +444,7 @@ export class KeyChainController {
      * Delete a key chain that no configuration of the tenant names.
      */
     @Delete(":id")
+    @Audited("key_chain_deleted")
     @ApiOperation({
         summary: "Delete a key chain",
         description:
@@ -494,6 +493,11 @@ export class KeyChainController {
      * Manually trigger key rotation for a key chain.
      */
     @Post(":id/rotate")
+    @Audited("key_chain_rotated", {
+        details: ({ query }) => ({
+            withdrawReplacedKey: query.withdrawReplacedKey === "true",
+        }),
+    })
     @ApiOperation({
         summary: "Rotate the signing key in a key chain",
         description:
@@ -524,6 +528,9 @@ export class KeyChainController {
      * Stop publishing a retired key before its certificate chain expires.
      */
     @Delete(":id/retired-keys/:kid")
+    @Audited("key_chain_retired_key_withdrawn", {
+        details: ({ params }) => ({ kid: params.kid }),
+    })
     @ApiOperation({
         summary: "Withdraw a retired key of a key chain",
         description:

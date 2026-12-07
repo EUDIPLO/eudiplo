@@ -1,6 +1,9 @@
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
+import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { SecretUsage } from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
 import { AttributeProviderReferences } from "./application/attribute-provider-references.js";
 import { AttributeProviderController } from "./attribute-provider.controller.js";
 import { AttributeProviderService } from "./attribute-provider.service.js";
@@ -34,6 +37,8 @@ function setup(references: AttributeProviderReference[] = []) {
         {} as any,
         registry,
         new SecretReferences(),
+        new SecretFieldValues(memorySecretStore().repo, new SecretReferences()),
+        new SecretUsage(),
     );
     return { service, repo, source, auditLog };
 }

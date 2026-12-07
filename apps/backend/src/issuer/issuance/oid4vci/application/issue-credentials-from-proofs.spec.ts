@@ -43,6 +43,7 @@ describe("IssueCredentialsFromProofs", () => {
             session,
             claims: { name: "Ada" },
             issuanceSetId: "set-1",
+            issuedStatusEntries: undefined,
         });
         expect(onIssued).toHaveBeenCalledTimes(2);
         expect(onIssued).toHaveBeenCalledWith("credential-jwt".length);
@@ -104,6 +105,46 @@ describe("IssueCredentialsFromProofs", () => {
         expect(onIssued).not.toHaveBeenCalled();
     });
 
+    it("leaves the status entries of a batch's signed credentials to the caller when a later one fails, and reports none", async () => {
+        const onIssued = vi.fn();
+        const first = { uri: "https://issuer/status/1", idx: 7 };
+        const execute = vi
+            .fn()
+            .mockImplementationOnce(
+                async (input: { issuedStatusEntries: unknown[] }) => {
+                    input.issuedStatusEntries.push(first);
+                    return ["credential-1"];
+                },
+            )
+            .mockRejectedValueOnce(new Error("signing failed"));
+        const useCase = new IssueCredentialsFromProofs(
+            {
+                prepare: vi.fn().mockResolvedValue({
+                    verify: vi
+                        .fn()
+                        .mockResolvedValue({ holderKeys: [{ kid: "holder" }] }),
+                }),
+            } as unknown as CredentialProofVerifier,
+            { execute } as any,
+        );
+        const issuedStatusEntries: unknown[] = [];
+
+        await expect(
+            useCase.execute({
+                proofs: { values: ["proof-1", "proof-2"], proofType: "jwt" },
+                session,
+                credentialConfigurationId: "config-1",
+                issuanceSetId: "set-1",
+                trustLists: [],
+                keyAttestationStatusCheckMode: RevocationCheckMode.BestEffort,
+                issuedStatusEntries: issuedStatusEntries as never,
+                onIssued,
+            }),
+        ).rejects.toThrow("signing failed");
+        expect(issuedStatusEntries).toEqual([first]);
+        expect(onIssued).not.toHaveBeenCalled();
+    });
+
     describe("key attestation requirements", () => {
         const holderKey = { kty: "EC", crv: "P-256", x: "x1", y: "y1" };
         const otherKey = { kty: "EC", crv: "P-256", x: "x2", y: "y2" };
@@ -115,11 +156,17 @@ describe("IssueCredentialsFromProofs", () => {
             const verify = vi.fn();
             for (const result of verified) verify.mockResolvedValueOnce(result);
             const issue = vi.fn().mockResolvedValue(["credential"]);
+            const events = {
+                record: vi.fn(async () => undefined),
+                recordQuietly: vi.fn(async () => undefined),
+                keyedDigest: vi.fn(async () => ""),
+            };
             const useCase = new IssueCredentialsFromProofs(
                 {
                     prepare: vi.fn().mockResolvedValue({ verify }),
                 } as unknown as CredentialProofVerifier,
                 { execute: issue } as any,
+                events,
             );
             const result = useCase.execute({
                 proofs: {
@@ -133,12 +180,15 @@ describe("IssueCredentialsFromProofs", () => {
                 keyAttestationsRequired,
                 onIssued: vi.fn(),
             });
-            return { result, issue };
+            return { result, issue, events };
         }
 
         it("keeps accepting proofs without a key attestation when none is required", async () => {
-            const { result } = run([{ holderKeys: [holderKey] }]);
+            const { result, events } = run([{ holderKeys: [holderKey] }]);
             await expect(result).resolves.toHaveLength(1);
+            // Nothing was checked, so nothing is recorded.
+            expect(events.record).not.toHaveBeenCalled();
+            expect(events.recordQuietly).not.toHaveBeenCalled();
         });
 
         it("rejects every batch member before issuing when one proof has no key attestation", async () => {
@@ -176,8 +226,23 @@ describe("IssueCredentialsFromProofs", () => {
             await expect(result).rejects.toThrow(/key_storage/);
         });
 
+        it("records an attestation that misses the requirements and rethrows", async () => {
+            const { result, events } = run([{ holderKeys: [holderKey] }], {});
+            await expect(result).rejects.toBeInstanceOf(InvalidCredentialProof);
+            expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    type: "key_attestation.checked",
+                    outcome: "failure",
+                    details: expect.objectContaining({
+                        credentialConfigurationId: "config-1",
+                        present: false,
+                    }),
+                }),
+            );
+        });
+
         it("issues when the attestation meets the requirements", async () => {
-            const { result, issue } = run(
+            const { result, issue, events } = run(
                 [
                     {
                         holderKeys: [holderKey],
@@ -199,6 +264,16 @@ describe("IssueCredentialsFromProofs", () => {
             await expect(result).resolves.toHaveLength(1);
             expect(issue).toHaveBeenCalledWith(
                 expect.objectContaining({ holderKeys: [holderKey] }),
+            );
+            expect(events.record).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    type: "key_attestation.checked",
+                    details: expect.objectContaining({
+                        present: true,
+                        keyStorage: ["iso_18045_high"],
+                        attestedKeys: 2,
+                    }),
+                }),
             );
         });
     });
@@ -273,6 +348,7 @@ describe("IssueCredentialsFromProofs", () => {
             session,
             claims: { name: "Ada" },
             issuanceSetId: "set-1",
+            issuedStatusEntries: undefined,
             walletUnit: undefined,
         });
         expect(onIssued).toHaveBeenCalledOnce();

@@ -16,6 +16,7 @@ function setup(session: Partial<SessionData>) {
     };
     const endpoints = {
         findForTenant: vi.fn().mockResolvedValue({
+            id: "endpoint-1",
             tenantId: "tenant-1",
             url: "https://endpoint.example/hook",
             auth: { type: "none" },
@@ -67,7 +68,11 @@ describe("SessionCancellationWebhookListener", () => {
             {
                 url: "https://endpoint.example/hook",
                 auth: { type: "none" },
-                storedAs: { kind: "WebhookEndpoint", tenantId: "tenant-1" },
+                storedAs: {
+                    kind: "WebhookEndpoint",
+                    tenantId: "tenant-1",
+                    id: "endpoint-1",
+                },
             },
             expect.objectContaining({ id: "session-1" }),
             "sent to wrong recipient",

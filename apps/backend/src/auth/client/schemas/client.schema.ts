@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretRefSchema } from "../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { Role } from "../../roles/role.enum.js";
 
 const rolesSchema = z
@@ -20,10 +21,11 @@ export const CreateClientSchema = z
     .object({
         clientId: clientIdSchema,
         secret: z
-            .string()
-            .min(1)
+            .union([z.string().min(1), SecretRefSchema])
             .optional()
-            .describe("Optional client secret for confidential clients."),
+            .describe(
+                'Optional client secret for confidential clients. Without it, EUDIPLO generates one. `{ "secretRef": "<id>" }` names a secret of the tenant instead: each login reads its value. Its `uses` must list `Client:secret` and it must allow any destination, as the secret is sent nowhere. Only with the built-in authorization server; with Keycloak, which keeps its own copy of the secret, it is rejected with 400.',
+            ),
         description: z
             .string()
             .min(1)

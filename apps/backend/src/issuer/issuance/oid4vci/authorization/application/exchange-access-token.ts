@@ -11,10 +11,20 @@ import {
     type VerifyAccessTokenRequestReturn,
 } from "@openid4vc/oauth2";
 import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
+import { unverifiedJwtIssuer } from "../../../../../event-register/domain/jwt-issuer.js";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { RecordFailedTxCodeAttempt } from "../../../../../session/application/record-failed-tx-code-attempt.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
+import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
+import {
+    type DisabledCredentialConfigurations,
+    NONE_DISABLED,
+} from "../../ports/disabled-credential-configurations.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import { clientAttestationLogDetail } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
@@ -30,6 +40,7 @@ import {
     assertCodeIssuedForGrant,
     assertIssuedToClient,
     authorizationDetailsForToken,
+    authorizationDetailsForTokenResponse,
     builtInAccessTokenSettings,
     clientInstanceKeyThumbprint,
     DEFAULT_TX_CODE_MAX_ATTEMPTS,
@@ -129,9 +140,39 @@ export class ExchangeAccessToken {
         private readonly signingKeys: AccessTokenSigningKeys,
         private readonly settings: Oid4vciSettings,
         private readonly dpopProofs: DpopProofReplayRegistry,
+        private readonly events: EventRecorder = NO_EVENTS,
+        private readonly disabledConfigurations: DisabledCredentialConfigurations = NONE_DISABLED,
     ) {}
 
-    async execute({ tenantId, body, request }: AccessTokenRequest) {
+    /**
+     * Exchange a grant for an access token. Once the session is known, the
+     * outcome is recorded in the event register: `token.issued`, or
+     * `issuance.rejected` with the OAuth error.
+     */
+    async execute(input: AccessTokenRequest) {
+        const found: { session?: SessionData } = {};
+        try {
+            return await this.exchange(input, found);
+        } catch (error) {
+            if (found.session && error instanceof OAuthError) {
+                await this.events.recordQuietly({
+                    tenantId: input.tenantId,
+                    sessionId: found.session.id,
+                    reference: found.session.reference ?? null,
+                    type: "issuance.rejected",
+                    outcome: "failure",
+                    reason: error.description ?? error.code,
+                    details: { endpoint: "token", error: error.code },
+                });
+            }
+            throw error;
+        }
+    }
+
+    private async exchange(
+        { tenantId, body, request }: AccessTokenRequest,
+        found: { session?: SessionData },
+    ) {
         let parsed: ParsedAccessTokenRequest;
         try {
             parsed = this.servers.forTenant(tenantId).parseAccessTokenRequest({
@@ -158,6 +199,11 @@ export class ExchangeAccessToken {
         const isRefreshGrant = grantType === refreshTokenGrantIdentifier;
 
         const session = await this.findSession(tenantId, parsed);
+        const eventSubject = {
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+        };
 
         // Single use: sessions consumed by the token or credential endpoint
         // cannot be redeemed again. Refresh tokens remain usable.
@@ -176,6 +222,9 @@ export class ExchangeAccessToken {
                 session.credentialPayload?.flow,
             );
         }
+        // Rejections are recorded only from here: a spent or expired offer
+        // can be replayed without limit and has nothing left to record.
+        found.session = session;
 
         const issuanceConfig =
             await this.configuration.issuanceConfiguration(tenantId);
@@ -203,7 +252,22 @@ export class ExchangeAccessToken {
                 walletAttestationPolicy.walletProviderTrustLists,
                 walletAttestationPolicy.walletAttestationStatusCheckMode,
             )
-            .catch((err) => {
+            .catch(async (err) => {
+                await this.events.recordQuietly({
+                    ...eventSubject,
+                    type: "wallet_attestation.checked",
+                    outcome: "failure",
+                    reason:
+                        err instanceof Error
+                            ? err.message
+                            : "Client attestation validation failed",
+                    details: {
+                        endpoint: "token",
+                        walletProvider: unverifiedJwtIssuer(
+                            parsed.clientAttestation?.clientAttestationJwt,
+                        ),
+                    },
+                });
                 // The message may reach the wallet, see the port.
                 throw new OAuthError(
                     "invalid_client",
@@ -222,6 +286,17 @@ export class ExchangeAccessToken {
 
         const clientAttestationJwt =
             parsed.clientAttestation?.clientAttestationJwt;
+        if (clientAttestationJwt) {
+            await this.events.record({
+                ...eventSubject,
+                type: "wallet_attestation.checked",
+                details: {
+                    endpoint: "token",
+                    walletProvider: unverifiedJwtIssuer(clientAttestationJwt),
+                    walletInstanceStatus: Boolean(walletInstanceStatus),
+                },
+            });
+        }
         const clientKeyJkt =
             await clientInstanceKeyThumbprint(clientAttestationJwt);
         if (
@@ -402,6 +477,38 @@ export class ExchangeAccessToken {
                 }));
         }
 
+        // Checked once the grant is verified, so that a code or refresh token
+        // alone does not tell which configurations are disabled. A disabled
+        // configuration is no longer in the published metadata,
+        // which an offer must match (OID4VCI 1.0 Section 4.1.1), and a refresh
+        // would issue new credentials of it: no grant of such a session gets
+        // a token. Access tokens issued before stay valid.
+        // The offer's configurations and those of the wallet's own
+        // authorization_details, which the token would carry.
+        const disabled = await this.disabledConfigurations.disabledAmong(
+            tenantId,
+            [
+                ...(session.credentialConfigurationIds ??
+                    session.credentialPayload?.credentialConfigurationIds ??
+                    []),
+                ...(authorizationDetailsForToken(session) ?? []).flatMap(
+                    (detail) =>
+                        typeof detail.credential_configuration_id === "string"
+                            ? [detail.credential_configuration_id]
+                            : [],
+                ),
+            ],
+        );
+        if (disabled.length > 0) {
+            throw new OAuthError(
+                "invalid_grant",
+                disabledGrantDescription(
+                    isRefreshGrant ? "refresh_token" : "code",
+                    disabled,
+                ),
+            );
+        }
+
         // Key of the built-in entry, else the tenant's authorization server key chain.
         const { keyId: signingKeyId, publicJwk } =
             await this.signingKeys.resolve(
@@ -409,9 +516,12 @@ export class ExchangeAccessToken {
                 accessTokenSettings.signingKeyId,
             );
 
-        // The JWT (for the credential endpoint) and the token response (for
-        // the wallet) carry the same authorization_details (OID4VCI Section 6).
+        // The JWT bounds what the credential endpoint issues. The token
+        // response repeats it only where the wallet should request by
+        // credential_identifier (OID4VCI Sections 6.2 and 8.2).
         const authorizationDetails = authorizationDetailsForToken(session);
+        const responseAuthorizationDetails =
+            authorizationDetailsForTokenResponse(session, authorizationDetails);
 
         // The header names the key as the JWKS publishes it, which is the
         // key chain ID only for a key without its own kid.
@@ -435,9 +545,13 @@ export class ExchangeAccessToken {
                 additionalAccessTokenPayload: authorizationDetails
                     ? { authorization_details: authorizationDetails }
                     : undefined,
-                additionalAccessTokenResponsePayload: authorizationDetails
-                    ? { authorization_details: authorizationDetails }
-                    : undefined,
+                additionalAccessTokenResponsePayload:
+                    responseAuthorizationDetails
+                        ? {
+                              authorization_details:
+                                  responseAuthorizationDetails,
+                          }
+                        : undefined,
             })
             .catch((err) => {
                 throw new OAuthError(
@@ -490,6 +604,15 @@ export class ExchangeAccessToken {
             });
         }
 
+        await this.events.recordQuietly({
+            ...eventSubject,
+            type: "token.issued",
+            details: {
+                grantType,
+                dpopBound: Boolean(dpop?.jwkThumbprint ?? session.dpop_jkt),
+                refreshToken: Boolean(tokenResponse.refresh_token),
+            },
+        });
         return tokenResponse;
     }
 

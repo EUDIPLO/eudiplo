@@ -17,6 +17,7 @@ import {
     KeyChainInUseError,
     type KeyChainReference,
 } from "./domain/key-chain-reference.js";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "./domain/private-key-export.js";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
 import { KeyChainController } from "./key-chain.controller.js";
 import { KeyChainService } from "./key-chain.service.js";
@@ -57,12 +58,25 @@ function keyChain(overrides: Partial<KeyChainEntity>): KeyChainEntity {
     });
 }
 
-function serviceFor(entity: KeyChainEntity, providerType: string) {
+function serviceFor(
+    entity: KeyChainEntity,
+    providerType: string,
+    privateKeyExport = true,
+) {
     const service = Object.create(KeyChainService.prototype) as any;
+    service.configService = {
+        get: (name: string) =>
+            name === KEY_CHAIN_PRIVATE_KEY_EXPORT
+                ? privateKeyExport
+                : undefined,
+    };
     service.keyChainRepository = {
         findOne: vi.fn().mockResolvedValue(entity),
     };
-    service.kmsRegistry = { resolve: () => ({ type: providerType }) };
+    service.kmsRegistry = {
+        resolve: () => ({ type: providerType }),
+        resolveForKeyChain: () => ({ type: providerType }),
+    };
     service.certBuilder = { splitPemChain: (pem: string) => [pem] };
     return service as KeyChainService;
 }
@@ -74,6 +88,40 @@ describe("KeyChainService.export", () => {
         const exported = await service.export("tenant", "key");
 
         expect(exported.key.d).toBe(privateJwk.d);
+    });
+
+    it("refuses a database-held key chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(keyChain({}), "db", false);
+
+        await expect(service.export("tenant", "key")).rejects.toThrow(
+            new ForbiddenException(
+                "The private key of this key chain is held in the database, and this instance does not export private keys. The operator can allow it with KEY_CHAIN_PRIVATE_KEY_EXPORT=true.",
+            ),
+        );
+    });
+
+    it("refuses a database-held internal chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(
+            keyChain({ rootJwk, rootCertificate: "root" }),
+            "db",
+            false,
+        );
+
+        await expect(service.export("tenant", "key")).rejects.toThrow(
+            ForbiddenException,
+        );
+    });
+
+    it("exports an external KMS key chain without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const service = serviceFor(
+            keyChain({ kmsProvider: "vault", externalKeyId: "vault-key" }),
+            "vault",
+            false,
+        );
+
+        const exported = await service.export("tenant", "key");
+
+        expect(exported.key).not.toHaveProperty("d");
     });
 
     it("never exports private material of an external KMS key chain", async () => {
@@ -137,6 +185,24 @@ describe("KeyChainService.export", () => {
         expect(exported).not.toHaveProperty("description");
         expect(exported.rotationPolicy).toEqual({ enabled: true });
         expect(KeyChainImportSchema.safeParse(exported).success).toBe(true);
+    });
+
+    it("exports the credential headers that are set, and nothing without them", async () => {
+        const withHeaders = await serviceFor(
+            keyChain({ credentialHeaders: { x5u: true, thumbprint: true } }),
+            "db",
+        ).export("tenant", "key");
+        expect(withHeaders.credentialHeaders).toEqual({
+            x5u: true,
+            thumbprint: true,
+        });
+        expect(KeyChainImportSchema.safeParse(withHeaders).success).toBe(true);
+
+        const without = await serviceFor(
+            keyChain({ credentialHeaders: null }),
+            "db",
+        ).export("tenant", "key");
+        expect(without).not.toHaveProperty("credentialHeaders");
     });
 
     it("exports the description and rotation intervals that are set", async () => {
@@ -949,7 +1015,7 @@ describe("KeyChainController authorization", () => {
         expect(() => controller.export(token, "key")).toThrow(
             ForbiddenException,
         );
-        expect(() => controller.getTenantKmsConfig(token)).toThrow(
+        await expect(controller.getTenantKmsConfig(token)).rejects.toThrow(
             ForbiddenException,
         );
         await expect(
@@ -973,8 +1039,10 @@ describe("KeyChainService.deleteUnreferenced", () => {
             delete: vi.fn().mockResolvedValue(undefined),
         };
         const deleteKey = vi.fn();
+        const adapter = { capabilities: { canDelete: true }, deleteKey };
         service.kmsRegistry = {
-            resolve: () => ({ capabilities: { canDelete: true }, deleteKey }),
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
         };
         service.logger = { log: vi.fn(), warn: vi.fn() };
         const references = new KeyChainReferences();

@@ -18,13 +18,16 @@ import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     activeCredentialsLackStatusManagement,
 } from "../domain/active-credential-policy.js";
+import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
 import { walletUnitRevocationProblems } from "../domain/wallet-unit-revocation-policy.js";
 import {
     AttestationLoS,
     SchemaMetaBindingType,
     SchemaMetaFrameworkType,
 } from "../dto/schema-meta-config.schema.js";
+import type { ClaimFieldDefinition } from "../utils/types.js";
 import { ClaimConstraintsSchema } from "./claim-constraints.schema.js";
+import { SubjectBindingSchema } from "./subject-binding.schema.js";
 
 const FieldDisplaySchema = z
     .object({
@@ -58,7 +61,7 @@ const ClaimFieldDefinitionSchema: z.ZodTypeAny = z.lazy(() =>
                 .enum(CLAIM_FIELD_FORMATS)
                 .optional()
                 .describe(
-                    'JSON Schema format of a "string" claim: "date" for an RFC 3339 full-date (YYYY-MM-DD), "date-time" for an RFC 3339 date-time. Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds); SD-JWT VC credentials issue the string unchanged. Only allowed with type "string".',
+                    'JSON Schema format of a "string" claim: "date" for an RFC 3339 full-date (YYYY-MM-DD), "date-time" for an RFC 3339 date-time, "byte" for a base64 or base64url value (not a data URL). Claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes; SD-JWT VC credentials issue the string unchanged. Only allowed with type "string". mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".',
                 ),
             defaultValue: z
                 .unknown()
@@ -440,6 +443,20 @@ export const ActiveCredentialPolicySchema = z
         "Issuer-side policy limiting the number of simultaneously active credentials per subject.",
     );
 
+export const DeferredApprovalRuleSchema = z
+    .object({
+        fourEyes: z
+            .boolean()
+            .optional()
+            .describe(
+                "Require two approvals by different people. The second approver may not be the person who created the offer.",
+            ),
+    })
+    .strict()
+    .describe(
+        "Hold every credential of this configuration for approval: issuance is deferred (OID4VCI Section 9) until a person with issuance:approve approves the dataset. Deferred issuance takes exactly one key proof per request.",
+    );
+
 const IssuerMetadataCredentialConfigSchema = z
     .object({
         format: z
@@ -524,6 +541,18 @@ export const CredentialConfigCreateSchema = z
             .describe(
                 "Receives the wallet unit revocation webhook (revokeWithWalletUnit). Not used for notifications: they go to the webhook endpoint of the offer.",
             ),
+        policyId: z
+            .string()
+            .min(1)
+            .max(255)
+            .regex(/^[A-Za-z0-9._-]+$/, {
+                message: "may only contain letters, digits, '.', '_' and '-'",
+            })
+            .nullable()
+            .optional()
+            .describe(
+                "Optional issuance policy (ID) whose rules this configuration must meet; a configuration that contradicts it is rejected. Every credential issued under it carries the policy OID as `credential_policy_oid`, and the session records the policy ID and version.",
+            ),
         vct: z
             .union([z.string(), VctSchema, z.null()])
             .optional()
@@ -576,6 +605,22 @@ export const CredentialConfigCreateSchema = z
         embeddedDisclosurePolicy: EmbeddedDisclosurePolicySchema.nullable()
             .optional()
             .describe("Optional embedded disclosure policy."),
+        subjectBinding: SubjectBindingSchema.nullable()
+            .optional()
+            .describe(
+                "Optional check that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential was presented before issuance.",
+            ),
+        disabled: z
+            .boolean()
+            .optional()
+            .describe(
+                "Disable the configuration: it is left out of the issuer metadata, and new offers, the redemption of open offers and refresh tokens of sessions that include it are refused. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working. Default false.",
+            ),
+        approval: DeferredApprovalRuleSchema.nullable()
+            .optional()
+            .describe(
+                "Optional approval of every credential before it is issued. Without it, credentials are issued without approval.",
+            ),
     })
     .strict()
     .superRefine((value, context) => {
@@ -588,6 +633,14 @@ export const CredentialConfigCreateSchema = z
         }
         for (const problem of walletUnitRevocationProblems(value)) {
             context.addIssue({ code: "custom", ...problem });
+        }
+        if (value.config.format === "mso_mdoc") {
+            for (const problem of mdocImageFieldProblems(
+                value.fields as ClaimFieldDefinition[] | undefined,
+                value.config.docType,
+            )) {
+                context.addIssue({ code: "custom", ...problem });
+            }
         }
     })
     .describe("Payload for creating credential issuance configuration.");

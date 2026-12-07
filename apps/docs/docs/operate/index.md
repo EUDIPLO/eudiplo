@@ -20,9 +20,7 @@ an instance to real wallets and users, work through the
 All three run the same images, `ghcr.io/eudiplo/eudiplo` (backend)
 and `ghcr.io/eudiplo/eudiplo-client` (web client). The bundled
 manifests and Compose files run one backend replica. Several replicas can share
-one PostgreSQL database and one S3 bucket, and need the same `CONFIG_FOLDER`
-volume when tenants have their own KMS configuration
-([per-tenant providers](kms.md#per-tenant-providers)), but configuration changes of a tenant
+one PostgreSQL database and one S3 bucket, but configuration changes of a tenant
 are serialized by a database lock (see
 [configuration as code](configuration-as-code.md#plans-locks-and-recovery)), and
 the bundled PostgreSQL, RustFS and Vault services are single-instance
@@ -105,7 +103,8 @@ it derives the key that decrypts private keys and session data.
 | CLI install, instances and drivers            | [CLI](cli.md)                                                 |
 | Export, validate and import configuration     | [Configuration as code](configuration-as-code.md)             |
 | Tenants, API clients, users and SSO           | [Tenants and access](tenants-and-access.md), [Keycloak](keycloak.md) |
-| Database, migrations, session retention       | [Database](database.md)                                       |
+| Database, migrations                          | [Database](database.md)                                       |
+| Session data retention, legal holds           | [Data Retention](data-retention.md)                           |
 | Encryption of data at rest                    | [Encryption keys](encryption-keys.md)                         |
 | Files, images and logos                       | [Object storage](object-storage.md)                           |
 | Signing keys in Vault, AWS KMS, HSM           | [Key management (KMS)](kms.md)                                |

@@ -7,10 +7,12 @@ import {
     schemaUrl,
 } from "@eudiplo/config-format/config-format.js";
 import { type INestApplication, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../src/crypto/key/domain/private-key-export.js";
 import {
     KeyChainEntity,
     KeyUsage,
@@ -52,7 +54,6 @@ describe("single-resource configuration documents", () => {
         "CONFIG_FOLDER",
         "CONFIG_IMPORT_MODE",
         "FOLDER",
-        "SECRET_POLICY_FILE",
     ] as const;
     const originalEnvironment = Object.fromEntries(
         overridden.map((key) => [key, process.env[key]]),
@@ -118,19 +119,8 @@ describe("single-resource configuration documents", () => {
         process.env.CONFIG_IMPORT_MODE = "create";
         process.env.FOLDER = runtimeFolder;
         // The downloaded documents name their secrets as env references
-        // in each tenant's own namespace, `<TENANT>__*`, which the policy
-        // grants to that tenant only. No templates.tenant is needed.
-        const policyFile = join(runtimeFolder, "secret-policy.json");
-        writeFileSync(
-            policyFile,
-            JSON.stringify({
-                tenants: {
-                    demo: { env: ["DEMO__*"] },
-                    haip: { env: ["HAIP__*"] },
-                },
-            }),
-        );
-        process.env.SECRET_POLICY_FILE = policyFile;
+        // in each tenant's own namespace, `EUDIPLO_<TENANT>__*`, which that
+        // tenant may name without a secret policy, and no other tenant.
 
         const { AppModule } = await import("../../src/app.module.js");
         const moduleFixture = await Test.createTestingModule({
@@ -138,9 +128,13 @@ describe("single-resource configuration documents", () => {
         }).compile();
         app = moduleFixture.createNestApplication();
         await app.init();
+        // The round trips re-import key chains with their private keys; the
+        // default is tested on its own below.
+        app.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
     }, 30_000);
 
     afterAll(async () => {
+        app?.get(ConfigService).set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
         await app?.close();
         rmSync(runtimeFolder, { recursive: true, force: true });
         for (const key of [...overridden, ...placeholders]) {
@@ -186,9 +180,9 @@ describe("single-resource configuration documents", () => {
                 for (const [, name] of JSON.stringify(document).matchAll(
                     /\$\{env:([A-Z0-9_]+)\}/g,
                 )) {
-                    expect(name.startsWith(`${tenant.toUpperCase()}__`)).toBe(
-                        true,
-                    );
+                    expect(
+                        name.startsWith(`EUDIPLO_${tenant.toUpperCase()}__`),
+                    ).toBe(true);
                     placeholders.add(name);
                     const secret = fixtureSecrets[resource.id];
                     expect(secret, `fixture secret of ${name}`).toBeDefined();
@@ -261,7 +255,7 @@ describe("single-resource configuration documents", () => {
                     hook.id,
                 ).expect(200);
                 expect(JSON.stringify(exported.body)).toContain(
-                    "${env:HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
+                    "${env:EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
                 );
                 expect(JSON.stringify(exported.body)).not.toContain("foo-bar");
             }
@@ -283,7 +277,7 @@ describe("single-resource configuration documents", () => {
             "WebhookEndpoint",
             "notification",
         ).expect(200);
-        expect(exported.body.$schema).toBe(schemaUrl("WebhookEndpoint", 2));
+        expect(exported.body.$schema).toBe(schemaUrl("WebhookEndpoint", 3));
         expect(exported.body.spec.events).toEqual([
             "presentation.result",
             "session.fetched",
@@ -291,7 +285,7 @@ describe("single-resource configuration documents", () => {
 
         // The export names the API key as a reference, which the folder reads.
         const reference =
-            "HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
+            "EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
         expect(JSON.stringify(exported.body)).toContain(`\${env:${reference}}`);
         process.env[reference] = fixtureSecrets.notification;
         placeholders.add(reference);
@@ -331,7 +325,7 @@ describe("single-resource configuration documents", () => {
 
     it("does not let another tenant's folder read a tenant's exported secret", async () => {
         // haip's folder gets a client that names demo's exported reference.
-        const name = `DEMO__CLIENT_${adminClientId("demo").toUpperCase().replaceAll("-", "_")}_SECRET`;
+        const name = `EUDIPLO_DEMO__CLIENT_${adminClientId("demo").toUpperCase().replaceAll("-", "_")}_SECRET`;
         // Set, as a round trip of demo would set it.
         process.env[name] = adminSecret;
         placeholders.add(name);
@@ -535,7 +529,26 @@ describe("single-resource configuration documents", () => {
         }
     });
 
-    it("keeps the private keys of a key chain held in the database", async () => {
+    it("asks for the private key of a key chain held in the database without KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
+        const settings = app.get(ConfigService);
+        settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, false);
+        try {
+            const keyChain = await signingKeyChain();
+            const response = await download(
+                await token(adminClientId("demo"), adminSecret),
+                "KeyChain",
+                keyChain.id,
+            ).expect(200);
+
+            expect(response.body.spec.keySource.type).toBe("required");
+            expect(response.body.spec.keySource.publicJwk.x).toBeDefined();
+            expect(JSON.stringify(response.body)).not.toMatch(/"d":/);
+        } finally {
+            settings.set(KEY_CHAIN_PRIVATE_KEY_EXPORT, true);
+        }
+    });
+
+    it("keeps the private keys of a key chain held in the database with KEY_CHAIN_PRIVATE_KEY_EXPORT", async () => {
         const keyChain = await signingKeyChain();
         const response = await download(
             await token(adminClientId("demo"), adminSecret),

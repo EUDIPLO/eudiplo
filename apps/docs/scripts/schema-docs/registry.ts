@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { CreateAttributeProviderSchema } from "../../../backend/src/issuer/configuration/attribute-provider/schemas/attribute-provider.schema.js";
+import { CreateIssuancePolicySchema } from "../../../backend/src/issuer/configuration/issuance-policy/schemas/issuance-policy.schema.js";
 import { CredentialConfigCreateSchema } from "../../../backend/src/issuer/configuration/credentials/schemas/credential-config.schema.js";
 import { OfferRequestSchema } from "../../../backend/src/issuer/issuance/oid4vci/dto/offer-request.schema.js";
 import {
@@ -11,6 +12,7 @@ import {
     Pkcs11KmsConfigSchema,
     VaultKmsConfigSchema,
 } from "../../../backend/src/crypto/key/schemas/kms-config.schema.js";
+import { CreateSecretSchema } from "../../../backend/src/platform/secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { CreateOidcClientSchema } from "../../../backend/src/verifier/oidc-provider/schemas/oidc-client.schema.js";
 import { PresentationRequestSchema } from "../../../backend/src/verifier/oid4vp/dto/presentation-request.schema.js";
 import { PresentationConfigCreateSchema } from "../../../backend/src/verifier/presentations/schemas/presentation-config.schema.js";
@@ -33,9 +35,13 @@ export interface SchemaDoc {
 
 /** For credential fields published before secret references existed. */
 const REFERENCE_OR_PLACEHOLDER =
-    "Supports ${ENV_VAR} placeholders and, with a secret policy, secret references such as ${vault:…} (see Secret references).";
+    "A secret reference such as ${env:EUDIPLO_ACME__…} or ${vault:…}, read when it is used; a whole ${VAR} is read as ${env:VAR} (see Secret references).";
 const REFERENCE_ONLY =
-    "With a secret policy, it can be a secret reference such as ${vault:…} (see Secret references).";
+    "Can be a secret reference such as ${env:EUDIPLO_ACME__…} or ${vault:…}, read when it is used (see Secret references).";
+
+// KmsConfig v3: a credential of a tenant's own provider can name a secret of the tenant.
+const NAMES_SECRET =
+    'In a tenant\'s own provider it can instead name a secret of the tenant, { "secretRef": "<id>" } (see Secrets).';
 
 // The published KmsConfig v2 text says the list limits new key chains only; imports are limited too.
 // It also predates the limits of a tenant kms.json: listed files and AWS credentials of its own.
@@ -46,37 +52,37 @@ const kmsProviderDescriptions = {
 // Published before secret references: their credentials can be references.
 const vaultKmsDescriptions = {
     ...kmsProviderDescriptions,
-    vaultToken: `Authentication token for HashiCorp Vault. ${REFERENCE_OR_PLACEHOLDER}`,
+    vaultToken: `Authentication token for HashiCorp Vault. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
 };
 const cscKmsDescriptions = {
     ...kmsProviderDescriptions,
-    clientSecret: `OAuth2 client secret. ${REFERENCE_OR_PLACEHOLDER}`,
-    sad: `Static SAD token. If set, the adapter sends it directly in signatures/signHash requests. ${REFERENCE_ONLY}`,
-    "authorizeAuthData.value": `Authentication factor value sent to CSC credentials/authorize. ${REFERENCE_ONLY}`,
+    clientSecret: `OAuth2 client secret. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    sad: `Static SAD token. If set, the adapter sends it directly in signatures/signHash requests. ${REFERENCE_ONLY} ${NAMES_SECRET}`,
+    "authorizeAuthData.value": `Authentication factor value sent to CSC credentials/authorize. ${REFERENCE_ONLY} ${NAMES_SECRET}`,
 };
 const awsKmsDescriptions = {
     ...kmsProviderDescriptions,
     accessKeyId:
-        "AWS access key ID. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. Supports ${ENV_VAR} placeholders.",
+        "AWS access key ID. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant's own configuration. Supports ${ENV_VAR} placeholders.",
     secretAccessKey:
-        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. ${REFERENCE_OR_PLACEHOLDER}`,
+        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant's own configuration. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
 };
 const pkcs11KmsDescriptions = {
     ...kmsProviderDescriptions,
     pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER}`,
     library:
-        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Only the global kms.json holds pkcs11 providers. Supports ${ENV_VAR} placeholders.",
 };
 const httpKmsDescriptions = {
     ...kmsProviderDescriptions,
-    "auth.token": `Bearer token value. ${REFERENCE_OR_PLACEHOLDER}`,
-    "auth.clientSecret": `OAuth 2.0 client secret. ${REFERENCE_OR_PLACEHOLDER}`,
+    "auth.token": `Bearer token value. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    "auth.clientSecret": `OAuth 2.0 client secret. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
     "auth.certFile":
-        "Absolute path to the PEM-encoded client certificate file. In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PEM-encoded client certificate file. Only the global kms.json holds mTLS authentication. Supports ${ENV_VAR} placeholders.",
     "auth.keyFile":
-        "Absolute path to the PEM-encoded private key file for the client certificate. In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PEM-encoded private key file for the client certificate. Only the global kms.json holds mTLS authentication. Supports ${ENV_VAR} placeholders.",
     "auth.caFile":
-        "Absolute path to the PEM-encoded CA bundle to trust for the remote server's certificate. Omit to use the system CA store. In a tenant kms.json only a path listed in KMS_TENANT_FILES.",
+        "Absolute path to the PEM-encoded CA bundle to trust for the remote server's certificate. Omit to use the system CA store. Only the global kms.json holds mTLS authentication.",
 };
 
 /**
@@ -99,11 +105,19 @@ export const schemaDocs: SchemaDoc[] = [
     { name: "credential-field", schema: CredentialConfigCreateSchema.shape.fields.element },
     { name: "offer-request", schema: OfferRequestSchema },
     {
+        name: "issuance-policy",
+        schema: CreateIssuancePolicySchema,
+        descriptions: {
+            "rules.issuanceMode":
+                "How credentials are issued: `immediate` refuses a credential request that would be deferred, by the attribute provider or a subjectBinding action `defer`, and a credential configuration with `approval`; `deferred` requires an attribute provider, which decides when the credential is ready; `deferred-with-approval` requires `approval` on the credential configuration, so every credential waits for a person with issuance:approve.",
+        },
+    },
+    {
         name: "attribute-provider",
         schema: CreateAttributeProviderSchema,
         descriptions: {
             url: "URL that EUDIPLO posts the claim requests to, as is.",
-            "auth.config.value": `API key value. ${REFERENCE_ONLY}`,
+            "auth.config.value": `API key value, or \`{ "secretRef": "<id>" }\` to use a secret of the tenant. ${REFERENCE_ONLY}`,
         },
     },
     {
@@ -117,6 +131,7 @@ export const schemaDocs: SchemaDoc[] = [
         },
     },
     { name: "oidc-client", schema: CreateOidcClientSchema },
+    { name: "secret", schema: CreateSecretSchema },
     { name: "trust-list", schema: TrustListCreateSchema },
     { name: "kms-config", schema: KmsConfigSchema },
     { name: "kms-provider-db", schema: DbKmsConfigSchema, descriptions: kmsProviderDescriptions },

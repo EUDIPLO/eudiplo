@@ -6,7 +6,12 @@ import type { Repository } from "typeorm";
 import { CryptoModule } from "../../../../crypto/crypto.module.js";
 import { CryptoService } from "../../../../crypto/crypto.service.js";
 import { KeyChainService } from "../../../../crypto/key/key-chain.service.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../../../event-register/ports/event-recorder.js";
 import { SecretsModule } from "../../../../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../../../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { CreateSession } from "../../../../session/application/create-session.js";
 import { RecordFailedTxCodeAttempt } from "../../../../session/application/record-failed-tx-code-attempt.js";
 import { SessionStore } from "../../../../session/application/session-store.js";
@@ -19,12 +24,21 @@ import { PresentationsModule } from "../../../../verifier/presentations/presenta
 import { OutboundUrlPolicyModule } from "../../../../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../../../../webhook/outbound-url-policy.service.js";
 import { ConfigurationModule } from "../../../configuration/configuration.module.js";
+import {
+    CREDENTIAL_CONFIGURATION_REPOSITORY,
+    type CredentialConfigurationRepository,
+} from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
+import { RepositoryDisabledCredentialConfigurations } from "../adapters/repository-disabled-credential-configurations.js";
 import { CredentialNonceModule } from "../credential-nonce.module.js";
 import { DpopProofModule } from "../dpop-proof.module.js";
 import { InteractiveAuthSessionEntity } from "../entities/interactive-auth-session.entity.js";
 import { OID4VCI_SETTINGS, type Oid4vciSettings } from "../oid4vci-settings.js";
+import {
+    DISABLED_CREDENTIAL_CONFIGURATIONS,
+    type DisabledCredentialConfigurations,
+} from "../ports/disabled-credential-configurations.js";
 import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
@@ -153,6 +167,8 @@ export const builtInAuthorizationServerProviders = [
             ACCESS_TOKEN_SIGNING_KEYS,
             OID4VCI_SETTINGS,
             DPOP_PROOF_REPLAY_REGISTRY,
+            EVENT_RECORDER,
+            DISABLED_CREDENTIAL_CONFIGURATIONS,
         ],
         useFactory: (
             servers: OAuthAuthorizationServerFactory,
@@ -164,6 +180,8 @@ export const builtInAuthorizationServerProviders = [
             signingKeys: AccessTokenSigningKeys,
             settings: Oid4vciSettings,
             dpopProofs: DpopProofReplayRegistry,
+            events: EventRecorder,
+            disabledConfigurations: DisabledCredentialConfigurations,
         ) =>
             new ExchangeAccessToken(
                 servers,
@@ -175,7 +193,15 @@ export const builtInAuthorizationServerProviders = [
                 signingKeys,
                 settings,
                 dpopProofs,
+                events,
+                disabledConfigurations,
             ),
+    },
+    {
+        provide: DISABLED_CREDENTIAL_CONFIGURATIONS,
+        inject: [CREDENTIAL_CONFIGURATION_REPOSITORY],
+        useFactory: (configurations: CredentialConfigurationRepository) =>
+            new RepositoryDisabledCredentialConfigurations(configurations),
     },
     {
         provide: PushAuthorizationRequest,
@@ -209,9 +235,12 @@ export const builtInAuthorizationServerProviders = [
     },
     {
         provide: AuthorizePushedRequest,
-        inject: [SessionStore, OID4VCI_SETTINGS],
-        useFactory: (sessions: SessionStore, settings: Oid4vciSettings) =>
-            new AuthorizePushedRequest(sessions, settings),
+        inject: [SessionStore, OID4VCI_SETTINGS, EVENT_RECORDER],
+        useFactory: (
+            sessions: SessionStore,
+            settings: Oid4vciSettings,
+            events: EventRecorder,
+        ) => new AuthorizePushedRequest(sessions, settings, events),
     },
 ];
 
@@ -230,6 +259,7 @@ export const builtInAuthorizationServerProviders = [
 @Module({
     imports: [
         SecretsModule,
+        TenantSecretModule,
         CryptoModule,
         ConfigurationModule,
         Oid4vpModule,
@@ -298,6 +328,7 @@ export const builtInAuthorizationServerProviders = [
     ],
     exports: [
         OID4VCI_SETTINGS,
+        DISABLED_CREDENTIAL_CONFIGURATIONS,
         AuthorizeService,
         InteractiveAuthorizationService,
         ChainedAsService,

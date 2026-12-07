@@ -7,6 +7,7 @@ import {
     ItemsRequest,
     type MobileSecurityObject,
     SessionTranscript,
+    VerificationError,
     Verifier,
 } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
@@ -41,6 +42,7 @@ import {
 } from "../credential-chain-validation.service.js";
 import {
     mapChainErrorToFailureType,
+    statusFailureType,
     type VerificationFailureType,
 } from "../verification-failure.js";
 import { toProvenance } from "../verification-provenance.js";
@@ -653,6 +655,15 @@ export class MdocverifierService {
             return "verification_error";
         }
 
+        // A status list or identifier list that says the mDOC is not valid
+        // (revoked or suspended) is a statement about the credential, not a
+        // list that could not be loaded. @owf/mdoc reports it as data; its
+        // message names the status list and would read as unavailable below.
+        const revocation = revocationFailureType(error);
+        if (revocation) {
+            return revocation;
+        }
+
         const message = String(error?.message ?? error).toLowerCase();
 
         // A certificate of the issuer or status list path outside its
@@ -939,4 +950,26 @@ export class MdocverifierService {
 /** A date as epoch seconds. */
 function epochSeconds(date: Date): number {
     return Math.floor(date.getTime() / 1000);
+}
+
+/**
+ * The failure type when @owf/mdoc refused the mDOC because its status list
+ * entry is not Valid or its identifier is in the identifier list, as opposed
+ * to a list that could not be fetched or verified; otherwise `undefined`.
+ */
+function revocationFailureType(
+    error: unknown,
+): VerificationFailureType | undefined {
+    if (!(error instanceof VerificationError)) {
+        return undefined;
+    }
+    const result = error.assessment.result;
+    switch (result?.type) {
+        case "statusListEntryNotValid":
+            return statusFailureType(result.status);
+        case "identifierListEntryRevoked":
+            return "credential_revoked";
+        default:
+            return undefined;
+    }
 }

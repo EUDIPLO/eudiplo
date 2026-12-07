@@ -35,6 +35,22 @@ import { RoleLockDirective } from '../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
 
+/** Longest period the backend accepts: 100 years in seconds. */
+const MAX_RETENTION_SECONDS = 3153600000;
+
+/** "A", "A and B", "A, B and C". */
+function joinList(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
+/** The retention fields that `null` resets to the instance default. */
+const RETENTION_FIELDS = [
+  'evidenceRetentionSeconds',
+  'logRetentionSeconds',
+  'keepIssuanceRecords',
+] as const;
+type RetentionField = (typeof RETENTION_FIELDS)[number];
+
 @Component({
   selector: 'app-session-config',
   imports: [
@@ -109,15 +125,33 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     private readonly snackBar: MatSnackBar
   ) {
     this.configForm = this.fb.group({
-      ttlSeconds: [null as number | null, [Validators.min(60), wholeNumberValidator]],
+      ttlSeconds: [
+        null as number | null,
+        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+      ],
       // null follows the instance's SESSION_CLEANUP_MODE.
       cleanupMode: [null as SessionCleanupMode | null],
+      // Empty fields follow SESSION_EVIDENCE_RETENTION, SESSION_LOG_RETENTION
+      // and SESSION_KEEP_ISSUANCE_RECORDS.
+      evidenceRetentionSeconds: [
+        null as number | null,
+        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+      ],
+      logRetentionSeconds: [
+        null as number | null,
+        [Validators.min(60), Validators.max(MAX_RETENTION_SECONDS), wholeNumberValidator],
+      ],
+      keepIssuanceRecords: [null as boolean | null],
     });
   }
+
+  /** Whether issuance records are kept is the tenant administrator's decision. */
+  readonly canChangeIssuanceRecords = this.jwtService.hasRole(['tenant:admin']);
 
   ngOnInit() {
     // Disabled controls keep their values, so nothing counts as an unsaved change.
     if (this.readOnly) this.configForm.disable();
+    else if (!this.canChangeIssuanceRecords) this.configForm.get('keepIssuanceRecords')?.disable();
     void this.loadConfig();
   }
 
@@ -151,7 +185,11 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
 
   /** Whether the tenant overrides any global default, so Reset has something to do. */
   get hasStoredOverride(): boolean {
-    return this.hasStoredCleanupMode || !!this.currentConfig?.ttlSeconds;
+    return (
+      this.hasStoredCleanupMode ||
+      !!this.currentConfig?.ttlSeconds ||
+      RETENTION_FIELDS.some((field) => this.currentConfig?.[field] != null)
+    );
   }
 
   /** Whether the TTL field holds this preset; an empty field matches "Use default". */
@@ -164,8 +202,17 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     const cleanupMode = (this.configForm.get('cleanupMode')?.value ?? null) as string | null;
     return (
       this.formTtl() !== (this.currentConfig?.ttlSeconds ?? null) ||
-      cleanupMode !== (this.currentConfig?.cleanupMode ?? null)
+      cleanupMode !== (this.currentConfig?.cleanupMode ?? null) ||
+      RETENTION_FIELDS.some(
+        (field) => this.formValue(field) !== (this.currentConfig?.[field] ?? null)
+      )
     );
+  }
+
+  /** A retention field of the form, null while it is empty. */
+  private formValue(field: RetentionField): number | boolean | null {
+    const value = this.configForm.get(field)?.value as number | boolean | '' | null | undefined;
+    return value === '' || value == null ? null : value;
   }
 
   hasUnsavedChanges(): boolean {
@@ -178,7 +225,15 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     return value === '' || value == null ? null : value;
   }
 
+  /** Reset also removes a stored issuance record setting, which only tenant:admin may change. */
+  get resetNeedsTenantAdmin(): boolean {
+    return this.currentConfig?.keepIssuanceRecords != null && !this.canChangeIssuanceRecords;
+  }
+
   get resetTooltip(): string {
+    if (!this.isSaving && this.hasStoredOverride && this.resetNeedsTenantAdmin) {
+      return 'Only a tenant administrator (tenant:admin) can reset while an issuance record setting is stored';
+    }
     return resetDefaultsTooltip(this.isSaving, this.hasStoredOverride);
   }
 
@@ -200,6 +255,13 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
         sections: [
           { name: 'Session Time-to-Live (TTL)', controls: [this.configForm.get('ttlSeconds')] },
           { name: 'Cleanup Mode', controls: [this.configForm.get('cleanupMode')] },
+          {
+            name: 'Evidence, Logs and Issuance Records',
+            controls: [
+              this.configForm.get('evidenceRetentionSeconds'),
+              this.configForm.get('logRetentionSeconds'),
+            ],
+          },
         ],
       });
       return;
@@ -230,7 +292,12 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
 
   async onReset(): Promise<void> {
     // `disabledInteractive` keeps the button clickable while it looks disabled.
-    if (this.isSaving || !this.hasStoredOverride || !confirm(this.resetConfirmation())) {
+    if (
+      this.isSaving ||
+      !this.hasStoredOverride ||
+      this.resetNeedsTenantAdmin ||
+      !confirm(this.resetConfirmation())
+    ) {
       return;
     }
 
@@ -260,9 +327,31 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
    * Undefined when the save needs no confirmation.
    */
   private saveConfirmation(update: UpdateSessionConfigDto): string | undefined {
+    const consequences = [
+      this.sessionDeletionConsequence(update),
+      this.shorterPeriod(update, 'evidenceRetentionSeconds')
+        ? 'Presented credentials and their verification results may be removed sooner.'
+        : '',
+      this.shorterPeriod(update, 'logRetentionSeconds')
+        ? 'Session log entries may be deleted sooner.'
+        : '',
+      update.keepIssuanceRecords === false && this.currentConfig?.keepIssuanceRecords !== false
+        ? 'Issuance sessions whose credentials carry a status are no longer kept: they can be deleted, and cleanup deletes them in Full Delete mode.'
+        : '',
+    ].filter(Boolean);
+    if (consequences.length === 0) return undefined;
+    return `Save the session settings? ${consequences.join(' ')} This cannot be undone.`;
+  }
+
+  /**
+   * Switching to Full Delete, or a TTL that may be shorter than the one in effect while cleanup
+   * may delete. The global SESSION_TTL is not known here, so a first TTL and a cleared one count
+   * as possibly shorter. Anonymize keeps the sessions. Empty when neither applies.
+   */
+  private sessionDeletionConsequence(update: UpdateSessionConfigDto): string {
     const storedMode = this.currentConfig?.cleanupMode;
     const mode = update.cleanupMode ?? storedMode;
-    if (mode === 'anonymize') return undefined;
+    if (mode === 'anonymize') return '';
     // Undefined stands for the global SESSION_TTL.
     const storedTtl = this.currentConfig?.ttlSeconds || undefined;
     // The TTL in effect after the save: an omitted field keeps the stored one, null clears it.
@@ -270,15 +359,30 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     const toFullDelete = update.cleanupMode === 'full' && storedMode !== 'full';
     const maybeShorterTtl =
       ttl !== storedTtl && (ttl === undefined || storedTtl === undefined || ttl < storedTtl);
-    if (!toFullDelete && !maybeShorterTtl) return undefined;
+    if (!toFullDelete && !maybeShorterTtl) return '';
+    return this.cleanupConsequence(ttl, mode, update.keepIssuanceRecords);
+  }
 
-    return `Save the session settings? ${this.cleanupConsequence(ttl, mode)} This cannot be undone.`;
+  /**
+   * Whether the save may shorten a retention period: a new value below the stored one, or a first
+   * or cleared one, since the global default is not known here.
+   */
+  private shorterPeriod(
+    update: UpdateSessionConfigDto,
+    field: 'evidenceRetentionSeconds' | 'logRetentionSeconds'
+  ): boolean {
+    const stored = this.currentConfig?.[field] ?? undefined;
+    const next = update[field] === undefined ? stored : (update[field] ?? undefined);
+    return next !== stored && (next === undefined || stored === undefined || next < stored);
   }
 
   private resetConfirmation(): string {
     const removed = [
       this.currentConfig?.ttlSeconds
         ? `the TTL of ${this.formatTtl(this.currentConfig.ttlSeconds)}`
+        : '',
+      RETENTION_FIELDS.some((field) => this.currentConfig?.[field] != null)
+        ? 'the evidence, log and issuance record settings'
         : '',
       this.currentConfig?.cleanupMode
         ? `the cleanup mode "${this.cleanupModeLabel(this.currentConfig.cleanupMode)}"`
@@ -287,7 +391,7 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     // After a reset both global defaults apply, and SESSION_CLEANUP_MODE may be Full Delete.
     return (
       `Reset the session settings to the global defaults of this instance? ` +
-      `This removes ${removed.join(' and ')}. ${this.cleanupConsequence(undefined, undefined)} ` +
+      `This removes ${joinList(removed)}. ${this.cleanupConsequence(undefined, undefined, null)} ` +
       `This cannot be undone.`
     );
   }
@@ -297,14 +401,27 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
    * credentials of deleted sessions. An undefined TTL or mode follows the global default, whose
    * value is not known here.
    */
-  private cleanupConsequence(ttl: number | undefined, mode: 'full' | undefined): string {
+  private cleanupConsequence(
+    ttl: number | undefined,
+    mode: 'full' | undefined,
+    keepIssuanceRecords: boolean | null | undefined
+  ): string {
     const age = ttl === undefined ? 'SESSION_TTL' : this.formatTtl(ttl);
     const cleanup =
       mode === 'full'
         ? 'deleted completely'
         : 'cleaned up with SESSION_CLEANUP_MODE, which can delete them completely';
+    const keep =
+      keepIssuanceRecords === undefined
+        ? this.currentConfig?.keepIssuanceRecords
+        : keepIssuanceRecords;
+    let records =
+      ' Issuance sessions whose credentials carry a status are kept and only anonymized';
+    if (keep === false) records = '';
+    else if (keep === true) records += '.';
+    else records += ' unless SESSION_KEEP_ISSUANCE_RECORDS is off.';
     return (
-      `From the next cleanup run, sessions older than ${age} are ${cleanup}. ` +
+      `From the next cleanup run, sessions older than ${age} are ${cleanup}.${records} ` +
       DELETED_SESSION_CREDENTIALS
     );
   }
@@ -328,6 +445,16 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     if (cleanupMode) {
       update.cleanupMode = cleanupMode;
     }
+    for (const field of RETENTION_FIELDS) {
+      // A field the caller may not change (keepIssuanceRecords without tenant:admin) is not sent.
+      if (this.configForm.get(field)?.disabled) continue;
+      const value = this.formValue(field);
+      if (value !== null) {
+        (update as Record<RetentionField, unknown>)[field] = value;
+      } else if (this.currentConfig?.[field] != null) {
+        update[field] = null;
+      }
+    }
     return update;
   }
 
@@ -335,7 +462,21 @@ export class SessionConfigComponent implements OnInit, PageWithUnsavedChanges {
     this.configForm.patchValue({
       ttlSeconds: config?.ttlSeconds ?? null,
       cleanupMode: config?.cleanupMode ?? null,
+      evidenceRetentionSeconds: config?.evidenceRetentionSeconds ?? null,
+      logRetentionSeconds: config?.logRetentionSeconds ?? null,
+      keepIssuanceRecords: config?.keepIssuanceRecords ?? null,
     });
+  }
+
+  /** A retention period, or what applies while none is set. */
+  formatPeriod(seconds: number | null | undefined, fallback: string): string {
+    return seconds ? this.formatTtl(seconds) : fallback;
+  }
+
+  keepIssuanceRecordsLabel(value: boolean | null | undefined): string {
+    if (value === true) return 'Keep issuance records';
+    if (value === false) return 'Delete them like other sessions';
+    return 'Global default (SESSION_KEEP_ISSUANCE_RECORDS of this instance, on unless set)';
   }
 
   /** Spells the TTL out exactly, for example "1 day 12 hours". */

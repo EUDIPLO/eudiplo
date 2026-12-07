@@ -22,7 +22,23 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../../../platform/secrets/application/secret-references.js";
-import { assertSecretFieldAllowed } from "../../../platform/secrets/secret-reference-request.js";
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../../../platform/secrets/domain/secret-field-value.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import type {
+    SecretUser,
+    StoredSecretField,
+} from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
+import { assertSecretFieldValueAllowed } from "../../../platform/secrets/tenant-secrets/secret-field-request.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import { FilesService } from "../../../storage/files.service.js";
 import { unregisteredTrustAnchorsMessage } from "../../../trust/federation-trust-anchor/domain/federation-trust-anchor-errors.js";
@@ -35,6 +51,8 @@ import {
     type RegistrationCertificateMaterial,
 } from "../../issuance/oid4vci/domain/issuer-registration-certificate.js";
 import { CredentialConfigService } from "../credentials/credential-config/credential-config.service.js";
+import type { PolicyIssuanceSettings } from "../issuance-policy/domain/issuance-policy.js";
+import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
 import {
     type IssuanceConfiguration as IssuanceConfig,
     IssuanceConfigurationNotFound,
@@ -44,6 +62,10 @@ import {
     REMOVED_CHAINED_VP_MESSAGE,
     usesRemovedChainedVp,
 } from "./domain/removed-authorization-servers.js";
+import {
+    type SignedMetadataSettings,
+    signedMetadataKeyChainRefusal,
+} from "./domain/signed-metadata.js";
 import { upstreamClientSecretUse } from "./domain/upstream-client-secret.js";
 import { DisplayInfo } from "./dto/display.dto.js";
 import { IssuanceDto } from "./dto/issuance.dto.js";
@@ -82,7 +104,18 @@ export class IssuanceService {
         private readonly keyChainService: KeyChainService,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        private readonly issuancePolicies: IssuancePolicyService,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        @Inject(SECRET_USAGE)
+        secretUsage: SecretUsage,
     ) {
+        secretUsage.register((tenantId, secretId) =>
+            this.authorizationServersNaming(tenantId, secretId),
+        );
+        secretUsage.registerFields((tenantId) =>
+            this.upstreamClientSecrets(tenantId),
+        );
         this.configImportOrchestrator.register(
             "issuance",
             ImportPhase.CONFIGURATION,
@@ -124,15 +157,20 @@ export class IssuanceService {
                         );
                     }
                     // Likewise for a refused upstream secret reference.
-                    this.assertUpstreamSecretReferences(
+                    await this.assertUpstreamSecretReferences(
                         tid,
                         data.authorizationServers ?? [],
                     );
                     await this.issuanceConfigRepo.deleteForTenant(tid);
                 },
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(filePath, IssuanceConfigSchema, (value) =>
-                        this.configImportService.replacePlaceholders(value),
+                        this.configImportService.replacePlaceholders(
+                            value,
+                            "tenant",
+                            "resolve",
+                            tenantId,
+                        ),
                     ),
                 processItem: async (tid, issuanceDto) => {
                     // Replace relative URIs with public URLs
@@ -167,6 +205,74 @@ export class IssuanceService {
                 return display;
             }),
         );
+    }
+
+    /**
+     * The chained authorization servers of the tenant whose upstream client
+     * secret names the secret, as the secret's users are listed.
+     */
+    async authorizationServersNaming(
+        tenantId: string,
+        secretId: string,
+    ): Promise<SecretUser[]> {
+        return (await this.authorizationServersOf(tenantId))
+            .filter(
+                (server) =>
+                    isSecretRef(server.upstream?.clientSecret) &&
+                    server.upstream.clientSecret.secretRef === secretId,
+            )
+            .map((server) => ({
+                kind: "IssuanceConfig" as const,
+                id: server.id,
+                description: `authorization server '${server.id}' of the issuance configuration`,
+            }));
+    }
+
+    /**
+     * The upstream client secrets of the tenant's chained authorization
+     * servers that are written into the field, a value or a secret
+     * reference, not a named secret.
+     */
+    async upstreamClientSecrets(
+        tenantId: string,
+    ): Promise<StoredSecretField[]> {
+        return (await this.authorizationServersOf(tenantId)).flatMap(
+            (server) => {
+                const value = server.upstream?.clientSecret;
+                return typeof value === "string"
+                    ? [
+                          {
+                              kind: "IssuanceConfig" as const,
+                              id: server.id,
+                              property: "authorizationServers",
+                              description: `authorization server '${server.id}' of the issuance configuration (upstream.clientSecret)`,
+                              value,
+                          },
+                      ]
+                    : [];
+            },
+        );
+    }
+
+    /**
+     * The tenant's authorization servers; none for a tenant without an
+     * issuance configuration.
+     */
+    private async authorizationServersOf(
+        tenantId: string,
+    ): Promise<Array<{ id: string; upstream?: { clientSecret?: unknown } }>> {
+        let config: IssuanceConfig;
+        try {
+            config = await this.getIssuanceConfiguration(tenantId);
+        } catch (error) {
+            // A tenant without an issuance configuration names no secret.
+            if (!(error instanceof IssuanceConfigurationNotFound)) throw error;
+            return [];
+        }
+        return (config.authorizationServers ?? []) as Array<{
+            id: string;
+            upstream?: { clientSecret?: unknown };
+        }>;
     }
 
     /**
@@ -246,6 +352,17 @@ export class IssuanceService {
         value: Partial<IssuanceDto>,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        {
+            checkIssuancePolicies = true,
+        }: {
+            /**
+             * Refuse a configuration that contradicts an issuance policy a
+             * credential configuration references (default). A configuration
+             * import turns it off: its plan checks the configurations as the
+             * import leaves them.
+             */
+            checkIssuancePolicies?: boolean;
+        } = {},
     ) {
         if (value.display) {
             value.display = await this.replaceUrl(value.display, tenantId);
@@ -381,11 +498,16 @@ export class IssuanceService {
             configuredAuthorizationServers,
             existingConfig.authorizationServers,
         );
+        await this.assertSignedMetadataKeyChain(
+            tenantId,
+            (filteredValue as Partial<IssuanceDto>).signedMetadata,
+            existingConfig.signedMetadata,
+        );
         // Only when this change sets authorizationServers, so other changes
         // are not refused for a reference the policy no longer grants; then
         // every server is checked, so a changed issuer is checked again.
         if (hasIncomingAuthorizationServers)
-            this.assertUpstreamSecretReferences(
+            await this.assertUpstreamSecretReferences(
                 tenantId,
                 configuredAuthorizationServers,
             );
@@ -396,6 +518,16 @@ export class IssuanceService {
                       existingConfig as IssuanceConfig,
                   )
                 : undefined;
+
+        if (checkIssuancePolicies) {
+            await this.issuancePolicies.assertIssuanceConfigMeetsPolicies(
+                tenantId,
+                {
+                    ...existingConfig,
+                    ...filteredValue,
+                } as PolicyIssuanceSettings,
+            );
+        }
 
         const saved = await this.issuanceConfigRepo.save({
             ...existingConfig,
@@ -426,22 +558,23 @@ export class IssuanceService {
     }
 
     /**
-     * Refuses an upstream client secret that is a secret reference the
-     * tenant's secret policy does not let this server name for its upstream
-     * issuer. A literal secret passes.
+     * Refuses an upstream client secret that names a secret of the tenant
+     * which this field may not use for the upstream issuer, or that is a
+     * secret reference the secret policy does not let this server name for
+     * it. A literal secret passes.
      */
-    private assertUpstreamSecretReferences(
+    private async assertUpstreamSecretReferences(
         tenantId: string,
         servers: Array<{
             type?: string;
-            upstream?: { issuer?: string; clientSecret?: string };
+            upstream?: { issuer?: string; clientSecret?: SecretFieldValue };
         }>,
-    ): void {
-        servers.forEach((server, index) => {
+    ): Promise<void> {
+        for (const [index, server] of servers.entries()) {
             const secret = server.upstream?.clientSecret;
-            if (server.type !== "chained" || !secret) return;
-            assertSecretFieldAllowed(
-                this.secrets,
+            if (server.type !== "chained" || !secret) continue;
+            await assertSecretFieldValueAllowed(
+                this.secretValues,
                 secret,
                 upstreamClientSecretUse(
                     tenantId,
@@ -449,7 +582,7 @@ export class IssuanceService {
                 ),
                 `authorizationServers[${index}].upstream.clientSecret`,
             );
-        });
+        }
     }
 
     /**
@@ -489,6 +622,26 @@ export class IssuanceService {
         }
     }
 
+    /**
+     * Refuses a `signedMetadata.keyChainId` that names no access key chain
+     * with a CA-issued certificate. Like `token.signingKeyId`, only a value
+     * this change sets is checked; a stored one that stops qualifying fails
+     * the signed metadata requests until it is fixed.
+     */
+    private async assertSignedMetadataKeyChain(
+        tenantId: string,
+        signedMetadata: SignedMetadataSettings | null | undefined,
+        stored: SignedMetadataSettings | null | undefined,
+    ): Promise<void> {
+        const keyChainId = signedMetadata?.keyChainId;
+        if (!keyChainId || keyChainId === stored?.keyChainId) return;
+        const [keyChain] = await this.keyChainService.getEntities(tenantId, [
+            keyChainId,
+        ]);
+        const refusal = signedMetadataKeyChainRefusal(keyChainId, keyChain);
+        if (refusal) throw new BadRequestException(refusal);
+    }
+
     private sanitizeIssuanceConfigForLog(
         config: IssuanceConfig,
     ): Record<string, unknown> {
@@ -514,12 +667,14 @@ export class IssuanceService {
         const authorizationServers = config.authorizationServers?.map(
             (server) => {
                 const { upstream } = server as typeof server & {
-                    upstream?: { clientSecret?: string };
+                    upstream?: { clientSecret?: SecretFieldValue };
                 };
                 return {
                     ...server,
-                    // Upstream client secret of chained servers.
-                    ...(upstream?.clientSecret &&
+                    // Upstream client secret of chained servers; the ID
+                    // of a secret and a reference are no secrets.
+                    ...(typeof upstream?.clientSecret === "string" &&
+                        upstream.clientSecret &&
                         !this.secrets.isShown(upstream.clientSecret) && {
                             upstream: {
                                 ...upstream,
@@ -581,6 +736,7 @@ export class IssuanceService {
             credentialRequestEncryption: config.credentialRequestEncryption,
             txCodeMaxAttempts: config.txCodeMaxAttempts,
             offerLifetimeSeconds: config.offerLifetimeSeconds,
+            signedMetadata: config.signedMetadata,
         };
     }
 }

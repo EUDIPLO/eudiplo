@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+    secretSourceOwners,
+    stubSecretReferences,
+} from "../../../test/secrets/secret-test-sources.js";
 import { SecretReferences } from "../secrets/application/secret-references.js";
 import {
     SecretMissingError,
@@ -11,9 +15,11 @@ import {
     CLIENT_SECRET_FIELD,
     clientSecretValue,
     referenceWithoutPolicy,
+} from "./client-secret-reference.js";
+import {
     SecretFieldReferenceError,
     shownReference,
-} from "./client-secret-reference.js";
+} from "./secret-field-reference.js";
 
 describe("clientSecretValue", () => {
     const reference = "${env:ACME__CLIENT_SHOP_SECRET}";
@@ -47,6 +53,27 @@ describe("clientSecretValue", () => {
         });
     });
 
+    it("refuses a reference to the source of a secret of the tenant", async () => {
+        // Not named `vault`: the references below are literal text, not templates.
+        const { secrets, vault: stub } = stubSecretReferences();
+        stub.values.set("kv/eudiplo/acme/shop#secret", "from-vault");
+        secrets.trackSources(
+            secretSourceOwners({
+                acme: { shop: "${vault:kv/eudiplo/acme/shop#secret}" },
+            }),
+        );
+
+        await expect(
+            clientSecretValue(
+                secrets,
+                "acme",
+                "shop",
+                "${vault:kv/eudiplo/acme/shop#secret}",
+            ),
+        ).rejects.toThrow(/^Client 'shop': .*\{ "secretRef": "shop" \}/);
+        expect(stub.reads).toBe(0);
+    });
+
     it("refuses a reference without a policy instead of keeping its text as the secret", async () => {
         await expect(
             clientSecretValue(
@@ -57,7 +84,7 @@ describe("clientSecretValue", () => {
             ),
         ).rejects.toThrow(
             new SecretFieldReferenceError(
-                "Client 'shop': The env secret reference at /spec/secret is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
+                "Client 'shop': The env secret reference at /spec/secret is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
             ),
         );
     });

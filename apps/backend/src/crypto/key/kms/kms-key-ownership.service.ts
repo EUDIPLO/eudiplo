@@ -1,10 +1,20 @@
-import { ConflictException, Injectable } from "@nestjs/common";
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
+import {
+    ConflictException,
+    Injectable,
+    Logger,
+    OnApplicationBootstrap,
+} from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
-import { tenantOwnsKmsProvider } from "./kms-tenant-restrictions.js";
+import {
+    kmsProviderAssignedOnlyTo,
+    kmsProviderNotAssignedMessage,
+    tenantOwnsKmsProvider,
+} from "./kms-tenant-restrictions.js";
 
 type TenantKmsFile = Pick<KmsConfig, "providers"> | null | undefined;
 
@@ -12,13 +22,21 @@ type TenantKmsFile = Pick<KmsConfig, "providers"> | null | undefined;
  * Keeps the keys of a KMS provider that tenants share with their tenant.
  *
  * A provider of the global `kms.json`, and a tenant provider that acts with
- * something of the instance, reaches the keys of every tenant that uses it
- * (tenantOwnsKmsProvider). Key chains name their key by a provider ID and a
- * key name or key ID, so a request must not be able to choose that pair
- * freely on such a provider.
+ * a `${VAR}` placeholder or a secret reference, reaches the keys of every
+ * tenant that uses it (tenantOwnsKmsProvider). Key chains name their key by
+ * a provider ID and a key name or key ID, so a request must not be able to
+ * choose that pair freely on such a provider. A tenant provider cannot use
+ * the instance's host or AWS identity since 11.0; one stored before is
+ * blocked (KmsConfigService). While key chains use it, the tenant's
+ * configuration can drop it only once the operator assigned a catalogue
+ * provider with its `id` to this tenant alone, which then takes the key
+ * chains over (keyChainsLosingOwnProvider): on a provider other tenants use
+ * too, a key label the tenant chose could be another tenant's key.
  */
 @Injectable()
-export class KmsKeyOwnershipService {
+export class KmsKeyOwnershipService implements OnApplicationBootstrap {
+    private readonly logger = new Logger(KmsKeyOwnershipService.name);
+
     constructor(
         @InjectRepository(KeyChainEntity)
         private readonly keyChains: Repository<KeyChainEntity>,
@@ -26,6 +44,42 @@ export class KmsKeyOwnershipService {
     ) {}
 
     private readonly locks = new Map<string, Promise<unknown>>();
+
+    async onApplicationBootstrap(): Promise<void> {
+        await this.reportUnassignedKeyChains();
+    }
+
+    /**
+     * Log, once per key chain, every key chain on a provider of the global
+     * `kms.json` whose `tenants` do not list the key chain's tenant, for
+     * example after the operator removed the tenant from them. The keys of
+     * such a key chain cannot be used until the tenant is listed again;
+     * nothing is deleted.
+     */
+    async reportUnassignedKeyChains(): Promise<void> {
+        const restricted = this.kmsConfigService
+            .getGlobalConfig()
+            .providers.filter((provider) => provider.tenants !== undefined)
+            .map((provider) => provider.id);
+        if (restricted.length === 0) return;
+        const keyChains = await this.keyChains.find({
+            where: { kmsProvider: In(restricted) },
+            select: { id: true, tenantId: true, kmsProvider: true },
+            order: { tenantId: "ASC", id: "ASC" },
+        });
+        for (const keyChain of keyChains) {
+            if (
+                await this.kmsConfigService.isUnassignedCatalogueProvider(
+                    keyChain.kmsProvider,
+                    keyChain.tenantId,
+                )
+            ) {
+                this.logger.warn(
+                    `Key chain '${keyChain.id}': ${kmsProviderNotAssignedMessage(keyChain.kmsProvider, keyChain.tenantId)}`,
+                );
+            }
+        }
+    }
 
     /**
      * Run `task` alone among the tasks of the tenant in this process that
@@ -67,7 +121,7 @@ export class KmsKeyOwnershipService {
     replaceTenantFile<T>(
         tenantId: string,
         next: TenantKmsFile,
-        write: () => T,
+        write: () => T | Promise<T>,
     ): Promise<T> {
         return this.exclusive(tenantId, async () => {
             const refusal = await this.keyChainsLosingOwnProvider(
@@ -80,19 +134,12 @@ export class KmsKeyOwnershipService {
     }
 
     /**
-     * The stored tenant file. One that is no valid KMS configuration gives
-     * the tenant no provider; only the operator can store such a file, and
-     * the tenant must stay able to replace or remove it. A valid file whose
-     * providers do not load, for example after a variable was taken off
-     * templates.tenant of the secret policy, still says which providers
-     * are the tenant's own.
+     * The tenant's own KMS configuration as stored. One whose providers do
+     * not load, for example because it names a variable that is not the
+     * tenant's own, still says which providers are the tenant's own.
      */
-    storedFile(tenantId: string): TenantKmsFile {
-        try {
-            return this.kmsConfigService.getTenantFile(tenantId);
-        } catch {
-            return null;
-        }
+    storedFile(tenantId: string): Promise<TenantKmsFile> {
+        return this.kmsConfigService.getTenantFile(tenantId);
     }
 
     /**
@@ -102,18 +149,24 @@ export class KmsKeyOwnershipService {
      * hold; any other key may belong to another tenant. A provider the tenant
      * does not have is left to the check that reports it.
      *
-     * @param tenantFile the tenant's `kms.json` the provider is taken from,
-     * when it is not the stored one (a bundle that also writes the file)
+     * @param tenantFile the tenant's own configuration the provider is taken
+     * from, when it is not the stored one (a bundle that also writes or
+     * deletes it: null)
      */
     async refusedExternalKeys(
         tenantId: string,
         providerId: string,
         externalKeyIds: readonly string[],
-        tenantFile: TenantKmsFile = this.storedFile(tenantId),
+        tenantFile?: TenantKmsFile,
     ): Promise<string | undefined> {
+        // Null is a bundle that deletes the configuration.
+        if (tenantFile === undefined)
+            tenantFile = await this.storedFile(tenantId);
         if (tenantOwnsKmsProvider(tenantFile, providerId)) return undefined;
+        // A provider of the global file the tenant is not assigned to is
+        // left to the check that reports an unknown provider.
         const shared = this.kmsConfigService
-            .getConfig()
+            .getCatalogue(tenantId)
             .providers.some((provider) => provider.id === providerId);
         const inTenantFile = (tenantFile?.providers ?? []).some(
             (provider) => provider.id === providerId,
@@ -148,11 +201,27 @@ export class KmsKeyOwnershipService {
         tenantId: string,
         next: TenantKmsFile,
     ): Promise<string | undefined> {
-        const stored = this.storedFile(tenantId);
-        const global = this.kmsConfigService.getConfig().providers;
+        const stored = await this.storedFile(tenantId);
+        const global = this.kmsConfigService.getCatalogue(tenantId).providers;
         const lost = (stored?.providers ?? [])
             .map((provider) => provider.id)
             .filter((id) => {
+                const before = stored?.providers.find((p) => p.id === id);
+                // Stored before 11.0 with a host-bound setting: its key chains
+                // move to a catalogue provider with its id once the tenant's
+                // entry goes, which the operator decides by assigning that
+                // provider to this tenant alone.
+                if (before && kmsHostBoundSetting(before)) {
+                    if ((next?.providers ?? []).some((p) => p.id === id))
+                        return false;
+                    // A provider of the catalogue that other tenants use too could hold
+                    // a key with a label the tenant chose under 10.x.
+                    return !global.some(
+                        (p) =>
+                            p.id === id &&
+                            kmsProviderAssignedOnlyTo(p, tenantId),
+                    );
+                }
                 if (!tenantOwnsKmsProvider(stored, id)) return false;
                 if (tenantOwnsKmsProvider(next, id)) return false;
                 const after =
@@ -161,7 +230,6 @@ export class KmsKeyOwnershipService {
                 // Also without a provider of that ID afterwards: one that is
                 // added later would take the key chains over. Keys held in
                 // the database row name no key of a provider.
-                const before = stored?.providers.find((p) => p.id === id);
                 return (after ?? before)?.type !== "db";
             });
         if (lost.length === 0) return undefined;
@@ -176,6 +244,9 @@ export class KmsKeyOwnershipService {
             .filter((keyChain) => keyChain.kmsProvider === provider)
             .map((keyChain) => `'${keyChain.id}'`)
             .join(", ");
+        const blocked = stored?.providers.find((p) => p.id === provider);
+        if (blocked && kmsHostBoundSetting(blocked))
+            return `KMS provider '${provider}' of the tenant's configuration, which cannot be used since 11.0, holds the keys of key chain ${ids}. It can be removed once the operator has added a provider with the id '${provider}' to the global kms.json whose tenants list only '${tenantId}': the key chains then use that provider. Until then, keep it unchanged or delete the key chains first.`;
         return `KMS provider '${provider}' of the tenant's configuration holds the keys of key chain ${ids}. Without it, these key chains would use a provider '${provider}' that other tenants use too, now or once one with that ID exists. Delete the key chains first, or keep the provider with its own credentials.`;
     }
 }

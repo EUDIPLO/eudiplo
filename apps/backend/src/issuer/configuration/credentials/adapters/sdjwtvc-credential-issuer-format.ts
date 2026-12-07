@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { CREDENTIAL_POLICY_OID_CLAIM } from "../../issuance-policy/domain/issuance-policy.js";
 import type {
     CredentialIssuanceContext,
     CredentialIssuerFormat,
@@ -17,11 +18,19 @@ export class SdjwtvcCredentialIssuerFormat implements CredentialIssuerFormat {
             credentialConfiguration: context.credentialConfiguration,
             holderCnf: context.holderKey,
             session: context.session,
-            claims: context.claims,
+            claims: context.issuancePolicy
+                ? {
+                      ...context.claims,
+                      [CREDENTIAL_POLICY_OID_CLAIM]: context.issuancePolicy.oid,
+                  }
+                : context.claims,
+            issuancePolicy: context.issuancePolicy,
+            offerLifetimeSeconds: context.offerLifetimeSeconds,
             federationEntityId: context.federationEntityId,
             federationTrustChain: context.federationTrustChain,
             issuanceSetId: context.issuanceSetId,
             walletUnit: context.walletUnit,
+            issuedStatusEntries: context.issuedStatusEntries,
         });
     }
 }

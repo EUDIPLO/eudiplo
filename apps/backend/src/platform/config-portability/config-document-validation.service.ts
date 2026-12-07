@@ -3,7 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { z } from "zod";
 import { CreateClientSchema } from "../../auth/client/schemas/client.schema.js";
-import { UpdateTenantSchema } from "../../auth/tenant/schemas/create-tenant.schema.js";
+import { TenantDocumentSpecSchema } from "../../auth/tenant/schemas/create-tenant.schema.js";
 import { DefaultKeyChainsSchema } from "../../auth/tenant/schemas/key-chain-defaults.schema.js";
 import { KEY_CHAIN_TYPES } from "../../crypto/key/domain/key-chain-import-type.js";
 import { KeyChainImportSchema } from "../../crypto/key/schemas/key-chain.schema.js";
@@ -12,6 +12,7 @@ import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { CreateAttributeProviderSchema } from "../../issuer/configuration/attribute-provider/schemas/attribute-provider.schema.js";
 import { CredentialConfigCreateSchema } from "../../issuer/configuration/credentials/schemas/credential-config.schema.js";
 import { IssuanceConfigSchema } from "../../issuer/configuration/issuance/schemas/issuance.schema.js";
+import { CreateIssuancePolicySchema } from "../../issuer/configuration/issuance-policy/schemas/issuance-policy.schema.js";
 import { CreateWebhookEndpointSchema } from "../../issuer/configuration/webhook-endpoint/schemas/webhook-endpoint.schema.js";
 import { StatusListImportSchema } from "../../issuer/status-list/dto/status-list.schema.js";
 import { TrustListCreateSchema } from "../../issuer/trust-list/schemas/trust-list.schema.js";
@@ -21,6 +22,7 @@ import { resolveDcqlTenantUrl } from "../../verifier/presentations/domain/dcql-t
 import { uncheckableTransactionData } from "../../verifier/presentations/domain/transaction-data-references.js";
 import { missingTrustedAuthorities } from "../../verifier/presentations/domain/trusted-authority-requirement.js";
 import { PresentationConfigCreateSchema } from "../../verifier/presentations/schemas/presentation-config.schema.js";
+import { SecretConfigSchema } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
 import type {
     ConfigDocument,
@@ -179,7 +181,10 @@ export class ConfigDocumentValidationService {
             );
         }
         if (isInternalChainWithPrivateKeys(spec)) {
-            for (const problem of internalChainProblems(spec))
+            for (const problem of internalChainProblems(
+                spec,
+                wholePlaceholders,
+            ))
                 issue(problem.code, problem.path, problem.message);
         } else {
             for (const problem of importedKeyProblems(spec, wholePlaceholders))
@@ -352,7 +357,7 @@ export class ConfigDocumentValidationService {
     ): z.ZodType | undefined {
         switch (kind) {
             case "Tenant":
-                return UpdateTenantSchema;
+                return TenantDocumentSpecSchema;
             case "Client":
                 return CreateClientSchema;
             case "KmsConfig":
@@ -382,8 +387,12 @@ export class ConfigDocumentValidationService {
                 return TrustListCreateSchema;
             case "FederationTrustAnchor":
                 return CreateFederationTrustAnchorSchema;
+            case "IssuancePolicy":
+                return CreateIssuancePolicySchema;
             case "StatusList":
                 return StatusListImportSchema;
+            case "Secret":
+                return SecretConfigSchema;
         }
     }
 }

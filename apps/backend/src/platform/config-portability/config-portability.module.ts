@@ -11,6 +11,8 @@ import { AttributeProviderEntity } from "../../issuer/configuration/attribute-pr
 import { ConfigurationModule } from "../../issuer/configuration/configuration.module.js";
 import { CredentialConfig } from "../../issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../../issuer/configuration/issuance/entities/issuance-config.entity.js";
+import { IssuancePolicyEntity } from "../../issuer/configuration/issuance-policy/entities/issuance-policy.entity.js";
+import { IssuancePolicyModule } from "../../issuer/configuration/issuance-policy/issuance-policy.module.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { StatusListEntity } from "../../issuer/status-list/entities/status-list.entity.js";
 import { StatusListModule } from "../../issuer/status-list/status-list.module.js";
@@ -22,6 +24,7 @@ import { FederationTrustAnchorModule } from "../../trust/federation-trust-anchor
 import { PresentationConfig } from "../../verifier/presentations/entities/presentation-config.entity.js";
 import { PresentationsModule } from "../../verifier/presentations/presentations.module.js";
 import { SecretsModule } from "../secrets/secrets.module.js";
+import { TenantSecretModule } from "../secrets/tenant-secrets/tenant-secret.module.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleApplyService } from "./config-bundle-apply.service.js";
 import { ConfigBundleArchiveService } from "./config-bundle-archive.service.js";
@@ -32,12 +35,12 @@ import { ConfigGenerationInterceptor } from "./config-generation.interceptor.js"
 import { ConfigImportJournalService } from "./config-import-journal.service.js";
 import { ConfigKmsReferenceService } from "./config-kms-reference.service.js";
 import { ConfigOwnershipService } from "./config-ownership.service.js";
-import { ConfigOwnershipBootstrapService } from "./config-ownership-bootstrap.service.js";
 import { ConfigPortabilityController } from "./config-portability.controller.js";
 import { ConfigResourceCoreModule } from "./config-resource-core.module.js";
 import { ConfigResourceRouteService } from "./config-resource-route.service.js";
 import { ConfigImportRunEntity } from "./entities/config-import-run.entity.js";
 import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadata.entity.js";
+import { KmsTenantFileMigrationService } from "./kms-tenant-file-migration.service.js";
 
 @Global()
 @Module({
@@ -50,8 +53,10 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
         StatusListModule,
         TrustListModule,
         FederationTrustAnchorModule,
+        IssuancePolicyModule,
         PresentationsModule,
         SecretsModule,
+        TenantSecretModule,
         TypeOrmModule.forFeature([
             ConfigResourceMetadataEntity,
             ConfigImportRunEntity,
@@ -65,6 +70,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
             WebhookEndpointEntity,
             TrustList,
             FederationTrustAnchorEntity,
+            IssuancePolicyEntity,
             StatusListEntity,
             FileEntity,
         ]),
@@ -79,7 +85,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
         ConfigBundleService,
         ConfigBundleArchiveService,
         ConfigKmsReferenceService,
-        ConfigOwnershipBootstrapService,
+        KmsTenantFileMigrationService,
         ConfigFolderBundleService,
         ConfigBundleApplyService,
         {
@@ -87,6 +93,10 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
             useClass: ConfigGenerationInterceptor,
         },
     ],
-    exports: [ConfigResourceCoreModule, ConfigOwnershipService],
+    exports: [
+        ConfigResourceCoreModule,
+        ConfigOwnershipService,
+        ConfigBundleService,
+    ],
 })
 export class ConfigPortabilityModule {}

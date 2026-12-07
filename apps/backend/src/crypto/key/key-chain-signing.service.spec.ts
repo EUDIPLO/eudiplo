@@ -26,7 +26,10 @@ describe("KeyChainSigningService", () => {
                     ? encryptionKeyChain
                     : null,
         };
-        service.kmsRegistry = { resolve: () => adapter };
+        service.kmsRegistry = {
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
+        };
 
         await expect(
             service.signBytes(new Uint8Array([1]), "tenant", "encryption"),
@@ -56,11 +59,13 @@ describe("KeyChainSigningService", () => {
         });
         const service = Object.create(KeyChainSigningService.prototype) as any;
         service.keyChainRepository = { findOne: async () => keyChain };
+        const adapter = {
+            type: "db",
+            sign: async () => new Uint8Array(64),
+        };
         service.kmsRegistry = {
-            resolve: () => ({
-                type: "db",
-                sign: async () => new Uint8Array(64),
-            }),
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
         };
 
         const jwt: string = await service.signJWT(

@@ -1,0 +1,280 @@
+<div class="page">
+  <a
+    class="back-link"
+    matButton
+    routerLink="../"
+    [queryParams]="listQuery"
+    aria-label="Back to Deferred Issuance"
+  >
+    <mat-icon>arrow_back</mat-icon>
+    Deferred Issuance
+  </a>
+
+  @if (transaction) {
+    <mat-card appearance="outlined" class="hero">
+      <span class="hero-avatar" aria-hidden="true"><mat-icon>pending_actions</mat-icon></span>
+      <div class="hero-copy">
+        <h1 #pageHeading tabindex="-1">{{ transaction.credentialConfigurationId }}</h1>
+        <div class="hero-meta">
+          <span
+            class="badge"
+            data-testid="deferred-status"
+            [class.awaiting]="transaction.awaitingApproval"
+            [class.rejected]="transaction.status === 'rejected'"
+            >{{ statusLabel(transaction) }}</span
+          >
+          <span class="meta"
+            >Transaction <code>{{ transaction.transactionId }}</code></span
+          >
+        </div>
+        <p class="meta">
+          Requested {{ transaction.createdAt | date: 'medium' }}, expires
+          {{ transaction.expiresAt | date: 'medium' }}.
+          @if (canOpenSession) {
+            <a [routerLink]="['/session-management', transaction.sessionId]">Open the session</a>
+          }
+        </p>
+      </div>
+      @if (transaction.awaitingApproval) {
+        <div class="hero-actions">
+          <button
+            matButton="filled"
+            type="button"
+            (click)="approve()"
+            [disabled]="!!deciding || approvedByCaller"
+            disabledInteractive
+            [matTooltip]="busyTooltip('approve')"
+            [appRequiresRole]="approveRoles"
+          >
+            <mat-icon>check</mat-icon>
+            Approve
+          </button>
+        </div>
+      }
+    </mat-card>
+
+    <div class="content-grid">
+      <mat-card appearance="outlined" class="claims-card">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>data_object</mat-icon>
+          <h2 mat-card-title>Data to be issued</h2>
+          <mat-card-subtitle>
+            @if (transaction.datasetDigest && transaction.claims) {
+              An approval applies to exactly this data
+            } @else if (transaction.datasetDigest) {
+              Digest of the data that was decided
+            } @else {
+              Not received yet
+            }
+          </mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          @if (transaction.claims) {
+            <pre class="claims" data-testid="deferred-claims">{{ claimsJson }}</pre>
+          } @else {
+            <p class="muted">{{ noDataText }}</p>
+          }
+          @if (transaction.datasetDigest) {
+            <dl class="details">
+              <div class="detail">
+                <dt>Digest (SHA-256)</dt>
+                <dd>
+                  <code data-testid="deferred-digest">{{ transaction.datasetDigest }}</code>
+                </dd>
+              </div>
+            </dl>
+          }
+        </mat-card-content>
+      </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>fact_check</mat-icon>
+          <h2 mat-card-title>Checks</h2>
+          <mat-card-subtitle>Passed before issuance was deferred</mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          @if (transaction.checks; as checks) {
+            <dl class="details">
+              @for (check of checkLabels; track check.key) {
+                <div class="detail">
+                  <dt>{{ check.label }}</dt>
+                  <dd>
+                    @switch (checks[check.key]) {
+                      @case ('verified') {
+                        Verified
+                      }
+                      @case ('not_required') {
+                        Not required
+                      }
+                      @default {
+                        <span class="muted">None</span>
+                      }
+                    }
+                  </dd>
+                </div>
+              }
+            </dl>
+          } @else {
+            <p class="muted">Not recorded for this transaction.</p>
+          }
+          @if (transaction.subjectBinding; as binding) {
+            <h3 class="subheading">Subject binding</h3>
+            <dl class="details">
+              <div class="detail">
+                <dt>Outcome</dt>
+                <dd>{{ subjectBindingOutcome(binding) }}</dd>
+              </div>
+              <div class="detail">
+                <dt>Checked</dt>
+                <dd>
+                  {{
+                    binding.stage === 'deferred_completion' ? 'At completion' : 'At the request'
+                  }},
+                  {{ binding.checkedAt | date: 'medium' }}
+                </dd>
+              </div>
+              @for (field of binding.fields; track $index) {
+                <div class="detail">
+                  <dt>{{ field.presented.join('.') }} / {{ field.source.join('.') }}</dt>
+                  <dd>{{ subjectBindingFieldLabel(field.result) }}</dd>
+                </div>
+              }
+            </dl>
+          }
+        </mat-card-content>
+      </mat-card>
+
+      <mat-card appearance="outlined">
+        <mat-card-header>
+          <mat-icon mat-card-avatar>how_to_reg</mat-icon>
+          <h2 mat-card-title>Decision</h2>
+          <mat-card-subtitle>
+            @if (transaction.approvalsRequired === 2) {
+              Two different people approve; the creator of the offer cannot be the second
+            } @else if (transaction.approvalsRequired === 1) {
+              One person approves
+            } @else {
+              No approval needed{{ pending ? '; can be rejected before it is completed' : '' }}
+            }
+          </mat-card-subtitle>
+        </mat-card-header>
+        <mat-card-content>
+          @if (transaction.approvals.length > 0) {
+            <ul class="approvals" aria-label="Approvals given">
+              @for (approval of transaction.approvals; track approval.approver) {
+                <li>
+                  <mat-icon aria-hidden="true">check_circle</mat-icon>
+                  <span
+                    ><strong>{{
+                      deciderLabel(approval.approver, approval.approverDisplay)
+                    }}</strong>
+                    approved on {{ approval.approvedAt | date: 'medium' }}</span
+                  >
+                </li>
+              }
+            </ul>
+          } @else if (transaction.approvalsRequired > 0 && pending) {
+            <p class="muted">No approval yet.</p>
+          }
+
+          @if (transaction.status === 'failed') {
+            <dl class="details">
+              <div class="detail">
+                <dt>Why it failed</dt>
+                <dd data-testid="deferred-failure">
+                  {{ transaction.errorMessage || 'No reason given' }}
+                </dd>
+              </div>
+            </dl>
+          }
+
+          @if (transaction.status === 'rejected') {
+            <dl class="details">
+              <div class="detail">
+                <dt>Rejected by</dt>
+                <dd>{{ deciderLabel(transaction.decidedBy) }}</dd>
+              </div>
+              <div class="detail">
+                <dt>Reason</dt>
+                <dd data-testid="deferred-rejection-reason">
+                  {{ reasonLabel(transaction.rejectionReason) }}
+                </dd>
+              </div>
+              @if (transaction.rejectionText) {
+                <div class="detail">
+                  <dt>Explanation</dt>
+                  <dd>{{ transaction.rejectionText }}</dd>
+                </div>
+              }
+            </dl>
+          }
+
+          @if (pending && !canDecide) {
+            <p class="muted">
+              {{
+                transaction.approvalsRequired > 0
+                  ? 'Approving and rejecting needs the issuance:approve role.'
+                  : 'Rejecting needs the issuance:approve role.'
+              }}
+            </p>
+          }
+          @if (pending && canDecide) {
+            <form class="reject-form" (ngSubmit)="reject()" aria-label="Reject the request">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Reason for rejecting</mat-label>
+                <mat-select
+                  #reasonSelect
+                  name="reason"
+                  [(ngModel)]="rejectReason"
+                  (ngModelChange)="reasonMissing = false"
+                  required
+                >
+                  @for (reason of reasons; track reason.value) {
+                    <mat-option [value]="reason.value">{{ reason.label }}</mat-option>
+                  }
+                </mat-select>
+                @if (reasonMissing) {
+                  <mat-error>Choose a reason</mat-error>
+                }
+              </mat-form-field>
+              <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                <mat-label>Explanation (optional)</mat-label>
+                <textarea
+                  matInput
+                  name="text"
+                  rows="2"
+                  maxlength="2000"
+                  [(ngModel)]="rejectText"
+                ></textarea>
+                <mat-hint>Recorded in the activity log; the wallet only sees the reason.</mat-hint>
+              </mat-form-field>
+              <div>
+                <button
+                  matButton="outlined"
+                  class="danger"
+                  type="submit"
+                  [disabled]="!!deciding"
+                  disabledInteractive
+                  [matTooltip]="busyTooltip('reject')"
+                  [appRequiresRole]="approveRoles"
+                >
+                  <mat-icon>block</mat-icon>
+                  Reject
+                </button>
+              </div>
+            </form>
+          }
+        </mat-card-content>
+      </mat-card>
+    </div>
+  } @else if (loadError) {
+    <app-load-error [message]="loadError" (retry)="load()">
+      <a matButton routerLink="../" [queryParams]="listQuery">Back to the list</a>
+    </app-load-error>
+  } @else {
+    <div class="loading-state">
+      <mat-spinner diameter="40" aria-label="Loading deferred transaction"></mat-spinner>
+    </div>
+  }
+</div>

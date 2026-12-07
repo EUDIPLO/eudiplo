@@ -79,10 +79,10 @@ export class ClaimFieldDefinitionDto extends createZodDto(
 
     @ApiPropertyOptional({
         description:
-            'JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD) and "date-time" an RFC 3339 date-time; claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943) or tdate (CBOR tag 0, in UTC with whole seconds), SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string.',
+            'JSON Schema format of a "string" claim. "date" requires an RFC 3339 full-date (YYYY-MM-DD), "date-time" an RFC 3339 date-time and "byte" a base64 or base64url value (not a data URL); claims that do not match are refused at issuance. mDOC credentials encode the claim as full-date (CBOR tag 1004, RFC 8943), tdate (CBOR tag 0, in UTC with whole seconds) or a byte string (bstr) of the decoded bytes, SD-JWT VC credentials issue the string unchanged. Without a format, mDOC credentials issue the claim as a text string. mDOC image elements (portrait and signature_usual_mark of the mDL, portrait of org.iso.23220.1 and of the PID) require "byte".',
         enum: CLAIM_FIELD_FORMATS,
     })
-    format?: "date" | "date-time";
+    format?: "date" | "date-time" | "byte";
 
     @ApiPropertyOptional({
         description: "Default value",

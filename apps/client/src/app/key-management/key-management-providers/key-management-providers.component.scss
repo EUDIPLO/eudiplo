@@ -34,6 +34,26 @@ mat-card mat-card-actions {
     --tone: var(--mat-sys-primary);
   }
 
+  .tenant-config-warning {
+    display: flex;
+    gap: 12px;
+    max-width: 90ch;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--eudiplo-warning-soft);
+
+    mat-icon {
+      flex: none;
+      color: var(--eudiplo-warning);
+    }
+
+    p {
+      margin: 0;
+      font: var(--mat-sys-body-medium);
+    }
+  }
+
   .tenant-config-refused {
     display: flex;
     gap: 12px;
@@ -252,4 +272,21 @@ mat-card mat-card-actions {
   max-width: 90ch;
   color: var(--mat-sys-error);
   overflow-wrap: anywhere;
+}
+
+.named-secrets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
 }

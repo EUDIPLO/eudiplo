@@ -1,5 +1,6 @@
 import { Controller, Delete, Get, HttpCode, HttpStatus } from "@nestjs/common";
 import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Audited } from "../audit-log/audited.decorator.js";
 import { Role } from "../auth/roles/role.enum.js";
 import { Secured } from "../auth/secure.decorator.js";
 import { requireTenantContext } from "../auth/tenant-context.util.js";
@@ -90,6 +91,7 @@ export class CacheController {
      * Clear all caches (trust lists, federation trust results and status lists).
      */
     @Delete()
+    @Audited("cache_cleared", { details: () => ({ cache: "all" }) })
     @HttpCode(HttpStatus.NO_CONTENT)
     @ApiOperation({
         summary: "Clear all caches",
@@ -110,6 +112,7 @@ export class CacheController {
      * Clear the trust caches (trust lists and federation trust results).
      */
     @Delete("trust-list")
+    @Audited("cache_cleared", { details: () => ({ cache: "trust_list" }) })
     @HttpCode(HttpStatus.NO_CONTENT)
     @ApiOperation({
         summary: "Clear trust list cache",
@@ -129,6 +132,9 @@ export class CacheController {
      * Forget the trust list sequence numbers the caller's tenant accepted.
      */
     @Delete("trust-list/sequence-numbers")
+    @Audited("cache_cleared", {
+        details: () => ({ cache: "trust_list_sequence_numbers" }),
+    })
     // Tenant roles only: this one acts on the caller's tenant.
     @Secured([Role.Issuances, Role.Presentations])
     @HttpCode(HttpStatus.NO_CONTENT)
@@ -151,6 +157,7 @@ export class CacheController {
      * Clear the status list (revocation) cache.
      */
     @Delete("status-list")
+    @Audited("cache_cleared", { details: () => ({ cache: "status_list" }) })
     @HttpCode(HttpStatus.NO_CONTENT)
     @ApiOperation({
         summary: "Clear status list cache",

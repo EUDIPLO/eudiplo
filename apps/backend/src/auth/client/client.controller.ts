@@ -6,11 +6,19 @@ import {
     HttpCode,
     Inject,
     NotFoundException,
+    Optional,
     Param,
     Patch,
     Post,
 } from "@nestjs/common";
 import { ApiBody, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import type { AuditLogRequestMeta } from "../../audit-log/audit-log.service.js";
+import { AuditLogService } from "../../audit-log/audit-log.service.js";
+import {
+    AuditMeta,
+    resolveAuditActor,
+} from "../../audit-log/audit-log-context.util.js";
+import { Audited, NOT_CHANGED } from "../../audit-log/audited.decorator.js";
 import { Role } from "../roles/role.enum.js";
 import {
     assertMayChangeRoles,
@@ -28,7 +36,10 @@ import {
     rotatesSecretsOfAnyTenant,
 } from "./client-access.service.js";
 import { ClientIdTaken } from "./domain/client-data.js";
-import { ClientResponseDto } from "./dto/client-response.dto.js";
+import {
+    ClientResponseDto,
+    CreatedClientResponseDto,
+} from "./dto/client-response.dto.js";
 import { ClientSecretResponseDto } from "./dto/client-secret-response.dto.js";
 import { CreateClientDto } from "./dto/create-client.dto.js";
 import { UpdateClientDto } from "./dto/update-client.dto.js";
@@ -49,6 +60,7 @@ export class ClientController {
     constructor(
         @Inject(CLIENTS_PROVIDER) private readonly clients: ClientsProvider,
         private readonly access: ClientAccessService,
+        @Optional() private readonly auditLog?: AuditLogService,
     ) {}
 
     /**
@@ -93,7 +105,8 @@ export class ClientController {
      * their tenant whose roles they hold or may grant.
      *
      * With the built-in authorization server, tokens issued with the old secret
-     * are rejected at once (HTTP 401).
+     * are rejected at once (HTTP 401). A client whose secret names a secret of
+     * the tenant answers 409: its secret changes with that secret.
      *
      * @param id
      * @param user
@@ -103,10 +116,16 @@ export class ClientController {
     @Secured([Role.Clients, Role.Tenants], { tenant: "optional" })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
     @ApiResponse({ status: 404, description: "Client not found" })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The client's secret names a secret of the tenant: replace the value of that secret instead",
+    })
     @Post(":id/rotate-secret")
     async rotateClientSecret(
         @Param("id") id: string,
         @Token() user: TokenPayload,
+        @AuditMeta() requestMeta?: AuditLogRequestMeta,
     ): Promise<ClientSecretResponseDto> {
         // Tenant managers can rotate any client's secret (tenantId = null)
         // Regular client managers can only rotate their own tenant's clients
@@ -117,6 +136,18 @@ export class ClientController {
             await this.assertMayManageExisting(user, tenantId, id);
         }
         const secret = await this.clients.rotateClientSecret(tenantId, id);
+        // The operator has no tenant: the entry goes to the client's.
+        const clientTenant =
+            tenantId ?? (await this.clients.getClientById(id))?.tenantId;
+        if (clientTenant && this.auditLog) {
+            await this.auditLog.recordSafely({
+                tenantId: clientTenant,
+                actionType: "client_secret_rotated",
+                actor: resolveAuditActor(user),
+                after: { id },
+                requestMeta,
+            });
+        }
         return { secret };
     }
 
@@ -137,6 +168,7 @@ export class ClientController {
     })
     @ApiResponse({ status: 404, description: "Client not found" })
     @Patch(":id")
+    @Audited("client_updated", { bodyFields: true })
     async updateClient(
         @Param("id") id: string,
         @Body() updateClientDto: UpdateClientDto,
@@ -159,7 +191,12 @@ export class ClientController {
     @Secured([Role.Clients])
     @ApiOperation({ summary: "Create a new client" })
     @ApiBody({ type: CreateClientDto })
-    @ApiResponse({ status: 201, type: ClientResponseDto })
+    @ApiResponse({ status: 201, type: CreatedClientResponseDto })
+    @ApiResponse({
+        status: 400,
+        description:
+            "`secret` names a secret of the tenant that does not exist, whose `uses` do not list `Client:secret` or that does not allow any destination, or EUDIPLO uses Keycloak, which keeps its own copy of the secret",
+    })
     @ApiResponse({
         status: 403,
         description: `${GRANT_DENIED_DESCRIPTION}. ${TAKEOVER_DENIED_DESCRIPTION}`,
@@ -169,10 +206,14 @@ export class ClientController {
         description: "The client ID is already in use",
     })
     @Post()
+    @Audited("client_created", {
+        objectId: ({ body }) => (body as { clientId?: string }).clientId,
+        bodyFields: true,
+    })
     async createClient(
         @Body() createClientDto: CreateClientDto,
         @Token() user: TokenPayload,
-    ) {
+    ): Promise<CreatedClientResponseDto> {
         const tenantId = requireTenantContext(user);
         assertMayGrantRoles(user.roles, createClientDto.roles);
         // Before the lookup, which also finds records left from an earlier mode.
@@ -205,6 +246,7 @@ export class ClientController {
     })
     @ApiResponse({ status: 403, description: MANAGE_DENIED })
     @Delete(":id")
+    @Audited("client_deleted")
     @HttpCode(204)
     async deleteClient(@Param("id") id: string, @Token() user: TokenPayload) {
         const tenantId = requireTenantContext(user);
@@ -215,7 +257,7 @@ export class ClientController {
         );
         // Deleting an unknown client stays a no-op; it must not reach a
         // Keycloak client outside the tenant's mirror.
-        if (!roles) return;
+        if (!roles) return NOT_CHANGED;
         return this.clients.removeClient(tenantId, id);
     }
 

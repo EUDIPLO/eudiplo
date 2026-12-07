@@ -34,7 +34,7 @@ curl -fsSL https://eudiplo.dev/install.sh | bash
 eudiplo --version
 ```
 
-If the shell does not find `eudiplo`, add `~/.local/bin` to your `PATH`, as the installer prints. Other installer caveats are listed in [Install and connect](foundation.md#step-1-install-the-cli).
+If the shell does not find `eudiplo`, add `~/.local/bin` to your `PATH`, as the installer prints. If the installer reports that `libatomic.so.1` is missing, as on many minimal server images, run the command it prints, then `eudiplo --version` again. Other installer caveats are listed in [Install and connect](foundation.md#step-1-install-the-cli).
 
 **Checkpoint:** `eudiplo --version` prints a version number.
 
@@ -44,8 +44,11 @@ Pin the image version you want to run, the CLI's version (`eudiplo --version`) o
 
 ```bash
 eudiplo init ~/eudiplo --instance production --preset standard \
-  --public-url https://eudiplo.example.com --image-tag 10.0.0
+  --public-url https://eudiplo.example.com \
+  --client-url https://console.example.com --image-tag 10.0.0
 ```
+
+`--client-url` tells `init` where administrators open the Web Client. It prefills `https://eudiplo.example.com` on the client's login page (`API_BASE_URL`) and lets browsers call the management API (`/api/*`) only from `https://console.example.com` (`CORS_ORIGINS`). Wallet-facing and public endpoints stay open to all origins. To serve the Web Client under a path of the backend's host instead, pass that URL, for example `https://eudiplo.example.com/console/`, and route the path as shown in [Serving the client from a subpath](../operate/tls.md#serving-the-client-from-a-subpath).
 
 The wizard asks the remaining questions. Answer them like this:
 
@@ -54,26 +57,23 @@ The wizard asks the remaining questions. Answer them like this:
 | Add the bundled demo tenant?               | `n`                                           |
 | Auth client ID                             | keep `root`, or choose your own name          |
 | Auth client secret (leave blank to generate) | leave blank                                 |
-| Include the web client?                    | `y`                                           |
 | Start the deployment now?                  | `n`, because step 3 changes the environment   |
 
 The wizard keeps the generated secret out of your shell history. It writes `.eudiplo.env` with mode `0600`. This file contains `MASTER_SECRET`, which encrypts keys stored in the database, as well as the database, RustFS and root client secrets.
 
 **Checkpoint:** `eudiplo instance list` shows `production`, and `~/eudiplo` contains `.eudiplo.env`, `eudiplo.compose.yaml` and `config/kms.json`. As the first instance on this server, `production` is the CLI default, so the commands below omit `--instance`.
 
-## Step 3: Restrict ports and browser origins
+## Step 3: Restrict ports
 
-Append two lines to `~/eudiplo/.eudiplo.env`:
+Append one line to `~/eudiplo/.eudiplo.env`:
 
 ```env
 EUDIPLO_BIND_ADDRESS=127.0.0.1
-CORS_ORIGINS=https://console.example.com
 ```
 
-- `EUDIPLO_BIND_ADDRESS` publishes the backend (`3000`), the Web Client (`4200`) and RustFS (`9000`, `9001`) on the loopback interface only.
-- `CORS_ORIGINS` lets browsers call the management API (`/api/*`) only from the console origin. Wallet-facing and public endpoints stay open to all origins. Use `scheme://host` without a path or trailing slash; the backend refuses to start with an invalid value.
+`EUDIPLO_BIND_ADDRESS` publishes the backend (`3000`), the Web Client (`4200`) and RustFS (`9000`, `9001`) on the loopback interface only.
 
-**Checkpoint:** `grep -E 'PUBLIC_URL|EUDIPLO_BIND_ADDRESS|CORS_ORIGINS' ~/eudiplo/.eudiplo.env` prints all three settings.
+**Checkpoint:** `grep -E 'PUBLIC_URL|API_BASE_URL|CORS_ORIGINS|EUDIPLO_BIND_ADDRESS' ~/eudiplo/.eudiplo.env` prints all four settings.
 
 ## Step 4: Start EUDIPLO
 
@@ -105,7 +105,7 @@ Then run `sudo systemctl reload caddy`. Caddy requests Let's Encrypt certificate
 
 ## Step 6: Sign in and run the strict check
 
-Sign in at `https://console.example.com`. Enter `https://eudiplo.example.com` as **EUDIPLO Instance** (replace any prefilled value), then use the **Client ID and Secret** tab with `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET` from `.eudiplo.env`.
+Sign in at `https://console.example.com`. Check that **EUDIPLO Instance** shows `https://eudiplo.example.com`, then use the **Client ID and Secret** tab with `AUTH_CLIENT_ID` and `AUTH_CLIENT_SECRET` from `.eudiplo.env`.
 
 Then let the CLI check the whole deployment:
 

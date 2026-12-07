@@ -1,27 +1,32 @@
 import { BadRequestException } from "@nestjs/common";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
-import { assertSecretFieldAllowed } from "../platform/secrets/secret-reference-request.js";
+import type { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { assertSecretFieldValueAllowed } from "../platform/secrets/tenant-secrets/secret-field-request.js";
 import {
     type StoredWebhook,
+    type StoredWebhookAuth,
     storedWebhookSecretUse,
     type WebhookConfiguration,
 } from "./domain/webhook-configuration.js";
 
 /**
  * Checks the API key of a webhook endpoint or attribute provider before it
- * is stored: a secret reference must be one the tenant's secret policy
- * lets this field name for this URL. A literal key passes.
+ * is stored: a secret the entry names by ID must be one of the tenant that
+ * is meant for this field and this URL, and a secret reference one the
+ * tenant's secret policy lets this field name for this URL. A literal key
+ * passes.
  *
- * @throws BadRequestException naming the reference and why it is refused
+ * @throws BadRequestException naming the secret or reference and why it is
+ * refused
  */
-export function assertStoredWebhookSecret(
-    secrets: SecretReferences,
+export async function assertStoredWebhookSecret(
+    secrets: SecretFieldValues,
     kind: StoredWebhook["kind"],
     tenantId: string,
-    entry: { url: string; auth?: WebhookConfiguration["auth"] },
-): void {
+    entry: { url: string; auth?: StoredWebhookAuth },
+): Promise<void> {
     if (entry.auth?.type !== "apiKey") return;
-    assertSecretFieldAllowed(
+    await assertSecretFieldValueAllowed(
         secrets,
         entry.auth.config.value,
         storedWebhookSecretUse({ kind, tenantId }, entry.url),
@@ -31,7 +36,7 @@ export function assertStoredWebhookSecret(
 
 /**
  * Refuses a secret reference as the API key of a webhook in a session
- * request, while a secret policy is set. Such a webhook is written by an
+ * request. Such a webhook is written by an
  * API client, which also picks its URL, so its key is always sent as
  * written; a stored webhook endpoint or attribute provider is the place for
  * a reference.

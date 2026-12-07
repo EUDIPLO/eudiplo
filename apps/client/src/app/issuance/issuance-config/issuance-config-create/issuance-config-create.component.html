@@ -468,32 +468,49 @@
                                     />
                                   </mat-form-field>
 
-                                  <div class="fx-row gap-16">
-                                    <mat-form-field class="flex-1">
-                                      <mat-label>Client ID</mat-label>
-                                      <input
-                                        (keydown.enter)="onInputEnter($event)"
-                                        matInput
-                                        formControlName="clientId"
-                                        placeholder="eudiplo-client"
-                                      />
-                                    </mat-form-field>
-                                    <mat-form-field class="flex-1">
-                                      <mat-label>Client Secret</mat-label>
-                                      <input
-                                        (keydown.enter)="onInputEnter($event)"
-                                        matInput
-                                        formControlName="clientSecret"
-                                        type="password"
-                                        placeholder="••••••••"
-                                      />
-                                      <mat-hint
-                                        >The stored secret is kept unless you enter a new one. Enter
-                                        it again when you change the issuer; clear it for a public
-                                        client.</mat-hint
-                                      >
-                                    </mat-form-field>
-                                  </div>
+                                  <mat-form-field>
+                                    <mat-label>Client ID</mat-label>
+                                    <input
+                                      (keydown.enter)="onInputEnter($event)"
+                                      matInput
+                                      formControlName="clientId"
+                                      placeholder="eudiplo-client"
+                                    />
+                                  </mat-form-field>
+
+                                  @let chained = chainedGroup(server);
+                                  <app-api-key-value-fields
+                                    [valueSource]="getControl(chained.get('clientSecretSource'))"
+                                    [headerValue]="getControl(chained.get('clientSecret'))"
+                                    [secretRef]="getControl(chained.get('clientSecretRef'))"
+                                    [loadedStoredValue]="keepsStoredClientSecret(server)"
+                                    [secrets]="secretPicker.secrets"
+                                    [secretsLoading]="secretPicker.loading"
+                                    [secretsError]="secretPicker.error"
+                                    [options]="secretPicker.options"
+                                    [unlisted]="
+                                      secretPicker.unlisted(
+                                        chained.get('clientSecretRef')?.value ?? ''
+                                      )
+                                    "
+                                    [chosen]="
+                                      secretPicker.chosen(
+                                        chained.get('clientSecretRef')?.value ?? ''
+                                      )
+                                    "
+                                    [secretRefError]="clientSecretRefError(server)"
+                                    [fieldLabel]="secretPicker.fieldLabel"
+                                    [field]="secretPicker.fieldName"
+                                    valueLabel="Client Secret"
+                                    sourceLabel="How the client secret is given"
+                                    anyDestinationHint="Sent to any address, including the upstream issuer."
+                                    idPlaceholder="idp-client-secret"
+                                    valueHint="Leave empty for a public client. A value is stored encrypted and never shown again."
+                                    keptHint="The stored secret is kept unless you enter a new one. Enter it again when you change the issuer; clear it for a public client."
+                                    secretHint="A secret limited to origins must list the origin of the upstream issuer, and also the origin of its token endpoint when that differs."
+                                    (retry)="secretPicker.load()"
+                                    (createOpened)="secretPicker.creating = true"
+                                  />
                                 </div>
                               }
 
@@ -803,6 +820,22 @@
                       >
                     </div>
                   </mat-slide-toggle>
+
+                  <p class="section-hint" data-testid="signed-metadata-hint">
+                    <mat-icon>info</mat-icon>
+                    @if (signedMetadata?.enabled === false) {
+                      Signed issuer metadata is off: wallets that ask for a JWT get unsigned JSON.
+                      Use JSON View to change it (<code>signedMetadata</code>).
+                    } @else if (signedMetadata?.keyChainId) {
+                      Wallets that ask for a JWT get the metadata signed with key chain
+                      {{ signedMetadata.keyChainId }}. Use JSON View to change it
+                      (<code>signedMetadata</code>).
+                    } @else {
+                      Wallets that ask for a JWT get the metadata signed with the default access key
+                      chain. To sign with another access key chain, or to turn signing off, set
+                      <code>signedMetadata</code> in JSON View.
+                    }
+                  </p>
                 </mat-card-content>
               </mat-card>
             </mat-expansion-panel>

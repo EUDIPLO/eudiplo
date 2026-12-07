@@ -1,5 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { SessionStore } from "../../../session/application/session-store.js";
+import { SessionModule } from "../../../session/session.module.js";
 import { FederationTrustService } from "../../../trust/federation-trust.service.js";
 import { TrustModule } from "../../../trust/trust.module.js";
 import { WebhookModule } from "../../../webhook/webhook.module.js";
@@ -12,9 +14,13 @@ import {
 } from "../attribute-provider/ports/attribute-provider.repository.js";
 import { IssuanceService } from "../issuance/issuance.service.js";
 import { IssuanceConfigModule } from "../issuance/issuance-config.module.js";
+import { ServiceIssuancePolicyLookup } from "../issuance-policy/adapters/service-issuance-policy-lookup.js";
+import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
+import { IssuancePolicyService } from "../issuance-policy/issuance-policy.service.js";
 import { ConfiguredIssuerFederationContext } from "./adapters/issuer-federation-context.js";
 import { MdocCredentialIssuerFormat } from "./adapters/mdoc-credential-issuer-format.js";
 import { SdjwtvcCredentialIssuerFormat } from "./adapters/sdjwtvc-credential-issuer-format.js";
+import { SessionStoreCredentialConfigVersionRecorder } from "./adapters/session-store-credential-config-version-recorder.js";
 import { WebhookRemoteCredentialClaims } from "./adapters/webhook-remote-credential-claims.js";
 import { ConfiguredCredentialClaimsProvider } from "./application/configured-credential-claims.provider.js";
 import { CredentialIssuerFormatRegistry } from "./application/credential-issuer-format-registry.js";
@@ -26,6 +32,10 @@ import { CREDENTIAL_CLAIMS_PROVIDER } from "./domain/credential-claims.js";
 import { MdocIssuerService } from "./issuer/mdoc-issuer/mdoc-issuer.service.js";
 import { SdjwtvcIssuerService } from "./issuer/sdjwtvc-issuer/sdjwtvc-issuer.service.js";
 import {
+    CREDENTIAL_CONFIG_VERSION_RECORDER,
+    type CredentialConfigVersionRecorder,
+} from "./ports/credential-config-version-recorder.js";
+import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
     type CredentialConfigurationRepository,
 } from "./ports/credential-configuration.repository.js";
@@ -33,6 +43,10 @@ import {
     ISSUER_FEDERATION_CONTEXT,
     type IssuerFederationContext,
 } from "./ports/credential-generation-context.js";
+import {
+    ISSUANCE_POLICY_LOOKUP,
+    type IssuancePolicyLookup,
+} from "./ports/issuance-policy-lookup.js";
 import {
     REMOTE_CREDENTIAL_CLAIMS,
     type RemoteCredentialClaims,
@@ -43,6 +57,8 @@ import {
         AttributeProviderModule,
         CredentialConfigModule,
         IssuanceConfigModule,
+        IssuancePolicyModule,
+        SessionModule,
         StatusListModule,
         TrustModule,
         WebhookModule,
@@ -58,17 +74,40 @@ import {
             ) => new ConfiguredIssuerFederationContext(issuance, federation),
         },
         {
+            provide: ISSUANCE_POLICY_LOOKUP,
+            inject: [IssuancePolicyService],
+            useFactory: (policies: IssuancePolicyService) =>
+                new ServiceIssuancePolicyLookup(policies),
+        },
+        {
+            provide: CREDENTIAL_CONFIG_VERSION_RECORDER,
+            inject: [SessionStore],
+            useFactory: (sessions: SessionStore) =>
+                new SessionStoreCredentialConfigVersionRecorder(sessions),
+        },
+        {
             provide: IssueCredential,
             inject: [
                 CREDENTIAL_CONFIGURATION_REPOSITORY,
                 ISSUER_FEDERATION_CONTEXT,
                 CredentialIssuerFormatRegistry,
+                ISSUANCE_POLICY_LOOKUP,
+                CREDENTIAL_CONFIG_VERSION_RECORDER,
             ],
             useFactory: (
                 configs: CredentialConfigurationRepository,
                 federation: IssuerFederationContext,
                 formats: CredentialIssuerFormatRegistry,
-            ) => new IssueCredential(configs, federation, formats),
+                policies: IssuancePolicyLookup,
+                versions: CredentialConfigVersionRecorder,
+            ) =>
+                new IssueCredential(
+                    configs,
+                    federation,
+                    formats,
+                    policies,
+                    versions,
+                ),
         },
         {
             provide: CREDENTIAL_SETTINGS,
@@ -118,6 +157,10 @@ import {
             useExisting: ConfiguredCredentialClaimsProvider,
         },
     ],
-    exports: [CredentialsService, CREDENTIAL_CLAIMS_PROVIDER],
+    exports: [
+        CredentialsService,
+        CREDENTIAL_CLAIMS_PROVIDER,
+        ISSUANCE_POLICY_LOOKUP,
+    ],
 })
 export class CredentialIssuanceModule {}

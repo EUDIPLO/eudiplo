@@ -1,4 +1,7 @@
+import { TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
+import { kmsCatalogueIssues } from "@eudiplo/config-format/kms-catalogue.js";
 import { z } from "zod";
+import { SecretRefSchema } from "../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import {
     booleanField,
     createValidationException,
@@ -6,9 +9,11 @@ import {
     findRefusedEnvPlaceholderIssues,
     optionalTextField,
     resolveEnvPlaceholders,
+    stringOrEnvPlaceholderSchema,
     textField,
     toValidationIssues,
     urlField,
+    type ValidationIssue,
     withMeta,
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { KMS_SIGNING_ALGS } from "../domain/signing-algs.js";
@@ -23,6 +28,36 @@ const secretFields = new WeakSet<z.ZodType>();
 function secretField<T extends z.ZodType>(schema: T): T {
     secretFields.add(schema);
     return schema;
+}
+
+/** What the description of a credential field adds. */
+const NAMES_SECRET =
+    ' In a tenant\'s own provider, `{ "secretRef": "<id>" }` names a secret of the tenant instead.';
+
+/**
+ * A credential: the value, a `${ENV_VAR}` placeholder or a secret reference
+ * (`${env:…}`, `${vault:…}`), or, in a tenant's own provider, a secret of the
+ * tenant (`{ "secretRef": "<id>" }`). The global `kms.json` refuses the
+ * last (`kmsInstanceSecretRefIssues`).
+ */
+function credentialField(description: string, example?: string) {
+    return withMeta(
+        z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]),
+        {
+            description: `${description}${NAMES_SECRET}`,
+            ...(example ? { examples: [example] } : {}),
+        },
+    );
+}
+
+function optionalCredentialField(description: string, example?: string) {
+    return withMeta(
+        z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]).optional(),
+        {
+            description: `${description}${NAMES_SECRET}`,
+            ...(example ? { examples: [example] } : {}),
+        },
+    );
 }
 
 const KMS_PROVIDER_TYPES = [
@@ -49,7 +84,7 @@ export const HttpAuthBearerConfigSchema = z.strictObject({
         examples: ["bearer"],
     }),
     token: secretField(
-        textField(
+        credentialField(
             "Bearer token value. Supports ${ENV_VAR} placeholders.",
             "${KMS_API_KEY}",
         ),
@@ -71,7 +106,7 @@ export const HttpAuthOauth2ConfigSchema = z.strictObject({
         "${KMS_CLIENT_ID}",
     ),
     clientSecret: secretField(
-        textField(
+        credentialField(
             "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.",
             "${KMS_CLIENT_SECRET}",
         ),
@@ -133,6 +168,24 @@ const BaseKmsProviderConfigSchema = z.strictObject({
             "Algorithm used when a key chain is created without one. Must be in algorithms. Defaults to ES256 if allowed, otherwise the first entry of algorithms.",
         examples: ["ES256"],
     }),
+    tenants: withMeta(
+        z
+            .array(
+                z
+                    .string()
+                    .regex(
+                        TENANT_ID_PATTERN,
+                        "Tenant ID must use lowercase letters, digits, '-' and '_', start with a letter or digit and have at most 63 characters.",
+                    ),
+            )
+            .min(1)
+            .optional(),
+        {
+            description:
+                "Only in the global kms.json (the operator's KMS catalogue): IDs of the tenants that may use this provider. Other tenants do not see it. Omit it to let every tenant use the provider. A tenant kms.json cannot set it, a db provider takes none, and the default provider must be usable by every tenant.",
+            examples: [["tenant-a", "tenant-b"]],
+        },
+    ),
 });
 
 export const DbKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
@@ -152,7 +205,7 @@ export const VaultKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${VAULT_URL}",
     ),
     vaultToken: secretField(
-        textField(
+        credentialField(
             "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.",
             "${VAULT_TOKEN}",
         ),
@@ -173,7 +226,7 @@ export const AwsKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${AWS_ACCESS_KEY_ID}",
     ),
     secretAccessKey: secretField(
-        optionalTextField(
+        optionalCredentialField(
             "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
             "${AWS_SECRET_ACCESS_KEY}",
         ),
@@ -194,11 +247,17 @@ export const Pkcs11KmsConfigSchema = BaseKmsProviderConfigSchema.extend({
             "Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.",
         examples: ["${PKCS11_SLOT}"],
     }),
+    // Only the global kms.json holds a pkcs11 provider, so its PIN never names
+    // a secret of a tenant, and the description does not offer it. The schema
+    // still accepts `{ "secretRef" }`: development builds between #1809 and
+    // #1808 let a tenant store a pkcs11 provider whose PIN names a secret, and
+    // such a provider must still load (blocked) instead of failing the tenant.
     pin: secretField(
-        textField(
-            "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
-            "${PKCS11_PIN}",
-        ),
+        withMeta(z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]), {
+            description:
+                "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
+            examples: ["${PKCS11_PIN}"],
+        }),
     ),
     readOnly: booleanField(
         "Open the PKCS#11 session in read-only mode. Defaults to false.",
@@ -243,7 +302,7 @@ const CscAuthorizeAuthDataSchema = z.strictObject({
         "PIN",
     ),
     value: secretField(
-        textField(
+        credentialField(
             "Authentication factor value sent to CSC credentials/authorize.",
             "123456",
         ),
@@ -268,7 +327,7 @@ export const CscKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${CSC_CLIENT_ID}",
     ),
     clientSecret: secretField(
-        textField(
+        credentialField(
             "OAuth2 client secret. Supports ${ENV_VAR} placeholders.",
             "${CSC_CLIENT_SECRET}",
         ),
@@ -298,7 +357,7 @@ export const CscKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "1.2.840.10045.4.3.2",
     ),
     sad: secretField(
-        optionalTextField(
+        optionalCredentialField(
             "Static SAD token. If set, the adapter sends it directly in signatures/signHash requests.",
         ),
     ),
@@ -386,6 +445,10 @@ export const KmsConfigSchema = z
             }
         }
 
+        for (const issue of kmsCatalogueIssues(config)) {
+            ctx.addIssue({ code: "custom", ...issue });
+        }
+
         if (
             config.defaultProvider !== undefined &&
             !providerIds.has(config.defaultProvider)
@@ -454,40 +517,98 @@ export function parseRawKmsConfig(
     return parsed.data;
 }
 
+/** What {@link checkKmsConfig} finds in a KMS configuration as written. */
+export interface KmsConfigCheck {
+    /** The configuration, when it fits the schema. */
+    config?: KmsConfig;
+    /** Why it does not fit the schema. */
+    schema: ValidationIssue[];
+    /** Every refused variable, and every unset one it may use. */
+    variables: ValidationIssue[];
+}
+
+/**
+ * Check a KMS configuration as written, without resolving anything. The
+ * variables are those of the parsed configuration, or of the input as it is
+ * when it does not fit the schema, so that both are reported at once.
+ *
+ * @param refuse the reason the configuration may not use a variable, or
+ * undefined when it may. A refused variable is never read.
+ */
+export function checkKmsConfig(
+    input: unknown,
+    refuse: (variableName: string) => string | undefined,
+): KmsConfigCheck {
+    const parsed = KmsConfigSchema.safeParse(input);
+    const checked = parsed.success ? parsed.data : input;
+    return {
+        config: parsed.success ? parsed.data : undefined,
+        schema: parsed.success ? [] : toValidationIssues(parsed.error.issues),
+        variables: [
+            ...findRefusedEnvPlaceholderIssues(checked, refuse),
+            // A refused variable is reported as refused, and never read.
+            ...findMissingEnvPlaceholderIssues(
+                checked,
+                [],
+                (name) => refuse(name) !== undefined,
+            ),
+        ],
+    };
+}
+
+/**
+ * The `400` for a KMS configuration with `issues`, naming each of them once
+ * and the unset variables in one list, so that one attempt shows all.
+ */
+export function kmsConfigIssuesException(
+    source: string,
+    issues: ValidationIssue[],
+) {
+    const missing = issues.filter(
+        (issue) => issue.code === "missing_environment_variable",
+    );
+    const missingVariables = [
+        ...new Set(
+            missing
+                .map((issue) => issue.message.match(/'([^']+)'/)?.[1])
+                .filter((value): value is string => value !== undefined),
+        ),
+    ];
+    const messages = [
+        ...new Set(
+            issues
+                .filter((issue) => !missing.includes(issue))
+                .map((issue) => issue.message),
+        ),
+        ...(missingVariables.length > 0
+            ? [`Missing environment variables: ${missingVariables.join(", ")}`]
+            : []),
+    ];
+    return createValidationException(
+        issues,
+        `${source}: ${messages.join("; ")}`,
+    );
+}
+
 /**
  * Validate a KMS configuration and replace its `${VAR}` placeholders with
  * the values of the environment.
  *
  * @param refuse the reason the configuration may not use a variable, or
  * undefined when it may. A refused variable is never read.
+ * @throws BadRequestException with the schema's issues when it does not fit
+ * the schema, else naming every refused and unset variable at once.
  */
 export function parseResolvedKmsConfig(
     input: unknown,
     source: string,
     refuse: (variableName: string) => string | undefined,
 ): KmsConfig {
-    const raw = parseRawKmsConfig(input, source);
-    const refusedIssues = findRefusedEnvPlaceholderIssues(raw, refuse);
-    if (refusedIssues.length > 0) {
-        throw createValidationException(
-            refusedIssues,
-            `${source}: ${[...new Set(refusedIssues.map((issue) => issue.message))].join("; ")}`,
-        );
-    }
-    const missingEnvIssues = findMissingEnvPlaceholderIssues(raw);
-    if (missingEnvIssues.length > 0) {
-        const missingVariables = [
-            ...new Set(
-                missingEnvIssues
-                    .map((issue) => issue.message.match(/'([^']+)'/)?.[1])
-                    .filter((value): value is string => value !== undefined),
-            ),
-        ];
-        throw createValidationException(
-            missingEnvIssues,
-            `${source}: Missing environment variables: ${missingVariables.join(", ")}`,
-        );
-    }
+    const { config: raw, schema, variables } = checkKmsConfig(input, refuse);
+    // The schema first, alone: a plan reports such a file as invalid, not as
+    // one with a refused placeholder (KmsTenantConfigService.refusedSetting).
+    if (!raw) throw createValidationException(schema, source);
+    if (variables.length > 0) throw kmsConfigIssuesException(source, variables);
 
     const resolved = resolveEnvPlaceholders(raw);
     const parsed = KmsConfigSchema.safeParse(resolved);

@@ -16,10 +16,7 @@ import {
     chainCa,
 } from "../../../../../test/trust/certificate-chain.fixture.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
-import {
-    InvalidStatusListTokenError,
-    StatusListVerifierService,
-} from "../../../../trust/status-list-verifier.service.js";
+import { StatusListVerifierService } from "../../../../trust/status-list-verifier.service.js";
 import {
     ServiceTypeIdentifiers,
     type VerifierOptions,
@@ -126,6 +123,7 @@ function credential(
 function statusList(
     signer: Issuer,
     {
+        bits = 1,
         list = new Uint8Array(16),
         lst = deflateSync(list),
         sub = STATUS_URI,
@@ -134,6 +132,7 @@ function statusList(
         exp,
         x5c,
     }: {
+        bits?: 1 | 2;
         list?: Uint8Array;
         lst?: Uint8Array;
         sub?: string;
@@ -157,7 +156,7 @@ function statusList(
             ...(nbf === undefined ? {} : { nbf }),
             ...(exp === undefined ? {} : { exp }),
             ttl: 300,
-            status_list: { bits: 1, lst: b64url(lst) },
+            status_list: { bits, lst: b64url(lst) },
         },
     );
 }
@@ -239,7 +238,7 @@ async function setupX509(
             matchedEntity: { issuanceServiceType },
             pidIssuer,
         }),
-        verifyStatusListSignature: vi.fn().mockResolvedValue(true),
+        checkStatusListSignature: vi.fn().mockResolvedValue({ verified: true }),
     };
     const statusLists = new StatusListVerifierService({} as any);
     vi.spyOn(statusLists, "getStatusListJwt").mockResolvedValue(
@@ -274,6 +273,21 @@ async function setupX509(
             } as VerifierOptions,
         );
     return { verify, now, logger };
+}
+
+/**
+ * Expects the verification to fail with `failureType`, the code the session
+ * and the relying party get, and a verbose reason matching `reason`.
+ */
+async function expectFailure(
+    result: Promise<unknown>,
+    failureType: string,
+    reason: string | RegExp,
+) {
+    const error = await result.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SdJwtVerificationError);
+    expect(error).toMatchObject({ failureType });
+    expect((error as SdJwtVerificationError).verboseReason).toMatch(reason);
 }
 
 describe("SdjwtvcverifierService status reference", () => {
@@ -413,8 +427,26 @@ describe("SdjwtvcverifierService status reference", () => {
                 await statusList(issuer, { list }),
             );
 
-            await expect(verify(reference, { failClosed })).rejects.toThrow(
-                "Status is not valid",
+            // A revocation, reported as for an mDOC.
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "credential_revoked",
+                `Status is not valid: status 1 at index 7 of ${STATUS_URI}`,
+            );
+        });
+
+        it("rejects a credential its status list suspends", async () => {
+            const { verify, issuer, getStatusListJwt } = await setup();
+            const list = new Uint8Array(32);
+            list[1] = 0b1000_0000; // idx 7 with 2 bits: 0x02, SUSPENDED
+            getStatusListJwt.mockResolvedValue(
+                await statusList(issuer, { bits: 2, list }),
+            );
+
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "credential_suspended",
+                `Status is not valid: status 2 at index 7 of ${STATUS_URI}`,
             );
         });
 
@@ -424,7 +456,9 @@ describe("SdjwtvcverifierService status reference", () => {
                 await statusList(await createIssuer()),
             );
 
-            await expect(verify(reference, { failClosed })).rejects.toThrow(
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "signature_invalid",
                 "Status List JWT verification failed",
             );
         });
@@ -435,7 +469,9 @@ describe("SdjwtvcverifierService status reference", () => {
                 await statusList(issuer, { sub: `${STATUS_URI}/other` }),
             );
 
-            await expect(verify(reference, { failClosed })).rejects.toThrow(
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "verification_error",
                 "does not match the status list URI",
             );
         });
@@ -443,12 +479,14 @@ describe("SdjwtvcverifierService status reference", () => {
         it("rejects an index outside the list", async () => {
             const { verify } = await setup();
 
-            await expect(
+            await expectFailure(
                 verify(
                     { status_list: { uri: STATUS_URI, idx: 128 } },
                     { failClosed },
                 ),
-            ).rejects.toThrow("outside the list");
+                "verification_error",
+                "outside the list",
+            );
         });
 
         it("accepts a status list that expired within the clock skew", async () => {
@@ -475,7 +513,9 @@ describe("SdjwtvcverifierService status reference", () => {
                     await statusList(issuer, claims),
                 );
 
-                await expect(verify(reference, { failClosed })).rejects.toThrow(
+                await expectFailure(
+                    verify(reference, { failClosed }),
+                    "verification_error",
                     "Status List JWT verification failed",
                 );
             },
@@ -489,7 +529,9 @@ describe("SdjwtvcverifierService status reference", () => {
                 }),
             );
 
-            await expect(verify(reference, { failClosed })).rejects.toThrow(
+            await expectFailure(
+                verify(reference, { failClosed }),
+                "verification_error",
                 /expired/,
             );
         });
@@ -534,10 +576,13 @@ describe("SdjwtvcverifierService status reference", () => {
 
                 // Decompression stopped at the limit, and the library, which
                 // turns every status into a number, never saw the list.
-                expect(error).toBeInstanceOf(InvalidStatusListTokenError);
-                expect((error as Error).message).toContain(
-                    `at most ${16 * 1024 * 1024} bytes`,
-                );
+                expect(error).toBeInstanceOf(SdJwtVerificationError);
+                expect(error).toMatchObject({
+                    failureType: "verification_error",
+                    verboseReason: expect.stringContaining(
+                        `at most ${16 * 1024 * 1024} bytes`,
+                    ),
+                });
                 expect(libraryDecompress).not.toHaveBeenCalled();
             },
         );
@@ -549,9 +594,12 @@ describe("SdjwtvcverifierService status reference", () => {
                 .mockResolvedValueOnce(await statusList(issuer));
             const reference = { status_list: { uri: STATUS_URI, idx: 7 } };
 
-            await expect(verify(reference)).rejects.toBeInstanceOf(
-                InvalidStatusListTokenError,
-            );
+            await expect(verify(reference)).rejects.toMatchObject({
+                failureType: "verification_error",
+                verboseReason: expect.stringContaining(
+                    "cannot be decompressed",
+                ),
+            });
             await expect(verify(reference)).resolves.toMatchObject({
                 payload: { given_name: "Erika" },
             });
@@ -841,7 +889,9 @@ describe("SdjwtvcverifierService x5c length limit", () => {
                 }),
             );
 
-            await expect(verify(1, failClosed)).rejects.toThrow(
+            await expectFailure(
+                verify(1, failClosed),
+                "verification_error",
                 /Status List JWT verification failed/,
             );
             expect(logger.warn).toHaveBeenCalledWith(

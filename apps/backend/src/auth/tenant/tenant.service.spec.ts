@@ -1,4 +1,10 @@
+import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ConfigMigrationService } from "../../platform/config-portability/config-migration.service.js";
+import { ConfigResourceRegistry } from "../../platform/config-portability/config-resource.registry.js";
+import { TenantVariableNamespaceRegistry } from "../../platform/secrets/application/tenant-variable-namespaces.js";
+import { TenantVariablePrefixTaken } from "./domain/tenant-data.js";
 import { TenantEntity } from "./entities/tenant.entity.js";
 import { TenantService } from "./tenant.service.js";
 
@@ -51,6 +57,9 @@ describe("TenantService updates", () => {
             {} as never,
             {} as never,
             keyChains as never,
+            {} as never,
+            {} as never,
+            new TenantVariableNamespaceRegistry(),
         );
     });
 
@@ -174,10 +183,262 @@ describe("TenantService setupTenant", () => {
                 {} as never,
                 {} as never,
                 {} as never,
+                {} as never,
+                {} as never,
+                new TenantVariableNamespaceRegistry(),
             );
 
             await expect(service.setupTenant(tenantId)).resolves.toBe(false);
             expect(repository.findActive).not.toHaveBeenCalled();
         },
     );
+});
+
+describe("TenantService variable prefixes", () => {
+    let namespaces: TenantVariableNamespaceRegistry;
+    let repository: {
+        list: ReturnType<typeof vi.fn>;
+        save: ReturnType<typeof vi.fn>;
+        findById: ReturnType<typeof vi.fn>;
+        delete: ReturnType<typeof vi.fn>;
+    };
+    let service: TenantService;
+    /** The stored tenants, as the database holds them. */
+    let stored: Map<string, { id: string }>;
+
+    beforeEach(() => {
+        namespaces = new TenantVariableNamespaceRegistry();
+        stored = new Map([
+            ["acme-shop", { id: "acme-shop" }],
+            ["beta", { id: "beta" }],
+        ]);
+        repository = {
+            list: vi.fn(async () => [...stored.values()]),
+            save: vi.fn(async (tenant: { id: string }) => {
+                stored.set(tenant.id, tenant);
+                return tenant;
+            }),
+            findById: vi.fn(async (id: string) => stored.get(id) ?? null),
+            delete: vi.fn(async (id: string) => {
+                stored.delete(id);
+            }),
+        };
+        service = new TenantService(
+            {} as never,
+            {} as never,
+            {} as never,
+            repository as never,
+            {
+                getUpDownCounter: vi.fn(() => ({ add: vi.fn() })),
+            } as never,
+            { deleteByTenant: vi.fn(async () => undefined) } as never,
+            { registerTenantSetup: vi.fn() } as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            {} as never,
+            namespaces,
+        );
+        vi.spyOn(
+            service as unknown as { setUpTenant: () => Promise<void> },
+            "setUpTenant",
+        ).mockResolvedValue(undefined);
+    });
+
+    test("loads the tenants into the registry when the module starts", async () => {
+        await service.onModuleInit();
+
+        expect(namespaces.prefix("acme-shop")).toBe("EUDIPLO_ACME_SHOP__");
+        expect(namespaces.sharingPrefix("acme_shop")).toBe("acme-shop");
+    });
+
+    test("logs two stored tenants that share a prefix once, and gives neither one", async () => {
+        repository.list.mockResolvedValueOnce([
+            { id: "acme_shop" },
+            { id: "acme-shop" },
+        ]);
+        const error = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            await service.onModuleInit();
+
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(error.mock.calls[0][0]).toContain(
+                "Tenants 'acme-shop' and 'acme_shop' map to the same variable prefix",
+            );
+            expect(namespaces.prefix("acme-shop")).toBeUndefined();
+            expect(namespaces.prefix("acme_shop")).toBeUndefined();
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    test("refuses with 409 a tenant whose ID maps to another tenant's prefix, and saves nothing", async () => {
+        await service.onModuleInit();
+
+        const created = service.createTenant({ id: "acme_shop" } as never);
+
+        await expect(created).rejects.toBeInstanceOf(TenantVariablePrefixTaken);
+        await expect(
+            service.createTenant({ id: "acme_shop" } as never),
+        ).rejects.toThrow(
+            "Tenant ID 'acme_shop' maps to the same variable prefix as the tenant 'acme-shop'",
+        );
+        expect(repository.save).not.toHaveBeenCalled();
+        expect(namespaces.prefix("acme-shop")).toBe("EUDIPLO_ACME_SHOP__");
+    });
+
+    test("keeps the registry current when tenants are created and deleted", async () => {
+        await service.onModuleInit();
+
+        await service.createTenant({ id: "gamma" } as never);
+        expect(namespaces.prefix("gamma")).toBe("EUDIPLO_GAMMA__");
+        // Creating the same tenant again is no conflict with itself.
+        await expect(
+            service.createTenant({ id: "gamma" } as never),
+        ).resolves.toBeDefined();
+        await expect(
+            service.createTenant({ id: "gamma-" } as never),
+        ).rejects.toThrow(TenantVariablePrefixTaken);
+
+        await service.deleteTenant("acme-shop");
+        await expect(
+            service.createTenant({ id: "acme_shop" } as never),
+        ).resolves.toBeDefined();
+        expect(namespaces.prefix("acme_shop")).toBe("EUDIPLO_ACME_SHOP__");
+    });
+
+    test("refuses a tenant that another replica created, which this registry does not know", async () => {
+        await service.onModuleInit();
+        // Created through another replica after this one started.
+        stored.set("gamma-delta", { id: "gamma-delta" });
+
+        await expect(
+            service.createTenant({ id: "gamma_delta" } as never),
+        ).rejects.toThrow(
+            "Tenant ID 'gamma_delta' maps to the same variable prefix as the tenant 'gamma-delta'",
+        );
+        expect(stored.has("gamma_delta")).toBe(false);
+    });
+
+    test("creates an existing tenant of a pair from before 11.0 again without a conflict", async () => {
+        stored.set("Acme", { id: "Acme" });
+        stored.set("acme", { id: "acme" });
+        await service.onModuleInit();
+
+        await expect(
+            service.createTenant({ id: "acme" } as never),
+        ).resolves.toBeDefined();
+        expect(repository.delete).not.toHaveBeenCalled();
+        // Neither gets variables while both exist.
+        expect(namespaces.prefix("acme")).toBeUndefined();
+    });
+
+    test("removes a new tenant again when a colliding one was created at the same time", async () => {
+        await service.onModuleInit();
+        // The colliding tenant is stored while this create saves its own.
+        repository.save.mockImplementationOnce(
+            async (tenant: { id: string }) => {
+                stored.set("delta-x", { id: "delta-x" });
+                stored.set(tenant.id, tenant);
+                return tenant;
+            },
+        );
+
+        await expect(
+            service.createTenant({ id: "delta_x" } as never),
+        ).rejects.toBeInstanceOf(TenantVariablePrefixTaken);
+        expect(stored.has("delta_x")).toBe(false);
+        expect(stored.has("delta-x")).toBe(true);
+        expect(namespaces.prefix("delta_x")).toBe("EUDIPLO_DELTA_X__");
+    });
+});
+
+describe("TenantService info.json secret fields", () => {
+    const service = new TenantService(
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { getUpDownCounter: vi.fn(() => ({ add: vi.fn() })) } as never,
+        {} as never,
+        { registerTenantSetup: vi.fn() } as never,
+        {} as never,
+        {} as never,
+        new ConfigMigrationService(new ConfigResourceRegistry()),
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        new TenantVariableNamespaceRegistry(),
+    );
+    const upgrade = (spec: Record<string, unknown>) =>
+        (
+            Reflect.get(service, "upgradeTenantConfig") as (
+                tenantId: string,
+                raw: string,
+            ) => { spec: Record<string, any> }
+        ).call(
+            service,
+            "acme",
+            JSON.stringify({
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec,
+            }),
+        ).spec;
+    const publication = (secretAccessKey: string) => ({
+        type: "s3",
+        endpoint: "https://s3.example.com",
+        region: "eu-central-1",
+        bucket: "status-lists",
+        accessKeyId: "AKIA",
+        secretAccessKey,
+    });
+
+    test("reads a whole ${NAME} secret access key as the reference ${env:NAME}", () => {
+        expect(
+            upgrade({
+                name: "Acme ${EUDIPLO_ACME__NAME}",
+                statusListPublication: publication("${EUDIPLO_X__S3}"),
+            }),
+        ).toMatchObject({
+            // Only the secret field: info.json resolves no other variable.
+            name: "Acme ${EUDIPLO_ACME__NAME}",
+            statusListPublication: { secretAccessKey: "${env:EUDIPLO_X__S3}" },
+        });
+    });
+
+    test("keeps the escaped form $${NAME} as text", () => {
+        expect(
+            upgrade({
+                name: "Acme $${EUDIPLO_ACME__NAME}",
+                statusListPublication: publication("$${EUDIPLO_X__S3}"),
+            }),
+        ).toMatchObject({
+            name: "Acme ${EUDIPLO_ACME__NAME}",
+            statusListPublication: { secretAccessKey: "${EUDIPLO_X__S3}" },
+        });
+    });
+
+    test("refuses a default in the secret access key, without the default", () => {
+        let message = "";
+        try {
+            upgrade({
+                name: "Acme",
+                statusListPublication: publication(
+                    "${EUDIPLO_ACME__S3:s3-default-secret}",
+                ),
+            });
+        } catch (error) {
+            message = (error as Error).message;
+        }
+        expect(message).toBe(
+            "spec.statusListPublication.secretAccessKey: ${EUDIPLO_ACME__S3} in a secret field is read when it is used and has no default; set EUDIPLO_ACME__S3 instead of a default, or write the value",
+        );
+    });
 });

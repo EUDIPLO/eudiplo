@@ -64,7 +64,7 @@ describe("config plan / import with a tenant folder", () => {
             installationMethod: "npm",
             env: {
                 EUDIPLO_TOKEN: "test-token",
-                PORTAL_SECRET: "s3cr3t-value",
+                EUDIPLO_ACME__PORTAL_SECRET: "s3cr3t-value",
             },
             stdout: {
                 write: (chunk: string) => {
@@ -83,9 +83,11 @@ describe("config plan / import with a tenant folder", () => {
             ),
         };
         await writeConfig(join(tenant, "info.json"), { name: "Acme" });
+        // A placeholder outside a secret field: the CLI fills it in from
+        // --allow-env.
         await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
-            secret: "${PORTAL_SECRET}",
+            description: "${EUDIPLO_ACME__PORTAL_SECRET}",
             roles: ["issuance:manage"],
         });
         await mkdir(join(tenant, "images"));
@@ -108,7 +110,7 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { "allow-env": "PORTAL_SECRET" },
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
             },
             context,
         );
@@ -130,7 +132,7 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { "allow-env": "PORTAL_SECRET" },
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
             },
             context,
         );
@@ -150,7 +152,7 @@ describe("config plan / import with a tenant folder", () => {
         ]);
         expect(bundle.documents[1].spec).toMatchObject({
             clientId: "portal",
-            secret: "s3cr3t-value",
+            description: "s3cr3t-value",
         });
         expect(bundle.assets.map((asset) => asset.path)).toEqual([
             "images/logo.png",
@@ -170,7 +172,7 @@ describe("config plan / import with a tenant folder", () => {
                     positionals: ["acme"],
                     flags: {
                         output: "plan.json",
-                        "allow-env": "PORTAL_SECRET",
+                        "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
                     },
                 },
                 context,
@@ -182,7 +184,10 @@ describe("config plan / import with a tenant folder", () => {
                 config,
                 {
                     positionals: ["acme"],
-                    flags: { plan: "plan.json", "allow-env": "PORTAL_SECRET" },
+                    flags: {
+                        plan: "plan.json",
+                        "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+                    },
                 },
                 context,
             );
@@ -222,7 +227,7 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { "allow-env": "PORTAL_SECRET" },
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
             },
             context,
         );
@@ -280,7 +285,10 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { format: "text", "allow-env": "PORTAL_SECRET" },
+                flags: {
+                    format: "text",
+                    "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+                },
             },
             context,
         );
@@ -303,7 +311,10 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { format: "text", "allow-env": "PORTAL_SECRET" },
+                flags: {
+                    format: "text",
+                    "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+                },
             },
             context,
         );
@@ -325,7 +336,10 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { format: "text", "allow-env": "PORTAL_SECRET" },
+                flags: {
+                    format: "text",
+                    "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+                },
             },
             context,
         );
@@ -340,12 +354,12 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("sends the folder as a file: the escaped form stays and a filled-in value is escaped", async () => {
-        context.env.PORTAL_SECRET = "pa${NOT_A_PLACEHOLDER}ss";
+        context.env.EUDIPLO_ACME__PORTAL_SECRET = "pa${NOT_A_PLACEHOLDER}ss";
         await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
-            secret: "${PORTAL_SECRET}",
-            // Text an export wrote in its escaped form.
-            description: "Portal $${PORTAL_SECRET}",
+            // A placeholder, then text an export wrote in its escaped form.
+            description:
+                "${EUDIPLO_ACME__PORTAL_SECRET} / Portal $${EUDIPLO_ACME__PORTAL_SECRET}",
             roles: ["issuance:manage"],
         });
 
@@ -354,7 +368,7 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { "allow-env": "PORTAL_SECRET" },
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
             },
             context,
         );
@@ -363,8 +377,8 @@ describe("config plan / import with a tenant folder", () => {
         const bundle = await sentBundle(bundleCalls(context)[0][1]);
         // The API reads `$${` as `${`, so neither value is a placeholder there.
         expect(bundle.documents[1].spec).toMatchObject({
-            secret: "pa$${NOT_A_PLACEHOLDER}ss",
-            description: "Portal $${PORTAL_SECRET}",
+            description:
+                "pa$${NOT_A_PLACEHOLDER}ss / Portal $${EUDIPLO_ACME__PORTAL_SECRET}",
         });
     });
 
@@ -407,7 +421,7 @@ describe("config plan / import with a tenant folder", () => {
                 config,
                 {
                     positionals: ["bundle.json"],
-                    flags: { "allow-env": "PORTAL_SECRET" },
+                    flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
                 },
                 context,
             ),
@@ -427,7 +441,10 @@ describe("config plan / import with a tenant folder", () => {
         const code = await runPortabilityCommand(
             "plan",
             config,
-            { positionals: ["acme"], flags: { "allow-env": "PORTAL_SECRET" } },
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
             context,
         );
 
@@ -457,7 +474,10 @@ describe("config plan / import with a tenant folder", () => {
         const code = await runPortabilityCommand(
             "plan",
             config,
-            { positionals: ["acme"], flags: { "allow-env": "PORTAL_SECRET" } },
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
             context,
         );
 
@@ -475,7 +495,10 @@ describe("config plan / import with a tenant folder", () => {
         const code = await runPortabilityCommand(
             "plan",
             config,
-            { positionals: ["acme"], flags: { "allow-env": "PORTAL_SECRET" } },
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
             context,
         );
 
@@ -498,7 +521,7 @@ describe("config plan / import with a tenant folder", () => {
                 positionals: ["acme"],
                 flags: {
                     "plan-fingerprint": fingerprint,
-                    "allow-env": "PORTAL_SECRET",
+                    "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
                 },
             },
             context,
@@ -531,7 +554,7 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("masks a filled-in value that contains ${, also in its escaped form", async () => {
-        context.env.PORTAL_SECRET = "pa${NOT_A_PLACEHOLDER}ss";
+        context.env.EUDIPLO_ACME__PORTAL_SECRET = "pa${NOT_A_PLACEHOLDER}ss";
         const leaky = {
             ...plan,
             items: [
@@ -556,17 +579,20 @@ describe("config plan / import with a tenant folder", () => {
         await runPortabilityCommand(
             "plan",
             config,
-            { positionals: ["acme"], flags: { "allow-env": "PORTAL_SECRET" } },
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
             context,
         );
 
         const [change] = JSON.parse(output.stdout).items[0].changes;
-        expect(change.before).toBe("Stored ${PORTAL_SECRET}");
-        expect(change.after).toBe("Now ${PORTAL_SECRET}");
+        expect(change.before).toBe("Stored ${EUDIPLO_ACME__PORTAL_SECRET}");
+        expect(change.after).toBe("Now ${EUDIPLO_ACME__PORTAL_SECRET}");
     });
 
     it("keeps a placeholder that --allow-env does not name for the server, without its value", async () => {
-        // PORTAL_SECRET is set, but the folder may not read it.
+        // EUDIPLO_ACME__PORTAL_SECRET is set, but the folder may not read it.
         const code = await runPortabilityCommand(
             "plan",
             config,
@@ -578,15 +604,154 @@ describe("config plan / import with a tenant folder", () => {
         // that resource with SECRET_REQUIRED, so the CLI does not stop here.
         expect(code).toBe(0);
         expect(output.stderr).toContain(
-            "clients/portal.json /spec/secret: Unresolved placeholder ${PORTAL_SECRET}",
+            "clients/portal.json /spec/description: Unresolved placeholder ${EUDIPLO_ACME__PORTAL_SECRET}",
         );
         expect(output.stderr).toContain("SECRET_REQUIRED");
         const bundle = await sentBundle(bundleCalls(context)[0][1]);
         expect(bundle.documents[1].spec).toMatchObject({
-            secret: "${PORTAL_SECRET}",
+            description: "${EUDIPLO_ACME__PORTAL_SECRET}",
         });
         expect(output.stderr).toContain("--allow-env");
         expect(output.stderr).not.toContain("s3cr3t-value");
+    });
+
+    it("keeps a whole ${NAME} in a client secret as the reference ${env:NAME}, not filled in from --allow-env", async () => {
+        await writeConfig(join(tenant, "clients", "portal.json"), {
+            clientId: "portal",
+            secret: "${EUDIPLO_ACME__PORTAL_SECRET}",
+            roles: ["issuance:manage"],
+        });
+
+        const code = await runPortabilityCommand(
+            "plan",
+            config,
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
+            context,
+        );
+
+        expect(code).toBe(0);
+        const bundle = await sentBundle(bundleCalls(context)[0][1]);
+        // The backend reads the reference when it uses the secret.
+        expect(bundle.documents[1].spec).toMatchObject({
+            secret: "${env:EUDIPLO_ACME__PORTAL_SECRET}",
+        });
+        expect(output.stderr).not.toContain("Unresolved placeholder");
+        expect(output.stdout + output.stderr).not.toContain("s3cr3t-value");
+    });
+
+    it("keeps a whole ${NAME} in a key chain's d, a kms.json credential and the publication key of info.json as references, not filled in from --allow-env", async () => {
+        context.env.EUDIPLO_ACME__KEY_D = "private-key-value";
+        context.env.EUDIPLO_ACME__VAULT_TOKEN = "vault-token-value";
+        context.env.EUDIPLO_ACME__STATUS_SECRET = "status-secret-value";
+        await writeConfig(join(tenant, "info.json"), {
+            name: "Acme",
+            statusListPublication: {
+                type: "s3",
+                endpoint: "https://s3.eu-central-1.amazonaws.com",
+                region: "eu-central-1",
+                bucket: "status",
+                accessKeyId: "AKIAEXAMPLE",
+                secretAccessKey: "${EUDIPLO_ACME__STATUS_SECRET}",
+                publicBaseUrl: "https://status.example.com",
+            },
+        });
+        await writeJson(join(tenant, "kms.json"), {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: "${EUDIPLO_ACME__VAULT_TOKEN}",
+                },
+            ],
+        });
+        await writeConfig(join(tenant, "key-chains", "status.json"), {
+            id: "status",
+            usageType: "statusList",
+            keySource: {
+                type: "private-jwk",
+                jwk: {
+                    crv: "P-256",
+                    kty: "EC",
+                    x: "sSdNHYiCOK0E8lNE9rUQLUN3MbVeDnxjRwVwRiI9BqY",
+                    y: "xRP83r38x_MYGsteGhUW25Q0XVXA-ZRXlP38a8URPDg",
+                    alg: "ES256",
+                    d: "${EUDIPLO_ACME__KEY_D}",
+                },
+            },
+        });
+
+        const code = await runPortabilityCommand(
+            "plan",
+            config,
+            {
+                positionals: ["acme"],
+                flags: {
+                    "allow-env":
+                        "EUDIPLO_ACME__PORTAL_SECRET,EUDIPLO_ACME__KEY_D,EUDIPLO_ACME__VAULT_TOKEN,EUDIPLO_ACME__STATUS_SECRET",
+                },
+            },
+            context,
+        );
+
+        expect(code).toBe(0);
+        const bundle = await sentBundle(bundleCalls(context)[0][1]);
+        const spec = (schema: string) =>
+            bundle.documents.find((document) =>
+                String(document.$schema).includes(schema),
+            )?.spec;
+        expect(spec("TenantConfigFile")).toMatchObject({
+            statusListPublication: {
+                secretAccessKey: "${env:EUDIPLO_ACME__STATUS_SECRET}",
+            },
+        });
+        expect(spec("KmsConfigFile")).toMatchObject({
+            providers: [{ vaultToken: "${env:EUDIPLO_ACME__VAULT_TOKEN}" }],
+        });
+        expect(spec("KeyChainConfigFile")).toMatchObject({
+            keySource: { jwk: { d: "${env:EUDIPLO_ACME__KEY_D}" } },
+        });
+        expect(output.stderr).not.toContain("Unresolved placeholder");
+        const sent = JSON.stringify(bundle.documents);
+        for (const value of [
+            "private-key-value",
+            "vault-token-value",
+            "status-secret-value",
+        ]) {
+            expect(sent).not.toContain(value);
+            expect(output.stdout + output.stderr).not.toContain(value);
+        }
+    });
+
+    it("refuses ${NAME:default} in a client secret before sending the folder", async () => {
+        await writeConfig(join(tenant, "clients", "portal.json"), {
+            clientId: "portal",
+            secret: "${EUDIPLO_ACME__PORTAL_SECRET:fallback}",
+            roles: ["issuance:manage"],
+        });
+
+        const code = await runPortabilityCommand(
+            "plan",
+            config,
+            {
+                positionals: ["acme"],
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            },
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(context.fetch).not.toHaveBeenCalled();
+        // The validation report, as JSON by default.
+        expect(output.stdout).toContain(
+            "${EUDIPLO_ACME__PORTAL_SECRET} in a secret field is read when it is used and has no default",
+        );
+        expect(output.stderr).toContain(
+            "Not sent to https://example.test: fix the configuration folder first.",
+        );
     });
 
     it("refuses the CLI's own credentials in --allow-env", async () => {
@@ -596,7 +761,10 @@ describe("config plan / import with a tenant folder", () => {
                 config,
                 {
                     positionals: ["acme"],
-                    flags: { "allow-env": "PORTAL_SECRET,EUDIPLO_TOKEN" },
+                    flags: {
+                        "allow-env":
+                            "EUDIPLO_ACME__PORTAL_SECRET,EUDIPLO_TOKEN",
+                    },
                 },
                 context,
             ),
@@ -628,7 +796,7 @@ describe("config plan / import with a tenant folder", () => {
                     config,
                     {
                         positionals: ["acme"],
-                        flags: { "allow-env": "PORTAL_SECRET" },
+                        flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
                     },
                     context,
                 ),
@@ -652,7 +820,7 @@ describe("config plan / import with a tenant folder", () => {
             config,
             {
                 positionals: ["acme"],
-                flags: { "allow-env": "PORTAL_SECRET" },
+                flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
             },
             context,
         );
@@ -664,7 +832,7 @@ describe("config plan / import with a tenant folder", () => {
     it("never fills in the CLI's own EUDIPLO_* variables", async () => {
         await writeConfig(join(tenant, "clients", "portal.json"), {
             clientId: "portal",
-            secret: "${EUDIPLO_TOKEN}",
+            description: "${EUDIPLO_TOKEN}",
             roles: ["issuance:manage"],
         });
 
@@ -678,7 +846,7 @@ describe("config plan / import with a tenant folder", () => {
         expect(code).toBe(0);
         const bundle = await sentBundle(bundleCalls(context)[0][1]);
         expect(bundle.documents[1].spec).toMatchObject({
-            secret: "${EUDIPLO_TOKEN}",
+            description: "${EUDIPLO_TOKEN}",
         });
         expect(output.stderr).toContain("(not named in --allow-env)");
         expect(output.stdout + output.stderr).not.toContain("test-token");
@@ -707,8 +875,8 @@ describe("config plan / import with a tenant folder", () => {
         );
 
         for (const flags of [
-            { diff: true, "allow-env": "PORTAL_SECRET" },
-            { output: "plan.json", "allow-env": "PORTAL_SECRET" },
+            { diff: true, "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            { output: "plan.json", "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
         ]) {
             output.stdout = "";
             await runPortabilityCommand(
@@ -718,7 +886,9 @@ describe("config plan / import with a tenant folder", () => {
                 context,
             );
             expect(output.stdout).not.toContain("s3cr3t-value");
-            expect(output.stdout).toContain("Secret is ${PORTAL_SECRET} here");
+            expect(output.stdout).toContain(
+                "Secret is ${EUDIPLO_ACME__PORTAL_SECRET} here",
+            );
         }
         const saved = await readFile(join(cwd, "plan.json"), "utf8");
         expect(saved).not.toContain("s3cr3t-value");
@@ -726,14 +896,17 @@ describe("config plan / import with a tenant folder", () => {
     });
 
     it("never masks inside the plan fingerprint", async () => {
-        context.env.PORTAL_SECRET = "bbbbbbbbbbbb";
+        context.env.EUDIPLO_ACME__PORTAL_SECRET = "bbbbbbbbbbbb";
 
         await runPortabilityCommand(
             "plan",
             config,
             {
                 positionals: ["acme"],
-                flags: { output: "plan.json", "allow-env": "PORTAL_SECRET" },
+                flags: {
+                    output: "plan.json",
+                    "allow-env": "EUDIPLO_ACME__PORTAL_SECRET",
+                },
             },
             context,
         );
@@ -758,12 +931,12 @@ describe("config plan / import with a tenant folder", () => {
                 config,
                 {
                     positionals: ["acme"],
-                    flags: { "allow-env": "PORTAL_SECRET" },
+                    flags: { "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
                 },
                 context,
             ),
         ).rejects.toThrow(
-            "EUDIPLO API returned 400: secret ${PORTAL_SECRET} is too short",
+            "EUDIPLO API returned 400: secret ${EUDIPLO_ACME__PORTAL_SECRET} is too short",
         );
     });
 
@@ -786,8 +959,8 @@ describe("config plan / import with a tenant folder", () => {
 
     it("renders a readable plan with --format text and keeps --diff as its alias", async () => {
         for (const flags of [
-            { format: "text", "allow-env": "PORTAL_SECRET" },
-            { diff: true, "allow-env": "PORTAL_SECRET" },
+            { format: "text", "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
+            { diff: true, "allow-env": "EUDIPLO_ACME__PORTAL_SECRET" },
         ]) {
             output.stdout = "";
             await runPortabilityCommand(
@@ -825,14 +998,20 @@ describe("config plan / import with a tenant folder", () => {
         context.env.EUDIPLO_CLI_CONFIG = cliConfig;
 
         const code = await runCli(
-            ["config", "plan", "acme", "--allow-env", "PORTAL_SECRET"],
+            [
+                "config",
+                "plan",
+                "acme",
+                "--allow-env",
+                "EUDIPLO_ACME__PORTAL_SECRET",
+            ],
             context,
         );
 
         expect(code).toBe(0);
         const bundle = await sentBundle(bundleCalls(context)[0][1]);
         expect(bundle.documents[1].spec).toMatchObject({
-            secret: "s3cr3t-value",
+            description: "s3cr3t-value",
         });
     });
 
@@ -872,6 +1051,7 @@ function kindOf(path: string): ConfigResourceKind | undefined {
         return "KeyChainDefaults";
     if (normalized.endsWith("/issuance/issuance.json")) return "IssuanceConfig";
     if (normalized.includes("/clients/")) return "Client";
+    if (normalized.includes("/key-chains/")) return "KeyChain";
     return undefined;
 }
 

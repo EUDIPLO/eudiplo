@@ -7,6 +7,11 @@ import type { Jwk } from "@owf/jose";
 import { decodeJwt } from "jose";
 import { Span, TraceService } from "nestjs-otel";
 import { v4 } from "uuid";
+import { digestOf } from "../../../event-register/domain/digest.js";
+import {
+    EVENT_RECORDER,
+    type EventRecorder,
+} from "../../../event-register/ports/event-recorder.js";
 import type { SessionData as Session } from "../../../session/domain/session-data.js";
 import {
     assertMaintenancePeriodOpen,
@@ -25,6 +30,10 @@ import { ResolveDeferredCredentialRetrieval } from "./application/resolve-deferr
 import { resolveWalletAttestationPolicy } from "./authorization/domain/wallet-attestation-policy.js";
 import { CredentialAccessTokenVerifier } from "./credential-access-token.verifier.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
+import { datasetDigest } from "./domain/deferred-approval.js";
+import { deferredChecks } from "./domain/deferred-checks.js";
+import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
+import type { DeferralCause } from "./domain/deferred-transaction-event.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
 import {
     assertKeyAttestationRequirements,
@@ -46,6 +55,10 @@ import {
     DEFERRED_TRANSACTION_REPOSITORY,
     type DeferredTransactionRepository,
 } from "./ports/deferred-transaction.repository.js";
+import {
+    DEFERRED_TRANSACTION_EVENTS,
+    type DeferredTransactionEvents,
+} from "./ports/deferred-transaction-events.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
 
 /** Lifetime of a deferred transaction. */
@@ -70,12 +83,23 @@ export interface CreateDeferredTransactionParams {
     tenantId: string;
     /** The interval for wallet polling (in seconds) */
     interval?: number;
+    /** Why issuance is deferred; reported with `deferred.pending`. */
+    cause: DeferralCause;
     /** Opaque access-token fingerprint for active-credential batch grouping */
     issuanceSetId?: string;
     /** Key attestation requirements of the requested credential configuration */
     keyAttestationsRequired?: KeyAttestationRequirements;
     /** Whether the credential follows its wallet unit and its maintenance period */
     revokeWithWalletUnit?: boolean;
+    /**
+     * Deferred for approval: the dataset to issue once approved and the
+     * number of approvals it needs. Without it, the transaction waits for
+     * claims from `complete`.
+     */
+    approval?: {
+        claims: Record<string, unknown>;
+        approvalsRequired: number;
+    };
 }
 
 /**
@@ -99,6 +123,9 @@ export class DeferredCredentialService {
         private readonly resolveDeferredCredentialRetrieval: ResolveDeferredCredentialRetrieval,
         private readonly resolveAuthorizedCredentialConfiguration: ResolveAuthorizedCredentialConfiguration,
         private readonly tokenSessions: CorrelateCredentialTokenSession,
+        @Inject(EVENT_RECORDER) private readonly events: EventRecorder,
+        @Inject(DEFERRED_TRANSACTION_EVENTS)
+        private readonly transactionEvents: DeferredTransactionEvents,
     ) {}
 
     /**
@@ -122,6 +149,8 @@ export class DeferredCredentialService {
             issuanceSetId,
             keyAttestationsRequired,
             revokeWithWalletUnit,
+            approval,
+            cause,
         } = params;
 
         this.traceService.getSpan()?.setAttributes({
@@ -133,14 +162,15 @@ export class DeferredCredentialService {
         });
 
         // Without proofs, the credential is bound to no key and no wallet unit.
-        const { holderCnf, walletUnit } = parsedCredentialRequest.proofs
-            ? await this.verifyDeferredProof(
-                  tenantId,
-                  parsedCredentialRequest.proofs,
-                  keyAttestationsRequired,
-                  { revokeWithWalletUnit, session },
-              )
-            : { holderCnf: null, walletUnit: null };
+        const { holderCnf, walletUnit, keyAttested } =
+            parsedCredentialRequest.proofs
+                ? await this.verifyDeferredProof(
+                      tenantId,
+                      parsedCredentialRequest.proofs,
+                      keyAttestationsRequired,
+                      { revokeWithWalletUnit, session },
+                  )
+                : { holderCnf: null, walletUnit: null, keyAttested: false };
 
         const transactionId = v4();
         const expiresAt = new Date();
@@ -148,9 +178,33 @@ export class DeferredCredentialService {
             expiresAt.getHours() + DEFERRED_TRANSACTION_TTL_HOURS,
         );
 
+        const checks = deferredChecks({
+            holderKeyProven: holderCnf !== null,
+            keyAttestationVerified: keyAttested,
+            walletAttestationAccepted: !!session.client_key_jkt,
+            presentedCredentials: session.credentials?.length ?? 0,
+        });
+        const credentialConfigurationId =
+            parsedCredentialRequest.credentialConfigurationId;
         await this.transactions.create({
             transactionId,
             tenantId,
+            checks,
+            ...(approval
+                ? {
+                      claims: approval.claims,
+                      approvalsRequired: approval.approvalsRequired,
+                      datasetDigest: datasetDigest({
+                          credentialConfigurationId,
+                          claims: approval.claims,
+                          holderCnf: holderCnf as Record<
+                              string,
+                              unknown
+                          > | null,
+                      }),
+                      approvals: [],
+                  }
+                : {}),
             sessionId: session.id,
             credentialConfigurationId:
                 parsedCredentialRequest.credentialConfigurationId,
@@ -158,6 +212,28 @@ export class DeferredCredentialService {
             holderCnf: holderCnf as Record<string, unknown> | null,
             walletUnit,
             status: DeferredTransactionStatus.Pending,
+            interval,
+            expiresAt,
+        });
+        await this.events.recordQuietly({
+            tenantId,
+            sessionId: session.id,
+            reference: session.reference ?? null,
+            type: "deferred.pending",
+            details: {
+                transactionId,
+                credentialConfigurationId:
+                    parsedCredentialRequest.credentialConfigurationId,
+            },
+        });
+        await this.transactionEvents.publish({
+            tenantId,
+            sessionId: session.id,
+            transactionId,
+            credentialConfigurationId,
+            change: "pending",
+            changedAt: new Date(),
+            cause,
             interval,
             expiresAt,
         });
@@ -180,7 +256,12 @@ export class DeferredCredentialService {
             CreateDeferredTransactionParams,
             "revokeWithWalletUnit" | "session"
         >,
-    ): Promise<{ holderCnf: Jwk; walletUnit: WalletUnitReference | null }> {
+    ): Promise<{
+        holderCnf: Jwk;
+        walletUnit: WalletUnitReference | null;
+        /** The proof carried a verified key attestation. */
+        keyAttested: boolean;
+    }> {
         if (proofs.values.length !== 1) {
             throw new CredentialRequestException(
                 "invalid_proof",
@@ -262,6 +343,7 @@ export class DeferredCredentialService {
         return {
             holderCnf: holderKeys[0] as Jwk,
             walletUnit: verified.keyAttestation?.walletUnit ?? null,
+            keyAttested: !!verified.keyAttestation,
         };
     }
 
@@ -305,13 +387,17 @@ export class DeferredCredentialService {
     }
 
     /**
-     * Handle deferred credential request.
+     * Handle deferred credential request (OpenID4VCI 1.0 Section 9).
      * Called when wallet polls with transaction_id.
      *
      * @param buildResponse Builds the HTTP response, for example an encrypted
-     * one, from the issued credential. It runs before the transaction is
-     * marked retrieved, so a failure leaves the credential retrievable.
-     * @returns The built response, or throws issuance_pending error
+     * one, from the issued credential or, while the transaction is pending,
+     * from its `transaction_id` and `interval` (Section 9.2). For a credential
+     * it runs before the transaction is marked retrieved, so a failure leaves
+     * the credential retrievable.
+     * @returns The built response; throws `invalid_transaction_id` for an
+     * unknown, foreign, expired or used transaction and
+     * `credential_request_denied` for a failed one (Section 9.3)
      */
     @Span("oid4vci.getDeferredCredentialInternal")
     async getDeferredCredential<T>(
@@ -319,7 +405,7 @@ export class DeferredCredentialService {
         transactionId: string,
         tenantId: string,
         issuerMetadata: IssuerMetadataResult,
-        buildResponse: (credential: string) => Promise<T>,
+        buildResponse: (content: DeferredResponseContent) => Promise<T>,
     ): Promise<T> {
         const issuanceConfig =
             await this.issuanceService.getIssuanceConfiguration(tenantId);
@@ -391,12 +477,19 @@ export class DeferredCredentialService {
                     "The transaction has expired",
                 );
             case "pending":
-                throw new DeferredCredentialException(
-                    "issuance_pending",
-                    "The credential issuance is still pending",
-                    retrieval.interval,
-                );
+                return buildResponse({
+                    kind: "pending",
+                    transactionId: transaction.transactionId,
+                    interval: retrieval.interval,
+                });
+            case "rejected":
             case "failed":
+                // Section 9.3: the issuer can no longer issue the credential,
+                // because it failed or an approver rejected the request.
+                throw new DeferredCredentialException(
+                    "credential_request_denied",
+                    retrieval.message,
+                );
             case "expired":
             case "retrieved":
             case "unavailable":
@@ -405,7 +498,10 @@ export class DeferredCredentialService {
                     retrieval.message,
                 );
             case "ready": {
-                const response = await buildResponse(retrieval.credential);
+                const response = await buildResponse({
+                    kind: "ready",
+                    credential: retrieval.credential,
+                });
                 if (
                     !(await this.transactions.markRetrieved(
                         tenantId,
@@ -417,6 +513,26 @@ export class DeferredCredentialService {
                         "The credential has already been retrieved",
                     );
                 }
+                await this.events.recordQuietly({
+                    tenantId,
+                    sessionId: transaction.sessionId,
+                    type: "deferred.delivered",
+                    details: {
+                        transactionId,
+                        credentialConfigurationId:
+                            transaction.credentialConfigurationId,
+                        credentialDigests: [digestOf(retrieval.credential)],
+                    },
+                });
+                await this.transactionEvents.publish({
+                    tenantId,
+                    sessionId: transaction.sessionId,
+                    transactionId,
+                    credentialConfigurationId:
+                        transaction.credentialConfigurationId,
+                    change: "delivered",
+                    changedAt: new Date(),
+                });
                 return response;
             }
         }

@@ -24,6 +24,11 @@ interface ConfigDocument {
 
 /** A JSON bundle with one webhook endpoint document. */
 function webhookBundle(tenantId: string, document: ConfigDocument) {
+  return documentBundle(tenantId, 'WebhookEndpoint', 'webhook-endpoints', document);
+}
+
+/** A bundle with the one document of `kind`, stored in `folder` of the bundle. */
+function documentBundle(tenantId: string, kind: string, folder: string, document: ConfigDocument) {
   const id = String(document.spec['id']);
   return {
     manifest: {
@@ -34,10 +39,10 @@ function webhookBundle(tenantId: string, document: ConfigDocument) {
       tenant: tenantId,
       resources: [
         {
-          kind: 'WebhookEndpoint',
+          kind,
           id,
           $schema: document.$schema,
-          path: `webhook-endpoints/${id}.json`,
+          path: `${folder}/${id}.json`,
           sha256: createHash('sha256').update(JSON.stringify(document)).digest('hex'),
           ownership: 'unmanaged',
           generation: document.metadata?.generation ?? 1,
@@ -119,9 +124,7 @@ test('downloads a webhook endpoint as a document that imports unchanged', async 
   ]);
 });
 
-test('downloads a key chain with its private key as a document that imports unchanged', async ({
-  page,
-}) => {
+test('downloads a key chain without its private key and says why', async ({ page }) => {
   const tenant = await createTenant('key-download-e2e', 'Key Download E2E', [
     'tenant:admin',
     'issuance:manage',
@@ -131,18 +134,32 @@ test('downloads a key chain with its private key as a document that imports unch
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
   await page.goto(`/keys/${keyChainId}`);
   const downloading = page.waitForEvent('download');
-  await page
-    .getByRole('button', { name: 'Download configuration (includes the private key)' })
-    .click();
+  await page.getByRole('button', { name: 'Download configuration' }).click();
   const download = await downloading;
 
   expect(download.suggestedFilename()).toBe(`${keyChainId}.json`);
   const document = JSON.parse(await readFile(await download.path(), 'utf8')) as ConfigDocument;
   expect(document.$schema).toMatch(/\/KeyChainConfigFile\.schema\.json$/);
-  expect(document.spec).toMatchObject({ id: keyChainId, keySource: { type: 'private-jwk' } });
-  await expect(page.getByText('Configuration downloaded')).toBeVisible();
+  // The backend runs with the default: KEY_CHAIN_PRIVATE_KEY_EXPORT is off.
+  expect(document.spec).toMatchObject({ id: keyChainId, keySource: { type: 'required' } });
+  await expect(page.getByText('The file has no private key')).toBeVisible();
+  await expect(page.getByText('KEY_CHAIN_PRIVATE_KEY_EXPORT is off')).toBeVisible();
 
-  await expectImportsUnchanged(page, await download.path());
+  // An import of the file asks for the key, as the snackbar says.
+  const plan = await fetch(`${api}/api/config-bundles/plan?mode=upsert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tenant.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(documentBundle(tenant.id, 'KeyChain', 'key-chains', document)),
+  });
+  expect(plan.status, await plan.clone().text()).toBe(201);
+  const body = (await plan.json()) as {
+    issues: { code: string }[];
+    items: { issues: { code: string }[] }[];
+  };
+  const codes = [...body.issues, ...body.items.flatMap((item) => item.issues)].map(
+    (issue) => issue.code
+  );
+  expect(codes).toContain('PRIVATE_KEY_REQUIRED');
 });
 
 test('downloads a trust list from the list as a document that imports unchanged', async ({
@@ -230,22 +247,22 @@ test('names the secret references of a download until the snackbar is closed', a
   const { document } = await downloadWebhook(page, 'secured');
 
   const value = (document.spec['auth'] as { config: { value: string } }).config.value;
-  const variable = /^\$\{env:(SECRET_DOWNLOAD_E2E\w*__\w+)\}$/.exec(value)?.[1];
+  const variable = /^\$\{env:(EUDIPLO_SECRET_DOWNLOAD_E2E\w*__\w+)\}$/.exec(value)?.[1];
   expect(
     variable,
-    `the secret is a reference in the tenant's namespace, not ${value}`
+    `the secret is a reference to one of the tenant's own variables, not ${value}`
   ).toBeTruthy();
   expect(JSON.stringify(document)).not.toContain('webhook-secret');
   const snackBar = page.locator('mat-snack-bar-container');
-  await expect(snackBar).toContainText(`environment variables (${variable})`);
-  await expect(snackBar).toContainText('Config Portability');
+  await expect(snackBar).toContainText(`environment variables of this tenant (${variable})`);
+  await expect(snackBar).toContainText("Set them in the backend's environment");
 
   // Real time: page.clock, even installed before the first page, did not end a fixed duration.
   // Past the 3 s plain message, the 5 s minimum and 8 s, it is still there; the unit spec pins
   // `duration: 0`, which also rules out the longer fixed durations up to 15 s.
   await page.waitForTimeout(9000);
   expect(await snackBar.count()).toBe(1);
-  await expect(snackBar).toContainText(`environment variables (${variable})`);
+  await expect(snackBar).toContainText(`environment variables of this tenant (${variable})`);
   await snackBar.getByRole('button', { name: 'Close' }).click();
   await expect(snackBar).toBeHidden();
 });

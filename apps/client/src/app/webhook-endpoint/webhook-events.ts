@@ -16,6 +16,25 @@ export const WEBHOOK_EVENT_OPTIONS: readonly {
   { value: 'credentials.revoked', label: 'Credentials revoked', byDefault: true },
   { value: 'session.fetched', label: 'Session fetched by the wallet', byDefault: false },
   { value: 'session.expired', label: 'Session expired', byDefault: false },
+  {
+    value: 'credentials.status_changed',
+    label: 'Credential status changed (any change, with reason)',
+    byDefault: false,
+  },
+  {
+    value: 'deferred.pending',
+    label: 'Deferred issuance started (with transaction ID)',
+    byDefault: false,
+  },
+  { value: 'deferred.completed', label: 'Deferred credential issued', byDefault: false },
+  { value: 'deferred.failed', label: 'Deferred issuance failed', byDefault: false },
+  { value: 'deferred.approved', label: 'Deferred issuance approved', byDefault: false },
+  { value: 'deferred.rejected', label: 'Deferred issuance rejected', byDefault: false },
+  {
+    value: 'deferred.delivered',
+    label: 'Deferred credential fetched by the wallet',
+    byDefault: false,
+  },
 ];
 
 /** The labels of the default events, for hints. */

@@ -4,12 +4,13 @@ import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsKeyOwnershipService } from "./kms-key-ownership.service.js";
 import { tenantOwnsKmsProvider } from "./kms-tenant-restrictions.js";
 
-const vault = (id: string, vaultToken = "token") =>
+const vault = (id: string, vaultToken = "token", tenants?: string[]) =>
     ({
         id,
         type: "vault",
         vaultUrl: "https://vault.example",
         vaultToken,
+        ...(tenants ? { tenants } : {}),
     }) as KmsConfig["providers"][number];
 
 describe("tenantOwnsKmsProvider", () => {
@@ -47,13 +48,26 @@ describe("tenantOwnsKmsProvider", () => {
     it.each([
         ["no tenant file", null, "kms"],
         ["a provider the file does not define", file(vault("other")), "kms"],
+        // Host-bound: a tenant configuration holds one only as stored before
+        // 11.0, blocked, and its key chains move to the catalogue.
         [
-            "an aws-kms provider on the instance's AWS identity",
+            "a stored aws-kms provider on the instance's AWS identity",
             file({ id: "kms", type: "aws-kms", region: "eu-central-1" }),
             "kms",
         ],
         [
-            "an http provider with the mTLS files of the host",
+            "a stored pkcs11 provider",
+            file({
+                id: "kms",
+                type: "pkcs11",
+                library: "/usr/lib/softhsm/libsofthsm2.so",
+                slot: 0,
+                pin: "1234",
+            }),
+            "kms",
+        ],
+        [
+            "a stored http provider with the mTLS files of the host",
             file({
                 id: "kms",
                 type: "http",
@@ -85,22 +99,23 @@ describe("KmsKeyOwnershipService", () => {
     function setup(options: {
         global?: KmsConfig["providers"];
         stored?: KmsConfig | null;
-        storedThrows?: boolean;
         keyChains?: Array<Record<string, unknown>>;
     }) {
         const find = vi.fn(async () => options.keyChains ?? []);
         const service = new KmsKeyOwnershipService(
             { find } as never,
             {
-                getConfig: () => ({
+                getGlobalConfig: () => ({
                     providers: options.global ?? [vault("shared")],
                 }),
-                getTenantFile: () => {
-                    if (options.storedThrows) {
-                        throw new Error("expected a KmsConfig document");
-                    }
-                    return options.stored ?? null;
-                },
+                getCatalogue: (tenantId: string) => ({
+                    providers: (options.global ?? [vault("shared")]).filter(
+                        (provider) =>
+                            !provider.tenants ||
+                            provider.tenants.includes(tenantId),
+                    ),
+                }),
+                getTenantFile: async () => options.stored ?? null,
             } as never,
         );
         return { service, find };
@@ -238,7 +253,7 @@ describe("KmsKeyOwnershipService", () => {
             ).resolves.toContain("'any' is not a key of this tenant");
         });
 
-        it("refuses a key on a tenant provider that uses the instance's identity", async () => {
+        it("refuses a key on a provider stored before 11.0 that uses the instance's identity", async () => {
             const { service } = setup({
                 global: [],
                 stored: {
@@ -368,17 +383,60 @@ describe("KmsKeyOwnershipService", () => {
             ).resolves.toContain("KMS provider 'mine'");
         });
 
-        it("lets the tenant replace a stored file that is no KMS configuration", async () => {
-            const { service, find } = setup({
-                stored,
-                storedThrows: true,
-                keyChains: using,
+        it("refuses removing a stored host-bound provider under key chains until the catalogue assigns its id to the tenant alone", async () => {
+            const hsm = {
+                id: "hsm",
+                type: "pkcs11",
+                library: "/usr/lib/softhsm/libsofthsm2.so",
+                slot: 0,
+                pin: "1234",
+            };
+            for (const global of [
+                [],
+                [vault("hsm")],
+                [
+                    vault("hsm", undefined, ["other"]),
+                    vault("hsm", undefined, ["tenant", "other"]),
+                ],
+            ]) {
+                const { service } = setup({
+                    global: global as KmsConfig["providers"],
+                    stored: { providers: [hsm, vault("mine")] } as KmsConfig,
+                    keyChains: [{ id: "a", kmsProvider: "hsm" }],
+                });
+                const refusal = await service.keyChainsLosingOwnProvider(
+                    "tenant",
+                    { providers: [vault("mine")] } as KmsConfig,
+                );
+                expect(refusal).toContain(
+                    "whose tenants list only 'tenant': the key chains then use that provider",
+                );
+            }
+        });
+
+        it("accepts removing a stored host-bound provider under key chains, which moves them to the catalogue", async () => {
+            const { service } = setup({
+                global: [vault("hsm", undefined, ["tenant"])],
+                stored: {
+                    providers: [
+                        {
+                            id: "hsm",
+                            type: "pkcs11",
+                            library: "/usr/lib/softhsm/libsofthsm2.so",
+                            slot: 0,
+                            pin: "1234",
+                        },
+                        vault("mine"),
+                    ],
+                } as KmsConfig,
+                keyChains: [{ id: "a", kmsProvider: "hsm" }],
             });
 
             await expect(
-                service.keyChainsLosingOwnProvider("tenant", null),
+                service.keyChainsLosingOwnProvider("tenant", {
+                    providers: [vault("mine")],
+                } as KmsConfig),
             ).resolves.toBeUndefined();
-            expect(find).not.toHaveBeenCalled();
         });
 
         it("has nothing to refuse without a stored tenant file", async () => {

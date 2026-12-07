@@ -13,6 +13,7 @@ import { provideTrustListReferenceSource } from "../../trust-list/trust-list-ref
 import { TrustListModule } from "../../trust-list/trustlist.module.js";
 import { AttributeProviderModule } from "../attribute-provider/attribute-provider.module.js";
 import { provideAttributeProviderReferenceSource } from "../attribute-provider/attribute-provider-reference-source.provider.js";
+import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
 import { StatusListIssuedCredentialRevocation } from "./adapters/status-list-issued-credential-revocation.js";
 import { TypeOrmCredentialConfigAttributeProviderReferences } from "./adapters/typeorm-credential-config-attribute-provider-references.js";
 import { TypeOrmCredentialConfigKeyChainReferences } from "./adapters/typeorm-credential-config-key-chain-references.js";
@@ -22,6 +23,7 @@ import { TypeOrmCredentialConfigurationRepository } from "./adapters/typeorm-cre
 import { CredentialConfigService } from "./credential-config/credential-config.service.js";
 import { CredentialConfigController } from "./credential-config.controller.js";
 import { CredentialConfig } from "./entities/credential.entity.js";
+import { CredentialConfigVersionEntity } from "./entities/credential-config-version.entity.js";
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "./ports/credential-configuration.repository.js";
 import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocation.js";
 
@@ -31,9 +33,13 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
  */
 @Module({
     imports: [
-        TypeOrmModule.forFeature([CredentialConfig]),
+        TypeOrmModule.forFeature([
+            CredentialConfig,
+            CredentialConfigVersionEntity,
+        ]),
         AttributeProviderModule,
         AuditLogModule,
+        IssuancePolicyModule,
         PresentationsModule,
         StatusListModule,
         TrustListModule,
@@ -43,9 +49,18 @@ import { ISSUED_CREDENTIAL_REVOCATION } from "./ports/issued-credential-revocati
         CredentialConfigService,
         {
             provide: CREDENTIAL_CONFIGURATION_REPOSITORY,
-            inject: [getRepositoryToken(CredentialConfig)],
-            useFactory: (repository: Repository<CredentialConfig>) =>
-                new TypeOrmCredentialConfigurationRepository(repository),
+            inject: [
+                getRepositoryToken(CredentialConfig),
+                getRepositoryToken(CredentialConfigVersionEntity),
+            ],
+            useFactory: (
+                repository: Repository<CredentialConfig>,
+                versions: Repository<CredentialConfigVersionEntity>,
+            ) =>
+                new TypeOrmCredentialConfigurationRepository(
+                    repository,
+                    versions,
+                ),
         },
         {
             provide: ISSUED_CREDENTIAL_REVOCATION,

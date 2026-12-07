@@ -18,6 +18,10 @@ import transactionDataSchemaObj from '../../../../schemas/TransactionData.schema
 import { ApiService, authInterceptor } from './core';
 import { OidcService } from './core/oidc.service';
 import { federationTrustAnchorJwksSchemaObj } from './federation-trust-anchor/federation-trust-anchor-jwks.schema';
+import {
+  tenantKmsConfigKeepingSchemaObj,
+  tenantKmsConfigSchemaObj,
+} from './key-management/tenant-kms-config.schema';
 
 declare let monaco: any;
 
@@ -42,6 +46,18 @@ const transactionDataArraySchema = {
     type: 'array',
     items: transactionDataSchemaObj,
   },
+};
+
+const tenantKmsConfigEditorSchema = {
+  uri: normalizeLocalSchemaUri(tenantKmsConfigSchemaObj['$id'] as string),
+  fileMatch: ['a://b/TenantKmsConfig-*.schema.json'],
+  schema: toEditorFriendlySchema(tenantKmsConfigSchemaObj),
+};
+
+const tenantKmsConfigKeepingEditorSchema = {
+  uri: normalizeLocalSchemaUri(tenantKmsConfigKeepingSchemaObj['$id'] as string),
+  fileMatch: ['a://b/TenantKmsConfigKeeping-*.schema.json'],
+  schema: toEditorFriendlySchema(tenantKmsConfigKeepingSchemaObj),
 };
 
 const federationTrustAnchorJwksEditorSchema = {
@@ -179,7 +195,13 @@ function onMonacoLoad() {
   monaco.languages.json.jsonDefaults.diagnosticsOptions.enableSchemaRequest = true;
   monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
     validate: true,
-    schemas: [...editorSchemas, transactionDataArraySchema, federationTrustAnchorJwksEditorSchema],
+    schemas: [
+      ...editorSchemas,
+      transactionDataArraySchema,
+      federationTrustAnchorJwksEditorSchema,
+      tenantKmsConfigEditorSchema,
+      tenantKmsConfigKeepingEditorSchema,
+    ],
   });
 
   registerBrowserJsonCompletions();

@@ -1,10 +1,14 @@
 import * as x509 from "@peculiar/x509";
 import { beforeAll, describe, expect, it } from "vitest";
+import { KeyChainEntity } from "../../crypto/key/entities/key-chain.entity.js";
 import {
     appliedKeyChainType,
     externalKeyIds,
     internalChainProblems,
     isInternalChainWithPrivateKeys,
+    keyChainProviderChange,
+    keyChainSettingsColumns,
+    keyChainSettingsSpec,
 } from "./key-chain-document.js";
 
 const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
@@ -256,5 +260,152 @@ describe("appliedKeyChainType", () => {
             appliedKeyChainType({ keySource, activeCertificate: "leaf" }),
         ).toBe("internalChain");
         expect(appliedKeyChainType({ keySource })).toBe("standalone");
+    });
+});
+
+describe("credential headers of key chain documents", () => {
+    it("stores only the headers that are set, null without any", () => {
+        expect(
+            keyChainSettingsColumns({
+                credentialHeaders: { x5u: true, thumbprint: true },
+            }).credentialHeaders,
+        ).toEqual({ x5u: true, thumbprint: true });
+        expect(
+            keyChainSettingsColumns({ credentialHeaders: { x5u: false } })
+                .credentialHeaders,
+        ).toBeNull();
+        expect(keyChainSettingsColumns({}).credentialHeaders).toBeNull();
+    });
+
+    it("writes the stored headers into exports and plans, nothing for null", () => {
+        const entity = Object.assign(new KeyChainEntity(), {
+            rotationEnabled: false,
+            credentialHeaders: { thumbprint: true },
+        });
+        expect(keyChainSettingsSpec(entity).credentialHeaders).toEqual({
+            thumbprint: true,
+        });
+        entity.credentialHeaders = null;
+        expect(keyChainSettingsSpec(entity).credentialHeaders).toBeUndefined();
+    });
+});
+
+describe("keyChainProviderChange", () => {
+    const external = (provider: string) => ({
+        usageType: "attestation",
+        keySource: {
+            type: "external-reference",
+            provider,
+            externalKeyId: "pid-key",
+            publicJwk: { kty: "EC" },
+        },
+    });
+    const blocked = (id: string) => id === "hsm";
+
+    it("says nothing when the document names the stored provider, or for a new key chain", () => {
+        expect(
+            keyChainProviderChange(
+                "pid",
+                external("hsm-globex"),
+                "hsm-globex",
+                blocked,
+            ),
+        ).toBeUndefined();
+        expect(
+            keyChainProviderChange("pid", external("hsm"), undefined, blocked),
+        ).toBeUndefined();
+    });
+
+    // After POST /api/tenant/{id}/kms-providers/hsm/move, a folder document
+    // still names 'hsm', which is blocked since 11.0.
+    it("refuses a document that names the blocked provider a key chain moved away from", () => {
+        expect(
+            keyChainProviderChange(
+                "pid",
+                external("hsm"),
+                "hsm-globex",
+                blocked,
+            ),
+        ).toEqual(
+            expect.objectContaining({
+                severity: "error",
+                code: "KMS_PROVIDER_BLOCKED",
+                path: "/spec/keySource/provider",
+            }),
+        );
+    });
+
+    it.each([
+        ["regenerate", { keySource: { type: "regenerate", provider: "hsm" } }],
+        [
+            "private-jwk",
+            {
+                kmsProvider: "hsm",
+                keySource: { type: "private-jwk", jwk: { kty: "EC" } },
+            },
+        ],
+    ])(
+        "refuses a %s document on the blocked provider, which would create or import the key there",
+        (_case, spec) => {
+            expect(
+                keyChainProviderChange("pid", spec, "hsm-globex", blocked)
+                    ?.severity,
+            ).toBe("error");
+        },
+    );
+
+    it("refuses a document without a provider while the tenant's default is the blocked provider", () => {
+        const spec = {
+            usageType: "access",
+            keySource: { type: "private-jwk", jwk: { kty: "EC" } },
+        };
+        const change = keyChainProviderChange(
+            "pid",
+            spec,
+            "hsm-globex",
+            blocked,
+            "hsm",
+        );
+        expect(change).toMatchObject({
+            code: "KMS_PROVIDER_BLOCKED",
+            path: "/spec/kmsProvider",
+        });
+        expect(change?.message).toContain("tenant's default 'hsm'");
+        // Another default is not compared.
+        expect(
+            keyChainProviderChange("pid", spec, "hsm-globex", blocked, "db"),
+        ).toBeUndefined();
+    });
+
+    it("takes db for a regenerate document that names no provider, as the import does", () => {
+        const change = keyChainProviderChange(
+            "pid",
+            { keySource: { type: "regenerate" } },
+            "hsm-globex",
+            blocked,
+        );
+        expect(change).toMatchObject({
+            severity: "warning",
+            code: "KEY_CHAIN_PROVIDER_CHANGED",
+            path: "/spec/kmsProvider",
+        });
+        expect(change?.message).toContain("names 'db'");
+    });
+
+    it("warns for a document that moves a key chain to another provider that can be used", () => {
+        const change = keyChainProviderChange(
+            "pid",
+            { kmsProvider: "vault", keySource: { type: "regenerate" } },
+            "vault-globex",
+            blocked,
+        );
+        expect(change).toEqual(
+            expect.objectContaining({
+                severity: "warning",
+                code: "KEY_CHAIN_PROVIDER_CHANGED",
+                path: "/spec/kmsProvider",
+            }),
+        );
+        expect(change?.message).toContain("creates or imports its key there");
     });
 });

@@ -15,10 +15,20 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../../../platform/secrets/application/secret-references.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
 import { ResourceIdTaken } from "../../../shared/domain/conflict-error.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import {
     changedEndpointFields,
+    entriesNaming,
+    entriesWithKeys,
     redactWebhookAuth,
 } from "../../../webhook/domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -48,7 +58,24 @@ export class AttributeProviderService {
         private readonly references: AttributeProviderReferences,
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues: SecretFieldValues,
+        @Inject(SECRET_USAGE)
+        secretUsage: SecretUsage,
     ) {
+        secretUsage.register(async (tenantId, secretId) =>
+            entriesNaming(
+                "AttributeProvider",
+                await this.repo.listForTenant(tenantId),
+                secretId,
+            ),
+        );
+        secretUsage.registerFields(async (tenantId) =>
+            entriesWithKeys(
+                "AttributeProvider",
+                await this.repo.listForTenant(tenantId),
+            ),
+        );
         this.configImportOrchestrator.register(
             "attribute-providers",
             ImportPhase.CORE,
@@ -71,20 +98,25 @@ export class AttributeProviderService {
                 deleteExisting: async (tid, data) => {
                     // Reject before deleting, so a file naming a refused
                     // secret reference does not remove the stored entry.
-                    assertStoredWebhookSecret(
-                        this.secrets,
+                    await assertStoredWebhookSecret(
+                        this.secretValues,
                         "AttributeProvider",
                         tid,
                         data,
                     );
                     await this.repo.deleteForTenant(tid, data.id);
                 },
-                loadData: (filePath) =>
+                loadData: (filePath, tenantId) =>
                     loadConfigDto(
                         filePath,
                         CreateAttributeProviderDto,
                         (value) =>
-                            this.configImportService.replacePlaceholders(value),
+                            this.configImportService.replacePlaceholders(
+                                value,
+                                "tenant",
+                                "resolve",
+                                tenantId,
+                            ),
                     ),
                 processItem: async (tid, dto) => {
                     await this.create(tid, dto);
@@ -117,8 +149,8 @@ export class AttributeProviderService {
             throw new ResourceIdTaken("Attribute provider", dto.id);
         }
         await this.outboundUrlPolicyService.assertSafeUrl(dto.url);
-        assertStoredWebhookSecret(
-            this.secrets,
+        await assertStoredWebhookSecret(
+            this.secretValues,
             "AttributeProvider",
             tenantId,
             dto,
@@ -161,8 +193,8 @@ export class AttributeProviderService {
 
         const next = { ...existing, ...dto, id, tenantId };
         // Also when only the URL changes: a reference may be bound to it.
-        assertStoredWebhookSecret(
-            this.secrets,
+        await assertStoredWebhookSecret(
+            this.secretValues,
             "AttributeProvider",
             tenantId,
             next,

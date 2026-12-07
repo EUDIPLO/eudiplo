@@ -65,7 +65,7 @@ Portal                    EUDIPLO                         Wallet (browser)
   |                          | 11. hpkeOpen()                  |
   |                          | 12. mdocverifier.verify()       |
   |                          | 13. sessionService.add(Completed)|
-  |                          | 14. webhookService.sendWebhook() |
+  |                          | 14. resultPublisher.publish()    |
   |  <--- {} or             |                                  |
   |  { redirect_uri: "..." } |                                  |
 ```
@@ -294,10 +294,10 @@ does not apply — otherwise the endpoint only exists under
 
 ### Module wiring note
 
-`Iso18013Module` provides `WebhookService`, which injects
-`OutboundUrlPolicyService` (outbound webhook hardening). Both must be
-registered as providers together — mirroring `Oid4vpModule` — or the
-application fails to bootstrap with an `UnknownDependenciesException`.
+`Iso18013Service` sends the presentation result through
+`PRESENTATION_RESULT_PUBLISHER`, which `WebhookModule` exports: it stores
+the event in the webhook outbox and delivers it, as for OID4VP. Import
+`WebhookModule` instead of registering webhook providers again.
 
 ---
 

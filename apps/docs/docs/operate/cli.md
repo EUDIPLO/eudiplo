@@ -29,9 +29,20 @@ the installer prints the line to add to your shell profile:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-**Intel Macs and other architectures:** no standalone binary is published. The
-installer falls back to `npm install -g @eudiplo/cli`, which needs Node.js 22.12
-or newer and npm.
+On Linux, the binary needs the system library `libatomic.so.1`. Most desktop
+distributions ship it, but minimal server and container images often do not.
+The installer runs the binary once and, if the library is missing, stops with
+the command that installs it (it has already printed the `PATH` line, if one is
+needed), for example:
+
+```bash
+sudo apt-get install -y libatomic1   # Debian, Ubuntu
+sudo dnf install -y libatomic        # Fedora, RHEL and its clones
+```
+
+**Intel Macs, other architectures and musl-based Linux such as Alpine:** no
+standalone binary is published that runs there. The installer falls back to
+`npm install -g @eudiplo/cli`, which needs Node.js 22.12 or newer and npm.
 
 **Windows, or with Node.js:** use the npm package, or the Windows x64 archive
 from the [GitHub releases](https://github.com/EUDIPLO/eudiplo/releases).
@@ -119,11 +130,34 @@ versions, and format versions also rise in minor releases, so older images may
 refuse them.
 
 `init` asks for the directory, [preset](index.md#presets-and-profiles), public
-URL and auth client; in scripts pass them as flags with `--no-interactive`. It
-writes `.eudiplo.env` (owner-only permissions), `eudiplo.compose.yaml` and a
-`config/` folder that is mounted at `/app/config` and imported on start
-(`CONFIG_IMPORT_MODE=create`). The
+URL, auth client and web client URL; in scripts pass them as flags with
+`--no-interactive`. It writes `.eudiplo.env` (owner-only permissions),
+`eudiplo.compose.yaml` and a `config/` folder that is mounted at `/app/config`
+and imported on start (`CONFIG_IMPORT_MODE=create`). The
 [production VM cookbook](../cookbooks/production-vm.md) walks through it.
+
+The web client URL (`--client-url`, default `http://localhost:4200`) says where
+your users open the web client: on its own host, such as
+`https://console.example.com`, or under a path of the backend's host, such as
+`https://eudiplo.example.com/console/`. `init` registers it as the instance's
+client URL and writes the matching settings to `.eudiplo.env`:
+
+| Setting            | Written when                       | Value                                   |
+| ------------------ | ---------------------------------- | --------------------------------------- |
+| `API_BASE_URL`     | the client is not on `localhost` or a loopback address | the public URL, prefilled on the login page |
+| `CORS_ORIGINS`     | the client is not on `localhost` or a loopback address | the client's origin, the only browser origin the management API accepts |
+| `CLIENT_BASE_HREF` | the URL has a path                 | the path, for example `/console/`       |
+
+The reverse proxy in front still has to route the client's host or path to
+port 4200 ([TLS and reverse proxies](tls.md)). A client URL you give cannot be
+the backend's address without a path, and `--client-url` is not available with
+`--demo`.
+
+Like every other value in it, these settings are written only when `init`
+creates `.eudiplo.env`, or replaces it with `--force`. Running `init` again with
+another client URL in an existing project updates the registered client URL
+only; change the three variables in `.eudiplo.env` by hand and run
+`eudiplo up`.
 
 ## Compose instances
 
@@ -287,6 +321,22 @@ is skipped; a
 `issuance:read`, `presentation:read` or `keys:manage`, or a role that includes
 one of them, covers it too.
 
+## Reconcile status lists after a restore
+
+```bash
+eudiplo status-lists reconcile --dry-run --register-export before-restore.jsonl
+```
+
+Re-applies revocations and suspensions from the event register that a database
+restore undid, and signs the changed lists again (role `credentials:status`,
+token via `--token` or `EUDIPLO_TOKEN`). `--dry-run` only reports.
+`--register-export` checks an export taken before the restore offline and
+reports when the register no longer holds its head; `--apply-export` then also
+re-applies the export's status changes and reserves the indexes of the
+credentials it records as issued. Both need `tenant:admin`. The exit code is 1 when the register is
+behind and `--apply-export` was not given. See
+[Database](database.md#back-up-and-restore).
+
 ## Environment variables
 
 | Variable                                     | Effect                                                                        |
@@ -294,7 +344,7 @@ one of them, covers it too.
 | `EUDIPLO_CLI_HOME`                           | Directory of `config.json` (default `~/.eudiplo`)                              |
 | `EUDIPLO_CLI_CONFIG`                         | Path of the CLI config file; overrides `EUDIPLO_CLI_HOME`                     |
 | `EUDIPLO_CLIENT_ID`, `EUDIPLO_CLIENT_SECRET` | Client credentials for the authenticated `doctor` checks                      |
-| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover` (or `--token`) |
+| `EUDIPLO_TOKEN`                              | Access token for `config export`, `plan`, `import`, `operations`, `recover`, `events export`, `export --all` and `status-lists reconcile` (or `--token`) |
 | `EUDIPLO_IMAGE_TAG`                          | Image tag for `demo` and `init` (default `latest`)                            |
 | `EUDIPLO_CONTAINER_RUNTIME`                  | `docker` or `podman` for Compose instances                                    |
 | `EUDIPLO_KUBECTL`                            | Path of the `kubectl` binary for Kubernetes instances                         |

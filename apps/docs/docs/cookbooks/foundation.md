@@ -31,10 +31,11 @@ curl -fsSL https://eudiplo.dev/install.sh | bash
 eudiplo --version
 ```
 
-The installer verifies the release checksum and puts the standalone binary in `~/.local/bin`. It does not need Node.js on Linux (x64, arm64) or Apple-silicon Macs. Watch for two cases:
+The installer verifies the release checksum and puts the standalone binary in `~/.local/bin`. It does not need Node.js on Linux (x64, arm64, with glibc) or Apple-silicon Macs. Watch for these cases:
 
 - If `eudiplo` is not found afterwards, add the directory to your shell profile, as the installer prints: `export PATH="$HOME/.local/bin:$PATH"`.
-- On Intel Macs and other platforms without a standalone build, the installer falls back to `npm install -g @eudiplo/cli`. This needs Node.js 22.12 or later and npm. On Windows, use `npx @eudiplo/cli` instead of `eudiplo` in every command.
+- If the installer reports that `libatomic.so.1` is missing (common on minimal Linux server images), run the command it prints, then `eudiplo --version` again ([CLI install](../operate/cli.md#install)).
+- On Intel Macs, musl-based Linux such as Alpine and other platforms without a standalone build, the installer falls back to `npm install -g @eudiplo/cli`. This needs Node.js 22.12 or later and npm. On Windows, use `npx @eudiplo/cli` instead of `eudiplo` in every command.
 
 **Checkpoint:** `eudiplo --version` prints a version number.
 

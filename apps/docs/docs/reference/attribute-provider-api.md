@@ -26,7 +26,7 @@ An offer `webhook` source has the shape `{ "url", "auth", "includeRawTokensFor"?
 
 ## Request
 
-EUDIPLO sends `POST <url>` with `Content-Type: application/json` and, for `apiKey` authentication, the configured header. For a configured attribute provider, its value can be a secret reference, read when the provider is called ([Secret references](../operate/secret-references.md)); an offer `webhook` source cannot use one. It calls the provider when the wallet requests the credential, once per credential request.
+EUDIPLO sends `POST <url>` with `Content-Type: application/json` and, for `apiKey` authentication, the configured header. For a configured attribute provider, its value can be a secret reference, read when the provider is called ([Secret references](../operate/secret-references.md)), or name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field); an offer `webhook` source cannot use one. It calls the provider when the wallet requests the credential, once per credential request.
 
 ```json
 {
@@ -68,6 +68,7 @@ Answer `200` with the claims under the requested credential configuration ID:
 
 ```json
 {
+    "session": "a6318799-dff4-4b60-9d1d-58703611bd23",
     "membership": {
         "name": "Max",
         "member_id": "M-001"
@@ -77,24 +78,34 @@ Answer `200` with the claims under the requested credential configuration ID:
 
 The claims replace the static defaults of the configuration completely and are validated against its `fields` before signing; see [Claims](../issuance/claims.md#validation).
 
+| Field | Description |
+| --- | --- |
+| `session` | The `session` of the request. Optional; when present it must equal the request's session, else the credential request fails. Required when the credential configuration has a [`subjectBinding`](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule. A claims object under a credential configuration named `session` is read as claims, not as this field. |
+| `<credential_configuration_id>` | The claims of the credential. |
+
+With `subjectBinding`, the claims are compared with the presented credential before signing; depending on the outcome the credential is issued, deferred or refused.
+
 ### Deferred
 
 To issue later, answer `200` with:
 
 ```json
-{ "deferred": true, "interval": 5 }
+{ "deferred": true, "interval": 5, "session": "a6318799-dff4-4b60-9d1d-58703611bd23" }
 ```
 
 | Field | Description |
 | --- | --- |
 | `deferred` | `true` defers the credential. |
 | `interval` | Polling interval in seconds suggested to the wallet. Default `5`. |
+| `session` | Optional; when present it must equal the request's session. |
 
-EUDIPLO answers the wallet with a `transaction_id`. Completing or failing the transaction is described in [Deferred issuance](../issuance/deferred-issuance.md).
+EUDIPLO answers the wallet with a `transaction_id`. Your endpoint does not receive it in this exchange; a webhook endpoint that lists `deferred.pending` does ([Learn the transaction ID](../issuance/deferred-issuance.md#learn-the-transaction-id)). Completing or failing the transaction is described in [Deferred issuance](../issuance/deferred-issuance.md).
 
 ## Errors
 
 - Any final non-`2xx` status (after redirects) or network error fails the credential request. The wallet receives HTTP `400` with `invalid_credential_request`; claims that do not match the configuration lead to `credential_request_denied`.
 - A `200` answer without a claims object under the requested credential configuration ID, and without `deferred: true`, fails the credential request with `credential_request_denied`. EUDIPLO does not fall back to the static defaults.
-- EUDIPLO does not retry. The wallet's credential request waits for your answer, so answer quickly or defer; a request ends after 60 seconds or an answer above 5 MiB ([delivery limits](webhooks.md#delivery)).
+- A `200` answer whose `session` names another session, or an answer with claims but without `session` when the configuration has a `subjectBinding` rule, fails the credential request with `credential_request_denied`.
+- A `subjectBinding` outcome whose action is `reject` fails the credential request with `credential_request_denied` and the description `Subject binding mismatch` or `Subject binding incomplete`; the session and the event register name the differing claim paths.
+- EUDIPLO does not retry. The wallet's credential request waits for your answer, so answer quickly or defer; a request ends after 60 seconds or an answer above 5 MiB ([delivery limits](webhooks.md#redirect-and-limits)).
 - The provider URL must pass the outbound URL policy: HTTPS and public addresses only, unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is set (both `false` by default since 9.0). See [Webhooks](webhooks.md).

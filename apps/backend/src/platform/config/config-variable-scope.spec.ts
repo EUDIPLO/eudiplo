@@ -3,6 +3,7 @@ import Joi from "joi";
 import { describe, expect, it } from "vitest";
 import {
     builtInTenantVariables,
+    CLOUD_CREDENTIAL_VARIABLES,
     declaredPlaceholderScopes,
     refusedConfigVariable,
 } from "./config-variable-scope.js";
@@ -34,6 +35,7 @@ describe("configuration variable scope", () => {
     });
 
     const TENANT_SCOPES = ["tenant", "tenant-kms"] as const;
+    const ACME = { id: "acme", prefix: "EUDIPLO_ACME__" };
 
     it.each(["global", ...TENANT_SCOPES] as const)(
         "refuses EUDIPLO's own settings in a %s file, listed or not",
@@ -43,9 +45,8 @@ describe("configuration variable scope", () => {
                 "AUTH_CLIENT_SECRET",
                 "DB_PASSWORD",
                 "S3_SECRET_ACCESS_KEY",
-                "SECRET_POLICY_FILE",
             ]) {
-                expect(refusedConfigVariable(name, scope, [name])).toContain(
+                expect(refusedConfigVariable(name, scope, ACME)).toContain(
                     "setting of EUDIPLO itself",
                 );
             }
@@ -56,7 +57,7 @@ describe("configuration variable scope", () => {
         for (const name of ["VAULT_ADDR", "VAULT_TOKEN", "AWS_REGION"]) {
             expect(refusedConfigVariable(name, "global")).toBeUndefined();
             for (const scope of TENANT_SCOPES) {
-                expect(refusedConfigVariable(name, scope, [name])).toContain(
+                expect(refusedConfigVariable(name, scope, ACME)).toContain(
                     "only the global kms.json",
                 );
             }
@@ -81,87 +82,76 @@ describe("configuration variable scope", () => {
     });
 
     it.each(TENANT_SCOPES)(
-        "refuses every other variable in a %s file and names both ways out",
+        "refuses every other variable in a %s file and names the tenant's prefix",
         (scope) => {
             for (const name of [
                 "MY_TOKEN",
                 "AZURE_TENANT_ID",
                 "MY_AWS_SECRET_ACCESS_KEY",
+                "EUDIPLO_OTHER__TOKEN",
+                "EUDIPLO_ACME_TOKEN",
             ]) {
-                const reason = refusedConfigVariable(name, scope);
+                const reason = refusedConfigVariable(name, scope, ACME);
                 expect(reason).toContain(
-                    `\${${name}} is not available to tenants`,
+                    `\${${name}} is not available to tenant 'acme'`,
                 );
-                expect(reason).toContain(`\${env:${name}}`);
                 expect(reason).toContain(
-                    `list ${name} in templates.tenant of the secret policy`,
+                    "the variables starting with EUDIPLO_ACME__",
+                );
+                expect(reason).toContain(
+                    `for example to EUDIPLO_ACME__${name}`,
                 );
             }
         },
     );
 
     it.each(TENANT_SCOPES)(
-        "names the cloud credentials of the instance in a %s file",
+        "refuses the cloud credentials of the instance in a %s file",
         (scope) => {
-            for (const [name, provider] of [
-                ["AWS_ACCESS_KEY_ID", "AWS"],
-                ["AWS_SECRET_ACCESS_KEY", "AWS"],
-                ["AWS_SESSION_TOKEN", "AWS"],
-                ["AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS"],
-                ["AZURE_CLIENT_SECRET", "Azure"],
-                ["AZURE_CLIENT_CERTIFICATE_PASSWORD", "Azure"],
-                ["AZURE_PASSWORD", "Azure"],
-            ]) {
-                const reason = refusedConfigVariable(name, scope);
-                expect(reason).toContain(
-                    `${provider} credentials of the instance`,
+            for (const name of CLOUD_CREDENTIAL_VARIABLES.keys()) {
+                expect(refusedConfigVariable(name, scope, ACME)).toContain(
+                    `\${${name}} is not available to tenant 'acme'`,
                 );
-                expect(reason).toContain(`list ${name} by its exact name`);
             }
         },
     );
 
     it.each(TENANT_SCOPES)(
-        "lets templates.tenant of the secret policy add variables to a %s file",
+        "lets a %s file use the variables of its tenant's prefix",
         (scope) => {
-            const allowed = [
-                "SHOP_*",
-                "PARTNER_TOKEN",
-                "AWS_SECRET_ACCESS_KEY",
-            ];
+            for (const name of ["EUDIPLO_ACME__SHOP_URL", "EUDIPLO_ACME__X"]) {
+                expect(
+                    refusedConfigVariable(name, scope, ACME),
+                ).toBeUndefined();
+            }
+            // Another tenant's prefix is not the tenant's own.
             expect(
-                refusedConfigVariable("SHOP_URL", scope, allowed),
-            ).toBeUndefined();
-            expect(
-                refusedConfigVariable("PARTNER_TOKEN", scope, allowed),
-            ).toBeUndefined();
-            expect(
-                refusedConfigVariable("WEBHOOK_KEY", scope, allowed),
-            ).toContain("is not available to tenants");
-            expect(
-                refusedConfigVariable("PARTNER", scope, allowed),
+                refusedConfigVariable("EUDIPLO_ACME__SHOP_URL", scope, {
+                    id: "other",
+                    prefix: "EUDIPLO_OTHER__",
+                }),
             ).toBeDefined();
-            // A cloud credential only by name, never by a prefix.
+            // A prefix never opens EUDIPLO's own settings.
             expect(
-                refusedConfigVariable("AWS_SECRET_ACCESS_KEY", scope, allowed),
+                refusedConfigVariable("MASTER_SECRET", scope, ACME),
+            ).toContain("setting of EUDIPLO itself");
+        },
+    );
+
+    it.each(TENANT_SCOPES)(
+        "lets a %s file of a tenant without a prefix, or without a tenant, use only the built-in variables",
+        (scope) => {
+            const none = { id: "acme-shop", prefix: undefined };
+            expect(
+                refusedConfigVariable("EUDIPLO_ACME_SHOP__X", scope, none),
+            ).toContain("which has no variables of its own");
+            expect(
+                refusedConfigVariable("PUBLIC_URL", scope, none),
             ).toBeUndefined();
-            expect(
-                refusedConfigVariable("AWS_SESSION_TOKEN", scope, ["AWS_*"]),
-            ).toBeDefined();
-            // `*` alone opens every variable but the cloud credentials.
-            expect(
-                refusedConfigVariable("ANY_VAR", scope, ["*"]),
-            ).toBeUndefined();
-            expect(
-                refusedConfigVariable("AWS_SECRET_ACCESS_KEY", scope, ["*"]),
-            ).toBeDefined();
-            // An empty list keeps the built-in variables only.
-            expect(
-                refusedConfigVariable("WEBHOOK_KEY", scope, []),
-            ).toBeDefined();
-            expect(
-                refusedConfigVariable("PUBLIC_URL", scope, []),
-            ).toBeUndefined();
+            expect(refusedConfigVariable("EUDIPLO_ACME__X", scope)).toContain(
+                "is not available to tenant '(unknown)'",
+            );
+            expect(refusedConfigVariable("PUBLIC_URL", scope)).toBeUndefined();
         },
     );
 });

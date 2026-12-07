@@ -147,6 +147,15 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 credentialOffer,
                 issuerMetadata,
             });
+        // Pre-authorized codes keep authorization_details with
+        // credential_identifiers in the token response.
+        expect(accessTokenResponse.authorization_details).toEqual(
+            credentialOffer.credential_configuration_ids.map((id) => ({
+                type: "openid_credential",
+                credential_configuration_id: id,
+                credential_identifiers: [id],
+            })),
+        );
 
         // Request nonce from the nonce endpoint (OID4VCI spec)
         const nonceResponse = await client.requestNonce({ issuerMetadata });
@@ -1792,7 +1801,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 .expect(201);
         });
 
-        function createNotifyingOffer() {
+        function createNotifyingOffer(webhookEndpointId = "issuance-events") {
             return request(app.getHttpServer())
                 .post("/issuer/offer")
                 .trustLocalhost()
@@ -1801,7 +1810,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                     response_type: "uri",
                     credentialConfigurationIds: ["pid-no-key"],
                     flow: "pre_authorized_code",
-                    webhookEndpointId: "issuance-events",
+                    webhookEndpointId,
                     reference: "order-4711",
                 })
                 .expect(201);
@@ -1816,14 +1825,27 @@ describe("Issuance - Pre-authorized Code Flow", () => {
         }
 
         test("completes the session although the delivery fails", async () => {
-            const delivery = nock(receiver).post("/notify").reply(500);
-            const offerResponse = await createNotifyingOffer();
+            // An endpoint of its own: the failed event stays pending for a
+            // retry, and later events of its endpoint wait behind it.
+            await request(app.getHttpServer())
+                .post("/issuer/webhook-endpoints")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    id: "failing-events",
+                    name: "Failing events",
+                    url: `${receiver}/failing`,
+                    auth: { type: "none" },
+                })
+                .expect(201);
+            const delivery = nock(receiver).post("/failing").reply(500);
+            const offerResponse = await createNotifyingOffer("failing-events");
             const { notify } = await retrieveCredentials(offerResponse);
 
             // Answers the wallet with success instead of 500.
             await notify("credential_accepted");
 
-            expect(delivery.isDone()).toBe(true);
+            await vi.waitFor(() => expect(delivery.isDone()).toBe(true));
             const session = await getSession(offerResponse.body.session);
             expect(session.body.status).toBe("completed");
             expect(session.body.notifications).toEqual([
@@ -1866,7 +1888,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 // The later event is stored and delivered, but the first
                 // event already finished the session.
                 await notify("credential_accepted");
-                expect(delivery.isDone()).toBe(true);
+                await vi.waitFor(() => expect(delivery.isDone()).toBe(true));
                 const later = await getSession(offerResponse.body.session);
                 expect(later.body).toMatchObject(finished);
                 expect(later.body.notifications).toEqual([
@@ -1912,6 +1934,7 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 await retrieveCredentials(offerResponse);
 
             await notify("credential_failure", "Could not store: [E42]");
+            await vi.waitFor(() => expect(payloads).toHaveLength(1));
 
             const notification = {
                 id: credentialResponse.notification_id,
@@ -1921,6 +1944,9 @@ describe("Issuance - Pre-authorized Code Flow", () => {
             };
             expect(payloads).toEqual([
                 {
+                    event_id: expect.any(String),
+                    sequence: expect.any(Number),
+                    occurredAt: expect.any(String),
                     type: "credential.notification",
                     notification,
                     session: offerResponse.body.session,
@@ -1983,6 +2009,9 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 timeout: 10_000,
             });
             expect(bodies[0]).toEqual({
+                event_id: expect.any(String),
+                sequence: expect.any(Number),
+                occurredAt: expect.any(String),
                 type: "session.fetched",
                 status: "fetched",
                 session: offerResponse.body.session,
@@ -1990,9 +2019,28 @@ describe("Issuance - Pre-authorized Code Flow", () => {
                 updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
             });
 
-            // The notification webhook is sent within the wallet's request,
-            // so it would have arrived by now.
+            // The notification is stored within the wallet's request; the
+            // endpoint does not list it, so none is stored or sent.
             await notify("credential_accepted");
+            const stored: { session: string; type: string }[] = [];
+            for (let after = 0, more = true; more; ) {
+                const page = await request(app.getHttpServer())
+                    .get(`/webhook-events?after=${after}&limit=500`)
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .expect(200);
+                stored.push(...page.body.events);
+                after = page.body.next;
+                more = page.body.hasMore;
+            }
+            expect(
+                stored
+                    .filter(
+                        (event: { session: string }) =>
+                            event.session === offerResponse.body.session,
+                    )
+                    .map((event: { type: string }) => event.type),
+            ).toEqual(["session.fetched"]);
             expect(bodies).toHaveLength(1);
             expect(
                 (await getSession(offerResponse.body.session)).body.status,

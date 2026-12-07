@@ -4,7 +4,12 @@ import { client } from '@eudiplo/sdk-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JwtService } from '../services/jwt.service';
 import { effectiveRoles } from '../services/role-grants';
-import { ConfigDocumentService } from './config-document.service';
+import {
+  ConfigDocumentService,
+  type DownloadedDocument,
+  PRIVATE_KEY_INCLUDED,
+  PRIVATE_KEY_LEFT_OUT,
+} from './config-document.service';
 
 describe('ConfigDocumentService', () => {
   let snackBar: { open: ReturnType<typeof vi.fn> };
@@ -58,7 +63,7 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('CredentialConfig', 'pid')
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
@@ -78,7 +83,9 @@ describe('ConfigDocumentService', () => {
               id: 'hook',
               // Stored text in its escaped form: no placeholder to set.
               name: 'Hook $${STORED_TEXT}',
-              auth: { config: { value: '${env:ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE}' } },
+              auth: {
+                config: { value: '${env:EUDIPLO_ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE}' },
+              },
             },
           }),
           { headers: { 'Content-Type': 'application/json' } }
@@ -92,7 +99,11 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('WebhookEndpoint', 'hook')
-      ).resolves.toEqual(['ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE']);
+      ).resolves.toEqual({
+        placeholders: ['EUDIPLO_ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE'],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
@@ -118,16 +129,54 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('WebhookEndpoint', 'hook')
-      ).resolves.toEqual([]);
+      ).resolves.toEqual({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
   });
 
+  it.each([
+    ['required', true, false],
+    ['private-jwk', false, true],
+    ['external-reference', false, false],
+  ])(
+    'says whether the private key of a key chain is left out or included (%s)',
+    async (type, leftOut, included) => {
+      client.setConfig({
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              $schema: 'https://eudiplo.dev/schemas/v2/KeyChainConfigFile.schema.json',
+              spec: { id: 'signer', keySource: { type } },
+            }),
+            { headers: { 'Content-Type': 'application/json' } }
+          ),
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      const { createObjectURL, revokeObjectURL } = URL;
+      URL.createObjectURL = () => 'blob:document';
+      URL.revokeObjectURL = () => undefined;
+
+      try {
+        await expect(create(['keys:export']).download('KeyChain', 'signer')).resolves.toEqual({
+          placeholders: [],
+          privateKeyLeftOut: leftOut,
+          privateKeyIncluded: included,
+        });
+      } finally {
+        Object.assign(URL, { createObjectURL, revokeObjectURL });
+      }
+    }
+  );
+
   describe('downloadWithFeedback', () => {
     it('says that the document was saved', async () => {
       const service = create(['issuance:manage']);
-      vi.spyOn(service, 'download').mockResolvedValue([]);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
 
       await service.downloadWithFeedback('CredentialConfig', 'pid');
 
@@ -139,28 +188,56 @@ describe('ConfigDocumentService', () => {
 
     it('names the placeholders to set before an import, until closed', async () => {
       const service = create(['issuance:manage']);
-      vi.spyOn(service, 'download').mockResolvedValue(['ACME__HOOK_SECRET', 'ACME__HOOK_TOKEN']);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: ['EUDIPLO_ACME__HOOK_SECRET', 'EUDIPLO_ACME__HOOK_TOKEN'],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
 
       await service.downloadWithFeedback('WebhookEndpoint', 'hook');
 
       expect(snackBar.open).toHaveBeenCalledWith(
-        "Configuration downloaded. Its secrets are secret references to environment variables (ACME__HOOK_SECRET, ACME__HOOK_TOKEN). For a config folder, set them in the backend's environment and grant ACME__* to this tenant in the secret policy (tenants.<id>.env); templates.tenant is not needed. To import the file under Config Portability without a secret policy, replace them with the values.",
+        "Configuration downloaded. Its secrets are secret references to environment variables of this tenant (EUDIPLO_ACME__HOOK_SECRET, EUDIPLO_ACME__HOOK_TOKEN). Set them in the backend's environment, or replace them with the values. To import the file into another tenant, rename them to that tenant's prefix (EUDIPLO_<TENANT>__) or replace them with the values.",
         'Close',
         // The only place that names the variables: it stays until closed.
         { duration: 0 }
       );
     });
 
-    it.each([
-      ['acme-shop', 'grant ACME_SHOP__* to this tenant'],
-      [null, 'grant the prefix of this tenant to this tenant'],
-    ])('names the grant of tenant %s as the backend builds it', async (tenantId, grant) => {
-      const service = create(['issuance:manage'], tenantId);
-      vi.spyOn(service, 'download').mockResolvedValue(['ACME_SHOP__HOOK_SECRET']);
+    it('says until closed that the private key of a key chain was left out, and why', async () => {
+      const service = create(['keys:export']);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: [],
+        privateKeyLeftOut: true,
+        privateKeyIncluded: false,
+      });
 
-      await service.downloadWithFeedback('WebhookEndpoint', 'hook');
+      await service.downloadWithFeedback('KeyChain', 'signer');
 
-      expect(snackBar.open.mock.lastCall?.[0]).toContain(grant);
+      expect(snackBar.open).toHaveBeenCalledWith(
+        `Configuration downloaded. ${PRIVATE_KEY_LEFT_OUT}`,
+        'Close',
+        { duration: 0 }
+      );
+      expect(PRIVATE_KEY_LEFT_OUT).toContain('KEY_CHAIN_PRIVATE_KEY_EXPORT');
+    });
+
+    it('says until closed that the file contains the private key of a key chain', async () => {
+      const service = create(['keys:export']);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: true,
+      });
+
+      await service.downloadWithFeedback('KeyChain', 'signer');
+
+      expect(snackBar.open).toHaveBeenCalledWith(
+        `Configuration downloaded. ${PRIVATE_KEY_INCLUDED}`,
+        'Close',
+        { duration: 0 }
+      );
+      expect(PRIVATE_KEY_INCLUDED).toContain('private key');
     });
 
     it("shows the backend's reason when the download fails", async () => {
@@ -204,9 +281,9 @@ describe('ConfigDocumentService', () => {
 
     it('downloads a resource once while its download runs', async () => {
       const service = create(['issuance:manage']);
-      let finish!: (placeholders: string[]) => void;
+      let finish!: (document: DownloadedDocument) => void;
       vi.spyOn(service, 'download').mockReturnValue(
-        new Promise<string[]>((resolve) => (finish = resolve))
+        new Promise<DownloadedDocument>((resolve) => (finish = resolve))
       );
 
       const first = service.downloadWithFeedback('CredentialConfig', 'pid');
@@ -214,7 +291,7 @@ describe('ConfigDocumentService', () => {
 
       expect(service.isDownloading('CredentialConfig', 'pid')).toBe(true);
       expect(service.isDownloading('CredentialConfig', 'other')).toBe(false);
-      finish([]);
+      finish({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
       await first;
       expect(service.download).toHaveBeenCalledTimes(1);
       expect(service.isDownloading('CredentialConfig', 'pid')).toBe(false);
@@ -248,6 +325,9 @@ describe('ConfigDocumentService', () => {
     ['KmsConfig', 'keys:manage', false],
     ['KmsConfig', 'keys:export', true],
     ['KmsConfig', 'tenant:admin', true],
+    ['Secret', 'secrets:manage', true],
+    ['Secret', 'tenant:admin', true],
+    ['Secret', 'issuance:manage', false],
   ] as const)('offers %s to %s: %s', (kind, role, offered) => {
     expect(create([role]).canDownload(kind)).toBe(offered);
   });

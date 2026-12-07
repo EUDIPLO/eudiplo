@@ -1,0 +1,154 @@
+<div class="page">
+  <header class="page-header">
+    <div>
+      <h1 #listHeading tabindex="-1">Issuance Policies</h1>
+      <p>
+        Rules that credential configurations must meet, published under an OID. Every credential
+        issued under a policy carries its OID as <code>credential_policy_oid</code>.
+      </p>
+    </div>
+    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+      <mat-icon>add</mat-icon>
+      Create issuance policy
+    </a>
+  </header>
+
+  @if (loading) {
+    <div class="loading-state">
+      <mat-spinner diameter="40" aria-label="Loading issuance policies"></mat-spinner>
+    </div>
+  } @else if (loadError) {
+    <app-load-error [message]="loadError" (retry)="loadItems()" />
+  } @else if (policies.length === 0) {
+    <div class="empty-state">
+      <span class="empty-icon"><mat-icon>policy</mat-icon></span>
+      <strong>No issuance policies yet.</strong>
+      <p>Create a policy, then name it in the credential configurations it applies to.</p>
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create issuance policy
+      </a>
+    </div>
+  } @else {
+    <mat-card appearance="outlined" class="table-card">
+      <div class="table-header">
+        <div class="table-title">
+          <h2>All issuance policies</h2>
+          <output>
+            @if (search.trim()) {
+              {{ shownItems.length }} of {{ policies.length }} issuance policies
+            } @else {
+              {{ policies.length }}
+              {{ policies.length === 1 ? 'issuance policy' : 'issuance policies' }}
+            }
+          </output>
+        </div>
+        <div class="search-bar" role="search">
+          <mat-icon class="search-icon" aria-hidden="true">search</mat-icon>
+          <input
+            type="search"
+            [(ngModel)]="search"
+            placeholder="Search issuance policies"
+            aria-label="Search issuance policies by ID, description or OID"
+          />
+          @if (search) {
+            <button
+              matIconButton
+              type="button"
+              class="clear-search"
+              aria-label="Clear search"
+              matTooltip="Clear search"
+              (click)="clearSearch()"
+            >
+              <mat-icon>close</mat-icon>
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table mat-table [dataSource]="shownItems" class="linked">
+          <ng-container matColumnDef="id">
+            <th mat-header-cell *matHeaderCellDef>Issuance policy</th>
+            <td mat-cell *matCellDef="let policy">
+              <span class="item-cell">
+                <span class="item-icon" aria-hidden="true"><mat-icon>policy</mat-icon></span>
+                <span class="item-copy">
+                  <!-- The name links to the policy and its link covers the row -->
+                  <a class="item-link" [routerLink]="policy.id | itemRoute">{{
+                    policy.description || policy.id
+                  }}</a>
+                  <small
+                    ><code>{{ policy.id }}</code></small
+                  >
+                </span>
+              </span>
+            </td>
+          </ng-container>
+
+          <ng-container matColumnDef="oid">
+            <th mat-header-cell *matHeaderCellDef>OID</th>
+            <td mat-cell *matCellDef="let policy" class="oid-cell">{{ policy.oid }}</td>
+          </ng-container>
+
+          <ng-container matColumnDef="version">
+            <th mat-header-cell *matHeaderCellDef>Version</th>
+            <td mat-cell *matCellDef="let policy">
+              <span class="badge">{{ policy.version }}</span>
+            </td>
+          </ng-container>
+
+          <ng-container matColumnDef="rules">
+            <th mat-header-cell *matHeaderCellDef>Rules</th>
+            <td mat-cell *matCellDef="let policy">
+              <span class="badge">{{ ruleCount(policy) }}</span>
+            </td>
+          </ng-container>
+
+          <ng-container matColumnDef="actions">
+            <th mat-header-cell *matHeaderCellDef>
+              <span class="visually-hidden">Actions</span>
+            </th>
+            <td mat-cell *matCellDef="let policy">
+              <span class="row-actions">
+                <button
+                  matIconButton
+                  [appRequiresRole]="writeRoles"
+                  [routerLink]="policy.id | itemRoute: 'edit'"
+                  appConfigManaged
+                  managedKind="IssuancePolicy"
+                  [managedResourceId]="policy.id"
+                  matTooltip="Edit issuance policy"
+                  [attr.aria-label]="'Edit issuance policy ' + policy.id"
+                >
+                  <mat-icon>edit</mat-icon>
+                </button>
+                <button
+                  matIconButton
+                  (click)="downloadConfig(policy)"
+                  [disabled]="configDocuments.isDownloading('IssuancePolicy', policy.id)"
+                  [attr.aria-busy]="configDocuments.isDownloading('IssuancePolicy', policy.id)"
+                  disabledInteractive
+                  matTooltip="Download configuration"
+                  [attr.aria-label]="'Download the configuration of issuance policy ' + policy.id"
+                >
+                  <mat-icon>download</mat-icon>
+                </button>
+              </span>
+            </td>
+          </ng-container>
+
+          <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+          <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+          <tr class="mat-mdc-row no-match" *matNoDataRow>
+            <td class="mat-mdc-cell" [attr.colspan]="displayedColumns.length">
+              <mat-icon aria-hidden="true">search_off</mat-icon>
+              <span>No issuance policy matches "{{ search.trim() }}".</span>
+              <button matButton type="button" (click)="clearSearch()">Clear search</button>
+            </td>
+          </tr>
+        </table>
+      </div>
+    </mat-card>
+  }
+</div>

@@ -9,78 +9,30 @@ import {
 import { PinoLogger } from "nestjs-pino";
 import { firstValueFrom } from "rxjs";
 import {
-    SECRET_REFERENCES,
-    type SecretReferences,
-} from "../platform/secrets/application/secret-references.js";
-import type {
-    Notification,
-    SessionData as Session,
-} from "../session/domain/session-data.js";
-import type { SessionOutcome } from "../session/domain/session-outcome.js";
-import { SessionStatus } from "../session/domain/session-state.js";
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import {
     storedWebhookSecretUse,
     type WebhookConfiguration,
 } from "./domain/webhook-configuration.js";
-import { WebhookEvent, wantsWebhookEvent } from "./domain/webhook-events.js";
 import { OutboundUrlPolicyService } from "./outbound-url-policy.service.js";
-import { extractRawTokenFromSubmission } from "./webhook.utils.js";
+import type { WebhookTransport } from "./ports/webhook-transport.js";
 
-/**
- * Response from a webhook to receive credentials.
- * Can include claims data for immediate issuance or a deferred flag for deferred issuance.
- */
-export interface WebhookResponse {
-    /**
-     * Redirect URI for OAuth-style redirects.
-     */
-    redirectUri?: string;
-    /**
-     * When true, indicates that the credential issuance should be deferred.
-     * The wallet will receive a transaction_id to poll later.
-     */
-    deferred?: boolean;
-    /**
-     * Recommended polling interval in seconds for deferred issuance.
-     * Defaults to 5 seconds if not specified.
-     */
-    interval?: number;
-    /**
-     * Claims data keyed by credential configuration ID.
-     * Allows dynamic keys for credential configuration IDs.
-     */
-    [credentialConfigurationId: string]:
-        | Record<string, any>
-        | string
-        | boolean
-        | number
-        | undefined;
-}
+export type { WebhookResponse } from "./domain/webhook-response.js";
 
-/**
- * Terminal status and structured outcome of a presentation, sent with every
- * presentation webhook (`completed` with credentials, `failed` without).
- */
-interface PresentationWebhookResult {
-    status: string;
-    outcome: SessionOutcome;
-}
+import type { WebhookResponse } from "./domain/webhook-response.js";
 
 /**
  * Limits for every webhook delivery, redirects included. Webhooks often
  * answer within a wallet's request, so a receiver that never finishes must
  * not hold it open, and the response is buffered in memory.
  */
-const WEBHOOK_TIMEOUT_MS = 60_000;
+export const WEBHOOK_TIMEOUT_MS = 60_000;
 const WEBHOOK_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const WEBHOOK_MAX_REDIRECTS = 5;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-
-/** The caller reference of the session, only when one was set. */
-function referenceOf(session: { reference?: string | null }) {
-    return session.reference ? { reference: session.reference } : {};
-}
 
 /**
  * The API key of a webhook could not be read from its secret source. The
@@ -133,22 +85,23 @@ function deliveryError(err: unknown): string {
  * HTTP calls are auto-instrumented by OpenTelemetry for distributed tracing.
  */
 @Injectable()
-export class WebhookService {
+export class WebhookService implements WebhookTransport {
     constructor(
         private readonly httpService: HttpService,
         private readonly outboundUrlPolicyService: OutboundUrlPolicyService,
         private readonly logger: PinoLogger,
-        @Inject(SECRET_REFERENCES)
-        private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secrets: SecretFieldValues,
     ) {
         this.logger.setContext("WebhookService");
     }
 
     /**
-     * The API key header of the webhook, when it uses one. The key of a
-     * stored webhook endpoint or attribute provider may be a secret
-     * reference, resolved for the webhook's URL under the tenant's policy;
-     * the key of a webhook from a request is always sent as written.
+     * The API key header of the webhook, when it uses one. A stored webhook
+     * endpoint or attribute provider may name a secret of its tenant
+     * (`storedAs.secretRef`) or hold a secret reference; both are resolved
+     * for the webhook's URL when it is sent. The key of a webhook from a
+     * request is always sent as written.
      */
     private async authHeaders(
         webhook: WebhookConfiguration,
@@ -156,9 +109,10 @@ export class WebhookService {
         if (webhook.auth?.type !== "apiKey") return {};
         const { headerName, value } = webhook.auth.config;
         if (!webhook.storedAs) return { [headerName]: value };
+        const { secretRef } = webhook.storedAs;
         const secret = await this.secrets
             .valueOf(
-                value,
+                secretRef === undefined ? value : { secretRef },
                 storedWebhookSecretUse(webhook.storedAs, webhook.url),
             )
             .catch((error: unknown) => {
@@ -177,9 +131,10 @@ export class WebhookService {
     private async deliver(
         webhook: WebhookConfiguration,
         payload: unknown,
+        headers: Record<string, string> = {},
     ): Promise<AxiosResponse> {
         const origin = new URL(webhook.url).origin;
-        const auth = await this.authHeaders(webhook);
+        const auth = { ...headers, ...(await this.authHeaders(webhook)) };
         // One deadline for all hops, body included; axios' `timeout` would
         // end when the response headers arrive.
         const signal = AbortSignal.timeout(WEBHOOK_TIMEOUT_MS);
@@ -187,7 +142,13 @@ export class WebhookService {
         let post = true;
         for (let redirects = 0; ; redirects++) {
             const options: AxiosRequestConfig = {
-                headers: new URL(url).origin === origin ? auth : {},
+                headers: {
+                    // A string body is JSON the outbox serialized and signed.
+                    ...(typeof payload === "string"
+                        ? { "content-type": "application/json" }
+                        : {}),
+                    ...(new URL(url).origin === origin ? auth : {}),
+                },
                 lookup: this.outboundUrlPolicyService.safeLookup as never,
                 // No connection pooling, so safeLookup checks every connection
                 // instead of a socket opened by an earlier request being reused.
@@ -268,226 +229,30 @@ export class WebhookService {
     }
 
     /**
-     * Sends a presentation result (`type: "presentation.result"`) with the
-     * optional credentials and returns the response data. `result` adds
-     * `status` and `outcome`. A webhook whose `events` leave out
-     * `presentation.result` gets nothing, and the answer is empty.
-     * @returns WebhookResponse containing claims data or deferred issuance indicator
+     * Posts an event body of the outbox, exactly as given, with the
+     * `webhook-*` headers. The headers and the API key only go to the
+     * webhook's own origin.
+     * @returns the data of the receiver's answer
+     * @throws Error when the URL is blocked or the delivery failed; the
+     * message names no host or address
      */
-    sendWebhook(values: {
-        webhook: WebhookConfiguration;
-        session: Session;
-        credentials?: any[];
-        rawPresentationPayload?: any;
-        result?: PresentationWebhookResult;
-    }): Promise<WebhookResponse> {
-        if (
-            !wantsWebhookEvent(values.webhook, WebhookEvent.PresentationResult)
-        ) {
-            return Promise.resolve({});
-        }
-        return this.outboundUrlPolicyService
-            .assertSafeUrl(values.webhook.url)
-            .then(() => this.sendWebhookInternal(values));
-    }
-
-    private sendWebhookInternal(values: {
-        webhook: WebhookConfiguration;
-        session: Session;
-        credentials?: any[];
-        rawPresentationPayload?: any;
-        result?: PresentationWebhookResult;
-    }): Promise<WebhookResponse> {
-        let payloadCredentials = values.credentials;
-
-        if (
-            payloadCredentials &&
-            values.webhook.includeRawTokensFor?.length &&
-            values.rawPresentationPayload
-        ) {
-            const requestedIds = values.webhook.includeRawTokensFor;
-            const rawPayload = values.rawPresentationPayload;
-
-            payloadCredentials = payloadCredentials.map((cred) => {
-                if (requestedIds.includes(cred.id)) {
-                    const rawToken = extractRawTokenFromSubmission(
-                        cred.id,
-                        rawPayload,
-                    );
-                    return {
-                        ...cred,
-                        rawToken,
-                    };
-                }
-                return cred;
-            });
-        }
-
-        this.logger.debug(
-            { webhookUrl: values.webhook.url, sessionId: values.session.id },
-            "Sending webhook",
-        );
-
-        return this.deliver(values.webhook, {
-            type: WebhookEvent.PresentationResult,
-            ...(values.result
-                ? {
-                      status: values.result.status,
-                      outcome: values.result.outcome,
-                  }
-                : {}),
-            credentials: payloadCredentials,
-            session: values.session.id,
-            ...referenceOf(values.session),
-            transaction_data: values.session.transaction_data,
-        }).then(
-            (webhookResponse) => webhookResponse.data,
-            (err) => {
-                throw this.deliveryFailure(
-                    err,
-                    values.webhook.url,
-                    "webhook",
-                    "Error sending webhook",
-                );
-            },
-        );
-    }
-
-    /**
-     * Sends a wallet's OID4VCI notification for a session
-     * (`type: "credential.notification"`).
-     * @param webhook The webhook configuration
-     * @param session The session
-     * @param notification The notification payload
-     */
-    sendWebhookNotification(
+    async post(
         webhook: WebhookConfiguration,
-        session: Session,
-        notification: Notification,
-    ) {
-        return this.postSessionEvent(
-            webhook,
-            session.id,
-            WebhookEvent.CredentialNotification,
-            { notification, session: session.id, ...referenceOf(session) },
-            "webhook notification",
-        );
-    }
-
-    /**
-     * Tells the session webhook that an operator cancelled the offer, with
-     * `status: "cancelled"` like the status of a presentation result.
-     * @param webhook The webhook configuration
-     * @param session The cancelled session
-     * @param reason Why the offer was cancelled, when given
-     */
-    sendSessionCancelledWebhook(
-        webhook: WebhookConfiguration,
-        session: Session,
-        reason?: string,
-    ) {
-        return this.postSessionEvent(
-            webhook,
-            session.id,
-            WebhookEvent.SessionCancelled,
-            {
-                status: SessionStatus.Cancelled,
-                session: session.id,
-                ...referenceOf(session),
-                ...(reason ? { reason } : {}),
-            },
-            "session cancelled webhook",
-        );
-    }
-
-    /**
-     * Tells a webhook that credentials were revoked because the wallet unit
-     * they were bound to was revoked, with `status: "revoked"`. The issuance
-     * session may already be deleted, so the payload is built by the caller.
-     * @param webhook The webhook configuration
-     * @param payload The event: `session`, `credentialConfigurationId`,
-     * `statusEntries` and, while the session exists, `reference`
-     * @throws Error when the URL is blocked or the delivery failed
-     */
-    sendCredentialsRevokedWebhook(
-        webhook: WebhookConfiguration,
-        payload: {
-            session: string;
-            reference?: string;
-            credentialConfigurationId: string;
-            statusEntries: { uri: string; idx: number }[];
-        },
-    ): Promise<void> {
-        return this.postSessionEvent(
-            webhook,
-            payload.session,
-            WebhookEvent.CredentialsRevoked,
-            { status: "revoked", reason: "wallet_unit_revoked", ...payload },
-            "credentials revoked webhook",
-        );
-    }
-
-    /**
-     * Tells the session webhook that a wallet fetched the offer or request
-     * (`type: "session.fetched"`) or that the session expired
-     * (`type: "session.expired"`), with the new `status`. Only sent when the
-     * webhook lists the event.
-     * @param webhook The webhook configuration
-     * @param session The session
-     * @param status The new status, `fetched` or `expired`
-     * @param updatedAt When the status changed
-     * @throws Error when the URL is blocked or the delivery failed
-     */
-    sendSessionStatusWebhook(
-        webhook: WebhookConfiguration,
-        session: Session,
-        status: SessionStatus.Fetched | SessionStatus.Expired,
-        updatedAt: Date,
-    ): Promise<void> {
-        return this.postSessionEvent(
-            webhook,
-            session.id,
-            status === SessionStatus.Fetched
-                ? WebhookEvent.SessionFetched
-                : WebhookEvent.SessionExpired,
-            {
-                status,
-                session: session.id,
-                ...referenceOf(session),
-                updatedAt: updatedAt.toISOString(),
-            },
-            `session ${status} webhook`,
-        );
-    }
-
-    /**
-     * Posts a session event, with its `type`, whose response body is
-     * ignored. Nothing is sent when the webhook does not list the event.
-     * @throws Error when the URL is blocked or the delivery failed
-     */
-    private async postSessionEvent(
-        webhook: WebhookConfiguration,
-        sessionId: string,
-        event: WebhookEvent,
-        payload: Record<string, unknown>,
-        description: string,
-    ): Promise<void> {
-        if (!wantsWebhookEvent(webhook, event)) return;
+        body: string,
+        headers: Record<string, string>,
+    ): Promise<unknown> {
         await this.outboundUrlPolicyService.assertSafeUrl(webhook.url);
-
-        this.logger.debug(
-            { webhookUrl: webhook.url, sessionId },
-            `Sending ${description}`,
-        );
-
-        await this.deliver(webhook, { type: event, ...payload }).catch(
+        this.logger.debug({ webhookUrl: webhook.url }, "Sending webhook event");
+        return this.deliver(webhook, body, headers).then(
+            (response) => response.data,
             (err) => {
-                throw this.deliveryFailure(
+                const failure = this.deliveryFailure(
                     err,
                     webhook.url,
-                    description,
+                    "webhook event",
                     "Error sending webhook",
                 );
+                throw new Error(deliveryError(err), { cause: failure });
             },
         );
     }

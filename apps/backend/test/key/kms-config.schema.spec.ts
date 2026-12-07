@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
     AwsKmsConfigSchema,
     CscKmsConfigSchema,
+    checkKmsConfig,
     DbKmsConfigSchema,
     HttpAuthBearerConfigSchema,
     HttpAuthMtlsConfigSchema,
@@ -345,6 +346,92 @@ describe("KMS Zod schemas", () => {
                 ]),
             );
         }
+    });
+
+    it("names every refused and unset variable in one error, and a refused one not as unset", () => {
+        vi.stubEnv("UNSET_URL", "");
+        vi.stubEnv("REFUSED_TOKEN", "");
+        const refuse = (name: string) =>
+            name.startsWith("REFUSED_") ? `\${${name}} is refused` : undefined;
+        let response: any;
+        try {
+            parseResolvedKmsConfig(
+                {
+                    defaultProvider: "vault",
+                    providers: [
+                        {
+                            id: "vault",
+                            type: "vault",
+                            vaultUrl: "${UNSET_URL}",
+                            vaultToken: "${REFUSED_TOKEN}",
+                        },
+                    ],
+                },
+                "kms.json",
+                refuse,
+            );
+            expect.unreachable("expected the configuration to fail");
+        } catch (error) {
+            response = (error as { getResponse: () => any }).getResponse();
+        }
+        expect(response.message).toBe(
+            "kms.json: ${REFUSED_TOKEN} is refused; Missing environment variables: UNSET_URL",
+        );
+        expect(
+            response.errors.map((issue: { code: string }) => issue.code),
+        ).toEqual([
+            "refused_environment_variable",
+            "missing_environment_variable",
+        ]);
+    });
+
+    it("checks the variables of a configuration that does not fit the schema, for callers that report both", () => {
+        vi.stubEnv("UNSET_URL", "");
+        const refuse = (name: string) =>
+            name === "REFUSED_TOKEN" ? `\${${name}} is refused` : undefined;
+        const check = checkKmsConfig(
+            {
+                providers: [
+                    {
+                        id: "vault",
+                        type: "no-such-type",
+                        vaultUrl: "${UNSET_URL}",
+                        vaultToken: "${REFUSED_TOKEN}",
+                    },
+                ],
+            },
+            refuse,
+        );
+        expect(check.config).toBeUndefined();
+        expect(check.schema).toContainEqual(
+            expect.objectContaining({ path: ["providers", 0, "type"] }),
+        );
+        expect(check.variables).toEqual([
+            expect.objectContaining({
+                path: ["providers", 0, "vaultToken"],
+                code: "refused_environment_variable",
+            }),
+            expect.objectContaining({
+                path: ["providers", 0, "vaultUrl"],
+                code: "missing_environment_variable",
+            }),
+        ]);
+        // parseResolvedKmsConfig reports such a file by its schema alone.
+        expect(() =>
+            parseResolvedKmsConfig(
+                {
+                    providers: [
+                        {
+                            id: "v",
+                            type: "no-such-type",
+                            x: "${REFUSED_TOKEN}",
+                        },
+                    ],
+                },
+                "kms.json",
+                refuse,
+            ),
+        ).toThrow(/^kms\.json$/);
     });
 
     it("never reads a refused environment variable, also inside a value", () => {

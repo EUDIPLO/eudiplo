@@ -1,8 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { expect, test } from './support/test';
-import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
+import { hasRootCredentials } from './support/e2e-config';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant } from './support/tenants';
 
@@ -60,9 +58,8 @@ test('keeps a rejected tenant KMS configuration in the editor and resets to the 
     });
   });
   await dialog.getByRole('button', { name: 'Apply Changes' }).click();
-  await expect(
-    page.getByText('Failed to save tenant KMS configuration: The KMS provider is not reachable.')
-  ).toBeVisible();
+  // The backend's reason is shown under the editor, not in a snackbar.
+  await expect(dialog.getByRole('alert')).toHaveText('The KMS provider is not reachable.');
   await expect(dialog).toBeVisible();
   await expect(editor.locator('.view-lines')).toContainText('tenant-db');
 
@@ -97,16 +94,9 @@ test('keeps a rejected tenant KMS configuration in the editor and resets to the 
   await expect(reset).toHaveCount(0);
 });
 
-/** Folders and defaults of the backend that e2e/support/start-backend.mjs starts in build mode. */
-const buildBackend = JSON.parse(
-  readFileSync(resolve(__dirname, 'support/build-backend.json'), 'utf8')
-) as { workDir: string; masterSecret: string };
-/** Its CONFIG_FOLDER. */
-const buildConfigFolder = resolve(__dirname, '../../..', buildBackend.workDir, 'config');
-
 /**
- * Replaces the stored configuration in the open editor dialog. Monaco loads lazily; see the
- * first test for why the keys are pressed one by one.
+ * Replaces the configuration in the open editor dialog. Monaco loads lazily; see the first test
+ * for why the keys are pressed one by one.
  */
 async function replaceEditorContent(page: Page, text: string): Promise<void> {
   const editor = page.getByRole('dialog').locator('app-editor .monaco-editor');
@@ -120,61 +110,59 @@ async function replaceEditorContent(page: Page, text: string): Promise<void> {
   }).toPass({ timeout: 15_000 });
 }
 
-test('corrects and resets a stored tenant KMS configuration the backend refuses', async ({
-  page,
-}) => {
-  test.skip(
-    !resolvedE2EConfig.useBuild,
-    "Writes the tenant's kms.json into the backend's CONFIG_FOLDER (E2E_USE_BUILD)."
-  );
+test('replaces and resets tenant KMS providers the backend does not load', async ({ page }) => {
   const tenant = await createTenant('tenant-kms-refused', 'Tenant KMS refused E2E', [
     'tenant:admin',
     'keys:manage',
   ]);
-  // A file an operator or an earlier release wrote: a tenant kms.json may not name a setting of
-  // EUDIPLO, so the backend does not load it.
-  const tenantFile = resolve(buildConfigFolder, tenant.id, 'kms.json');
-  const storeRefusedFile = () => {
-    mkdirSync(resolve(buildConfigFolder, tenant.id), { recursive: true });
-    writeFileSync(
-      tenantFile,
-      JSON.stringify({
-        providers: [
-          {
-            id: 'tenant-vault',
-            type: 'vault',
-            vaultUrl: 'https://vault.example.com',
-            vaultToken: '${MASTER_SECRET}',
-          },
-        ],
-      })
-    );
+  // The backend stores only providers it can load, so the refusal of providers that stopped
+  // loading (for example because a variable they name was unset) is answered here: the provider
+  // list and the tenant configuration fail with 400 until a save or reset replaces them.
+  const reason = "tenant 'tenant-kms-refused': ${TENANT_TOKEN} is not set";
+  let refusing = true;
+  const refuse = async (route: Route) => {
+    if (route.request().method() !== 'GET' || !refusing) return route.fallback();
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ statusCode: 400, message: reason }),
+    });
   };
-  storeRefusedFile();
+  await page.route('**/api/key-chain/providers', refuse);
+  await page.route('**/api/key-chain/providers/config', async (route) => {
+    // The backend replaces or removes the refused providers.
+    if (['PUT', 'DELETE'].includes(route.request().method())) refusing = false;
+    await refuse(route);
+  });
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
   await page.goto('/kms');
   const card = page.locator('.tenant-config');
   const notice = card.getByRole('alert');
   await expect(notice).toContainText(
-    "The stored tenant KMS configuration is not loaded, so the tenant's key operations fail."
+    "The tenant's KMS providers do not load, so the tenant's key operations fail."
   );
-  await expect(notice).toContainText('MASTER_SECRET');
+  await expect(notice).toContainText('ask the operator to restore it');
+  await expect(notice).toContainText('Its content cannot be shown here.');
+  await expect(notice).toContainText('${TENANT_TOKEN} is not set');
   await expect(card.getByText('Tenant configuration not loaded', { exact: true })).toBeVisible();
-  // The variable is named, its value is never shown.
-  await expect(
-    page.getByText(process.env['MASTER_SECRET'] ?? buildBackend.masterSecret)
-  ).toHaveCount(0);
 
-  // The editor opens with the stored configuration, placeholder as stored.
+  // The editor starts empty; saving replaces the stored providers.
   const show = page.getByRole('button', { name: 'Show tenant config JSON' });
   await expect(show).not.toHaveAttribute('aria-busy', 'true');
   await show.click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('app-editor .view-lines')).toContainText('${MASTER_SECRET}');
+  await expect(dialog).toContainText(
+    'the stored configuration cannot be shown; saving replaces it'
+  );
   await replaceEditorContent(
     page,
     JSON.stringify({ providers: [{ id: 'tenant-db', type: 'db' }] })
   );
+  // The save asks first: it replaces providers that could not be shown.
+  page.once('dialog', (question) => {
+    expect(question.message()).toContain('which cannot be shown');
+    void question.accept();
+  });
   await dialog.getByRole('button', { name: 'Apply Changes' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('Tenant KMS configuration saved')).toBeVisible();
@@ -184,10 +172,10 @@ test('corrects and resets a stored tenant KMS configuration the backend refuses'
     page.getByRole('list', { name: 'KMS providers' }).getByText('tenant-db', { exact: true })
   ).toBeVisible();
 
-  // Reset removes a refused file too.
-  storeRefusedFile();
+  // Reset removes refused providers too.
+  refusing = true;
   await page.getByRole('button', { name: 'Refresh providers' }).click();
-  await expect(notice).toContainText('MASTER_SECRET');
+  await expect(notice).toContainText('${TENANT_TOKEN} is not set');
   const reset = card.getByRole('button', { name: 'Use global configuration' });
   await expect(reset).not.toHaveAttribute('aria-busy', 'true');
   page.once('dialog', (question) => void question.accept());

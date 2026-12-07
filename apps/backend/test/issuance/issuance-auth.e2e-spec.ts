@@ -120,6 +120,10 @@ describe("Issuance - Authorization Code Flow", () => {
                 redirectUri,
             });
 
+        // Requested by scope alone: the wallet names the credential with
+        // credential_configuration_id (OID4VCI Sections 6.2 and 8.2).
+        expect(accessTokenResponse.authorization_details).toBeUndefined();
+
         // Request nonce from the nonce endpoint (OID4VCI spec)
         const nonceResponse = await client.requestNonce({ issuerMetadata });
 
@@ -218,7 +222,10 @@ describe("Issuance - Authorization Code Flow", () => {
                 .expect(201);
 
         /** Pushed authorization request and authorization for `issuerState`; returns the code. */
-        async function authorize(issuerState: string): Promise<string> {
+        async function authorize(
+            issuerState: string,
+            extra: Record<string, string> = {},
+        ): Promise<string> {
             const parResponse = await request(app.getHttpServer())
                 .post("/issuers/root/authorize/par")
                 .type("form")
@@ -229,6 +236,7 @@ describe("Issuance - Authorization Code Flow", () => {
                     code_challenge: codeChallenge,
                     code_challenge_method: "S256",
                     issuer_state: issuerState,
+                    ...extra,
                 })
                 .expect(201);
             const authorizeResponse = await request(app.getHttpServer())
@@ -287,6 +295,49 @@ describe("Issuance - Authorization Code Flow", () => {
                 offer.body.grants.authorization_code.issuer_state;
             expect(issuerState).toBe(issuerStateOf(offerResponse.body.uri));
             expect(issuerState).not.toBe(offerResponse.body.session);
+        });
+
+        test("returns authorization_details only when the authorization request carried them", async () => {
+            const redeem = async (extra: Record<string, string>) => {
+                const offerResponse = await createOffer("authorization_code");
+                const code = await authorize(
+                    issuerStateOf(offerResponse.body.uri),
+                    extra,
+                );
+                return (
+                    await token({
+                        grant_type: "authorization_code",
+                        code,
+                        client_id: "wallet",
+                        redirect_uri: redirectUri,
+                        code_verifier: codeVerifier,
+                    }).expect(200)
+                ).body;
+            };
+
+            const byScope = await redeem({ scope: "pid-no-key" });
+            expect(byScope.authorization_details).toBeUndefined();
+
+            // A configuration outside the offer is dropped.
+            const byDetails = await redeem({
+                authorization_details: JSON.stringify([
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "pid-no-key",
+                    },
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "not-offered",
+                    },
+                ]),
+            });
+            expect(byDetails.authorization_details).toEqual([
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "pid-no-key",
+                    credential_identifiers: ["pid-no-key"],
+                },
+            ]);
         });
 
         test("rejects an authorization code redeemed with the pre-authorized_code grant", async () => {

@@ -1,6 +1,12 @@
+import { tenantVariablePrefix } from "@eudiplo/config-format/tenant-placeholders.js";
 import { Logger } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
-import { envSource } from "../../../../../test/secrets/secret-test-sources.js";
+import {
+    envSource,
+    secretSourceOwners,
+    stubSecretReferences,
+} from "../../../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretPolicy } from "../../../../platform/secrets/application/secret-policy.js";
 import { SecretReferences } from "../../../../platform/secrets/application/secret-references.js";
 import {
@@ -11,13 +17,14 @@ import {
     SecretReferenceInvalidError,
     SecretUnavailableError,
 } from "../../../../platform/secrets/domain/secret-errors.js";
+import { SecretFieldValues } from "../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import type { KmsProviderConfig } from "../../schemas/kms-config.schema.js";
 import type { KmsAdapter } from "../kms-adapter.js";
 import { KmsCredentialError } from "../kms-credential-error.js";
 import { kmsCredentialUse } from "../kms-credential-references.js";
 import { ReferencedKmsAdapter } from "./referenced-kms-adapter.js";
 
-const reference = "${env:ACME_VAULT_TOKEN}";
+const reference = "${env:EUDIPLO_ACME__VAULT_TOKEN}";
 const provider = {
     id: "acme-vault",
     type: "vault",
@@ -25,18 +32,21 @@ const provider = {
     vaultToken: reference,
 } as unknown as KmsProviderConfig;
 
-function setup(
-    grants: string[] = ["ACME_*"],
-    hideReasons = false,
-    failBuild = false,
-) {
-    const environment: Record<string, string> = { ACME_VAULT_TOKEN: "first" };
+/**
+ * @param ownVariables whether the tenant has its prefix: without it, as for
+ * two tenants whose IDs map to the same prefix, the reference is refused.
+ */
+function setup(ownVariables = true, hideReasons = false, failBuild = false) {
+    const environment: Record<string, string> = {
+        EUDIPLO_ACME__VAULT_TOKEN: "first",
+    };
     let now = 0;
     const secrets = new SecretReferences(
         new SecretResolver(
-            SecretPolicy.create({ tenants: { acme: { env: grants } } }, [
-                envSource(environment),
-            ]),
+            SecretPolicy.create({}, [envSource(environment)], {
+                prefix: (tenantId) =>
+                    ownVariables ? tenantVariablePrefix(tenantId) : undefined,
+            }),
             {
                 ...DEFAULT_SECRET_RESOLVER_OPTIONS,
                 ttlMs: 1_000,
@@ -93,6 +103,7 @@ function setup(
         );
     return {
         adapter,
+        secrets,
         built,
         retired,
         sign,
@@ -133,7 +144,7 @@ describe("ReferencedKmsAdapter", () => {
     it("rebuilds the adapter when the value rotates and retires the old one", async () => {
         const { sign, built, retired, environment, advance } = setup();
         await sign();
-        environment.ACME_VAULT_TOKEN = "second";
+        environment.EUDIPLO_ACME__VAULT_TOKEN = "second";
         // Within the resolver's cache time, the old value is still used.
         expect(await sign()).toBe("first");
         advance(1_000);
@@ -147,7 +158,7 @@ describe("ReferencedKmsAdapter", () => {
     });
 
     it("fails the operation, not the provider, for a refused reference", async () => {
-        const { adapter, sign, built } = setup(["OTHER_*"]);
+        const { adapter, sign, built } = setup(false);
         const error = await sign().catch((e: unknown) => e);
         // The error names the provider only; its cause has the reason.
         expect(error).toBeInstanceOf(KmsCredentialError);
@@ -161,9 +172,35 @@ describe("ReferencedKmsAdapter", () => {
         const health = await adapter.health();
         expect(health).toEqual({ ok: false, error: (error as Error).message });
         expect(health.error).toMatch(/'acme-vault' cannot be used/);
-        expect(health.error).not.toContain("ACME_VAULT_TOKEN");
+        expect(health.error).not.toContain("EUDIPLO_ACME__VAULT_TOKEN");
         expect(health.error).not.toMatch(/no grant|tenant 'acme'/);
         expect(built).toHaveLength(1);
+    });
+
+    it("fails closed once a secret of the tenant reads the credential's source, logging no value", async () => {
+        const warn = vi
+            .spyOn(Logger.prototype, "warn")
+            .mockImplementation(() => undefined);
+        try {
+            const { sign, secrets } = setup();
+            // Stored before the tenant defined the secret.
+            expect(await sign()).toBe("first");
+            secrets.trackSources(
+                secretSourceOwners({ acme: { "vault-token": reference } }),
+            );
+
+            const error = await sign().catch((e: unknown) => e);
+            expect(error).toBeInstanceOf(KmsCredentialError);
+            expect(error).toMatchObject({ kind: "refused" });
+            expect(((error as Error).cause as Error).message).toMatch(
+                /\{ "secretRef": "vault-token" \}/,
+            );
+            const logged = warn.mock.calls.map((call) => String(call[0]));
+            expect(logged.join("\n")).toMatch(/"secretRef": "vault-token"/);
+            expect(logged.join("\n")).not.toContain("first");
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it("logs the reference and the reason of a refused reference once per health check", async () => {
@@ -171,11 +208,11 @@ describe("ReferencedKmsAdapter", () => {
             .spyOn(Logger.prototype, "warn")
             .mockImplementation(() => undefined);
         try {
-            const { adapter } = setup(["OTHER_*"]);
+            const { adapter } = setup(false);
             await adapter.health();
             expect(warn).toHaveBeenCalledTimes(1);
             expect(warn).toHaveBeenCalledWith(
-                expect.stringMatching(/ACME_VAULT_TOKEN.* is refused/),
+                expect.stringMatching(/EUDIPLO_ACME__VAULT_TOKEN.* is refused/),
             );
         } finally {
             warn.mockRestore();
@@ -192,12 +229,12 @@ describe("ReferencedKmsAdapter", () => {
         const health = await adapter.health();
         expect(health.ok).toBe(false);
         expect(health.error).toMatch(/'acme-vault' cannot be read: .*later/);
-        expect(health.error).not.toContain("ACME_VAULT_TOKEN");
+        expect(health.error).not.toContain("EUDIPLO_ACME__VAULT_TOKEN");
     });
 
     it("reports a missing value as refused and a silent source as unavailable", async () => {
         const missing = setup();
-        delete missing.environment.ACME_VAULT_TOKEN;
+        delete missing.environment.EUDIPLO_ACME__VAULT_TOKEN;
         await expect(missing.sign()).rejects.toMatchObject({ kind: "refused" });
 
         const { adapter } = setup();
@@ -275,7 +312,7 @@ describe("ReferencedKmsAdapter", () => {
     });
 
     it("tells only that the credentials cannot be read for a global provider", async () => {
-        const { adapter, sign } = setup(["OTHER_*"], true);
+        const { adapter, sign } = setup(false, true);
         // Neither the kind of failure nor its reason, also in the error.
         await expect(sign()).rejects.toMatchObject({
             kind: "unavailable",
@@ -296,4 +333,123 @@ describe("ReferencedKmsAdapter", () => {
         await adapter.dispose();
         expect(built[1].adapter.dispose).toHaveBeenCalled();
     });
+});
+
+describe("ReferencedKmsAdapter with a credential that names a secret", () => {
+    const namedProvider = {
+        id: "acme-vault",
+        type: "vault",
+        vaultUrl: "https://vault.acme.example",
+        vaultToken: { secretRef: "vault-token" },
+    } as unknown as KmsProviderConfig;
+
+    function namedSetup() {
+        const store = memorySecretStore();
+        const { secrets } = stubSecretReferences();
+        const putSecret = (value: string, destinations: string[]) =>
+            store.put(
+                "acme",
+                "vault-token",
+                {
+                    source: { type: "stored" },
+                    uses: ["KmsConfig:providers.*.vaultToken"],
+                    destinations,
+                },
+                value,
+            );
+        const tokens: string[] = [];
+        const retired: KmsAdapter[] = [];
+        const adapter = new ReferencedKmsAdapter(
+            namedProvider,
+            [{ path: ["vaultToken"], value: { secretRef: "vault-token" } }],
+            (path) =>
+                kmsCredentialUse(
+                    { type: "tenant", tenantId: "acme" },
+                    namedProvider,
+                    path,
+                ),
+            new SecretFieldValues(store.repo, secrets),
+            (config) => {
+                const token = (config as unknown as { vaultToken: string })
+                    .vaultToken;
+                tokens.push(token);
+                return {
+                    providerId: config.id,
+                    type: config.type,
+                    capabilities: { supportedAlgs: ["ES256"] },
+                    sign: vi.fn(async () => new TextEncoder().encode(token)),
+                    health: vi.fn(async () => ({ ok: true })),
+                    dispose: vi.fn(),
+                } as unknown as KmsAdapter;
+            },
+            (old) => retired.push(old),
+        );
+        const sign = async () =>
+            new TextDecoder().decode(
+                await adapter.sign(
+                    { publicJwk: {}, alg: "ES256" },
+                    new Uint8Array(),
+                ),
+            );
+        const deleteSecret = () =>
+            store.repo.deleteForTenant("acme", "vault-token");
+        return { putSecret, deleteSecret, tokens, retired, sign };
+    }
+
+    it("probes with a text that names the secret, never its value", () => {
+        const { tokens } = namedSetup();
+        expect(tokens).toEqual(["secret 'vault-token'"]);
+    });
+
+    it("sends the secret's value and rebuilds the adapter when it is replaced", async () => {
+        const { putSecret, tokens, retired, sign } = namedSetup();
+        putSecret("s.first", ["https://vault.acme.example"]);
+        expect(await sign()).toBe("s.first");
+        expect(await sign()).toBe("s.first");
+
+        putSecret("s.second", ["https://vault.acme.example"]);
+
+        expect(await sign()).toBe("s.second");
+        expect(tokens.slice(1)).toEqual(["s.first", "s.second"]);
+        expect(retired).toHaveLength(1);
+    });
+
+    it.each([
+        [
+            "is deleted",
+            (setup: ReturnType<typeof namedSetup>) => setup.deleteSecret(),
+        ],
+        [
+            "no longer allows the address",
+            (setup: ReturnType<typeof namedSetup>) =>
+                setup.putSecret("s.first", ["https://other.example"]),
+        ],
+    ])(
+        "fails the key operation with a credential error when the secret %s, logging its ID and no value",
+        async (_, change) => {
+            const warn = vi
+                .spyOn(Logger.prototype, "warn")
+                .mockImplementation(() => undefined);
+            try {
+                const setup = namedSetup();
+                // In use first: the adapter built from the value is not reused.
+                setup.putSecret("s.first", ["https://vault.acme.example"]);
+                expect(await setup.sign()).toBe("s.first");
+                await change(setup);
+
+                const error = await setup.sign().catch((e: unknown) => e);
+
+                expect(error).toBeInstanceOf(KmsCredentialError);
+                expect(error).toMatchObject({
+                    providerId: "acme-vault",
+                    kind: "refused",
+                });
+                const logged = warn.mock.calls.map((call) => String(call[0]));
+                expect(logged.join("\n")).toMatch(/'vault-token'/);
+                expect(logged.join("\n")).not.toContain("s.first");
+            } finally {
+                warn.mockRestore();
+            }
+        },
+    );
 });

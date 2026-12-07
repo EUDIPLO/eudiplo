@@ -22,6 +22,10 @@ export class TypeOrmSessionRetentionPolicies
             tenantId: tenant.id,
             ttlSeconds: tenant.sessionConfig?.ttlSeconds,
             cleanupMode: tenant.sessionConfig?.cleanupMode,
+            evidenceRetentionSeconds:
+                tenant.sessionConfig?.evidenceRetentionSeconds,
+            logRetentionSeconds: tenant.sessionConfig?.logRetentionSeconds,
+            keepIssuanceRecords: tenant.sessionConfig?.keepIssuanceRecords,
         }));
     }
 }

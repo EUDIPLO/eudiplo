@@ -25,11 +25,20 @@ import request from "supertest";
 import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { Agent, setGlobalDispatcher } from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    describe,
+    expect,
+    test,
+    vi,
+} from "vitest";
 import { CredentialWalletUnit } from "../../src/issuer/status-list/entities/credential-wallet-unit.entity.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { WalletUnitStatusCheckJob } from "../../src/issuer/wallet-unit-revocation/adapters/wallet-unit-status-check.job.js";
 import { StatusListVerifierService } from "../../src/trust/status-list-verifier.service.js";
+import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
 import {
     certificateFailure,
     periodsOutside,
@@ -183,6 +192,12 @@ describe("Issuance - revocation with the wallet unit", () => {
 
     afterEach(async () => {
         nock.cleanAll();
+        // A revocation a test did not receive stays pending and would make
+        // the next test's revocation to the same endpoint wait behind it.
+        await app
+            .get(DataSource)
+            .getRepository(WebhookEventEntity)
+            .delete({ status: "pending" });
         app.get(StatusListVerifierService).clearCache();
         await restore?.();
     });
@@ -435,8 +450,12 @@ describe("Issuance - revocation with the wallet unit", () => {
         await app.get(WalletUnitStatusCheckJob).run();
 
         expect(await credentialStatus(credential)).toBe(1);
-        expect(webhook.isDone()).toBe(true);
+        // The webhook is stored with the revocation and sent right after.
+        await vi.waitFor(() => expect(webhook.isDone()).toBe(true));
         expect(delivered).toEqual({
+            event_id: expect.any(String),
+            sequence: expect.any(Number),
+            occurredAt: expect.any(String),
             type: "credentials.revoked",
             status: "revoked",
             reason: "wallet_unit_revoked",
@@ -703,6 +722,7 @@ describe("Issuance - revocation with the wallet unit", () => {
             await app.get(WalletUnitStatusCheckJob).run();
 
             expect(await credentialStatus(credential)).toBe(1);
+            await vi.waitFor(() => expect(delivered).toBeDefined());
             expect(delivered).toMatchObject({
                 reason: "wallet_unit_revoked",
                 session: sessionId,

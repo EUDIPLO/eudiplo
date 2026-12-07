@@ -412,10 +412,66 @@
             </div>
           }
 
+          @for (policy of issuancePolicies(); track policy.credentialConfigurationId) {
+            <div class="info-item">
+              <dt>Issuance policy of {{ policy.credentialConfigurationId }}</dt>
+              <dd>
+                @if (canReadIssuancePolicies()) {
+                  <a
+                    [routerLink]="['/issuance-policies', policy.policyId]"
+                    [queryParams]="{ version: policy.version }"
+                    >{{ policy.policyId }}</a
+                  >
+                } @else {
+                  <span>{{ policy.policyId }}</span>
+                }
+                · version {{ policy.version }} · OID <span class="mono">{{ policy.oid }}</span>
+              </dd>
+            </div>
+          }
+
+          @for (entry of credentialConfigVersions(); track entry.credentialConfigurationId) {
+            <div class="info-item">
+              <dt>Version of {{ entry.credentialConfigurationId }}</dt>
+              <dd>
+                @if (canReadIssuancePolicies()) {
+                  <a
+                    [routerLink]="['/credential-config', entry.credentialConfigurationId]"
+                    [queryParams]="{ tab: 'versions', version: entry.version }"
+                    [attr.aria-label]="
+                      'Version ' + entry.version + ' of ' + entry.credentialConfigurationId
+                    "
+                    >Version {{ entry.version }}</a
+                  >
+                } @else {
+                  <span>Version {{ entry.version }}</span>
+                }
+              </dd>
+            </div>
+          }
+
           @if (session.reference) {
             <div class="info-item">
               <dt>Reference</dt>
               <dd>{{ session.reference }}</dd>
+            </div>
+          }
+
+          @if (protectionLabel(session); as protection) {
+            <div class="info-item">
+              <dt>Deletion</dt>
+              <dd>
+                This session cannot be deleted.
+                @if (session.deletionProtection?.includes('legal_hold')) {
+                  It is under legal hold: a tenant administrator lifts the hold with
+                  <code>DELETE /api/legal-hold/&#123;hold ID&#125;</code>, and
+                  <code>GET /api/legal-hold</code> lists the holds.
+                }
+                @if (session.deletionProtection?.includes('issuance_record')) {
+                  It is kept as an issuance record: cleanup only anonymizes it, so its credentials
+                  stay revocable.
+                }
+              </dd>
             </div>
           }
 

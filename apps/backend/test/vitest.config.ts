@@ -47,6 +47,10 @@ export default defineConfig({
             // over HTTP on localhost.
             OUTBOUND_URL_ALLOW_HTTP: "true",
             OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: "true",
+            // A new webhook event is sent at once; retries wait for the
+            // delivery job, which suites run themselves, so that a retry of
+            // one test's event never takes another test's nock interceptor.
+            WEBHOOK_DELIVERY_INTERVAL: "3600",
         },
     },
     plugins: [swc.vite()],

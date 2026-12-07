@@ -1,6 +1,8 @@
 import type { SessionCleanupMode } from "../../../session/domain/session-retention.js";
+import { ConflictError } from "../../../shared/domain/conflict-error.js";
 import { NotFoundError } from "../../../shared/domain/not-found-error.js";
 import type { ClientData } from "../../client/domain/client-data.js";
+import type { StatusListPublication } from "../schemas/status-list-publication.schema.js";
 
 /**
  * The tenant's key chain per usage type, used where no configuration names
@@ -32,6 +34,9 @@ export interface TenantData {
     sessionConfig?: {
         ttlSeconds?: number;
         cleanupMode?: SessionCleanupMode;
+        evidenceRetentionSeconds?: number;
+        logRetentionSeconds?: number;
+        keepIssuanceRecords?: boolean;
     } | null;
     statusListConfig?: {
         capacity?: number;
@@ -41,6 +46,11 @@ export interface TenantData {
         enableAggregation?: boolean;
     } | null;
     defaultKeyChains?: DefaultKeyChains | null;
+    /**
+     * Written by imports only; never read back into tenant data, so it
+     * cannot reach a response or an audit entry.
+     */
+    statusListPublication?: StatusListPublication | null;
     clients?: ClientData[];
 }
 export type TenantUpdate = Partial<Omit<TenantData, "id" | "clients">>;
@@ -48,5 +58,22 @@ export class TenantNotFound extends NotFoundError {
     constructor(readonly tenantId: string) {
         super(`Tenant '${tenantId}' not found`);
         this.name = "TenantNotFound";
+    }
+}
+
+/**
+ * A tenant ID maps to the same variable prefix, `EUDIPLO_<TENANT>__`, as the
+ * ID of a stored tenant, such as `acme_shop` and `acme-shop`: the two could
+ * name each other's environment variables.
+ */
+export class TenantVariablePrefixTaken extends ConflictError {
+    constructor(
+        readonly tenantId: string,
+        readonly other: string,
+    ) {
+        super(
+            `Tenant ID '${tenantId}' maps to the same variable prefix as the tenant '${other}', so the two could name each other's environment variables. Choose an ID that differs from '${other}' in more than '-' and '_'.`,
+        );
+        this.name = "TenantVariablePrefixTaken";
     }
 }

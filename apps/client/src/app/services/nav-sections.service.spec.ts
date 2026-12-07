@@ -44,6 +44,7 @@ describe('NavSectionsService', () => {
     ['/trust-list/membership-issuers/edit', 'crypto'],
     ['/federation-trust-anchor/create', 'crypto'],
     ['/status-list-config', 'issuance'],
+    ['/issuance-policies/qeaa/edit', 'issuance'],
   ] as const)('finds the section of %s', (url, section) => {
     expect(new NavSectionsService().sectionOf(url)).toBe(section);
   });

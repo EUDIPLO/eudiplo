@@ -2,10 +2,7 @@ import {
     parseSecretReference,
     type SecretReference,
 } from "@eudiplo/config-format/config-values.js";
-import {
-    CLOUD_CREDENTIAL_VARIABLES,
-    declaredScopes,
-} from "../../src/platform/config/config-variable-scope.js";
+import { declaredScopes } from "../../src/platform/config/config-variable-scope.js";
 import { EnvSecretSource } from "../../src/platform/secrets/adapters/env-secret-source.js";
 import { SecretPolicy } from "../../src/platform/secrets/application/secret-policy.js";
 import { SecretReferences } from "../../src/platform/secrets/application/secret-references.js";
@@ -13,8 +10,10 @@ import {
     DEFAULT_SECRET_RESOLVER_OPTIONS,
     SecretResolver,
 } from "../../src/platform/secrets/application/secret-resolver.js";
+import { secretIdentity } from "../../src/platform/secrets/domain/secret-identity.js";
 import { SecretValue } from "../../src/platform/secrets/domain/secret-value.js";
 import type { SecretSource } from "../../src/platform/secrets/ports/secret-source.js";
+import type { SecretSourceOwners } from "../../src/platform/secrets/ports/secret-source-owners.js";
 
 /** Test helper: the parsed form of a reference that must be valid. */
 export function reference(text: string): SecretReference {
@@ -27,12 +26,11 @@ const vaultKey = (ref: SecretReference) =>
     ref.source === "vault" ? `${ref.mount}/${ref.path}#${ref.field}` : "";
 
 /**
- * Test helper: a vault-like source with `{tenant}` namespaces, whose
- * grants are path prefixes ending in `/` or exact `<mount>/<path>#<key>`.
+ * Test helper: a vault-like source over the mount `kv`. A tenant's own
+ * secrets lie below `kv/eudiplo/<tenant>/`, as for every Vault source.
  */
 export class StubVaultSource implements SecretSource {
     readonly type = "vault";
-    readonly tenantTemplates = true;
     values = new Map<string, string>();
     /** References whose read throws, or `all`. */
     failing: Set<string> | "all" | false = false;
@@ -40,32 +38,6 @@ export class StubVaultSource implements SecretSource {
     hanging = false;
     reads = 0;
     lastSignal?: AbortSignal;
-
-    /** The patterns the policy asked about, as written. */
-    validated: string[] = [];
-
-    validatePattern(pattern: string): string | undefined {
-        this.validated.push(pattern);
-        if (pattern.includes("refused")) return "the stub refuses it";
-        return /^[a-z]+\/(?:[A-Za-z0-9/_#-]|\{tenant\})+$/.test(pattern)
-            ? undefined
-            : "not a vault grant";
-    }
-
-    within(ref: SecretReference, pattern: string): boolean {
-        const key = vaultKey(ref);
-        return pattern.endsWith("/")
-            ? key.startsWith(pattern)
-            : key === pattern;
-    }
-
-    overlaps(pattern: string, other: string): boolean {
-        return pattern.startsWith(other) || other.startsWith(pattern);
-    }
-
-    contains(outer: string, inner: string): boolean {
-        return outer.endsWith("/") ? inner.startsWith(outer) : outer === inner;
-    }
 
     refusal(): string | undefined {
         return undefined;
@@ -90,29 +62,36 @@ export class StubVaultSource implements SecretSource {
 
 /** Test helper: the env source over a fixed environment. */
 export const envSource = (environment: Record<string, string>) =>
-    new EnvSecretSource(
-        environment,
-        declaredScopes(),
-        CLOUD_CREDENTIAL_VARIABLES,
-    );
+    new EnvSecretSource(environment, declaredScopes());
 
 /**
- * Test helper: secret references read under a policy that grants every
- * tenant `kv/eudiplo/{tenant}/` of a stub Vault, plus `extra`.
+ * Test helper: secret references read from a stub Vault, under a policy
+ * file `extra` (bound grants); each tenant owns `kv/eudiplo/<tenant>/`.
  */
 export function stubSecretReferences(extra: Record<string, unknown> = {}) {
     const vault = new StubVaultSource();
     const secrets = new SecretReferences(
         new SecretResolver(
-            SecretPolicy.create(
-                {
-                    tenants: { "*": { vault: ["kv/eudiplo/{tenant}/"] } },
-                    ...extra,
-                },
-                [vault],
-            ),
+            SecretPolicy.create(extra, [vault]),
             DEFAULT_SECRET_RESOLVER_OPTIONS,
         ),
     );
     return { secrets, vault };
+}
+
+/**
+ * Test helper: the tenants' secrets that read a source, as
+ * `{ <tenant>: { <secret ID>: <reference> } }`, compared by identity as
+ * TenantSecretSourceOwners does.
+ */
+export function secretSourceOwners(
+    owned: Record<string, Record<string, string>>,
+): SecretSourceOwners {
+    return {
+        ownerOf: async (tenantId, read) =>
+            Object.entries(owned[tenantId] ?? {}).find(
+                ([, text]) =>
+                    secretIdentity(reference(text)) === secretIdentity(read),
+            )?.[0],
+    };
 }

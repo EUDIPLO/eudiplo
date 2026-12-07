@@ -162,6 +162,64 @@ export async function acceptCredentialOffer(offerUri: string): Promise<HolderCre
 }
 
 /**
+ * Requests the credential of a pre-authorized offer whose issuance is deferred, for example
+ * until it is approved, and returns the transaction ID the issuer answers with.
+ */
+export async function requestDeferredCredential(offerUri: string): Promise<string> {
+  const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
+  const signer: JwsSignerJwk = {
+    method: 'jwk',
+    alg: 'ES256',
+    publicJwk: (await exportJWK(publicKey)) as Jwk,
+  };
+  const client = new Openid4vciClient({
+    callbacks: {
+      ...callbacks,
+      signJws: async (jwsSigner, { signingInputBytes }) => ({
+        signature: Buffer.from(
+          await crypto.subtle.sign(
+            { name: 'ECDSA', hash: 'SHA-256' },
+            privateKey,
+            signingInputBytes as Uint8Array<ArrayBuffer>
+          )
+        ).toString('base64url'),
+        signerJwk: (jwsSigner as JwsSignerJwk).publicJwk,
+      }),
+    },
+  });
+  const credentialOffer = await client.resolveCredentialOffer(offerUri);
+  const issuerMetadata = await client.resolveIssuerMetadata(credentialOffer.credential_issuer);
+  const credentialConfigurationId = credentialOffer.credential_configuration_ids[0];
+  const usesDpop = issuerMetadata.authorizationServers.some((server) =>
+    server.dpop_signing_alg_values_supported?.includes('ES256')
+  );
+  const token = await client.retrievePreAuthorizedCodeAccessTokenFromOffer({
+    credentialOffer,
+    issuerMetadata,
+    dpop: usesDpop ? { signer } : undefined,
+  });
+  const { c_nonce } = await client.requestNonce({ issuerMetadata });
+  const { jwt } = await client.createCredentialRequestJwtProof({
+    issuerMetadata,
+    signer,
+    issuedAt: new Date(),
+    credentialConfigurationId,
+    nonce: c_nonce,
+  });
+  const { credentialResponse } = await client.retrieveCredentials({
+    issuerMetadata,
+    accessToken: token.accessTokenResponse.access_token,
+    credentialConfigurationId,
+    proofs: { jwt: [jwt] },
+    dpop: token.dpop,
+  });
+  if (!credentialResponse.transaction_id) {
+    throw new Error(`Expected a deferred response, got ${JSON.stringify(credentialResponse)}`);
+  }
+  return credentialResponse.transaction_id;
+}
+
+/**
  * Answers a presentation request with every claim its DCQL query asks for,
  * from a credential issued by {@link acceptCredentialOffer}.
  */

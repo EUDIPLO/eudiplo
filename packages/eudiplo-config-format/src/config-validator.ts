@@ -13,6 +13,7 @@ import {
     duplicateDisplayLocaleMessage,
     findDuplicateDisplayLocales,
 } from "./display-entries.js";
+import { reservedSecretIdMessage } from "./secret-ids.js";
 
 // Ajv quotes the pattern, which is unreadable for display colors.
 const DISPLAY_COLOR_PATH = /^\/spec\/config\/display\/\d+\/(?:background|text)_color$/;
@@ -44,7 +45,13 @@ export function validateConfigDocument(
                         : issue.keyword === "pattern" &&
                             DISPLAY_COLOR_PATH.test(issue.instancePath)
                           ? DISPLAY_COLOR_MESSAGE
-                          : (issue.message ?? "Invalid configuration"),
+                          : ((issue.keyword === "pattern" &&
+                            document.kind === "Secret" &&
+                            issue.instancePath === "/spec/id"
+                                ? reservedSecretIdMessage(document.spec.id)
+                                : undefined) ??
+                            issue.message ??
+                            "Invalid configuration"),
                 resource: { kind: document.kind, id: resourceId(document) },
             });
     }

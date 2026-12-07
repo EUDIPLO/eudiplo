@@ -33,6 +33,11 @@ export interface ValidationIssue {
 
 export interface TenantValidationResult {
     id: string;
+    /**
+     * The global kms.json of a configuration folder, checked with the
+     * rules of the instance instead of a tenant folder's.
+     */
+    instance?: boolean;
     valid: boolean;
     files: number;
     errors: ValidationIssue[];

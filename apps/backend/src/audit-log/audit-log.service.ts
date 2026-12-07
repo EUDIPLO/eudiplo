@@ -11,10 +11,12 @@ import {
     LessThan,
     LessThanOrEqual,
     MoreThanOrEqual,
+    Not,
     Raw,
     Repository,
 } from "typeorm";
 import {
+    ACCESS_ACTION_TYPES,
     type AuditActionType,
     type AuditActorType,
     type AuditObjectType,
@@ -80,6 +82,22 @@ export class AuditLogService {
         });
     }
 
+    /**
+     * Records an entry for something that already happened, such as a
+     * committed change: a failed write goes to the application log instead of
+     * failing the caller.
+     */
+    async recordSafely(input: RecordAuditLogInput): Promise<void> {
+        try {
+            await this.record(input);
+        } catch (error) {
+            this.logger.error(
+                `Could not record ${input.actionType} in the audit log`,
+                error instanceof Error ? error.stack : undefined,
+            );
+        }
+    }
+
     /** The newest entries of the tenant that match the filter, at most `limit`. */
     listByTenant(
         tenantId: string,
@@ -138,7 +156,8 @@ export class AuditLogService {
      * Scheduled job that prunes old audit log entries based on environment configuration.
      *
      * AUDIT_LOG_RETENTION_DAYS — delete entries older than N days (0 = disabled).
-     * AUDIT_LOG_MAX_ENTRIES_PER_TENANT — keep only the last N entries per tenant (0 = disabled).
+     * AUDIT_LOG_MAX_ENTRIES_PER_TENANT — keep only the last N entries per tenant (0 = disabled),
+     * and apart from them the last N access entries (reads, denials, failed logins).
      *
      * Each tenant whose entries were deleted gets one `audit_log_pruned`
      * entry per run, so a gap in its log can be told from a quiet period.
@@ -205,15 +224,32 @@ export class AuditLogService {
         }
 
         if (maxEntries > 0) {
+            // Access entries have a budget of their own.
+            const accessWhere = { tenantId, actionType: In(ACCESS) };
+            const accessCount = await this.auditLogRepository.count({
+                where: accessWhere,
+            });
+            if (accessCount > maxEntries) {
+                deleted += await this.deleteAllButNewest(
+                    accessWhere,
+                    maxEntries,
+                );
+                applied.maxEntriesPerTenant = maxEntries;
+            }
+
+            const changeWhere = { tenantId, actionType: Not(In(ACCESS)) };
             const count = await this.auditLogRepository.count({
-                where: { tenantId },
+                where: changeWhere,
             });
             // The record of this run takes one place, so the next run finds
             // the tenant within the limit.
             const keep =
                 deleted > 0 || count > maxEntries ? maxEntries - 1 : maxEntries;
             if (count > keep) {
-                const overLimit = await this.deleteAllButNewest(tenantId, keep);
+                const overLimit = await this.deleteAllButNewest(
+                    changeWhere,
+                    keep,
+                );
                 if (overLimit > 0) {
                     deleted += overLimit;
                     applied.maxEntriesPerTenant = maxEntries;
@@ -233,20 +269,21 @@ export class AuditLogService {
     }
 
     /**
-     * Delete a tenant's entries after the newest `keep`, in batches by id: the
+     * Delete a tenant's entries that match `where` after the newest `keep`, in batches by id: the
      * list order breaks timestamp ties by id, which a timestamp comparison
      * cannot reproduce on SQLite. Returns the number of deleted entries that
      * are not earlier pruning records.
      */
     private async deleteAllButNewest(
-        tenantId: string,
+        where: FindOptionsWhere<AuditLogEntity> & { tenantId: string },
         keep: number,
     ): Promise<number> {
+        const { tenantId } = where;
         let counted = 0;
         for (;;) {
             const batch = await this.auditLogRepository.find({
                 select: { id: true, actionType: true },
-                where: { tenantId },
+                where,
                 order: NEWEST_FIRST,
                 skip: keep,
                 take: PRUNE_BATCH_SIZE,
@@ -265,6 +302,7 @@ export class AuditLogService {
     }
 }
 
+const ACCESS = [...ACCESS_ACTION_TYPES];
 const NEWEST_FIRST = { timestamp: "DESC", id: "DESC" } as const;
 const PRUNE_BATCH_SIZE = 500;
 
@@ -325,7 +363,7 @@ function whereFor(
 /**
  * Entries that match `where` and contain `q` in their action, the id or
  * display value of their actor, or the name of a changed field, ignoring
- * case (SQLite folds only ASCII letters). The action is matched in code
+ * case (SQLite folds only ASCII letters), or in a recorded `after` value. The action is matched in code
  * against the known action types, as written or as the web client labels
  * them, so "config created" or "openid connect" become an `IN` on the
  * column instead of a pattern.
@@ -360,6 +398,9 @@ function textSearch(
             ...where,
             changedFields: contains((alias) => `CAST(${alias} AS TEXT)`),
         },
+        // Recorded values, such as the session ID of a read or the ID of a
+        // changed key chain.
+        { ...where, after: contains((alias) => `CAST(${alias} AS TEXT)`) },
     ];
     const matching = actionTypesMatching(q).filter(
         (type) => !actionTypes || actionTypes.includes(type),

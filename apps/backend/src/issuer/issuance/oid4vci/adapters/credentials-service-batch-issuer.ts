@@ -1,6 +1,7 @@
 import type { Jwk } from "@owf/jose";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import { CredentialsService } from "../../../configuration/credentials/credentials.service.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { CredentialBatchIssuer } from "../ports/credential-batch-issuer.js";
 
@@ -14,6 +15,7 @@ export class CredentialsServiceBatchIssuer implements CredentialBatchIssuer {
         claims?: Record<string, unknown>,
         issuanceSetId?: string,
         walletUnit?: WalletUnitReference,
+        issuedStatusEntries?: IssuedStatusEntry[],
     ): Promise<string> {
         return this.credentials.getCredential(
             credentialConfigurationId,
@@ -22,6 +24,7 @@ export class CredentialsServiceBatchIssuer implements CredentialBatchIssuer {
             claims,
             issuanceSetId,
             walletUnit,
+            issuedStatusEntries,
         );
     }
 }

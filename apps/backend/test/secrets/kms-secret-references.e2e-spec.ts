@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,16 +10,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
+import { KmsTenantConfigService } from "../../src/crypto/key/kms/kms-tenant-config.service.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { mockKms, startKmsServer } from "../shared/http-kms-mock.js";
 import { getToken } from "../utils.js";
 
 /**
- * A tenant that writes its own kms.json through the API chooses both the
- * secret reference of a credential and the server it is sent to. The
- * policy decides which references it may name: only those in its own
- * namespace (here env variables starting with E2E_KMS_), so it cannot send
- * a secret of the instance or of another tenant to a server of its choice.
+ * A tenant that writes its own KMS providers through the API chooses both the
+ * secret reference of a credential and the server it is sent to. It may
+ * name only the variables of its own namespace, those starting with
+ * EUDIPLO_KMSREFS__, so it cannot send a secret of the instance or of
+ * another tenant to a server of its choice.
  */
 describe("Secret references in a tenant kms.json", () => {
     const tenantId = "kmsrefs";
@@ -29,7 +31,7 @@ describe("Secret references in a tenant kms.json", () => {
     let configFolder: string;
     let authorization: string;
     const variables = {
-        E2E_KMS_TOKEN: "kms-bearer-from-env",
+        EUDIPLO_KMSREFS__KMS_TOKEN: "kms-bearer-from-env",
         OTHER_KMS_TOKEN: "not-granted-do-not-send",
     };
     const before = Object.fromEntries(
@@ -48,8 +50,8 @@ describe("Secret references in a tenant kms.json", () => {
             .put("/key-chain/providers/config")
             .set("Authorization", authorization)
             .send({
-                defaultProvider: "db",
-                providers: [{ id: "db", type: "db" }, provider(token)],
+                defaultProvider: "own-db",
+                providers: [{ id: "own-db", type: "db" }, provider(token)],
             });
     const createKeyChain = () =>
         request(app.getHttpServer())
@@ -64,24 +66,15 @@ describe("Secret references in a tenant kms.json", () => {
 
     beforeAll(async () => {
         ({ server: kmsServer, baseUrl } = await startKmsServer());
+        // No secret policy.
         configFolder = mkdtempSync(join(tmpdir(), "eudiplo-kms-refs-"));
-        const policyFile = join(configFolder, "secret-policy.json");
-        writeFileSync(
-            policyFile,
-            JSON.stringify({ tenants: { [tenantId]: { env: ["E2E_KMS_*"] } } }),
-        );
         Object.assign(process.env, variables);
 
         const moduleFixture = await Test.createTestingModule({
             imports: [
                 ConfigModule.forRoot({
                     isGlobal: true,
-                    load: [
-                        () => ({
-                            CONFIG_FOLDER: configFolder,
-                            SECRET_POLICY_FILE: policyFile,
-                        }),
-                    ],
+                    load: [() => ({ CONFIG_FOLDER: configFolder })],
                 }),
                 AppModule,
             ],
@@ -122,8 +115,8 @@ describe("Secret references in a tenant kms.json", () => {
         }
     });
 
-    it("sends the value of a granted reference to the tenant's KMS, and shows the reference", async () => {
-        const reference = "${env:E2E_KMS_TOKEN}";
+    it("sends the value of a reference to the tenant's own variable to its KMS, and shows the reference", async () => {
+        const reference = "${env:EUDIPLO_KMSREFS__KMS_TOKEN}";
         const stored = await putConfig(reference).expect(200);
         expect(stored.body.tenantConfig.providers[1].auth.token).toBe(
             reference,
@@ -132,7 +125,7 @@ describe("Secret references in a tenant kms.json", () => {
         mockKms.lastAuthorization = undefined;
         await createKeyChain().expect(201);
         expect(mockKms.lastAuthorization).toBe(
-            `Bearer ${variables.E2E_KMS_TOKEN}`,
+            `Bearer ${variables.EUDIPLO_KMSREFS__KMS_TOKEN}`,
         );
     });
 
@@ -140,7 +133,7 @@ describe("Secret references in a tenant kms.json", () => {
         // A client that may only manage presentations must not get the
         // KMS credential, which only keys:export may set, by sending it to
         // a server of its own as a webhook's API key.
-        await putConfig("${env:E2E_KMS_TOKEN}").expect(200);
+        await putConfig("${env:EUDIPLO_KMSREFS__KMS_TOKEN}").expect(200);
         const config = app.get(ConfigService);
         const presentationsOnly = `Bearer ${await getToken(
             app,
@@ -162,7 +155,7 @@ describe("Secret references in a tenant kms.json", () => {
                         type: "apiKey",
                         config: {
                             headerName: "x-api-key",
-                            value: "${env:E2E_KMS_TOKEN}",
+                            value: "${env:EUDIPLO_KMSREFS__KMS_TOKEN}",
                         },
                     },
                 })
@@ -173,7 +166,7 @@ describe("Secret references in a tenant kms.json", () => {
             );
             expect(JSON.stringify(response.body)).toContain("KmsConfig");
             expect(JSON.stringify(response.body)).not.toContain(
-                variables.E2E_KMS_TOKEN,
+                variables.EUDIPLO_KMSREFS__KMS_TOKEN,
             );
         } finally {
             // A token with other roles for the tenant ends the earlier ones.
@@ -188,18 +181,17 @@ describe("Secret references in a tenant kms.json", () => {
     });
 
     it("refuses at use a reference outside the namespace that a file names", async () => {
-        // The operator's file is not checked like an API write, so the
-        // policy is checked again when the credential is used.
-        const folder = join(configFolder, tenantId);
-        mkdirSync(folder, { recursive: true });
-        writeFileSync(
-            join(folder, "kms.json"),
-            JSON.stringify({
+        // The operator's folder kms.json is not checked like an API write,
+        // so the policy is checked again when the credential is used.
+        await app.get(KmsTenantConfigService).saveTenantConfig(
+            tenantId,
+            {
                 providers: [
-                    { id: "db", type: "db" },
+                    { id: "own-db", type: "db" },
                     provider("${env:OTHER_KMS_TOKEN}"),
                 ],
-            }),
+            } as KmsConfig,
+            { operator: true },
         );
         mockKms.lastAuthorization = undefined;
 

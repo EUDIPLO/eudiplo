@@ -544,6 +544,74 @@ describe('SessionManagementShowComponent', () => {
     expect(labels).toEqual(['Copy configuration ID pid', 'Copy configuration ID mdl']);
   });
 
+  function sessionWithPolicy(): Session {
+    return {
+      ...issuance,
+      credentialPayload: { credentialConfigurationIds: ['pid', 'mdl'] },
+      issuancePolicies: [
+        {
+          credentialConfigurationId: 'pid',
+          policyId: 'qeaa',
+          version: 2,
+          oid: '1.3.6.1.4.1.99999.1',
+        },
+      ],
+      createdAt: '2026-10-16T07:04:22.000Z',
+      updatedAt: '2026-10-16T07:04:29.000Z',
+      notifications: [],
+    } as unknown as Session;
+  }
+
+  function policyItems(): HTMLElement[] {
+    return Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.info-item')).filter(
+      (item) => item.textContent?.includes('Issuance policy of')
+    );
+  }
+
+  it('shows the issuance policy, version and OID that applied to each credential config', () => {
+    roles = ['issuance:read'];
+    component.session = sessionWithPolicy();
+    fixture.detectChanges();
+
+    const [policy, ...others] = policyItems();
+    expect(others).toEqual([]);
+    expect(policy.querySelector('dt')?.textContent).toContain('Issuance policy of pid');
+    expect(policy.querySelector('dd')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'qeaa · version 2 · OID 1.3.6.1.4.1.99999.1'
+    );
+    // The link opens the version that applied, not only the current one.
+    expect(policy.querySelector('a')?.getAttribute('href')).toBe(
+      '/issuance-policies/qeaa?version=2'
+    );
+  });
+
+  it('shows the credential config version each config was issued under, linking its history', () => {
+    roles = ['issuance:read'];
+    component.session = {
+      ...sessionWithPolicy(),
+      credentialConfigVersions: [{ credentialConfigurationId: 'pid', version: 3 }],
+    } as unknown as Session;
+    fixture.detectChanges();
+
+    const item = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.info-item')).find(
+      (entry) => entry.textContent?.includes('Version of pid')
+    );
+    expect(item?.querySelector('dd')?.textContent?.trim()).toBe('Version 3');
+    expect(item?.querySelector('a')?.getAttribute('href')).toBe(
+      '/credential-config/pid?tab=versions&version=3'
+    );
+  });
+
+  it('shows the policy ID as text to callers that cannot read issuance policies', () => {
+    roles = ['sessions:read'];
+    component.session = sessionWithPolicy();
+    fixture.detectChanges();
+
+    const [policy] = policyItems();
+    expect(policy.querySelector('a')).toBeNull();
+    expect(policy.querySelector('dd')?.textContent).toContain('qeaa');
+  });
+
   it.each([
     [['issuance:offer'], false],
     [['issuance:manage'], true],

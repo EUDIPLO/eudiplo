@@ -33,6 +33,24 @@ describe("TypeOrmIssuanceConfigKeyChainReferences", () => {
         );
     });
 
+    it("finds the key chain that signs the issuer metadata", async () => {
+        const { source } = sourceWith({
+            tenantId: "acme",
+            authorizationServers: [{ type: "built-in", id: "a" }],
+            signedMetadata: { keyChainId: "signing" },
+        });
+
+        await expect(source.findReferences(keyChain)).resolves.toEqual([
+            { kind: "IssuanceConfig" },
+        ]);
+        expect(
+            source.namesKeyChain(
+                { signedMetadata: { keyChainId: "other" } },
+                keyChain,
+            ),
+        ).toBe(false);
+    });
+
     it("does not count a configuration that uses the default key chain", async () => {
         const { source } = sourceWith({
             tenantId: "acme",

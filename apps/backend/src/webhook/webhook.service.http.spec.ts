@@ -20,8 +20,10 @@ import {
     type StubVaultSource,
     stubSecretReferences,
 } from "../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../test/secrets/tenant-secret-test-store.js";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
-import type { SessionData } from "../session/domain/session-data.js";
+import { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { storedWebhook } from "./domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "./outbound-url-policy.service.js";
 import { WebhookService } from "./webhook.service.js";
 
@@ -30,6 +32,7 @@ interface ReceivedRequest {
     path: string;
     method: string;
     apiKey?: string | string[];
+    headers: Record<string, unknown>;
     body: string;
 }
 
@@ -43,12 +46,8 @@ describe("WebhookService deliveries", () => {
     let logger: { setContext: any; debug: any; error: any };
     let service: WebhookService;
     let secrets: SecretReferences;
+    let secretStore: ReturnType<typeof memorySecretStore>;
     let vault: StubVaultSource;
-
-    const session = {
-        id: "session-1",
-        tenantId: "tenant-1",
-    } as unknown as SessionData;
 
     function receiver(name: ReceivedRequest["server"]) {
         return (request: IncomingMessage, response: ServerResponse) => {
@@ -61,6 +60,7 @@ describe("WebhookService deliveries", () => {
                     path,
                     method: request.method ?? "",
                     apiKey: request.headers["x-api-key"],
+                    headers: request.headers,
                     body: Buffer.concat(chunks).toString(),
                 });
                 const redirect = (status: number, location: string) => {
@@ -144,6 +144,7 @@ describe("WebhookService deliveries", () => {
 
     beforeEach(() => {
         ({ secrets, vault } = stubSecretReferences());
+        secretStore = memorySecretStore();
         received = [];
         logger = { setContext: vi.fn(), debug: vi.fn(), error: vi.fn() };
         const config: Record<string, unknown> = {
@@ -157,7 +158,7 @@ describe("WebhookService deliveries", () => {
                 get: (key: string) => config[key],
             } as never),
             logger as never,
-            secrets,
+            new SecretFieldValues(secretStore.repo, secrets),
         );
     });
 
@@ -259,6 +260,86 @@ describe("WebhookService deliveries", () => {
         });
     });
 
+    describe("API key as a secret of the tenant", () => {
+        const WEBHOOK = "WebhookEndpoint:auth.config.value" as const;
+        // Built from the stored entry, as every caller of the service does.
+        const send = (path: string, secretRef = "shop") =>
+            service.sendClaimsWebhook({
+                webhook: storedWebhook("WebhookEndpoint", {
+                    id: "shop",
+                    tenantId: "tenant-1",
+                    url: webhook(path).url,
+                    auth: {
+                        type: "apiKey",
+                        config: {
+                            headerName: "x-api-key",
+                            value: { secretRef },
+                        },
+                    },
+                }),
+                session: "session-1",
+                credentialConfigurationId: "pid",
+            });
+
+        it("sends the stored value of the named secret, only to the webhook's origin", async () => {
+            secretStore.put(
+                "tenant-1",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    allowAnyDestination: true,
+                },
+                "stored-key",
+            );
+
+            await send("/redirect-other-origin");
+
+            expect(received[0]).toMatchObject({
+                server: "main",
+                apiKey: "stored-key",
+            });
+            expect(received[1].apiKey).toBeUndefined();
+        });
+
+        it("sends nothing when the secret is not meant for the webhook's address", async () => {
+            secretStore.put(
+                "tenant-1",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    destinations: ["https://crm.example"],
+                },
+                "stored-key",
+            );
+
+            const err = await failure(send("/claims"));
+
+            expect(err.message).toBe(
+                "Error sending claims webhook: the API key of the webhook could not be read",
+            );
+            expect(received).toEqual([]);
+        });
+
+        it("sends nothing for a secret the tenant does not have", async () => {
+            secretStore.put(
+                "tenant-2",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    allowAnyDestination: true,
+                },
+                "other-tenant-key",
+            );
+
+            await failure(send("/claims"));
+
+            expect(received).toEqual([]);
+        });
+    });
+
     it("returns the claims of a receiver that answers directly", async () => {
         await expect(claims("/claims")).resolves.toEqual({
             pid: { given_name: "Erika" },
@@ -296,6 +377,28 @@ describe("WebhookService deliveries", () => {
         });
     });
 
+    it("sends an event body as given, with its webhook headers only to the webhook's origin", async () => {
+        const body = '{"event_id":"e-1","type":"session.cancelled"}';
+        const headers = {
+            "webhook-id": "e-1",
+            "webhook-timestamp": "1764583200",
+            "webhook-signature": "v1,abc",
+        };
+
+        await service.post(webhook("/claims"), body, headers);
+        await service.post(webhook("/redirect-other-origin"), body, headers);
+
+        expect(received[0]).toMatchObject({ path: "/claims", body });
+        expect(received[0].headers).toMatchObject({
+            ...headers,
+            "content-type": "application/json",
+            "x-api-key": "secret",
+        });
+        expect(received[2]).toMatchObject({ server: "other", body });
+        expect(received[2].headers).not.toHaveProperty("webhook-signature");
+        expect(received[2].headers).not.toHaveProperty("x-api-key");
+    });
+
     it("does not send the API key to another origin", async () => {
         await claims("/redirect-other-origin");
 
@@ -310,20 +413,11 @@ describe("WebhookService deliveries", () => {
     it.each([
         ["claims webhook", () => claims("/redirect-blocked")],
         [
-            "presentation webhook",
+            "event webhook",
             () =>
-                service.sendWebhook({
-                    webhook: webhook("/redirect-blocked"),
-                    session,
+                service.post(webhook("/redirect-blocked"), "{}", {
+                    "webhook-id": "e-1",
                 }),
-        ],
-        [
-            "cancellation webhook",
-            () =>
-                service.sendSessionCancelledWebhook(
-                    webhook("/redirect-blocked"),
-                    session,
-                ),
         ],
     ])(
         "does not follow a redirect of the %s to a blocked URL",

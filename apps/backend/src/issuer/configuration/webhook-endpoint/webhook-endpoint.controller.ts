@@ -23,6 +23,7 @@ import {
     redactApiKey,
     restoreApiKey,
 } from "../../../shared/utils/write-only-secrets.util.js";
+import { OUTBOUND_API_KEY_REFUSED_DESCRIPTION } from "../outbound-api-key.openapi.js";
 import type { WebhookEndpointData } from "./domain/webhook-endpoint-data.js";
 import { CreateWebhookEndpointDto } from "./dto/create-webhook-endpoint.dto.js";
 import { UpdateWebhookEndpointDto } from "./dto/update-webhook-endpoint.dto.js";
@@ -92,6 +93,10 @@ export class WebhookEndpointController {
         description:
             "The tenant already has a webhook endpoint with this ID. Change it with PATCH.",
     })
+    @ApiResponse({
+        status: 400,
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
+    })
     @ApiBody({ type: CreateWebhookEndpointDto })
     async create(
         @Body() dto: CreateWebhookEndpointDto,
@@ -116,6 +121,10 @@ export class WebhookEndpointController {
         type: WebhookEndpointEntity,
     })
     @ApiResponse({ status: 404, description: "Webhook endpoint not found" })
+    @ApiResponse({
+        status: 400,
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
+    })
     @ApiBody({ type: UpdateWebhookEndpointDto })
     async update(
         @Param("id") id: string,

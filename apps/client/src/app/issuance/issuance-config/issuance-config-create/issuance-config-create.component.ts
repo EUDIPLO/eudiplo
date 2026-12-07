@@ -8,12 +8,25 @@ import {
   type OnInit,
   ChangeDetectionStrategy,
   ElementRef,
+  HostListener,
   Injector,
   QueryList,
   ViewChild,
   ViewChildren,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
+import { merge } from 'rxjs';
+import { ApiKeyValueFieldsComponent } from '../../../common/api-key-value-fields.component';
+import type { ApiKeyValue } from '../../../common/auth-display.util';
+import type { SecretField } from '../../../secrets/secret-form';
+import { SecretPicker } from '../../../secrets/secret-picker';
+
+/** The field a secret lists in its `uses` to be named as an upstream client secret. */
+const UPSTREAM_CLIENT_SECRET_FIELD: SecretField =
+  'IssuanceConfig:authorizationServers.*.upstream.clientSecret';
+
+/** How the API returns a stored value, which an update that sends it back keeps. */
+const REDACTED = '<redacted>';
 import {
   FormArray,
   FormControl,
@@ -123,6 +136,7 @@ type WalletProviderTrustListEntry = Omit<WalletProviderTrustListRefDto, 'verifie
     ConfigOwnershipNoticeComponent,
     FederationTrustAnchorSelectComponent,
     LoadErrorComponent,
+    ApiKeyValueFieldsComponent,
   ],
   templateUrl: './issuance-config-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -364,6 +378,13 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
           (!value.chained?.issuer?.trim() || !value.chained?.clientId?.trim())
         )
           error = 'Enter an upstream issuer and client ID for each chained authorization server.';
+        // A named secret is checked against the list, which is still on its way.
+        if (
+          value.type === 'chained' &&
+          value.chained?.clientSecretSource === 'secret' &&
+          this.secretPicker.loading
+        )
+          error = 'The secrets are still loading. Try again once they are there.';
       }
     }
     if (step === 2) {
@@ -449,6 +470,13 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
    * are sent back unchanged, so saving the form keeps them.
    */
   private federationEntitySettings: Record<string, unknown> = {};
+
+  /**
+   * Signed issuer metadata settings of the loaded configuration or JSON
+   * View. The form has no control for them; they are sent back unchanged,
+   * and null resets them to signing with the default access key chain.
+   */
+  signedMetadata: IssuanceConfig['signedMetadata'] = null;
 
   /** Whether the loaded configuration published an entity configuration (entity ID and trust anchors). */
   federationWasPublished = false;
@@ -597,6 +625,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
   }
 
   ngOnInit(): void {
+    this.secretPicker.init();
     // Defer network/config hydration so tab navigation is interactive immediately.
     setTimeout(() => {
       this.loadPresentationConfigs();
@@ -742,6 +771,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
   }
 
   private async applyConfiguration(config: IssuanceConfig): Promise<void> {
+    this.signedMetadata = config.signedMetadata ?? null;
     // Load display configurations
     const displayArray = this.form.get('display') as FormArray;
     displayArray.clear();
@@ -855,6 +885,8 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
     }
 
     await this.yieldToUi();
+    // A group checks its secret only once it is in the form, and the list may be there already.
+    this.revalidateClientSecretRefs();
 
     // Load wallet provider trust lists
     this.form.setControl(
@@ -1058,9 +1090,12 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
                 upstream: {
                   issuer: server.chained?.issuer,
                   clientId: server.chained?.clientId,
-                  // A stored literal is shown as <redacted>, which keeps it (a secret
-                  // reference as written); empty means no secret.
-                  clientSecret: server.chained?.clientSecret || undefined,
+                  // A named secret goes as `{ secretRef }`. A stored literal is shown as
+                  // <redacted>, which keeps it; empty means no secret (a public client).
+                  clientSecret:
+                    server.chained?.clientSecretSource === 'secret'
+                      ? { secretRef: `${server.chained?.clientSecretRef ?? ''}`.trim() }
+                      : server.chained?.clientSecret || undefined,
                   scopes: server.chained?.scopes,
                 },
               };
@@ -1125,6 +1160,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       ),
       federation: this.buildFederationConfig(formValue.federation),
       registrationCertificate,
+      signedMetadata: this.signedMetadata,
     };
   }
 
@@ -1284,12 +1320,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         presentationConfigId: [value?.oid4vp?.presentationConfigId ?? ''],
         immediateWalletRedirect: [value?.oid4vp?.immediateWalletRedirect ?? true],
       }),
-      chained: this.fb.group({
-        issuer: [value?.chained?.issuer ?? ''],
-        clientId: [value?.chained?.clientId ?? ''],
-        clientSecret: [value?.chained?.clientSecret ?? ''],
-        scopes: [value?.chained?.scopes ?? ['openid', 'profile', 'email']],
-      }),
+      chained: this.createChainedGroup(value?.chained),
       token: this.fb.group({
         lifetimeSeconds: [
           value?.token?.lifetimeSeconds ?? defaultAccessTokenLifetimeSeconds(value?.type),
@@ -1303,6 +1334,110 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
         ],
       }),
     });
+  }
+
+  /** The upstream client secrets a chained authorization server may name. */
+  readonly secretPicker = new SecretPicker(
+    () => UPSTREAM_CLIENT_SECRET_FIELD,
+    () => this.revalidateClientSecretRefs()
+  );
+  /** Chained groups loaded with a stored client secret, which an empty field does not keep. */
+  private readonly storedClientSecrets = new WeakSet<AbstractControl>();
+
+  /** After creating a secret in another tab, the user comes back to this one. */
+  @HostListener('window:focus')
+  onWindowFocus(): void {
+    this.secretPicker.returned();
+  }
+
+  /**
+   * The upstream settings of a chained authorization server. The client secret is a value
+   * (`<redacted>` once stored, which keeps it), a secret of the tenant, or empty for a public
+   * client.
+   */
+  private createChainedGroup(value?: {
+    issuer?: string;
+    clientId?: string;
+    clientSecret?: ApiKeyValue;
+    clientSecretSource?: 'value' | 'secret';
+    clientSecretRef?: string;
+    scopes?: string[];
+  }): FormGroup {
+    const secret = value?.clientSecret;
+    const named = secret && typeof secret === 'object' ? secret.secretRef : undefined;
+    const group = this.fb.group({
+      issuer: [value?.issuer ?? ''],
+      clientId: [value?.clientId ?? ''],
+      clientSecret: [typeof secret === 'string' ? secret : ''],
+      clientSecretSource: [value?.clientSecretSource ?? (named ? 'secret' : 'value')],
+      clientSecretRef: [
+        value?.clientSecretRef ?? named ?? '',
+        (control: AbstractControl) => this.clientSecretRefErrors(control),
+      ],
+      scopes: [value?.scopes ?? ['openid', 'profile', 'email']],
+    });
+    if (typeof secret === 'string' && secret === REDACTED) this.storedClientSecrets.add(group);
+    const ref = group.controls.clientSecretRef;
+    // Whether the secret may be sent depends on the issuer; say so as soon as it may not.
+    merge(
+      group.controls.issuer.valueChanges,
+      group.controls.clientSecretSource.valueChanges
+    ).subscribe(() => {
+      ref.updateValueAndValidity({ emitEvent: false });
+      if (ref.hasError('refused')) ref.markAsTouched();
+    });
+    ref.valueChanges.subscribe(() => {
+      if (ref.hasError('refused')) ref.markAsTouched();
+    });
+    return group as FormGroup;
+  }
+
+  /** Why the backend would refuse the named secret of a chained server, as far as the list tells. */
+  private clientSecretRefErrors(control: AbstractControl): ValidationErrors | null {
+    const chained = control.parent;
+    const server = chained?.parent;
+    if (
+      !chained ||
+      server?.get('type')?.value !== 'chained' ||
+      chained.get('clientSecretSource')?.value !== 'secret'
+    ) {
+      return null;
+    }
+    return this.secretPicker.errors(
+      `${control.value ?? ''}`,
+      `${chained.get('issuer')?.value ?? ''}`
+    );
+  }
+
+  /**
+   * Checks the named secrets of the chained servers again, such as after the list or the servers
+   * loaded, and shows a refused one at once: its field touched and its server's panel open.
+   */
+  private revalidateClientSecretRefs(): void {
+    for (const server of this.authorizationServers.controls) {
+      const ref = server.get(['chained', 'clientSecretRef']);
+      if (!ref) continue;
+      ref.updateValueAndValidity({ emitEvent: false });
+      if (ref.hasError('refused')) {
+        ref.markAsTouched();
+        this.expandedServers.add(server);
+      }
+    }
+  }
+
+  /** The upstream settings group of a chained authorization server, for the secret fields. */
+  chainedGroup(server: AbstractControl): FormGroup {
+    return server.get('chained') as FormGroup;
+  }
+
+  /** Whether the server was loaded with a stored client secret, which `<redacted>` keeps. */
+  keepsStoredClientSecret(server: AbstractControl): boolean {
+    return this.storedClientSecrets.has(this.chainedGroup(server));
+  }
+
+  /** Message under a chained server's secret field. */
+  clientSecretRefError(server: AbstractControl): string {
+    return SecretPicker.errorMessage(this.chainedGroup(server).get('clientSecretRef')!);
   }
 
   addExternalAuthorizationServer(): void {
@@ -1379,6 +1514,7 @@ export class IssuanceConfigCreateComponent implements OnInit, PageWithUnsavedCha
       this.expandedServers.add(next);
     }
     this.authorizationServers.setControl(index, next);
+    this.revalidateClientSecretRefs();
     focusAfterRenderIfLost(this.injector, () => this.serverTypes?.get(index)?.nativeElement);
   }
 

@@ -22,7 +22,9 @@ import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-e
 import { ActiveCredentialPolicy } from "../dto/active-credential-policy.dto.js";
 import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
+import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
+import { SubjectBinding } from "../dto/subject-binding.dto.js";
 import {
     IaeAction,
     IaeActionOpenid4vpPresentation,
@@ -175,6 +177,34 @@ export class CredentialConfig {
     @ManyToOne(() => TenantEntity, { cascade: true, onDelete: "CASCADE" })
     tenant!: TenantEntity;
 
+    /**
+     * Version of the configuration: 1 when created, increased by every
+     * change of a field that affects issued credentials. Instance state, not
+     * part of the configuration document; read-only in the API.
+     */
+    @ApiProperty({
+        description:
+            "Version of the configuration: 1 when created, increased by every change of a field that affects issued credentials (all fields except description, disabled, schemaMeta and webhookEndpointId). Read-only; each version is kept under /issuer/credentials/{id}/versions.",
+        example: 1,
+    })
+    @Column("int", { default: 1 })
+    version!: number;
+
+    /**
+     * A disabled configuration is left out of the issuer metadata and refuses
+     * new offers, the redemption of open offers and refresh tokens of
+     * sessions that include it. Wallets that already hold an access token,
+     * deferred transactions, notifications and status changes of issued
+     * credentials keep working.
+     */
+    @ApiPropertyOptional({
+        description:
+            "A disabled configuration is left out of the issuer metadata and refuses new offers, the redemption of open offers and refresh tokens of sessions that include it. Wallets that already hold an access token, deferred transactions, notifications and status changes of issued credentials keep working.",
+        default: false,
+    })
+    @Column("boolean", { default: false })
+    disabled?: boolean;
+
     @ApiProperty({ type: () => IssuerMetadataCredentialConfig })
     @Column("json")
     config!: IssuerMetadataCredentialConfig;
@@ -188,6 +218,14 @@ export class CredentialConfig {
      */
     @Column("varchar", { nullable: true })
     attributeProviderId?: string | null;
+
+    /**
+     * Issuance policy (ID) whose rules the configuration must meet. Every
+     * credential issued under it carries the policy OID
+     * (`credential_policy_oid`).
+     */
+    @Column("varchar", { nullable: true })
+    policyId?: string | null;
 
     @ManyToOne(() => AttributeProviderEntity, {
         createForeignKeyConstraints: false,
@@ -343,4 +381,25 @@ export class CredentialConfig {
     })
     @Column("json", { nullable: true })
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+
+    /**
+     * Checks that the claims from the attribute provider or a deferred
+     * completion belong to the person whose credential (usually the PID) was
+     * presented before issuance: claim pairs to compare, normalisations, and
+     * the action per outcome (`match`, `mismatch`, `incomplete`). With a rule,
+     * the attribute provider response has to carry the session ID.
+     */
+    @ApiPropertyOptional({ type: () => SubjectBinding, nullable: true })
+    @Column("json", { nullable: true })
+    subjectBinding?: SubjectBinding | null;
+
+    /**
+     * Approval of every credential before it is issued: issuance is deferred
+     * (OID4VCI 1.0 Section 9) and the dataset waits until a person with
+     * `issuance:approve` approves it, or two different people with
+     * `fourEyes`. Null when credentials are issued without approval.
+     */
+    @ApiPropertyOptional({ type: () => DeferredApprovalRule, nullable: true })
+    @Column("json", { nullable: true })
+    approval?: DeferredApprovalRule | null;
 }

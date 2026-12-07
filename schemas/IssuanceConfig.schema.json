@@ -272,9 +272,28 @@
                     "description": "Client id for upstream OIDC authentication."
                   },
                   "clientSecret": {
-                    "description": "Optional client secret for upstream OIDC authentication.",
-                    "type": "string",
-                    "minLength": 1
+                    "description": "Optional client secret for upstream OIDC authentication, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "secretRef": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                            "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                          }
+                        },
+                        "required": [
+                          "secretRef"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                      }
+                    ]
                   },
                   "scopes": {
                     "description": "Optional scopes requested from the upstream issuer.",
@@ -745,6 +764,35 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "signedMetadata": {
+      "description": "Optional settings for signed Credential Issuer metadata. Null or unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Whether a request with Accept: application/jwt gets the metadata as a signed JWT. Defaults to true; false serves unsigned JSON only.",
+              "type": "boolean"
+            },
+            "keyChainId": {
+              "description": "ID of a key chain with usage type \"access\" and a certificate issued by a CA (not self-signed) that signs the Credential Issuer metadata, instead of the tenant's default access key chain. Its certificate chain goes into the x5c header.",
+              "type": "string",
+              "minLength": 1
+            },
+            "lifetimeSeconds": {
+              "description": "Lifetime (exp - iat) of the signed metadata in seconds. Defaults to 86400.",
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 31536000
+            }
+          },
+          "additionalProperties": false
         },
         {
           "type": "null"

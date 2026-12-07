@@ -58,11 +58,13 @@ How the wallet obtains its access token depends on the authorization server the 
 | `chained`  | An upstream OpenID Connect provider, through EUDIPLO      | EUDIPLO         | Session ID in claim `issuer_state`    | ✅                 |
 | `oid4vp`   | Presentation of another credential                        | EUDIPLO         | Session ID in claim `issuer_state`    | ✅                 |
 
+With the built-in server, the token response carries `authorization_details` with `credential_identifiers` when the authorization request carried `authorization_details`, and for a pre-authorized code. An authorization request by `scope` alone gets none, so the wallet requests the credential by `credential_configuration_id` (OpenID4VCI 1.0, Sections 6.2 and 8.2). The access token carries the configurations either way, and the credential endpoint accepts either parameter. They are the offer's configurations, narrowed to those the request names in `authorization_details`; a configuration outside the offer is never added, and a request that names none of the offered configurations gets all of them. A wallet-initiated request without an offer is limited only by its own `authorization_details`.
+
 Codes work once. With the built-in server, the first successful token request marks the session consumed, so neither its authorization code nor the pre-authorized code can be redeemed again (`invalid_grant`); the chained and OID4VP-based servers track their codes in their own authorization sessions. Refresh tokens stay usable afterwards.
 
 ### Interactive authorization
 
-The built-in server can run an interactive authorization ([experimental](../issuance/interactive-authorization.md)). The wallet calls `POST /issuers/{tenant}/authorize/interactive` with `interaction_types_supported` and a PKCE `S256` challenge. EUDIPLO opens an auth session and returns the first action configured in the credential configuration's `iaeActions`: an OpenID4VP presentation, or a redirect to a web page that your backend completes. The wallet works through the actions in order and receives an authorization code after the last one.
+The built-in server can run an interactive authorization ([experimental](../issuance/interactive-authorization.md)). The wallet calls `POST /issuers/{tenant}/authorize/interactive` with `interaction_types_supported` and a PKCE `S256` challenge. EUDIPLO opens an auth session and returns the first of the actions (`iaeActions`) of every credential configuration the access token will cover ([which ones](../issuance/interactive-authorization.md#1-configure-the-actions)): an OpenID4VP presentation, or a redirect to a web page that your backend completes. The wallet works through the actions in order and receives an authorization code after the last one.
 
 A presentation step is verified like any OID4VP response, and the verified credentials are passed to the attribute provider when the credential is issued. Without configured actions, EUDIPLO falls back to the wallet's preference: a presentation of the tenant's first presentation configuration if the wallet supports it, otherwise a web redirect.
 
@@ -75,7 +77,7 @@ A presentation step is verified like any OID4VP response, and the verified crede
 3. **Verify the access token.** Signature against the issuing server's keys, audience, expiry, and the DPoP proof. With `dPopRequired`, bearer tokens are rejected.
 4. **Authorize the credential.** A token with `authorization_details` covers only the configurations listed there (a `credential_identifier` is resolved the same way), and the proof type must be one of the configuration's `proofTypesSupported`. A configuration that needs no key proof (an SD-JWT VC without `keyBinding` and without `keyAttestationsRequired`, see [Credential configuration](../issuance/credential-configuration.md#4-choose-key-binding-and-proofs)) takes the request without `proofs` and ignores proofs sent anyway; steps 7 and 8 then skip nonces and proofs and sign one credential bound to no key.
 5. **Find the session and resolve claims.** The session comes from the token (see the table above). Claims come from the offer, a claims webhook or the attribute provider, together with the user identity from the token; [Claims](../issuance/claims.md) explains the order.
-6. **Defer, if requested.** If the claim source answers `deferred`, EUDIPLO stops here (see [Deferred issuance](#deferred-issuance)).
+6. **Defer, if requested.** If the claim source answers `deferred`, or the credential configuration has `approval`, EUDIPLO stops here (see [Deferred issuance](#deferred-issuance)).
 7. **Consume nonces.** Each proof must carry a nonce from the nonce endpoint; a nonce works once.
 8. **Issue.** EUDIPLO verifies the key proofs, and key attestations against the issuance configuration's wallet-provider trust lists and, if they have one, their status list entry ([Key attestation](../trust/attestation.md#3-require-key-attestation)), validates the claims against the configuration's `fields`, and signs one credential per holder key with the configuration's `attestation` key chain. With status management, each credential gets a status-list entry.
 9. **Respond.** EUDIPLO records a `notification_id`, moves the session to `fetched` on the first issuance, and returns the credentials, encrypted if the wallet asked for it.
@@ -111,14 +113,14 @@ sequenceDiagram
     E-->>W: transaction_id, interval
     loop until ready
         W->>E: POST deferred_credential
-        E-->>W: issuance_pending
+        E-->>W: 202 transaction_id, interval
     end
     BE->>E: POST /api/issuer/deferred/{transactionId}/complete (claims)
     W->>E: POST deferred_credential
     E-->>W: credential
 ```
 
-When the claim source answers `deferred`, EUDIPLO verifies the key proof and consumes its nonce, if the configuration needs one, and stores a transaction with the holder key, valid for 24 hours. Deferred issuance binds at most one holder key: none for a configuration that needs no key proof. Your backend later completes the transaction with the claims, which signs the credential immediately, or fails it. The wallet polls `POST /issuers/{tenant}/vci/deferred_credential` with an access token of the same session and can retrieve a ready credential once. The poll follows the encryption rules of the credential endpoint ([Encryption flags](../issuance/issuance-configuration.md#encryption-flags)). A transaction moves from `pending` to `ready` and `retrieved`, or ends as `failed` or `expired`. Steps and API: [Deferred issuance](../issuance/deferred-issuance.md).
+When the claim source answers `deferred`, or the credential configuration has `approval`, EUDIPLO verifies the key proof and consumes its nonce, if the configuration needs one, and stores a transaction with the holder key, valid for 24 hours. Deferred issuance binds at most one holder key: none for a configuration that needs no key proof. Your backend later completes the transaction with the claims, which signs the credential immediately unless the configuration requires approval, or fails it. With `approval`, the resolved claims wait as a dataset until a person with `issuance:approve` approves or rejects it ([Approve before issuance](../issuance/deferred-issuance.md#approve-before-issuance)). The wallet polls `POST /issuers/{tenant}/vci/deferred_credential` with an access token of the same session and can retrieve a ready credential once. The poll follows the encryption rules of the credential endpoint ([Encryption flags](../issuance/issuance-configuration.md#encryption-flags)). A transaction moves from `pending` to `ready` and `retrieved`, or ends as `failed`, `rejected` or `expired`. Steps and API: [Deferred issuance](../issuance/deferred-issuance.md).
 
 ## Session states
 

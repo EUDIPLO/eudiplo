@@ -13,7 +13,13 @@ import {
     SECRET_REFERENCES,
     SecretReferences,
 } from "../../../platform/secrets/application/secret-references.js";
+import { isSecretRef } from "../../../platform/secrets/domain/secret-field-value.js";
 import type { SecretScope } from "../../../platform/secrets/domain/secret-use.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { TenantSecretRefused } from "../../../platform/secrets/tenant-secrets/domain/tenant-secret.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import type { KmsAlgorithmPolicy } from "../domain/signing-algs.js";
 import type { KmsProviderInfoDto } from "../dto/kms-provider-capabilities.dto.js";
@@ -28,17 +34,28 @@ import { CscKmsAdapter } from "./adapters/csc-kms.adapter.js";
 import { DbKmsAdapter } from "./adapters/db-kms.adapter.js";
 import { HttpKmsAdapter } from "./adapters/http-kms.adapter.js";
 import { Pkcs11KmsAdapter } from "./adapters/pkcs11-kms.adapter.js";
-import { ReferencedKmsAdapter } from "./adapters/referenced-kms-adapter.js";
+import {
+    type KmsCredentialReader,
+    type KmsReadCredential,
+    ReferencedKmsAdapter,
+} from "./adapters/referenced-kms-adapter.js";
 import { VaultKmsAdapter } from "./adapters/vault-kms.adapter.js";
 import type { KmsAdapter } from "./kms-adapter.js";
 import { KmsConfigService } from "./kms-config.service.js";
 import {
     kmsCredentials,
     kmsCredentialUse,
+    kmsSecretRefCredentials,
+    type WithoutSecretRefs,
+    withoutSecretRefs,
 } from "./kms-credential-references.js";
 import { KmsCryptoProvider } from "./kms-crypto-provider.js";
+import { kmsProviderNotAssignedMessage } from "./kms-tenant-restrictions.js";
 
 const DEFAULT_PROVIDER_ID = "db";
+
+/** A provider whose credentials hold their values. */
+type ResolvedKmsProvider = WithoutSecretRefs<KmsProviderConfig>;
 
 /**
  * How long adapters that are no longer handed out stay usable before they
@@ -78,6 +95,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             config: KmsConfig;
             adapters: Map<string, KmsAdapter>;
             defaultProviderId: string;
+            blocked: ReadonlyMap<string, string>;
         }
     >();
 
@@ -106,6 +124,10 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         // sending references as text; specs pass none and get no policy.
         @Inject(SECRET_REFERENCES)
         private readonly secrets: SecretReferences = new SecretReferences(),
+        // The secrets of tenants that the credentials of their own providers
+        // name; specs pass none, and such a credential is then refused.
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secretValues?: SecretFieldValues,
     ) {
         const client = axios.create({
             lookup: outboundUrlPolicy.safeLookup as never,
@@ -133,7 +155,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
     }
 
     onModuleInit(): void {
-        this.globalBundle = this.buildBundle(this.kmsConfig.getConfig());
+        this.globalBundle = this.buildBundle(this.kmsConfig.getGlobalConfig());
 
         this.logger.log(
             `Registered global KMS providers: ${[...this.globalBundle.adapters.keys()].join(", ")} (default: ${this.globalBundle.defaultProviderId})`,
@@ -150,34 +172,71 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
      * `kms.json` the adapter was built from, so that whose the provider is
      * (tenantOwnsKmsProvider) is judged for the provider that is used.
      */
-    resolveWithTenantFile(
+    async resolveWithTenantFile(
         providerId: string | undefined,
         tenantId: string,
-    ): { adapter: KmsAdapter; tenantFile: KmsConfig | null } {
-        const { config, file } = this.kmsConfig.getTenantSnapshot(tenantId);
+    ): Promise<{ adapter: KmsAdapter; tenantFile: KmsConfig | null }> {
+        const snapshot = await this.kmsConfig.getTenantSnapshot(tenantId);
         return {
             adapter: this.adapterOf(
-                this.getBundle(tenantId, config),
+                await this.getBundle(tenantId, snapshot),
                 providerId,
             ),
-            tenantFile: file,
+            tenantFile: snapshot.file,
         };
     }
 
     /** Resolve an adapter by provider id. Throws if not registered. */
-    resolve(providerId?: string, tenantId?: string): KmsAdapter {
-        return this.adapterOf(this.getBundle(tenantId), providerId);
+    async resolve(providerId?: string, tenantId?: string): Promise<KmsAdapter> {
+        return this.adapterOf(await this.getBundle(tenantId), providerId);
+    }
+
+    /**
+     * Resolve the adapter of a key chain the tenant already has. Like
+     * resolve, but when the key chain's provider is one of the global
+     * `kms.json` whose `tenants` no longer list the tenant, the error says
+     * so: the key chain was created while the tenant was assigned to it, so
+     * naming the provider discloses nothing new.
+     */
+    async resolveForKeyChain(keyChain: {
+        kmsProvider: string;
+        tenantId: string;
+    }): Promise<KmsAdapter> {
+        try {
+            return await this.resolve(keyChain.kmsProvider, keyChain.tenantId);
+        } catch (error) {
+            if (
+                error instanceof BadRequestException &&
+                keyChain.kmsProvider &&
+                (await this.kmsConfig.isUnassignedCatalogueProvider(
+                    keyChain.kmsProvider,
+                    keyChain.tenantId,
+                ))
+            ) {
+                throw new BadRequestException(
+                    kmsProviderNotAssignedMessage(
+                        keyChain.kmsProvider,
+                        keyChain.tenantId,
+                    ),
+                );
+            }
+            throw error;
+        }
     }
 
     private adapterOf(
         bundle: {
             adapters: Map<string, KmsAdapter>;
             defaultProviderId: string;
+            blocked?: ReadonlyMap<string, string>;
         },
         providerId?: string,
     ): KmsAdapter {
         const id = providerId || bundle.defaultProviderId;
         const adapter = bundle.adapters.get(id);
+        // A tenant provider with a host-bound setting, stored before 11.0.
+        const blocked = adapter ? undefined : bundle.blocked?.get(id);
+        if (blocked) throw new BadRequestException(blocked);
         if (!adapter) {
             throw new BadRequestException(
                 `Unknown KMS provider '${id}'. Configured providers: ${[...bundle.adapters.keys()].join(", ")}`,
@@ -186,13 +245,13 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         return adapter;
     }
 
-    getDefault(tenantId?: string): KmsAdapter {
+    getDefault(tenantId?: string): Promise<KmsAdapter> {
         return this.resolve(undefined, tenantId);
     }
 
     /** Return the public view of registered providers (for the API). */
-    list(tenantId?: string): KmsProvidersResponseDto {
-        const bundle = this.getBundle(tenantId);
+    async list(tenantId?: string): Promise<KmsProvidersResponseDto> {
+        const bundle = await this.getBundle(tenantId);
         const providers: KmsProviderInfoDto[] = [
             ...bundle.adapters.values(),
         ].map((a) => ({
@@ -215,7 +274,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             error?: string;
         }>
     > {
-        const bundle = this.getBundle(tenantId);
+        const bundle = await this.getBundle(tenantId);
         const entries = [...bundle.adapters.values()];
         return Promise.all(
             entries.map(async (a) => {
@@ -229,26 +288,36 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         );
     }
 
-    private getBundle(
+    private async getBundle(
         tenantId?: string,
-        tenantConfig?: KmsConfig,
-    ): {
+        snapshot?: {
+            config: KmsConfig;
+            blocked: ReadonlyMap<string, string>;
+        },
+    ): Promise<{
         adapters: Map<string, KmsAdapter>;
         defaultProviderId: string;
-    } {
+        blocked?: ReadonlyMap<string, string>;
+    }> {
         if (!tenantId) {
             return this.globalBundle;
         }
 
         // The configuration service hands out a new object when the tenant's
-        // kms.json changed, also when another process wrote it.
-        const config = tenantConfig ?? this.kmsConfig.getConfig(tenantId);
+        // providers changed, also when another process wrote them.
+        const { config, blocked } =
+            snapshot ?? (await this.kmsConfig.getTenantSnapshot(tenantId));
         const cached = this.tenantBundles.get(tenantId);
         if (cached?.config === config) {
             return cached;
         }
 
-        const bundle = { config, ...this.buildBundle(config, tenantId) };
+        const bundle = {
+            config,
+            ...this.buildBundle(config, tenantId),
+            // Tenant providers with a host-bound setting, stored before 11.0.
+            blocked,
+        };
         this.tenantBundles.set(tenantId, bundle);
         if (cached) this.retire(cached.adapters.values());
         return bundle;
@@ -268,9 +337,9 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         const adapters = new Map<string, KmsAdapter>();
         const defaultProviderId = config.defaultProvider || DEFAULT_PROVIDER_ID;
 
-        // mergeConfigs hands on the providers of the global file as they
+        // combineKmsConfigs hands on the providers of the global file as they
         // are, so every other provider comes from the tenant's file.
-        const global = new Set(this.kmsConfig.getConfig().providers);
+        const global = new Set(this.kmsConfig.getGlobalConfig().providers);
         for (const provider of config.providers) {
             const isGlobal = global.has(provider);
             // Whose file the provider's credentials come from, for the
@@ -358,25 +427,49 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
+     * Reads a credential: a secret of the tenant through SecretFieldValues,
+     * which checks its `uses` and `destinations` each time, a secret
+     * reference under the policy.
+     */
+    private readonly credentialReader: KmsCredentialReader = {
+        valueOf: (value, use) => {
+            if (!isSecretRef(value)) return this.secrets.valueOf(value, use);
+            if (this.secretValues) return this.secretValues.valueOf(value, use);
+            return Promise.reject(
+                new TenantSecretRefused(
+                    value.secretRef,
+                    "the backend reads no secrets of tenants here",
+                ),
+            );
+        },
+    };
+
+    /**
      * The adapter of `provider`, or, when credentials of it are secret
-     * references, one that reads them under the policy when it is used and
-     * rebuilds the adapter when a value changes.
+     * references or name a secret of the tenant, one that reads them when it
+     * is used and rebuilds the adapter when a value changes.
      */
     private instantiateWithReferences(
         provider: KmsProviderConfig,
         httpService: HttpService,
         scope: SecretScope,
     ): KmsAdapter {
-        const references = kmsCredentials(provider).filter((credential) =>
-            this.secrets.isReference(credential.value),
-        );
+        const references: KmsReadCredential[] = [
+            ...kmsCredentials(provider).filter((credential) =>
+                this.secrets.isReference(credential.value),
+            ),
+            ...kmsSecretRefCredentials(provider).map(({ path, secretRef }) => ({
+                path,
+                value: { secretRef },
+            })),
+        ];
         if (references.length === 0)
             return this.instantiate(provider, httpService);
         return new ReferencedKmsAdapter(
             provider,
             references,
             (path) => kmsCredentialUse(scope, provider, path),
-            this.secrets,
+            this.credentialReader,
             (resolved) => this.instantiate(resolved, httpService),
             (adapter) => this.retire([adapter]),
             // The operator's references are not shown to tenants.
@@ -389,16 +482,18 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
      * policy-bound one for a provider of a tenant file
      */
     private instantiate(
-        provider: KmsProviderConfig,
+        configured: KmsProviderConfig,
         httpService: HttpService,
     ): KmsAdapter {
+        // Every credential that names a secret was replaced by its value.
+        const provider = withoutSecretRefs(configured);
         const type: KmsProviderType = provider.type;
         switch (type) {
             case "db":
                 return new DbKmsAdapter(provider.id, algorithmPolicy(provider));
             case "vault": {
                 const p = provider as Extract<
-                    KmsProviderConfig,
+                    ResolvedKmsProvider,
                     { type: "vault" }
                 >;
                 return new VaultKmsAdapter(
@@ -413,7 +508,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             }
             case "aws-kms": {
                 const p = provider as Extract<
-                    KmsProviderConfig,
+                    ResolvedKmsProvider,
                     { type: "aws-kms" }
                 >;
                 return new AwsKmsAdapter({
@@ -426,7 +521,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             }
             case "pkcs11": {
                 const p = provider as Extract<
-                    KmsProviderConfig,
+                    ResolvedKmsProvider,
                     { type: "pkcs11" }
                 >;
                 const slot =
@@ -444,7 +539,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             }
             case "http": {
                 const p = provider as Extract<
-                    KmsProviderConfig,
+                    ResolvedKmsProvider,
                     { type: "http" }
                 >;
                 return new HttpKmsAdapter(
@@ -462,7 +557,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             }
             case "csc": {
                 const p = provider as Extract<
-                    KmsProviderConfig,
+                    ResolvedKmsProvider,
                     { type: "csc" }
                 >;
                 return new CscKmsAdapter(

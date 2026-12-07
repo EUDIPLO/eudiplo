@@ -44,10 +44,16 @@ export class SecretUnavailableError extends Error {
     }
 }
 
-/** The operator's secret policy is not valid. */
-export class SecretPolicyError extends Error {
+/**
+ * The SECRET_VAULT_* settings are missing or invalid. Like an invalid secret
+ * policy, it stops the startup.
+ */
+export class VaultSettingsError extends Error {
     constructor(readonly issues: string[]) {
-        super(`Invalid secret policy: ${issues.join("; ")}`);
-        this.name = "SecretPolicyError";
+        super(`Invalid Vault settings: ${issues.join("; ")}`);
+        this.name = "VaultSettingsError";
     }
 }
+
+/** The operator's secret policy is not valid; shared with the CLI. */
+export { SecretPolicyError } from "@eudiplo/config-format/secret-policy.js";

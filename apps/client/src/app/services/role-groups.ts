@@ -10,7 +10,13 @@ const roleAreas: { title: string; icon: string; roles: string[] }[] = [
   {
     title: 'Issuance',
     icon: 'card_giftcard',
-    roles: ['issuance:manage', 'issuance:offer', 'issuance:read', 'credentials:status'],
+    roles: [
+      'issuance:manage',
+      'issuance:offer',
+      'issuance:approve',
+      'issuance:read',
+      'credentials:status',
+    ],
   },
   {
     title: 'Presentation',
@@ -26,7 +32,7 @@ const roleAreas: { title: string; icon: string; roles: string[] }[] = [
   {
     title: 'Administration',
     icon: 'admin_panel_settings',
-    roles: ['clients:manage', 'users:manage', 'tenant:admin', 'tenants:manage'],
+    roles: ['clients:manage', 'users:manage', 'secrets:manage', 'tenant:admin', 'tenants:manage'],
   },
 ];
 

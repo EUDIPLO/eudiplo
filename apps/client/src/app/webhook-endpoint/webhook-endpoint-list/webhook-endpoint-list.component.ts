@@ -58,6 +58,12 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
 
   /** IDs of the endpoints whose delete runs; their Delete waits for it. */
   readonly deleting = new Set<string>();
+  /** IDs of the endpoints whose deliveries are paused, from their delivery state. */
+  paused = new Set<string>();
+  /** IDs of the endpoints whose delivery state could not be read; they say so instead of nothing. */
+  deliveryUnknown = new Set<string>();
+  /** Counts the list loads, so the delivery states of an earlier load change nothing. */
+  private pausedGeneration = 0;
   /** Whether the caller may change webhook endpoints; read once instead of per row. */
   readonly canManage: boolean;
 
@@ -78,8 +84,34 @@ export class WebhookEndpointListComponent extends BaseAsyncListComponent<Webhook
     return this.items;
   }
 
-  protected fetchItems(): Promise<WebhookEndpointEntity[]> {
-    return this.webhookEndpointService.getAll();
+  protected async fetchItems(): Promise<WebhookEndpointEntity[]> {
+    const generation = ++this.pausedGeneration;
+    const endpoints = await this.webhookEndpointService.getAll();
+    void this.loadPaused(endpoints, generation);
+    return endpoints;
+  }
+
+  /**
+   * Marks the paused endpoints. The list shows without it, so an endpoint
+   * whose delivery state could not be read is only left unmarked.
+   */
+  private async loadPaused(endpoints: WebhookEndpointEntity[], generation: number): Promise<void> {
+    const results = await Promise.allSettled(
+      endpoints.map(async (endpoint) => this.webhookEndpointService.getDelivery(endpoint.id))
+    );
+    if (generation !== this.pausedGeneration) return;
+    const paused = new Set<string>();
+    const unknown = new Set<string>();
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled' && result.value.pausedAt) {
+        paused.add(endpoints[index].id);
+      } else if (result.status === 'rejected') {
+        unknown.add(endpoints[index].id);
+        console.warn('Could not load the delivery state of a webhook endpoint:', result.reason);
+      }
+    });
+    this.paused = paused;
+    this.deliveryUnknown = unknown;
   }
 
   protected override searchTexts(endpoint: WebhookEndpointEntity): string[] {

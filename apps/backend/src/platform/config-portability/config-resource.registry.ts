@@ -36,7 +36,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         dependsOn: [],
         bundlePath: "info.json",
         singletonId: "tenant",
-        sensitivePaths: [],
+        sensitivePaths: ["statusListPublication.secretAccessKey"],
     },
     {
         kind: "Client",
@@ -58,7 +58,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         importPhase: 20,
         dependsOn: ["Tenant", "KmsConfig"],
         directory: "key-chains",
-        sensitivePaths: ["keySource.jwk"],
+        sensitivePaths: ["keySource.jwk", "keySource.activeJwk"],
     },
     {
         kind: "KeyChainDefaults",
@@ -90,6 +90,7 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
             "KeyChain",
             "AttributeProvider",
             "WebhookEndpoint",
+            "IssuancePolicy",
         ],
         directory: "issuance/credentials",
         sensitivePaths: [],
@@ -106,6 +107,14 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         ],
         directory: "presentation",
         sensitivePaths: [],
+    },
+    {
+        // Before the kinds whose fields name a secret, KmsConfig among them.
+        kind: "Secret",
+        importPhase: 5,
+        dependsOn: ["Tenant"],
+        directory: "secrets",
+        sensitivePaths: ["source.value"],
     },
     {
         kind: "AttributeProvider",
@@ -126,6 +135,15 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         importPhase: 65,
         dependsOn: ["Tenant"],
         directory: "federation-trust-anchors",
+        sensitivePaths: [],
+    },
+    {
+        // Before the issuance configuration and the credential
+        // configurations, which are checked against the policies they meet.
+        kind: "IssuancePolicy",
+        importPhase: 68,
+        dependsOn: ["Tenant"],
+        directory: "issuance/policies",
         sensitivePaths: [],
     },
     {

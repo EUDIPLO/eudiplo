@@ -7,6 +7,13 @@ export type CredentialConfiguration = Omit<
     "schemaMeta" | "embeddedDisclosurePolicy"
 > & {
     tenantId: string;
+    /**
+     * Version of the configuration, set on every stored one: 1 when created,
+     * increased by every change of its versioned content
+     * (`credentialConfigVersionChanged`). Instance state, not part of the
+     * configuration document.
+     */
+    version?: number;
     embeddedDisclosurePolicy?: { policy: string; values?: unknown } | null;
     schemaMeta?: {
         id?: string;
@@ -40,5 +47,22 @@ export class CredentialConfigurationNotFound extends NotFoundError {
     ) {
         super(`Credential configuration '${configurationId}' not found`);
         this.name = "CredentialConfigurationNotFound";
+    }
+}
+
+/**
+ * Offers of a disabled credential configuration are refused. Issuance of
+ * existing sessions and deferred transactions continues.
+ */
+export class CredentialConfigurationDisabled extends Error {
+    constructor(readonly configurationIds: readonly string[]) {
+        super(
+            `Credential configuration${configurationIds.length > 1 ? "s" : ""} ${configurationIds
+                .map((id) => `'${id}'`)
+                .join(
+                    ", ",
+                )} ${configurationIds.length > 1 ? "are" : "is"} disabled and cannot be offered`,
+        );
+        this.name = "CredentialConfigurationDisabled";
     }
 }

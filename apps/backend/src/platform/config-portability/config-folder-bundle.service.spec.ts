@@ -52,6 +52,12 @@ function createService(
     return { service, registerPortableRunner };
 }
 
+/** The response for one invalid file: `files` holds it alone. */
+function singleFile(response: { code: string } & Record<string, unknown>) {
+    const { code: _code, ...file } = response;
+    return { ...response, files: [file] };
+}
+
 describe("ConfigFolderBundleService", () => {
     it("builds a portable bundle from the demo tenant folder", () => {
         const { service } = createService();
@@ -127,29 +133,31 @@ describe("ConfigFolderBundleService", () => {
             }
             expect(thrown).toBeInstanceOf(BadRequestException);
             const response = (thrown as BadRequestException).getResponse();
-            expect(response).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                // The startup import logs it; the format is the one of a
-                // bundle's blocking issues.
-                message: expect.stringMatching(
-                    /^trust-lists\/legacy\.json: TRUST_LIST_CONTACT_URI_MISSING in TrustList\/legacy-list at \/spec\/entities\/0\/info\/contactUri: Add contactUri: .*; TRUST_LIST_WEBSITE_MISSING in TrustList\/legacy-list at \/spec\/entities\/0\/info\/website: Add website /,
-                ),
-                file: "trust-lists/legacy.json",
-                issues: [
-                    expect.objectContaining({
-                        severity: "required-input",
-                        code: "TRUST_LIST_CONTACT_URI_MISSING",
-                        path: "/spec/entities/0/info/contactUri",
-                        resource: { kind: "TrustList", id: "legacy-list" },
-                    }),
-                    expect.objectContaining({
-                        severity: "required-input",
-                        code: "TRUST_LIST_WEBSITE_MISSING",
-                        path: "/spec/entities/0/info/website",
-                        resource: { kind: "TrustList", id: "legacy-list" },
-                    }),
-                ],
-            });
+            expect(response).toEqual(
+                singleFile({
+                    code: "CONFIG_FOLDER_INVALID",
+                    // The startup import logs it; the format is the one of a
+                    // bundle's blocking issues.
+                    message: expect.stringMatching(
+                        /^trust-lists\/legacy\.json: TRUST_LIST_CONTACT_URI_MISSING in TrustList\/legacy-list at \/spec\/entities\/0\/info\/contactUri: Add contactUri: .*; TRUST_LIST_WEBSITE_MISSING in TrustList\/legacy-list at \/spec\/entities\/0\/info\/website: Add website /,
+                    ),
+                    file: "trust-lists/legacy.json",
+                    issues: [
+                        expect.objectContaining({
+                            severity: "required-input",
+                            code: "TRUST_LIST_CONTACT_URI_MISSING",
+                            path: "/spec/entities/0/info/contactUri",
+                            resource: { kind: "TrustList", id: "legacy-list" },
+                        }),
+                        expect.objectContaining({
+                            severity: "required-input",
+                            code: "TRUST_LIST_WEBSITE_MISSING",
+                            path: "/spec/entities/0/info/website",
+                            resource: { kind: "TrustList", id: "legacy-list" },
+                        }),
+                    ],
+                }),
+            );
             // The startup import logs the message.
             expect((thrown as Error).message).toBe(
                 (response as { message: string }).message,
@@ -173,19 +181,21 @@ describe("ConfigFolderBundleService", () => {
                 thrown = error;
             }
             expect(thrown).toBeInstanceOf(BadRequestException);
-            expect((thrown as BadRequestException).getResponse()).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                message: "clients/broken.json: is not valid JSON",
-                file: "clients/broken.json",
-                issues: [
-                    {
-                        severity: "error",
-                        code: "CONFIG_FILE_INVALID",
-                        path: "",
-                        message: "is not valid JSON",
-                    },
-                ],
-            });
+            expect((thrown as BadRequestException).getResponse()).toEqual(
+                singleFile({
+                    code: "CONFIG_FOLDER_INVALID",
+                    message: "clients/broken.json: is not valid JSON",
+                    file: "clients/broken.json",
+                    issues: [
+                        {
+                            severity: "error",
+                            code: "CONFIG_FILE_INVALID",
+                            path: "",
+                            message: "is not valid JSON",
+                        },
+                    ],
+                }),
+            );
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
@@ -209,19 +219,127 @@ describe("ConfigFolderBundleService", () => {
             expect(thrown).toBeInstanceOf(BadRequestException);
             const message =
                 "The file holds only the PresentationConfig content, without the document envelope ($schema, metadata, spec), which EUDIPLO 11.0 no longer reads. Run `eudiplo config upgrade <config-folder>` to turn such files into documents.";
-            expect((thrown as BadRequestException).getResponse()).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                message: `presentation/age-check.json: ${message}`,
-                file: "presentation/age-check.json",
-                issues: [
+            expect((thrown as BadRequestException).getResponse()).toEqual(
+                singleFile({
+                    code: "CONFIG_FOLDER_INVALID",
+                    message: `presentation/age-check.json: ${message}`,
+                    file: "presentation/age-check.json",
+                    issues: [
+                        {
+                            severity: "error",
+                            code: "BARE_CONFIG_FILE",
+                            path: "",
+                            message,
+                        },
+                    ],
+                }),
+            );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("answers 400 with every file that cannot be imported, not only the first", () => {
+        const { service } = createService(vi.fn(), (value) => {
+            if ((value as any)?.spec?.secret === "${SHOP_SECRET}")
+                throw new Error(
+                    "/spec/secret: Unresolved placeholder ${SHOP_SECRET}",
+                );
+            return value;
+        });
+        const root = tenantFolder({
+            "clients/broken.json": '{"secret": "top-secret",',
+            "clients/fine.json": JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "fine",
+                    secret: "fine-secret",
+                    roles: ["presentation:manage"],
+                },
+            }),
+            "clients/shop.json": JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "shop",
+                    // A secret field reads its variable when it is used, so
+                    // it has no default.
+                    secret: "${SHOP_SECRET:fallback}",
+                    roles: ["presentation:manage"],
+                },
+            }),
+            "presentation/age-check.json": JSON.stringify({
+                id: "age-check",
+                dcql_query: { credentials: [] },
+            }),
+        });
+        try {
+            let thrown: unknown;
+            try {
+                service.buildBundle("demo", root);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeInstanceOf(BadRequestException);
+            const response = (thrown as BadRequestException).getResponse() as {
+                message: string;
+                file: string;
+                issues: unknown[];
+                files: { file: string; message: string; issues: unknown[] }[];
+            };
+            expect(response.files.map(({ file }) => file)).toEqual([
+                "clients/broken.json",
+                "clients/shop.json",
+                "presentation/age-check.json",
+            ]);
+            // file and issues stay those of the first file.
+            expect(response.file).toBe("clients/broken.json");
+            expect(response.issues).toEqual(response.files[0].issues);
+            expect(response.message).toBe(
+                response.files.map(({ message }) => message).join(" | "),
+            );
+            expect(response.message).toMatch(
+                /^clients\/broken\.json: is not valid JSON \| clients\/shop\.json: spec\.secret: \$\{SHOP_SECRET\} in a secret field is read when it is used and has no default; .* \| presentation\/age-check\.json: The file holds only/,
+            );
+            expect((thrown as Error).message).toBe(response.message);
+            // The cause is the error of the first file.
+            expect((thrown as Error).cause).toEqual(
+                new Error("is not valid JSON"),
+            );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("names the identifier placeholders of a kms.json with its placeholder errors", () => {
+        const { service } = createService(vi.fn(), () => {
+            throw new Error("${MASTER_SECRET} names a setting of EUDIPLO");
+        });
+        const root = tenantFolder({
+            "kms.json": JSON.stringify({
+                defaultProvider: "${TENANT_ID}",
+                providers: [
                     {
-                        severity: "error",
-                        code: "BARE_CONFIG_FILE",
-                        path: "",
-                        message,
+                        id: "${TENANT_ID}",
+                        type: "vault",
+                        vaultUrl: "https://vault.example.com",
+                        vaultToken: "${MASTER_SECRET}",
                     },
                 ],
-            });
+            }),
+        });
+        try {
+            let thrown: unknown;
+            try {
+                service.buildBundle("demo", root);
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeInstanceOf(BadRequestException);
+            expect((thrown as Error).message).toMatch(
+                /^kms\.json: defaultProvider names \$\{TENANT_ID\}: .*; providers\.0\.id names \$\{TENANT_ID\}: .*; \$\{MASTER_SECRET\} names a setting of EUDIPLO$/,
+            );
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
@@ -249,6 +367,44 @@ describe("ConfigFolderBundleService", () => {
         }
     });
 
+    it("reads a whole ${NAME} in a secret field as ${env:NAME} and hands the tenant to the placeholders", () => {
+        const replacePlaceholders = vi.fn(<T>(value: T): T => value);
+        const { service } = createService(vi.fn(), replacePlaceholders as any);
+        const root = tenantFolder({
+            "clients/shop.json": JSON.stringify({
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: "shop",
+                    description: "${EUDIPLO_DEMO__SHOP_NAME}",
+                    secret: "${EUDIPLO_DEMO__SHOP_SECRET}",
+                    roles: ["presentation:manage"],
+                },
+            }),
+        });
+        try {
+            const bundle = service.buildBundle("demo", root);
+            expect(bundle.documents[0].spec).toMatchObject({
+                // A secret field reads its variable when it is used.
+                secret: "${env:EUDIPLO_DEMO__SHOP_SECRET}",
+                // Any other field keeps its placeholder, read at import.
+                description: "${EUDIPLO_DEMO__SHOP_NAME}",
+            });
+            expect(replacePlaceholders).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    spec: expect.objectContaining({
+                        secret: "${env:EUDIPLO_DEMO__SHOP_SECRET}",
+                    }),
+                }),
+                "tenant",
+                "keep",
+                "demo",
+            );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     it("answers 400 with one CONFIG_FILE_INVALID issue for an unresolved placeholder", () => {
         const reason =
             "/spec/secret: Unresolved placeholder ${SHOP_SECRET}: no environment value or default is available";
@@ -270,19 +426,21 @@ describe("ConfigFolderBundleService", () => {
                 thrown = error;
             }
             expect(thrown).toBeInstanceOf(BadRequestException);
-            expect((thrown as BadRequestException).getResponse()).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                message: `clients/shop.json: ${reason}`,
-                file: "clients/shop.json",
-                issues: [
-                    {
-                        severity: "error",
-                        code: "CONFIG_FILE_INVALID",
-                        path: "",
-                        message: reason,
-                    },
-                ],
-            });
+            expect((thrown as BadRequestException).getResponse()).toEqual(
+                singleFile({
+                    code: "CONFIG_FOLDER_INVALID",
+                    message: `clients/shop.json: ${reason}`,
+                    file: "clients/shop.json",
+                    issues: [
+                        {
+                            severity: "error",
+                            code: "CONFIG_FILE_INVALID",
+                            path: "",
+                            message: reason,
+                        },
+                    ],
+                }),
+            );
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
@@ -305,20 +463,22 @@ describe("ConfigFolderBundleService", () => {
                 thrown = error;
             }
             expect(thrown).toBeInstanceOf(BadRequestException);
-            expect((thrown as BadRequestException).getResponse()).toEqual({
-                code: "CONFIG_FOLDER_INVALID",
-                message:
-                    "clients/other.json: contains TrustList, expected Client",
-                file: "clients/other.json",
-                issues: [
-                    {
-                        severity: "error",
-                        code: "CONFIG_FILE_INVALID",
-                        path: "",
-                        message: "contains TrustList, expected Client",
-                    },
-                ],
-            });
+            expect((thrown as BadRequestException).getResponse()).toEqual(
+                singleFile({
+                    code: "CONFIG_FOLDER_INVALID",
+                    message:
+                        "clients/other.json: contains TrustList, expected Client",
+                    file: "clients/other.json",
+                    issues: [
+                        {
+                            severity: "error",
+                            code: "CONFIG_FILE_INVALID",
+                            path: "",
+                            message: "contains TrustList, expected Client",
+                        },
+                    ],
+                }),
+            );
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

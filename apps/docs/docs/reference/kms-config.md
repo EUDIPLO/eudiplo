@@ -4,9 +4,10 @@ title: KMS Config (kms.json)
 
 # KMS Config (`kms.json`)
 
-Fields of the global `<CONFIG_FOLDER>/kms.json`, of a tenant's
-`<CONFIG_FOLDER>/<tenant-id>/kms.json` and of the body of
-`PUT /api/key-chain/providers/config`, generated from the backend's validation
+Fields of the global `<CONFIG_FOLDER>/kms.json`, of a tenant's own providers
+(`<CONFIG_FOLDER>/<tenant-id>/kms.json`, which the startup import stores in
+the database, a `KmsConfig` document of a bundle, and the body of
+`PUT /api/key-chain/providers/config`), generated from the backend's validation
 schema. How to choose and set up a provider is described in
 [Key management (KMS)](../operate/kms.md).
 
@@ -14,30 +15,48 @@ Every object is strict: unknown fields are rejected. In the two files, string
 values accept `${VAR}` placeholders (upper-case letters, digits and `_`),
 resolved from the backend's environment; a file that references an unset or
 empty variable is rejected. So is a file that references a variable it may not
-use: a tenant file resolves only `PUBLIC_URL` and the variables
-`templates.tenant` of the secret policy lists, and never in `defaultProvider`
-or the `id` of a provider; neither file resolves the variables of EUDIPLO
+use: a tenant file resolves only `PUBLIC_URL` and the tenant's own
+variables, `EUDIPLO_<TENANT>__…`, and never in `defaultProvider` or the `id`
+of a provider; neither file resolves the variables of EUDIPLO
 itself, apart from a few
 ([variables a file can use](config-bundle-format.md#variables-a-file-can-use)).
-The `${VAR}` examples of the fields below work in the global file; in a
-tenant file, write a credential as a
+A credential is the exception: a whole `${VAR}` there is the
 [secret reference](../operate/kms.md#secret-references-in-a-tenant-kmsjson)
-such as `${env:ACME__VAULT_TOKEN}` instead.
+`${env:VAR}`, read when the provider is used, so an unset variable fails the
+key operation instead. In a tenant file it names one of the tenant's own
+variables, such as `${EUDIPLO_ACME__VAULT_TOKEN}`, unless a bound grant of
+the secret policy allows another.
+A credential of a tenant's provider can also name a secret of the tenant,
+`{ "secretRef": "<id>" }`, whose `uses` and `destinations` must allow it
+([credentials that name a secret](../operate/kms.md#credentials-that-name-a-secret));
+the global file cannot.
 The body of `PUT /api/key-chain/providers/config` accepts no new placeholders
+outside a credential
 ([placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
-A tenant file can also name a PKCS#11 `library` or an mTLS file only if
-`KMS_TENANT_FILES` lists it, and its `aws-kms` providers need `accessKeyId` and
-`secretAccessKey` unless `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is set
-([files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)).
+A tenant file cannot hold a `pkcs11` provider or mTLS authentication, and its
+`aws-kms` providers need `accessKeyId` and `secretAccessKey`: only the global
+file holds providers that use the backend's host or AWS identity, and assigns
+them to tenants with `tenants`
+([files and AWS credentials only in the catalogue](../operate/kms.md#files-and-aws-credentials-only-in-the-catalogue)).
 The servers of its providers must pass the outbound URL policy
 ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson)).
 Unlike configuration import files, `kms.json` has no `${VAR:default}` syntax. `defaultProvider` must match a provider `id`, and
-provider IDs must be unique.
+provider IDs must be unique. A tenant's provider cannot take the `id` of a
+provider of the global file the tenant uses, except a `db` provider over a
+global `db` provider
+([per-tenant providers](../operate/kms.md#per-tenant-providers)).
+
+`tenants` of a provider is a setting of the global file only, the operator's
+KMS catalogue: it lists the tenants that may use the provider, and every
+tenant may when it is left out. A tenant file or `PUT` body that sets it is
+rejected. A `db` provider takes no `tenants`, and the default provider
+(`defaultProvider`, else `db`) must have none
+([assign providers to tenants](../operate/kms.md#assign-providers-to-tenants)).
 
 Both files are either the bare content below, which unlike other files of a
-configuration folder is still accepted because the backend writes the tenant's
-file in that form, or a `KmsConfig` document with
-`$schema` (`https://eudiplo.dev/schemas/v2/KmsConfigFile.schema.json`, older
+configuration folder is still accepted because 10.x wrote the tenant's file in
+that form, or a `KmsConfig` document with
+`$schema` (`https://eudiplo.dev/schemas/v3/KmsConfigFile.schema.json`, older
 versions are migrated) and the content in `spec`; see
 [Document envelope](config-bundle-format.md#document-envelope). A document of
 another kind is rejected.
@@ -87,7 +106,7 @@ development only, is in [EUDIPLO/examples](https://github.com/EUDIPLO/examples/t
 
 `keysPath` defaults to `/keys`, `healthPath` to `/health`. Both must be paths
 on the server of `baseUrl`, as must `apiPath` of a `csc` provider
-([Key management](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)).
+([Key management](../operate/kms.md#files-and-aws-credentials-only-in-the-catalogue)).
 
 `alg` is `ES256`, `ES384` or `ES512`; the provider's `algorithms` decide which
 ones EUDIPLO sends for new and imported keys (only `defaultAlgorithm`, `ES256`

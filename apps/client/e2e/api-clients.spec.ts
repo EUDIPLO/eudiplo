@@ -155,3 +155,57 @@ test('creates a client limited to no credential configs and shows None', async (
     ((await stored.json()) as { allowedIssuanceConfigs?: unknown }).allowedIssuanceConfigs
   ).toEqual([]);
 });
+
+test('creates a client whose secret is a secret of the tenant and offers no Rotate for it', async ({
+  page,
+}) => {
+  // A tenant of its own, whose admin may also manage secrets.
+  const own = await createTenant('client-secret-ref', 'Client Secret Ref', [
+    'clients:manage',
+    'issuance:offer',
+    'secrets:manage',
+  ]);
+  const created = await tenantRequest(own, 'POST', '/secrets', {
+    id: 'billing-key',
+    uses: ['Client:secret'],
+    allowAnyDestination: true,
+    source: { type: 'stored', value: 'billing-s3cret-value' },
+  });
+  expect(created.status, await created.clone().text()).toBe(201);
+  const clientId = `${own.id}-billing`;
+
+  await loginWithClientCredentials(page, own.clientId, own.clientSecret);
+  await page.goto('/clients/create');
+  await page.getByRole('textbox', { name: 'Client ID' }).fill(clientId);
+  await page.getByRole('combobox', { name: 'Roles' }).click();
+  await page.getByRole('option', { name: 'issuance:offer', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('radio', { name: 'Generate a secret' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Use a secret of the tenant' }).check();
+  await page.getByRole('combobox', { name: 'Secret' }).click();
+  await page.getByRole('option', { name: /^billing-key/ }).click();
+
+  const create = page.getByRole('button', { name: 'Create Client' });
+  await expect(create).not.toHaveAttribute('aria-busy', 'true');
+  await create.click();
+  // Nothing was generated, so no dialog shows a secret.
+  await expect(page).toHaveURL(/\/clients$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  const row = page.getByRole('row').filter({ hasText: clientId });
+  await expect(row.getByRole('button', { name: /^Rotate Secret: / })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  );
+
+  await row.getByRole('link', { name: clientId, exact: true }).click();
+  await expect(page.getByText('Secret: secret of the tenant')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'billing-key', exact: true })).toHaveAttribute(
+    'href',
+    '/secrets/billing-key'
+  );
+  const stored = await tenantRequest(own, 'GET', `/client/${clientId}`);
+  expect(((await stored.json()) as { secret?: unknown }).secret).toEqual({
+    secretRef: 'billing-key',
+  });
+});

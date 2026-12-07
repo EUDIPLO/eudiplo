@@ -8,6 +8,7 @@ import { ResolveAuthorizedCredentialConfiguration } from "./application/resolve-
 import { ResolveDeferredCredentialRetrieval } from "./application/resolve-deferred-credential-retrieval.js";
 import { DeferredCredentialService } from "./deferred-credential.service.js";
 import { InvalidCredentialProof } from "./domain/credential-proof-errors.js";
+import type { DeferredResponseContent } from "./domain/deferred-response-content.js";
 import { DeferredTransactionStatus } from "./domain/deferred-transaction-status.js";
 import type {
     KeyAttestationRequirements,
@@ -66,6 +67,12 @@ function setup(
     const tokenSessions = {
         belongsToSession: vi.fn(async () => options.belongsToSession ?? true),
     };
+    const events = {
+        record: vi.fn(async () => undefined),
+        recordQuietly: vi.fn(async () => undefined),
+        keyedDigest: vi.fn(async () => ""),
+    };
+    const transactionEvents = { publish: vi.fn(async () => undefined) };
     const service = new DeferredCredentialService(
         {
             getIssuanceConfiguration: vi.fn(async () => ({
@@ -81,9 +88,13 @@ function setup(
         new ResolveDeferredCredentialRetrieval(),
         new ResolveAuthorizedCredentialConfiguration(),
         tokenSessions as never,
+        events,
+        transactionEvents,
     );
     return {
         service,
+        events,
+        transactionEvents,
         transactions,
         prepare,
         verify,
@@ -118,6 +129,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
             session: { id: "session" } as SessionData,
             tenantId: "tenant",
             issuanceSetId: "set",
+            cause: "claims_source",
             keyAttestationsRequired,
         });
 
@@ -150,6 +162,37 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
         );
     });
 
+    it("reports the new transaction with its cause, interval and expiry", async () => {
+        const { service, transactionEvents } = setup();
+
+        const response = await service.createDeferredTransaction({
+            parsedCredentialRequest: { credentialConfigurationId: "pid" },
+            session: { id: "session", reference: "order-1" } as SessionData,
+            tenantId: "tenant",
+            interval: 30,
+            cause: "approval",
+        });
+
+        expect(transactionEvents.publish).toHaveBeenCalledOnce();
+        expect(transactionEvents.publish).toHaveBeenCalledWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            transactionId: response.transaction_id,
+            credentialConfigurationId: "pid",
+            change: "pending",
+            changedAt: expect.any(Date),
+            cause: "approval",
+            interval: 30,
+            expiresAt: expect.any(Date),
+        });
+    });
+
+    it("reports nothing when the transaction is refused", async () => {
+        const { service, transactionEvents } = setup({ nonceDeleted: false });
+        await protocolError(create(service, "jwt"));
+        expect(transactionEvents.publish).not.toHaveBeenCalled();
+    });
+
     it("stores no holder key and consumes no nonce without proofs", async () => {
         const { service, transactions, prepare, nonces } = setup();
 
@@ -158,6 +201,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
             session: { id: "session" } as SessionData,
             tenantId: "tenant",
             issuanceSetId: "set",
+            cause: "claims_source",
         });
 
         expect(response).toEqual({
@@ -298,6 +342,7 @@ describe("DeferredCredentialService.createDeferredTransaction", () => {
                 session: { id: "session" } as SessionData,
                 tenantId: "tenant",
                 issuanceSetId: "set",
+                cause: "claims_source",
                 keyAttestationsRequired: {},
                 revokeWithWalletUnit: follow,
             });
@@ -343,9 +388,9 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
     const metadata = {} as IssuerMetadataResult;
     const retrieve = (
         service: DeferredCredentialService,
-        buildResponse: (credential: string) => Promise<unknown> = async (
-            credential,
-        ) => ({ credential }),
+        buildResponse: (
+            content: DeferredResponseContent,
+        ) => Promise<unknown> = async (content) => content,
     ) =>
         service.getDeferredCredential(
             request,
@@ -358,6 +403,7 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
     it("returns a ready credential once and marks it retrieved", async () => {
         const { service, transactions, accessTokens } = setup();
         await expect(retrieve(service)).resolves.toEqual({
+            kind: "ready",
             credential: "credential-jwt",
         });
         expect(accessTokens.verify).toHaveBeenCalledWith(
@@ -367,6 +413,23 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
             true,
         );
         expect(transactions.markRetrieved).toHaveBeenCalledWith("tenant", "tx");
+    });
+
+    it("reports the delivery once the credential is marked retrieved", async () => {
+        const { service, transactionEvents } = setup();
+        await retrieve(service);
+        expect(transactionEvents.publish).toHaveBeenCalledWith({
+            tenantId: "tenant",
+            sessionId: "session",
+            transactionId: "tx",
+            credentialConfigurationId: "pid",
+            change: "delivered",
+            changedAt: expect.any(Date),
+        });
+
+        const second = setup({ markRetrieved: false });
+        await protocolError(retrieve(second.service));
+        expect(second.transactionEvents.publish).not.toHaveBeenCalled();
     });
 
     it("rejects a token of another session like an unknown transaction", async () => {
@@ -414,10 +477,76 @@ describe("DeferredCredentialService.getDeferredCredential", () => {
     it("returns the built response", async () => {
         const { service } = setup();
         await expect(
-            retrieve(service, async (credential) => ({
-                credentials: [{ credential }],
+            retrieve(service, async (content) => ({
+                credentials: [
+                    {
+                        credential:
+                            content.kind === "ready" && content.credential,
+                    },
+                ],
             })),
         ).resolves.toEqual({ credentials: [{ credential: "credential-jwt" }] });
+    });
+
+    it("answers a pending transaction with its transaction_id and interval (Section 9.2)", async () => {
+        const { service, transactions } = setup({
+            stored: {
+                ...transaction,
+                status: DeferredTransactionStatus.Pending,
+                credential: undefined,
+                interval: 30,
+            },
+        });
+        await expect(retrieve(service)).resolves.toEqual({
+            kind: "pending",
+            transactionId: "tx",
+            interval: 30,
+        });
+        expect(transactions.markRetrieved).not.toHaveBeenCalled();
+    });
+
+    it("denies a failed transaction with credential_request_denied (Section 9.3)", async () => {
+        const failed = setup({
+            stored: {
+                ...transaction,
+                status: DeferredTransactionStatus.Failed,
+                credential: undefined,
+                errorMessage: "Identity verification failed",
+            },
+        });
+        expect(await protocolError(retrieve(failed.service))).toEqual({
+            error: "credential_request_denied",
+            error_description: "Identity verification failed",
+        });
+        expect(failed.transactions.markRetrieved).not.toHaveBeenCalled();
+
+        const withoutMessage = setup({
+            stored: {
+                ...transaction,
+                status: DeferredTransactionStatus.Failed,
+                credential: undefined,
+            },
+        });
+        expect(await protocolError(retrieve(withoutMessage.service))).toEqual({
+            error: "credential_request_denied",
+            error_description: "The credential issuance has failed",
+        });
+    });
+
+    it("keeps invalid_transaction_id for retrieved, expired and unavailable transactions", async () => {
+        for (const status of [
+            DeferredTransactionStatus.Retrieved,
+            DeferredTransactionStatus.Expired,
+            // Ready without a stored credential.
+            DeferredTransactionStatus.Ready,
+        ]) {
+            const { service } = setup({
+                stored: { ...transaction, status, credential: undefined },
+            });
+            expect(await protocolError(retrieve(service))).toMatchObject({
+                error: "invalid_transaction_id",
+            });
+        }
     });
 
     it("rejects a concurrent second retrieval", async () => {

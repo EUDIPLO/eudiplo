@@ -27,7 +27,10 @@ import type { Request, Response } from "express";
 import { CredentialNotificationNotFound } from "./application/record-credential-notification.js";
 import { DeferredCredentialRequestDto } from "./dto/deferred-credential-request.dto.js";
 import { NotificationRequestDto } from "./dto/notification-request.dto.js";
-import { CredentialRequestException } from "./exceptions/index.js";
+import {
+    CredentialIssuerServerError,
+    CredentialRequestException,
+} from "./exceptions/index.js";
 import { NonceService } from "./nonce.service.js";
 import { Oid4vciService } from "./oid4vci.service.js";
 import type { Oid4vciRequestContext } from "./request-context.js";
@@ -92,7 +95,12 @@ export class Oid4vciController {
             (err) => {
                 console.log(err);
                 // Re-throw if already a spec-compliant CredentialRequestException
-                if (err instanceof CredentialRequestException) {
+                // ... or the issuer's own failure, such as a failed signing
+                // call, which the wallet may send again.
+                if (
+                    err instanceof CredentialRequestException ||
+                    err instanceof CredentialIssuerServerError
+                ) {
                     throw err;
                 }
                 // A decryption failure on the issuer's side (key lookup or
@@ -190,7 +198,8 @@ export class Oid4vciController {
      *
      * @param req The request
      * @param tenantId The tenant ID
-     * @returns The credential response if ready, or issuance_pending error
+     * @returns The credential response if ready (HTTP 200), or the
+     * `transaction_id` and `interval` of a pending transaction (HTTP 202)
      */
     @Post("deferred_credential")
     @HttpCode(HttpStatus.OK)
@@ -210,9 +219,18 @@ export class Oid4vciController {
         },
     })
     @ApiResponse({
+        status: 202,
+        description:
+            "The credential is not ready yet: `transaction_id` and `interval` (seconds to wait before the next request), as JSON or as a JWE (`application/jwt`) when the encrypted request carries `credential_response_encryption`.",
+        content: {
+            "application/json": {},
+            "application/jwt": { schema: { type: "string" } },
+        },
+    })
+    @ApiResponse({
         status: 400,
         description:
-            "OAuth error: `issuance_pending` (with `interval`), `invalid_transaction_id`, `invalid_credential_request` or `invalid_encryption_parameters`.",
+            "OAuth error: `invalid_transaction_id` (unknown, expired or already used), `credential_request_denied` (the issuer can no longer issue the credential; stop polling), `invalid_credential_request` or `invalid_encryption_parameters`.",
     })
     async deferredCredential(
         @Req() req: Request,
@@ -224,6 +242,7 @@ export class Oid4vciController {
             .getDeferredCredential(requestContext, tenantId)
             .then(
                 (result) => {
+                    if (result.pending) res.status(HttpStatus.ACCEPTED);
                     if (result.deferredCredentialResponseJwt) {
                         res.setHeader("Content-Type", "application/jwt");
                         return result.deferredCredentialResponseJwt;

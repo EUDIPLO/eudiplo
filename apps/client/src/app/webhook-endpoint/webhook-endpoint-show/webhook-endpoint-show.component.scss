@@ -122,3 +122,59 @@ mat-card mat-card-content {
     color: var(--eudiplo-warning);
   }
 }
+
+// Shown while deliveries to the endpoint are paused, with what waits and how to resume
+.paused-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-start;
+  padding: 16px 20px;
+  border-left: 4px solid var(--eudiplo-warning);
+  border-radius: var(--mat-sys-corner-medium);
+  background: var(--eudiplo-warning-subtle);
+
+  > mat-icon {
+    flex: none;
+    color: var(--eudiplo-warning);
+  }
+
+  .paused-copy {
+    flex: 1 1 280px;
+    min-width: 0;
+
+    h2 {
+      margin: 0 0 4px;
+      font: var(--mat-sys-title-medium);
+    }
+
+    p {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .paused-counts {
+    margin-top: 4px;
+    font: var(--mat-sys-body-medium);
+    color: var(--mat-sys-on-surface-variant);
+  }
+}
+
+mat-card-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 20px;
+}
+
+.delivery-error {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  color: var(--mat-sys-error);
+
+  mat-icon {
+    flex: none;
+  }
+}

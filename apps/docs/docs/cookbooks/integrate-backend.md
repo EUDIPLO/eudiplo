@@ -144,7 +144,7 @@ The response has `uri` (same device, with redirect), `crossDeviceUri` (QR code o
 
 **Checkpoint:** the receiver prints `verified`, the session ID and the claims `"name":"Max"` and `"member_id":"M-001"`.
 
-Webhooks are delivered once and not retried. Read the result from the session at any time, or stream status changes with server-sent events; the stream ends after a final status:
+Webhooks are retried until your receiver answers with `2xx`, with the same `event_id`, so ignore an `event_id` you already processed ([Delivery](../reference/webhooks.md#delivery)); missed events can be read from `GET /api/webhook-events`. Read the result from the session at any time, or stream status changes with server-sent events; the stream ends after a final status:
 
 ```bash
 curl -s "$EUDIPLO/api/session/$SESSION" -H "Authorization: Bearer $TOKEN" \

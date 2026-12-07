@@ -10,9 +10,16 @@ import {
 } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { describe, expect, it, vi } from "vitest";
+import { envSource } from "../../../test/secrets/secret-test-sources.js";
 import type { ClientsProvider } from "../../auth/client/client.provider.js";
 import { ClientAccessService } from "../../auth/client/client-access.service.js";
 import type { KmsProviderRegistry } from "../../crypto/key/kms/kms-provider.registry.js";
+import { SecretPolicy } from "../secrets/application/secret-policy.js";
+import { SecretReferences } from "../secrets/application/secret-references.js";
+import {
+    DEFAULT_SECRET_RESOLVER_OPTIONS,
+    SecretResolver,
+} from "../secrets/application/secret-resolver.js";
 import { ConfigBundleApplyService } from "./config-bundle-apply.service.js";
 import { ConfigKmsReferenceService } from "./config-kms-reference.service.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
@@ -527,8 +534,17 @@ describe("key chain replacement", () => {
         service.migrationService = new ConfigMigrationService(
             new ConfigResourceRegistry(),
         );
+        service.secrets = new SecretReferences();
         return service;
     }
+    /** References to the variables of `env`, under the policy without a file. */
+    const envSecrets = (env: Record<string, string>) =>
+        new SecretReferences(
+            new SecretResolver(
+                SecretPolicy.empty([envSource(env)]),
+                DEFAULT_SECRET_RESOLVER_OPTIONS,
+            ),
+        );
     const keyChain = (spec: Record<string, unknown>): ConfigDocument => ({
         $schema: schemaUrl("KeyChain"),
         kind: "KeyChain",
@@ -608,6 +624,76 @@ describe("key chain replacement", () => {
         expect(service.repos.keyChains.save).toHaveBeenCalledWith(
             expect.objectContaining(cleared),
         );
+    });
+    it("imports a private key d that is a reference as the key it reads", async () => {
+        const service = setup();
+        const root = await keyWithCertificate(true);
+        const active = await keyWithCertificate();
+        service.secrets = envSecrets({
+            EUDIPLO_TENANT__KEY_ROOT_D: root.jwk.d as string,
+            EUDIPLO_TENANT__KEY_ACTIVE_D: active.jwk.d as string,
+        });
+
+        await service.applyKeyChain(
+            "tenant",
+            keyChain({
+                keySource: {
+                    type: "private-jwk",
+                    jwk: {
+                        ...root.jwk,
+                        d: "${env:EUDIPLO_TENANT__KEY_ROOT_D}",
+                    },
+                    activeJwk: {
+                        ...active.jwk,
+                        d: "${env:EUDIPLO_TENANT__KEY_ACTIVE_D}",
+                    },
+                },
+                crt: [root.certificate],
+                activeCertificate: active.certificate,
+            }),
+        );
+
+        // Stored as a written key: the value, not the reference.
+        expect(service.repos.keyChains.save).toHaveBeenCalledWith(
+            expect.objectContaining({
+                rootJwk: expect.objectContaining({ d: root.jwk.d }),
+                activeJwk: expect.objectContaining({ d: active.jwk.d }),
+            }),
+        );
+    });
+    it("refuses a private key d whose reference cannot be read, without saving", async () => {
+        const service = setup();
+        const root = await keyWithCertificate(true);
+        const active = await keyWithCertificate();
+        service.secrets = envSecrets({ OPERATOR_D: root.jwk.d as string });
+
+        for (const d of [
+            "${env:OPERATOR_D}",
+            "${env:EUDIPLO_TENANT__KEY_UNSET}",
+        ]) {
+            const error = await service
+                .applyKeyChain(
+                    "tenant",
+                    keyChain({
+                        keySource: {
+                            type: "private-jwk",
+                            jwk: { ...root.jwk, d },
+                            activeJwk: active.jwk,
+                        },
+                        crt: [root.certificate],
+                        activeCertificate: active.certificate,
+                    }),
+                )
+                .catch((caught: unknown) => caught);
+            expect(error).toBeInstanceOf(BadRequestException);
+            expect((error as Error).message).toMatch(
+                /^KeyChain \/keySource\/jwk\/d: /,
+            );
+            expect((error as Error).message).not.toContain(
+                root.jwk.d as string,
+            );
+        }
+        expect(service.repos.keyChains.save).not.toHaveBeenCalled();
     });
     it("rechecks an internal chain with private keys before saving it", async () => {
         const service = setup();
@@ -743,10 +829,30 @@ describe("key chain replacement", () => {
             await service.deleteDocument("tenant", "KmsConfig", "kms", true);
 
             const kms = service.kmsTenantConfigService;
-            expect(kms.saveTenantConfig).toHaveBeenCalledWith("tenant", {
-                providers: [],
-            });
+            expect(kms.saveTenantConfig).toHaveBeenCalledWith(
+                "tenant",
+                { providers: [] },
+                { operator: false },
+            );
             expect(kms.deleteTenantConfig).toHaveBeenCalledWith("tenant");
+        });
+
+        it("of a folder is written as the operator's, with the same check", async () => {
+            const service = setupKms(false);
+
+            await service.applyDocument("tenant", kmsConfig(), false, false);
+            await service.deleteDocument("tenant", "KmsConfig", "kms", false);
+
+            const kms = service.kmsTenantConfigService;
+            expect(kms.saveTenantConfig).toHaveBeenCalledWith(
+                "tenant",
+                { providers: [] },
+                { operator: true },
+            );
+            expect(kms.deleteTenantConfig).toHaveBeenCalledWith("tenant");
+            expect(
+                service.kmsKeyOwnershipService.replaceTenantFile,
+            ).toHaveBeenCalledTimes(2);
         });
     });
 

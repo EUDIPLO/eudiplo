@@ -13,6 +13,18 @@ export interface ConfigResourceRouteMatch {
     crossTenant?: boolean;
 }
 
+/**
+ * Routes under a config resource's path that write no config resource:
+ * bundle operations, and reconciling, which changes status values, not a
+ * status list's configuration.
+ */
+function isNotAConfigWrite(method: string, path: string): boolean {
+    return (
+        path.includes("/config-bundles") ||
+        (method === "POST" && /\/status-lists\/reconcile\/?$/.test(path))
+    );
+}
+
 @Injectable()
 export class ConfigResourceRouteService {
     match(
@@ -20,7 +32,7 @@ export class ConfigResourceRouteService {
         path: string,
         body?: Record<string, unknown>,
     ): ConfigResourceRouteMatch | undefined {
-        if (path.includes("/config-bundles")) return undefined;
+        if (isNotAConfigWrite(method, path)) return undefined;
 
         const tenantItem = /\/tenant\/([^/]+)\/?$/.exec(path);
         if (tenantItem) {
@@ -69,6 +81,7 @@ export class ConfigResourceRouteService {
         const itemRoutes: Array<[RegExp, ConfigResourceKind]> = [
             [/\/client\/([^/]+)\/?$/, "Client"],
             [/\/issuer\/credentials\/([^/]+)\/?$/, "CredentialConfig"],
+            [/\/issuer\/policies\/([^/]+)\/?$/, "IssuancePolicy"],
             [/\/verifier\/config\/([^/]+)\/?$/, "PresentationConfig"],
             [/\/issuer\/attribute-providers\/([^/]+)\/?$/, "AttributeProvider"],
             [/\/issuer\/webhook-endpoints\/([^/]+)\/?$/, "WebhookEndpoint"],
@@ -76,6 +89,9 @@ export class ConfigResourceRouteService {
             [/\/trust-list\/([^/]+)\/?$/, "TrustList"],
             [/\/federation-trust-anchor\/([^/]+)\/?$/, "FederationTrustAnchor"],
             [/\/status-lists\/([^/]+)\/?$/, "StatusList"],
+            // Only /secrets itself: the secrets of an OIDC client are below
+            // another path.
+            [/(?:^|\/api)\/secrets\/([^/]+)\/?$/, "Secret"],
         ];
         for (const [pattern, kind] of itemRoutes) {
             const result = pattern.exec(path);
@@ -87,6 +103,7 @@ export class ConfigResourceRouteService {
         > = [
             [/\/client\/?$/, "Client", "clientId"],
             [/\/issuer\/credentials\/?$/, "CredentialConfig", "id"],
+            [/\/issuer\/policies\/?$/, "IssuancePolicy", "id"],
             [/\/verifier\/config\/?$/, "PresentationConfig", "id"],
             [/\/issuer\/attribute-providers\/?$/, "AttributeProvider", "id"],
             [/\/issuer\/webhook-endpoints\/?$/, "WebhookEndpoint", "id"],
@@ -94,6 +111,7 @@ export class ConfigResourceRouteService {
             [/\/trust-list\/?$/, "TrustList", "id"],
             [/\/federation-trust-anchor\/?$/, "FederationTrustAnchor", "id"],
             [/\/status-lists\/?$/, "StatusList", "id"],
+            [/(?:^|\/api)\/secrets\/?$/, "Secret", "id"],
         ];
         for (const [pattern, kind, idField] of collectionRoutes) {
             const id = body?.[idField];

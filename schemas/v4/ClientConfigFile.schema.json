@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
+  "title": "ClientConfigFile",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "const": "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json"
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Monotonically increasing configuration generation."
+        },
+        "ownership": {
+          "type": "string",
+          "enum": [
+            "unmanaged",
+            "file-managed"
+          ],
+          "description": "Requested ownership recorded when the document is applied."
+        }
+      },
+      "additionalProperties": false
+    },
+    "spec": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CreateClientDto"
+        },
+        {
+          "type": "object",
+          "required": [
+            "clientId"
+          ],
+          "properties": {
+            "clientId": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "$schema",
+    "spec"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "CreateClientDto": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "description": "Unique client identifier."
+        },
+        "secret": {
+          "description": "Optional client secret for confidential clients. Without it, EUDIPLO generates one. `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead: each login reads its value. Its `uses` must list `Client:secret` and it must allow any destination, as the secret is sent nowhere. Only with the built-in authorization server; with Keycloak, which keeps its own copy of the secret, it is rejected with 400.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "properties": {
+                "secretRef": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                  "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                }
+              },
+              "required": [
+                "secretRef"
+              ],
+              "additionalProperties": false,
+              "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+            }
+          ]
+        },
+        "description": {
+          "description": "Optional human-readable client description.",
+          "type": "string",
+          "minLength": 1
+        },
+        "roles": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "presentation:manage",
+              "presentation:request",
+              "presentation:read",
+              "issuance:manage",
+              "issuance:offer",
+              "issuance:approve",
+              "issuance:read",
+              "clients:manage",
+              "users:manage",
+              "tenants:manage",
+              "tenant:admin",
+              "registrar:manage",
+              "audit:read",
+              "sessions:read",
+              "credentials:status",
+              "keys:manage",
+              "keys:export",
+              "secrets:manage"
+            ]
+          },
+          "description": "Roles assigned to the client. At least one role is required."
+        },
+        "allowedPresentationConfigs": {
+          "description": "Optional allow-list of presentation config ids this client can use. Absent or null: all of them; an empty list: none.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allowedIssuanceConfigs": {
+          "description": "Optional allow-list of issuance config ids this client can use. Absent or null: all of them; an empty list: none.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "clientId",
+        "roles"
+      ],
+      "additionalProperties": false,
+      "title": "CreateClientDto"
+    }
+  }
+}

@@ -1,9 +1,14 @@
+import { KMS_CREDENTIAL_PATHS } from "@eudiplo/config-format/secret-fields.js";
 import { describe, expect, it } from "vitest";
-import type { KmsProviderConfig } from "../schemas/kms-config.schema.js";
+import {
+    KMS_SECRET_PATHS,
+    type KmsProviderConfig,
+} from "../schemas/kms-config.schema.js";
 import {
     kmsCredentials,
     kmsCredentialUse,
     withCredential,
+    withoutSecretRefs,
 } from "./kms-credential-references.js";
 
 const provider = (config: Record<string, unknown>) =>
@@ -11,6 +16,14 @@ const provider = (config: Record<string, unknown>) =>
 const tenant = { type: "tenant", tenantId: "acme" } as const;
 
 describe("KMS credential references", () => {
+    it("shares the credential fields of the schema with the CLI", () => {
+        // The CLI checks secret references of tenant folders against the
+        // shared list; the backend derives its own from the schema.
+        expect([...KMS_CREDENTIAL_PATHS].sort()).toEqual(
+            [...KMS_SECRET_PATHS].sort(),
+        );
+    });
+
     it("lists the credentials of every provider type, and only those", () => {
         expect(
             kmsCredentials(
@@ -144,5 +157,22 @@ describe("KMS credential references", () => {
                 ["pin"],
             ).destination,
         ).toBe("/usr/lib/softhsm/libsofthsm2.so");
+    });
+});
+
+describe("withoutSecretRefs", () => {
+    it("refuses a provider whose credential still names a secret, which would be sent as text", () => {
+        expect(() =>
+            withoutSecretRefs({
+                id: "vault",
+                type: "vault",
+                vaultToken: { secretRef: "vault-token" },
+            }),
+        ).toThrow("KMS provider credential vaultToken still names a secret");
+    });
+
+    it("hands a provider with values on unchanged", () => {
+        const provider = { id: "vault", type: "vault", vaultToken: "token" };
+        expect(withoutSecretRefs(provider)).toBe(provider);
     });
 });

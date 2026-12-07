@@ -283,9 +283,7 @@ describe.each([
 
             expect(status).toBe(400);
             expect(session.status).toBe("failed");
-            expect(session.errorReason).toContain(
-                "Status List JWT verification failed",
-            );
+            expect(session.failureCode).toBe("trust_chain_not_trusted");
         });
 
         // RP_WS_SM_Revocation_005a_UF of the RP conformance suite.

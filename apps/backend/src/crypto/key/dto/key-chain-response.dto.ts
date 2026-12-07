@@ -3,8 +3,9 @@ import {
     KMS_SIGNING_ALGS,
     type KmsSigningAlg,
 } from "../domain/signing-algs.js";
+import { CREDENTIAL_HEADERS_DESCRIPTIONS } from "../schemas/key-chain.schema.js";
 import { KeyUsageType } from "../types/key-usage-type.js";
-import { KeyChainType } from "./key-chain-create.dto.js";
+import { CredentialHeadersDto, KeyChainType } from "./key-chain-create.dto.js";
 
 /**
  * Certificate info in the response.
@@ -238,6 +239,12 @@ export class KeyChainResponseDto {
         type: RotationPolicyResponseDto,
     })
     rotationPolicy!: RotationPolicyResponseDto;
+
+    @ApiPropertyOptional({
+        description: `${CREDENTIAL_HEADERS_DESCRIPTIONS.object} Absent when none is set.`,
+        type: CredentialHeadersDto,
+    })
+    credentialHeaders?: CredentialHeadersDto;
 
     @ApiProperty({
         description: "Timestamp when the key chain was created.",

@@ -1,47 +1,21 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
+import { clientSecretUse } from "../../auth/client/domain/client-secret-use.js";
 import type { SecretReferences } from "../secrets/application/secret-references.js";
 import {
-    SecretMissingError,
-    SecretReferenceInvalidError,
-    SecretReferenceRefusedError,
-    SecretUnavailableError,
-} from "../secrets/domain/secret-errors.js";
+    SecretFieldReferenceError,
+    secretFieldValue,
+} from "./secret-field-reference.js";
 
 /** The field of a client secret in grants of the secret policy. */
-export const CLIENT_SECRET_FIELD = "Client:secret";
-
-/**
- * A secret field holds what parses as a secret reference, and it cannot be
- * read. Its message names the reference only when it is well-formed, never
- * a value: malformed text in that place may be a literal secret.
- */
-export class SecretFieldReferenceError extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = "SecretFieldReferenceError";
-    }
-}
-
-/**
- * The reference in `value` as a message may name it: the reference itself
- * when it is well-formed, otherwise only its source and what is wrong with
- * it. Undefined when `value` is no reference.
- */
-export function shownReference(value: string): string | undefined {
-    const parsed = parseSecretReference(value);
-    if (!parsed) return undefined;
-    return parsed.ok
-        ? parsed.reference.reference
-        : `a malformed ${parsed.source} reference (${parsed.message})`;
-}
+export { CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 
 /**
  * Why a value of a secret field that is a secret reference cannot be used
- * while no secret policy is set, or undefined: without a policy no
- * reference is read, and its text would be stored as the secret, for a
- * client even as the secret it signs in with. Without a policy the text
- * is not known to be a reference at all, so the reason names its source
- * and `path`, never the text, which may be a literal secret.
+ * by `secrets` that read no references, or undefined. The backend's
+ * SecretReferences always read them (SecretsModule), so this guards only a
+ * SecretReferences built without a resolver, as in tests: its text would
+ * otherwise be stored as the secret. The reason names the source and
+ * `path`, never the text, which may be a literal secret.
  */
 export function referenceWithoutPolicy(
     secrets: SecretReferences,
@@ -50,12 +24,12 @@ export function referenceWithoutPolicy(
 ): string | undefined {
     const parsed = parseSecretReference(value);
     if (!parsed || secrets.enabled) return undefined;
-    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.`;
+    return `The ${parsed.ok ? parsed.reference.source : parsed.source} secret reference at ${path} is read only under a secret policy (secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.`;
 }
 
 /**
  * The secret a client document gives: the text itself, or, for a secret
- * reference such as `${env:ACME__CLIENT_SHOP_SECRET}`, its value read under
+ * reference such as `${env:EUDIPLO_ACME__CLIENT_SHOP_SECRET}`, its value read under
  * the secret policy for the tenant. The value is only hashed: the client
  * stores neither it nor the reference.
  *
@@ -79,25 +53,10 @@ export async function clientSecretValue(
             `Client '${clientId}': ${withoutPolicy}`,
         );
     if (!secrets.isReference(value)) return value;
-    try {
-        const resolved = await secrets.valueOf(value, {
-            scope: { type: "tenant", tenantId },
-            field: CLIENT_SECRET_FIELD,
-        });
-        return resolved.reveal();
-    } catch (error) {
-        if (
-            error instanceof SecretReferenceRefusedError ||
-            error instanceof SecretMissingError ||
-            error instanceof SecretUnavailableError
-        )
-            throw new SecretFieldReferenceError(
-                `Client '${clientId}': ${error.message}`,
-            );
-        if (error instanceof SecretReferenceInvalidError)
-            throw new SecretFieldReferenceError(
-                `Client '${clientId}': ${shownReference(value)}`,
-            );
-        throw error;
-    }
+    return secretFieldValue(
+        secrets,
+        value,
+        clientSecretUse(tenantId),
+        `Client '${clientId}'`,
+    );
 }

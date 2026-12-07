@@ -38,7 +38,9 @@ curl -X POST https://eudiplo.example.com/api/tenant \
 `_`, start with a letter or digit and have at most 63 characters, since the ID
 is also the name of the tenant's folder in `CONFIG_FOLDER`; other IDs answer
 `400`. The startup import does not check folder names against this rule, so
-name tenant folders by it as well.
+name tenant folders by it as well. An ID whose
+[variable prefix](secret-references.md#a-tenants-variables) a stored tenant
+has already, such as `acme_shop` next to `acme-shop`, answers `409`.
 
 If you pass `roles`, EUDIPLO also creates the client `acme-admin` with
 `clients:manage` plus these roles, and returns its secret once in the response.
@@ -53,7 +55,8 @@ tenant, with its name and all roles the admin client needs, gives that client
 Keycloak only those mapped directly to it, see
 [Keycloak SSO](keycloak.md#4-give-people-access)); with the built-in server it
 also returns a new secret.
-`DELETE /api/tenant/:id` removes the tenant with its data and files. Tenants can
+`DELETE /api/tenant/:id` removes the tenant with its data and files, except its
+[event register](../concepts/event-register.md#retention), which stays. Tenants can
 also be created from a config folder with an `info.json`
 ([configuration as code](configuration-as-code.md)).
 
@@ -107,12 +110,28 @@ curl -X POST https://eudiplo.example.com/api/client \
   }'
 ```
 
-The response contains the generated secret once; it is stored as a bcrypt hash
-and cannot be read again. Rotate it with `POST /api/client/:id/rotate-secret`;
+To set the secret yourself, add `"secret": "<value>"`; without it, EUDIPLO
+generates a random one. The response contains the secret once and EUDIPLO
+cannot show it again; the built-in server stores only a bcrypt hash, Keycloak
+keeps the secret in the realm. When EUDIPLO takes over an existing Keycloak
+client ([Keycloak](keycloak.md)) without `secret`, the client keeps its
+secret and the response contains none. Rotate it with `POST /api/client/:id/rotate-secret`;
 with the built-in server, tokens issued with the old secret stop working at
 once ([revoke access](#revoke-access)).
 Client IDs may contain letters, digits, `.`, `_`, `:` and `-`, and are unique
 across all tenants: an ID that is already taken answers `409`.
+
+With the built-in server, the secret can instead be a
+[secret of the tenant](secrets.md#use-a-secret-in-a-field), for example one
+read from Vault: send `"secret": { "secretRef": "shop-backend-secret" }`.
+The secret's `uses` must list `Client:secret` and it must allow any
+destination, as the value is sent nowhere. The client then stores no secret
+of its own: each login reads the secret's value and compares it, so a
+replaced value takes effect at the next login. The response has no
+`clientSecret`, and `GET /api/client/:id` shows the `secretRef`.
+`POST /api/client/:id/rotate-secret` answers `409` for such a client: change
+the secret's value instead. With Keycloak, which keeps its own copy of the
+secret, a `secretRef` is refused with `400`.
 
 `allowedIssuanceConfigs` limits the credential configuration IDs the client may
 put in offers, `allowedPresentationConfigs` the presentation configurations it
@@ -139,14 +158,19 @@ an offer, and sessions created before 9.0. Changing credential status
 (`POST /api/session/revoke`) goes by the credentials instead of the session, so
 it still works after the session was cleaned up: a request that covers a
 credential of a configuration outside `allowedIssuanceConfigs` answers `409`
-and changes nothing. Updating a credential configuration outside
+and changes nothing, as does `POST /api/session/revoke-by-reference`. A
+[bulk revocation](../issuance/revocation.md#revoke-in-bulk) of such a client
+revokes only credentials of its configurations and the client sees only the
+jobs it created. Updating a credential configuration outside
 `allowedIssuanceConfigs` with `revokeOnDisclosurePolicyChange=true` answers
 `403` and changes nothing
 ([details](../issuance/credential-configuration.md#revoke-credentials-when-the-policy-changes)).
-Completing or failing a deferred credential
-(`POST /api/issuer/deferred/:transactionId/complete` and `/fail`) of a
+Completing, failing, approving or rejecting a deferred credential
+(`POST /api/issuer/deferred/:transactionId/complete`, `/fail`, `/approve` and
+`/reject`) or reading it (`GET /api/issuer/deferred/:transactionId`) for a
 configuration outside `allowedIssuanceConfigs` answers `404` and leaves the
-transaction pending. The lists do not limit reading the configurations
+transaction pending; the list (`GET /api/issuer/deferred`) leaves such
+transactions out. The lists do not limit reading the configurations
 themselves.
 
 The lists limit what the client does with its own token, not what it can hand
@@ -185,6 +209,10 @@ a wallet redeems or answers them with, such as the offer and request URIs and
 the transaction code. Changing credential status
 (`POST /api/session/revoke`) needs `credentials:status` or `issuance:manage`.
 
+In the web client, **Deferred Issuance** lists the deferred transactions, opening
+on those that wait for approval, with `issuance:offer` or `issuance:approve`; approving and rejecting needs
+`issuance:approve`.
+
 In the web client, **New Issuance** needs `issuance:offer`, which also reads
 the credential configurations, the issuer settings and the attribute providers
 its form uses. **New Verification** needs `presentation:request`. The
@@ -198,9 +226,11 @@ Typical role sets:
 | Caller                                   | Roles                                                         |
 | ---------------------------------------- | ------------------------------------------------------------- |
 | Your application backend                 | `issuance:offer`, `presentation:request`; also `credentials:status` if it revokes or suspends credentials |
+| Reviewer who approves deferred credentials | `issuance:approve`                                   |
 | Support staff who look up sessions and revoke credentials | `sessions:read`, `credentials:status`        |
 | Auditor                                  | `audit:read`, `sessions:read`, and `issuance:read` or `presentation:read` to see the configurations |
-| Key custodian                            | `keys:manage`; `keys:export` to also export private keys and change the KMS settings |
+| Key custodian                            | `keys:manage`; `keys:export` to also export private keys (where `KEY_CHAIN_PRIVATE_KEY_EXPORT` allows it) and change the KMS settings |
+| Person who defines the tenant's secrets  | `secrets:manage` ([Secrets of a tenant](secrets.md)) |
 | CI pipeline that imports configuration   | `tenant:admin`                                                |
 | Person who configures a tenant           | `issuance:manage`, `presentation:manage`, `keys:manage`, `clients:manage`, `users:manage`, and the roles they hand out; or `tenant:admin`, which includes every role of the tenant |
 | Platform operator                        | `tenants:manage`, on a client without a tenant                |
@@ -213,7 +243,10 @@ which includes `issuance:read`, and so on
 Exporting a key chain with its private key (`GET /api/key-chain/{id}/export`
 or its configuration document) and the tenant KMS provider configuration
 (`/api/key-chain/providers/config`), which contains provider credentials, need
-`keys:export`, which `tenant:admin` includes. Configuration bundles need
+`keys:export`, which `tenant:admin` includes. The private key of a `db` key
+chain leaves the API only when the operator sets
+`KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
+([key chain export](../trust/keys-and-certificates.md#export-a-key-chain)). Configuration bundles need
 `tenant:admin`.
 
 A caller hands out only roles it has, including those its roles include, so
@@ -239,13 +272,20 @@ client's tokens at once, also a token requested while the secret changed:
 - `POST /api/tenant` with `roles` for an existing tenant, which gives
   `<tenant>-admin` a new secret;
 - a configuration bundle import with another secret, or with `!generate` for
-  an existing client;
+  an existing client, unless the same source already applied that document
+  unchanged;
 - a startup import with another secret. A client file without `secret` gets a
   new random secret on every start in `upsert` or `replace` mode, so set the
   secret in the file.
 
 Importing the secret the client already has keeps its tokens, also when the
-startup import in `upsert` or `replace` mode re-creates the client. To change a
+startup import in `upsert` or `replace` mode re-creates the client; so does
+naming the same secret of the tenant again. A client whose secret names a
+secret of the tenant loses its tokens when that secret is replaced through
+`PUT /api/secrets/{id}` or a bundle. A value that changes in the secret's
+`env` or `vault` source is used from the next login, but the tokens the
+client has stay valid until they expire (24 hours); replace the secret in
+EUDIPLO, or delete the client, to end them at once. To change a
 secret without interrupting an integration, create a second client, switch the
 integration to it, then delete the first one.
 

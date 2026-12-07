@@ -2,7 +2,7 @@
   <header class="page-header">
     <div>
       <h1 #pageHeading tabindex="-1">Activity Logs</h1>
-      <p>Changes to this tenant's configuration, newest first.</p>
+      <p>Changes, reads of sessions and refused requests in this tenant, newest first.</p>
       @if (retentionNote()) {
         <p class="retention-note">
           <mat-icon aria-hidden="true">schedule</mat-icon>
@@ -32,7 +32,7 @@
     <div class="empty-state">
       <span class="empty-icon"><mat-icon>history</mat-icon></span>
       <strong>No activity yet</strong>
-      <p>Changes to the tenant's configuration appear here.</p>
+      <p>Changes, reads of sessions and refused requests in this tenant appear here.</p>
     </div>
   } @else {
     <mat-card appearance="outlined" class="feed-card">
@@ -55,7 +55,7 @@
             type="search"
             [formControl]="filters.controls.q"
             placeholder="Search activity"
-            aria-label="Search activity by action, actor or changed field"
+            aria-label="Search activity by action, actor, changed field or recorded value"
             [attr.aria-invalid]="filters.controls.q.invalid"
           />
           @if (filters.controls.q.value) {
@@ -225,6 +225,9 @@
                               >{{ deletedEntries(log) }}
                               {{ deletedEntries(log) === 1 ? 'entry' : 'entries' }} deleted</span
                             >
+                          }
+                          @if (rowSummary(log); as summary) {
+                            <span class="fields">{{ summary }}</span>
                           }
                           @if (hiddenActorId(log)) {
                             <span class="actor-id"

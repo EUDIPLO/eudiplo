@@ -5,6 +5,7 @@ import {
     REDACTED_SECRET,
     redactApiKey,
     redactSecrets,
+    restoreApiKey,
     restoreSecrets,
     SecretNotStoredError,
     SecretTargetChangedError,
@@ -156,6 +157,65 @@ describe("assertApiKeyKeptOnlyForSameUrl", () => {
         expect(() =>
             assertApiKeyKeptOnlyForSameUrl({ url, auth: newAuth }, stored),
         ).not.toThrow();
+    });
+});
+
+describe("an API key that names a secret of the tenant", () => {
+    const named = {
+        url: "https://old.example",
+        auth: {
+            type: "apiKey",
+            config: { headerName: "X-Key", value: { secretRef: "crm" } },
+        },
+    };
+
+    it("is shown as written in a response", () => {
+        expect(redactApiKey(named)).toEqual(named);
+    });
+
+    it("is no stored value the marker could keep", () => {
+        expect(() =>
+            restoreApiKey({ auth: auth(REDACTED_SECRET) }, named),
+        ).toThrow(SecretNotStoredError);
+    });
+
+    it("is kept as written for an upstream client secret, also when the issuer changes", () => {
+        const server = (issuer: string) => ({
+            type: "chained",
+            id: "idp",
+            upstream: {
+                issuer,
+                clientId: "c",
+                clientSecret: { secretRef: "idp" },
+            },
+        });
+        expect(
+            redactSecrets(
+                { authorizationServers: [server("https://idp.example")] },
+                "authorizationServers.*.upstream.clientSecret",
+            ),
+        ).toEqual({ authorizationServers: [server("https://idp.example")] });
+        expect(() =>
+            assertUpstreamSecretsKeptOnlyForSameIssuer(
+                [server("https://new.example")] as never,
+                [server("https://idp.example")] as never,
+            ),
+        ).not.toThrow();
+    });
+
+    it("may follow the entry to a new URL: the secret says where it may go", () => {
+        expect(() =>
+            assertApiKeyKeptOnlyForSameUrl(
+                { url: "https://new.example" },
+                named,
+            ),
+        ).not.toThrow();
+        expect(() =>
+            assertApiKeyKeptOnlyForSameUrl(
+                { url: "https://new.example" },
+                { url: "https://old.example", auth: auth("stored") },
+            ),
+        ).toThrow(SecretTargetChangedError);
     });
 });
 

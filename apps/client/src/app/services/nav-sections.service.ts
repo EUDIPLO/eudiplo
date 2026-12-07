@@ -12,13 +12,15 @@ export type NavSection =
 /** Route prefixes of the pages each navigation section links to. */
 export const NAV_SECTION_ROUTES: Record<NavSection, string[]> = {
   settings: ['/settings'],
-  administration: ['/tenants', '/clients', '/users', '/admin'],
+  administration: ['/tenants', '/clients', '/users', '/secrets', '/admin'],
   crypto: ['/keys', '/trust-list', '/federation-trust-anchor', '/kms'],
   integrations: ['/webhook-endpoints'],
   issuance: [
     '/offer/issuance',
+    '/deferred-issuance',
     '/credential-config',
     '/issuance-config',
+    '/issuance-policies',
     '/status-lists',
     '/status-list-config',
     '/attribute-providers',

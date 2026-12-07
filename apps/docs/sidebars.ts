@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'issuance/credential-configuration',
         'issuance/issuance-configuration',
+        'issuance/issuance-policies',
         'issuance/claims',
         'issuance/attribute-provider',
         'issuance/deferred-issuance',
@@ -74,6 +75,7 @@ const sidebars: SidebarsConfig = {
       link: {type: 'doc', id: 'trust/index'},
       items: [
         'trust/keys-and-certificates',
+        'trust/credential-certificate-headers',
         'trust/eudi-hub',
         'trust/registration-certificates',
         'trust/trust-lists',
@@ -99,8 +101,10 @@ const sidebars: SidebarsConfig = {
         'operate/keycloak',
         'operate/oidc-provider',
         'operate/database',
+        'operate/data-retention',
         'operate/encryption-keys',
         'operate/secret-references',
+        'operate/secrets',
         'operate/object-storage',
         'operate/kms',
         'operate/logging',
@@ -123,12 +127,15 @@ const sidebars: SidebarsConfig = {
         // Standards and wallets.
         'reference/protocols',
         'reference/wallet-compatibility',
+        'reference/qeaa-profile',
         // The management API and the payloads EUDIPLO sends or expects.
         'reference/api',
         'reference/webhooks',
         'reference/webhook-events',
         'reference/attribute-provider-api',
         'reference/session-outcome',
+        'reference/event-register',
+        'reference/tenant-export',
         // Configuration and operation.
         'reference/credential-configuration',
         'reference/presentation-configuration',
@@ -147,6 +154,7 @@ const sidebars: SidebarsConfig = {
         'concepts/issuance',
         'concepts/presentation',
         'concepts/sessions',
+        'concepts/event-register',
         'concepts/security-model',
       ],
     },

@@ -50,6 +50,7 @@ A role includes narrower roles, so a caller with it passes their checks too:
 | `tenant:admin` | every role except `tenants:manage` |
 | `issuance:manage` | `issuance:offer` and `credentials:status` |
 | `issuance:offer` | `issuance:read` |
+| `issuance:approve` | `issuance:read` |
 | `presentation:manage` | `presentation:request` |
 | `presentation:request` | `presentation:read` |
 | `keys:export` | `keys:manage` |
@@ -59,6 +60,18 @@ offers and reads issuance configurations, and `tenant:admin` calls every
 endpoint of its tenant. `GET /api/auth/me` returns the roles with those they
 include. The endpoint tables below name only the narrowest role an endpoint
 accepts; the roles that include it pass as well.
+
+`issuance:approve` is kept apart from the roles that create offers: neither
+`issuance:offer` nor `issuance:manage` includes it, so the person who creates an
+offer need not be the one who approves its credential
+([Deferred issuance with approval](../issuance/deferred-issuance.md#approve-before-issuance)).
+Only `tenant:admin` and `tenants:manage` include it.
+
+`secrets:manage` defines the tenant's secrets
+([Secrets of a tenant](../operate/secrets.md)).
+It includes no other role, and only `tenant:admin` and `tenants:manage`
+include it: whoever holds it writes the tenant's secrets and decides which
+fields may use them and which origins they may be sent to.
 
 Changing key chains needs `keys:manage`: `issuance:manage` and
 `presentation:manage` read key chains and select them in their configurations,

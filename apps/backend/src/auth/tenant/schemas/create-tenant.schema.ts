@@ -3,6 +3,7 @@ import { z } from "zod";
 import { allRoles } from "../../roles/role.enum.js";
 import { SessionStorageConfigSchema } from "./session-storage-config.schema.js";
 import { StatusListConfigSchema } from "./status-list-config.schema.js";
+import { StatusListPublicationSchema } from "./status-list-publication.schema.js";
 
 const RoleSchema = z.enum(
     allRoles as [(typeof allRoles)[number], ...(typeof allRoles)[number][]],
@@ -49,7 +50,13 @@ export const ImportTenantSchema = CreateTenantSchema.pick({
     description: true,
     sessionConfig: true,
     statusListConfig: true,
-}).describe("Payload used when importing tenant metadata from config files.");
+})
+    .extend({
+        statusListPublication: StatusListPublicationSchema.optional().describe(
+            "Optional target the tenant's status list tokens are pushed to after every update.",
+        ),
+    })
+    .describe("Payload used when importing tenant metadata from config files.");
 
 const TenantConfigMetadataSchema = z
     .object({
@@ -61,7 +68,7 @@ const TenantConfigMetadataSchema = z
 export const TenantConfigFileSchema = z.union([
     z.strictObject({
         $schema: z.literal(
-            "https://eudiplo.dev/schemas/v4/TenantConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
         ),
         metadata: TenantConfigMetadataSchema,
         spec: ImportTenantSchema,
@@ -87,6 +94,14 @@ export const UpdateTenantSchema = z
         ),
     })
     .describe("Payload for partially updating tenant metadata.");
+
+/**
+ * The spec of a Tenant document of a configuration bundle, which carries
+ * the status list publication target too, as `info.json` does.
+ */
+export const TenantDocumentSpecSchema = UpdateTenantSchema.extend({
+    statusListPublication: ImportTenantSchema.shape.statusListPublication,
+});
 
 export type CreateTenant = z.infer<typeof CreateTenantSchema>;
 export type UpdateTenant = z.infer<typeof UpdateTenantSchema>;

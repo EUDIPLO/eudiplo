@@ -195,6 +195,19 @@
               </a>
             }
 
+            @if (hasRole('secrets:manage')) {
+              <a
+                mat-list-item
+                [routerLink]="['/secrets']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>password</mat-icon>
+                <span matListItemTitle>Secrets</span>
+              </a>
+            }
+
             @if (hasRole('audit:read')) {
               <a
                 mat-list-item
@@ -298,6 +311,19 @@
               </a>
             }
 
+            @if (hasRole(['issuance:approve', 'issuance:offer'])) {
+              <a
+                mat-list-item
+                [routerLink]="['/deferred-issuance']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>pending_actions</mat-icon>
+                <span matListItemTitle>Deferred Issuance</span>
+              </a>
+            }
+
             @if (hasRole('issuance:read')) {
               <a
                 mat-list-item
@@ -319,6 +345,17 @@
               >
                 <mat-icon matListItemIcon>settings</mat-icon>
                 <span matListItemTitle>Issuer Settings</span>
+              </a>
+
+              <a
+                mat-list-item
+                [routerLink]="['/issuance-policies']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>policy</mat-icon>
+                <span matListItemTitle>Issuance Policies</span>
               </a>
 
               <a

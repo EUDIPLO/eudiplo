@@ -13,18 +13,44 @@ import {
 } from "@eudiplo/config-format/config-format.js";
 import { validateConfigDocument } from "@eudiplo/config-format/config-validator.js";
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
+import {
+    kmsCatalogueIssues,
+    kmsTenantFileHostBoundIssues,
+    kmsInstanceSecretRefIssues,
+    kmsTenantFileTenantsIssues,
+} from "@eudiplo/config-format/kms-catalogue.js";
+import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "@eudiplo/config-format/secret-destinations.js";
+import {
+    kmsNamedSecrets,
+    secretFieldValues,
+} from "@eudiplo/config-format/secret-fields.js";
+import {
+    type SecretPolicy,
+    secretSourceIdentity,
+} from "@eudiplo/config-format/secret-policy.js";
 import { compareCodePoints } from "@eudiplo/config-format/tenant-folder.js";
 import {
-    BUILT_IN_TENANT_VARIABLES,
-    CLOUD_CREDENTIAL_VARIABLES,
-    TEMPLATE_PATTERN,
-    templateAllowed,
+    TenantVariableNamespaceRegistry,
+    tenantVariableAllowed,
+    tenantVariablePrefix,
     tenantVariableRefusal,
 } from "@eudiplo/config-format/tenant-placeholders.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
+import {
+    filePointer,
+    readSecretFieldPlaceholders,
+    specOf,
+} from "../secret-fields.js";
 import { CLI_VALIDATED_REGISTRY, kindForSchemaFile } from "./registry.js";
+import {
+    type FileSecretField,
+    secretReferenceIssues,
+} from "./secret-policy.js";
 import type {
     DirectoryResourceDefinition,
     FixedFileResourceDefinition,
@@ -51,17 +77,28 @@ export async function validateTenantsRoot(
     }
 
     const tenantIds = await discoverTenantDirectories(rootPath);
+    // As the backend, two tenants whose IDs map to one prefix get none.
+    const namespaces = new TenantVariableNamespaceRegistry().load(tenantIds);
     const results: TenantValidationResult[] = [];
     for (const tenantId of tenantIds) {
-        results.push(
-            await validateTenantDirectory(
-                join(rootPath, tenantId),
-                tenantId,
-                schemas,
-                env,
-                options,
-            ),
+        const prefix = tenantVariablePrefix(tenantId);
+        const other = namespaces.sharingPrefix(tenantId);
+        const sharing = other === undefined ? [] : [other];
+        const result = await validateTenantDirectory(
+            join(rootPath, tenantId),
+            tenantId,
+            schemas,
+            env,
+            { ...options, sharedPrefix: sharing.length > 0 },
         );
+        if (sharing.length > 0) {
+            result.errors.unshift({
+                file: tenantId,
+                message: `The tenant IDs ${[tenantId, ...sharing].join(" and ")} map to the same variable prefix ${prefix}, so neither can name environment variables; rename one of the tenant folders`,
+            });
+            result.valid = false;
+        }
+        results.push(result);
     }
     return results;
 }
@@ -82,12 +119,18 @@ export interface TenantValidationOptions {
      */
     folderVariablePolicy?: boolean;
     /**
-     * `templates.tenant` of the instance's secret policy, read with
-     * {@link readTenantTemplates}, for {@link folderVariablePolicy}. Without
-     * it the CLI cannot tell which variables the instance allows and warns
-     * for each one it does not know.
+     * Whether another tenant folder maps to the same variable prefix: the
+     * tenant then has no variables of its own.
      */
-    tenantTemplates?: readonly string[];
+    sharedPrefix?: boolean;
+    /**
+     * The grants of the instance's secret policy, read with
+     * `readSecretPolicy` (`readSecretPolicy("{}")` without a policy file):
+     * check every secret reference in a secret field against them, as the
+     * backend does when it stores the resource. Without it secret
+     * references are not checked.
+     */
+    secretPolicy?: SecretPolicy;
 }
 
 export async function validateTenantDirectory(
@@ -109,7 +152,15 @@ export async function validateTenantDirectory(
         warnings: [],
         allowUnresolvedPlaceholders: options.allowUnresolvedPlaceholders,
         folderVariablePolicy: options.folderVariablePolicy,
-        tenantTemplates: options.tenantTemplates,
+        tenantPrefix: options.sharedPrefix
+            ? undefined
+            : tenantVariablePrefix(tenantId),
+        tenantId,
+        secretPolicy: options.secretPolicy,
+        secretFields: [],
+        kmsSecrets: new Set(),
+        secretSources: new Map(),
+        secretDocuments: [],
         resourceCounts: {},
         files: 0,
     };
@@ -121,6 +172,16 @@ export async function validateTenantDirectory(
             await validateDirectoryEntry(tenantPath, entry, state);
         }
     }
+    if (state.secretPolicy)
+        state.errors.push(
+            ...secretReferenceIssues(
+                state.secretFields,
+                state.secretPolicy,
+                state.kmsSecrets,
+                state.secretSources,
+            ),
+            ...kmsReservedSecretSources(state),
+        );
     // Files of retired kinds are skipped on import, with this warning.
     const warnings: ValidationIssue[] = [
         ...RETIRED_TENANT_FOLDER_FILES.filter(({ file }) =>
@@ -150,7 +211,21 @@ interface TenantValidationState {
     warnings: ValidationIssue[];
     allowUnresolvedPlaceholders?: boolean;
     folderVariablePolicy?: boolean;
-    tenantTemplates?: readonly string[];
+    /** `EUDIPLO_<TENANT>__`, or undefined when the tenant has none. */
+    tenantPrefix?: string;
+    tenantId: string;
+    secretPolicy?: SecretPolicy;
+    /** The secret fields of the valid files, checked once all are read. */
+    secretFields: FileSecretField[];
+    /** The secrets kms.json names, which other fields may not name. */
+    kmsSecrets: Set<string>;
+    /**
+     * The sources the folder's secret documents read, by identity, with the
+     * ID of the secret: other fields may name them only by that ID.
+     */
+    secretSources: Map<string, string>;
+    /** The secret documents that read a source, for the kms.json check. */
+    secretDocuments: { file: string; id: string; source: string }[];
     resourceCounts: Record<string, number>;
     files: number;
 }
@@ -289,17 +364,36 @@ async function validateResourceFile(
     }
 
     const errorsBefore = errors.length;
+    // As the backend: a whole ${NAME} in a secret field is ${env:NAME}, a
+    // reference checked against the secret policy, not a placeholder.
+    const read = readSecretFieldPlaceholders(kind, payload, {
+        type: "tenant",
+        tenantId: state.tenantId,
+    });
+    for (const issue of read.issues)
+        errors.push({
+            file: relativeFile,
+            path: filePointer(payload, issue.at),
+            message: issue.message,
+        });
+    payload = read.payload;
     let resolved = resolvePlaceholders(payload, relativeFile, kind, state);
     if (errors.length > errorsBefore) {
         return false;
     }
 
-    // A bare kms.json, which the backend writes in this form: wrapped and
-    // upgraded as the backend's folder import does (bareFileVersion).
+    // A bare kms.json, which 10.x wrote in this form: wrapped and
+    // upgraded as the backend's folder import does (bareFileVersion). Its
+    // issues still name paths of the file as written, without `/spec`.
+    const bare = !isConfigDocument(resolved);
+    const asWritten = (path: string) =>
+        bare && (path === "/spec" || path.startsWith("/spec/"))
+            ? path.slice("/spec".length) || "/"
+            : path;
     if (
         kind &&
         acceptsBareConfigFile(kind) &&
-        !isConfigDocument(resolved) &&
+        bare &&
         resolved &&
         typeof resolved === "object" &&
         !Array.isArray(resolved)
@@ -317,7 +411,7 @@ async function validateResourceFile(
                 for (const issue of blocking)
                     errors.push({
                         file: relativeFile,
-                        path: issue.path,
+                        path: asWritten(issue.path),
                         message: issue.message,
                     });
                 return false;
@@ -344,25 +438,120 @@ async function validateResourceFile(
         for (const issue of validate.errors ?? []) {
             errors.push({
                 file: relativeFile,
-                path: formatErrorPath(issue),
+                path: asWritten(formatErrorPath(issue)),
                 message: issue.message ?? "Invalid value",
             });
         }
         return false;
     }
+    if (
+        kind === "Secret" &&
+        !destinationsAreOrigins(resolved, relativeFile, errors)
+    )
+        return false;
+    if (kind === "KmsConfig") {
+        // As the backend: only the global kms.json assigns providers, and
+        // only it holds providers that use the backend's host or AWS
+        // identity. The backend keeps such a provider of a 10.x file it
+        // imports once, but its key chains fail until it is moved.
+        const refused = [
+            ...kmsTenantFileTenantsIssues(specOf(resolved)),
+            ...kmsTenantFileHostBoundIssues(specOf(resolved)),
+        ];
+        for (const issue of refused)
+            errors.push({
+                file: relativeFile,
+                path: filePointer(resolved, issue.path),
+                message: issue.message,
+            });
+        if (refused.length > 0) return false;
+    }
 
+    if (state.secretPolicy) {
+        const scope = { type: "tenant", tenantId: state.tenantId } as const;
+        state.secretFields.push(
+            ...secretFieldValues(kind, specOf(resolved), scope).map(
+                (field) => ({
+                    file: relativeFile,
+                    // As the file is written: a bare kms.json has no spec.
+                    path: filePointer(payload, field.at),
+                    field,
+                }),
+            ),
+        );
+        // As the backend, from the file before placeholders are resolved.
+        if (kind === "KmsConfig")
+            for (const secret of kmsNamedSecrets(specOf(payload)))
+                state.kmsSecrets.add(secret);
+        if (kind === "Secret")
+            recordSecretSource(state, relativeFile, specOf(resolved));
+    }
     return true;
 }
 
-function formatErrorPath(issue: ErrorObject): string | undefined {
-    const path = issue.instancePath.replace(/^\//, "").replaceAll("/", ".");
-    if (path) {
-        return path;
-    }
-    const missingProperty = (
-        issue.params as { missingProperty?: string } | undefined
-    )?.missingProperty;
-    return missingProperty;
+/** Notes the source a secret document reads, as the backend looks it up. */
+function recordSecretSource(
+    state: TenantValidationState,
+    file: string,
+    spec: unknown,
+) {
+    const id = (spec as { id?: unknown } | undefined)?.id;
+    const source = secretSourceIdentity(
+        (spec as { source?: unknown } | undefined)?.source,
+    );
+    if (typeof id !== "string" || source === undefined) return;
+    state.secretSources.set(source, id);
+    state.secretDocuments.push({ file, id, source });
+}
+
+/**
+ * The secret documents that read a source the tenant's kms.json names: the
+ * backend refuses them whatever their `uses`, since the KMS credential
+ * would stop being read once the secret exists.
+ */
+function kmsReservedSecretSources(
+    state: TenantValidationState,
+): ValidationIssue[] {
+    return state.secretDocuments
+        .filter(({ source }) => state.kmsSecrets.has(source))
+        .map(({ file, id }) => ({
+            file,
+            path: "/spec/source",
+            message: `secret '${id}' reads a source the tenant's kms.json names: tenant '${state.tenantId}' keeps it to the fields of KmsConfig, not Secret:source`,
+        }));
+}
+
+/**
+ * Whether every entry of a secret document's `destinations` is an origin, as
+ * the backend requires; reports each one that is not.
+ */
+function destinationsAreOrigins(
+    document: unknown,
+    file: string,
+    errors: ValidationIssue[],
+): boolean {
+    const destinations = (specOf(document) as { destinations?: unknown })
+        ?.destinations;
+    if (!Array.isArray(destinations)) return true;
+    let valid = true;
+    destinations.forEach((entry: string, index) => {
+        if (!("invalid" in readDestinations([entry]))) return;
+        valid = false;
+        errors.push({
+            file,
+            path: filePointer(document, ["destinations", index]),
+            message: invalidDestinationsMessage([entry]),
+        });
+    });
+    return valid;
+}
+
+/**
+ * The JSON pointer of the value a schema error is about, as the backend's
+ * validation writes it (validateConfigDocument): `/` for the root.
+ */
+function formatErrorPath(issue: ErrorObject): string {
+    return issue.instancePath || "/";
 }
 
 /**
@@ -392,12 +581,17 @@ function resolvePlaceholders(
     const refused = new Set<string>();
     if (state.folderVariablePolicy)
         for (const variable of [...named].sort(compareCodePoints)) {
-            const check = checkFolderVariable(variable, state.tenantTemplates);
-            if (check?.refused) {
-                refused.add(variable);
-                state.errors.push({ file, message: check.message, variable });
-            } else if (check)
-                state.warnings.push({ file, message: check.message, variable });
+            if (tenantVariableAllowed(variable, state.tenantPrefix)) continue;
+            refused.add(variable);
+            state.errors.push({
+                file,
+                message: tenantVariableRefusal(
+                    variable,
+                    state.tenantId,
+                    state.tenantPrefix,
+                ),
+                variable,
+            });
         }
     const placeholderIssues = state.allowUnresolvedPlaceholders
         ? state.unresolved
@@ -414,81 +608,121 @@ function resolvePlaceholders(
     return result.value;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-    !!value && typeof value === "object" && !Array.isArray(value);
-
 /**
- * `templates.tenant` of a secret policy file (SECRET_POLICY_FILE). The
- * `templates` key is checked as the backend's schema checks it (an object
- * with only `tenant`, a list of names and prefixes); the rest of the file,
- * such as the sources and grants, is not checked here. A file without
- * `templates` allows only the built-in variables.
+ * Checks the secret references of the global `kms.json` of a configuration
+ * folder (`<CONFIG_FOLDER>/kms.json`) as the backend does for the instance:
+ * it may name any variable and any key of a listed Vault mount
+ * (SECRET_VAULT_MOUNTS), so what remains are malformed references, Vault
+ * references without a listed mount, and credentials with a default. Its
+ * other `${VAR}` placeholders are resolved from `env`. Of the rest of the
+ * file, only its `tenants` are checked (kmsCatalogueIssues), with a warning
+ * for each entry that names no tenant folder, and that no credential names
+ * a secret of a tenant (kmsInstanceSecretRefIssues).
  *
- * @throws when the file is no JSON object or `templates` is not as above.
+ * @returns undefined when the folder has no global kms.json
  */
-export function readTenantTemplates(text: string): string[] {
-    let json: unknown;
+export async function validateInstanceKms(
+    rootPath: string,
+    env: NodeJS.ProcessEnv,
+    secretPolicy: SecretPolicy,
+): Promise<TenantValidationResult | undefined> {
+    const file = "kms.json";
+    let raw: string;
     try {
-        json = JSON.parse(text);
-    } catch {
-        throw new Error("the secret policy file is no valid JSON");
+        raw = await readFile(join(rootPath, file), "utf8");
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+            return undefined;
+        throw error;
     }
-    if (!isObject(json))
-        throw new Error("the secret policy file is no JSON object");
-    const { templates } = json;
-    if (templates === undefined) return [];
-    if (!isObject(templates))
-        throw new Error("templates of the secret policy file is no object");
-    const unknown = Object.keys(templates).filter((key) => key !== "tenant");
-    if (unknown.length > 0)
-        throw new Error(
-            `templates of the secret policy file has unknown keys: ${unknown.join(", ")}`,
+    const errors: ValidationIssue[] = [];
+    const warnings: ValidationIssue[] = [];
+    let payload: unknown;
+    try {
+        payload = JSON.parse(raw);
+    } catch {
+        // The parser's message can quote a secret from the file.
+        payload = undefined;
+        errors.push({ file, message: "Invalid JSON" });
+    }
+    if (errors.length === 0) {
+        // As the backend: a whole ${NAME} in a credential is ${env:NAME},
+        // which the instance may name for any variable but EUDIPLO's own
+        // settings.
+        const read = readSecretFieldPlaceholders("KmsConfig", payload, {
+            type: "instance",
+        });
+        for (const issue of read.issues)
+            errors.push({
+                file,
+                path: filePointer(payload, issue.at),
+                message: issue.message,
+            });
+        // Only the references matter here: a placeholder without a value
+        // stays text, which is no reference, and the file is not validated
+        // further.
+        const resolved = resolveConfigVariables(read.payload, env, "none");
+        const fields = secretFieldValues("KmsConfig", specOf(resolved.value), {
+            type: "instance",
+        }).map((field) => ({
+            file,
+            path: filePointer(resolved.value, field.at),
+            field,
+        }));
+        errors.push(...secretReferenceIssues(fields, secretPolicy, new Set()));
+        const spec = specOf(read.payload);
+        // As the backend: the instance has no secrets of a tenant to name.
+        for (const issue of [
+            ...kmsCatalogueIssues(spec),
+            ...kmsInstanceSecretRefIssues(spec),
+        ])
+            errors.push({
+                file,
+                path: filePointer(read.payload, issue.path),
+                message: issue.message,
+            });
+        warnings.push(
+            ...(await unknownCatalogueTenants(rootPath, spec)).map(
+                ({ index, providerId, tenantId }) => ({
+                    file,
+                    message: `providers[${index}] ('${providerId}').tenants names '${tenantId}', which is no tenant folder of this configuration folder. The provider is only given to a tenant with this ID, which the folder does not create.`,
+                }),
+            ),
         );
-    const { tenant } = templates;
-    if (tenant === undefined)
-        throw new Error("templates of the secret policy file needs tenant");
-    if (
-        !Array.isArray(tenant) ||
-        !tenant.every(
-            (entry) =>
-                typeof entry === "string" && TEMPLATE_PATTERN.test(entry),
-        )
-    )
-        throw new Error(
-            "templates.tenant of the secret policy file is no list of variable names and prefixes ending in *",
-        );
-    return tenant;
+    }
+    return {
+        id: "instance",
+        instance: true,
+        valid: errors.length === 0,
+        files: 1,
+        errors,
+        warnings,
+        resourceCounts: {},
+    };
 }
 
 /**
- * What the backend's variable policy says about `${variable}` in a file of a
- * tenant folder, its `kms.json` included, as far as the CLI can tell:
- *
- * - `PUBLIC_URL` is always allowed.
- * - With the instance's `templates.tenant` (`--secret-policy`, or the
- *   default policy file), every other variable it does not list is refused,
- *   with the backend's reason; `--no-secret-policy` gives an empty list.
- * - Without it, the cloud credentials of the instance are refused, as the
- *   backend does unless the operator lists one by its exact name, and every
- *   other variable gets a warning that the instance must list it.
- *
- * The backend also refuses the variables that configure EUDIPLO itself
- * (its environment schema), listed or not; the CLI does not have that list
- * and reports them like any other variable.
+ * The entries of `tenants` in the global `kms.json` that name no tenant
+ * folder of the configuration folder. A tenant may also be created through
+ * the API, so this is a warning.
  */
-function checkFolderVariable(
-    variable: string,
-    tenantTemplates: readonly string[] | undefined,
-): { refused: boolean; message: string } | undefined {
-    if (BUILT_IN_TENANT_VARIABLES.includes(variable)) return undefined;
-    if (tenantTemplates)
-        return templateAllowed(variable, tenantTemplates)
-            ? undefined
-            : { refused: true, message: tenantVariableRefusal(variable) };
-    if (CLOUD_CREDENTIAL_VARIABLES.has(variable))
-        return { refused: true, message: tenantVariableRefusal(variable) };
-    return {
-        refused: false,
-        message: `\${${variable}} is resolved only if templates.tenant of the instance's secret policy lists ${variable} (check with --secret-policy, or with secret-policy.json in the configuration folder); otherwise the backend refuses the file. For a secret, write a secret reference such as \${env:${variable}} in a secret field instead`,
-    };
+async function unknownCatalogueTenants(
+    rootPath: string,
+    spec: unknown,
+): Promise<{ index: number; providerId: string; tenantId: string }[]> {
+    const providers = (spec as { providers?: unknown } | null)?.providers;
+    if (!Array.isArray(providers)) return [];
+    const folders = new Set(await discoverTenantDirectories(rootPath));
+    return providers.flatMap((provider, index) => {
+        const { id, tenants } = (provider ?? {}) as {
+            id?: unknown;
+            tenants?: unknown;
+        };
+        if (!Array.isArray(tenants)) return [];
+        return tenants.flatMap((tenantId) =>
+            typeof tenantId === "string" && !folders.has(tenantId)
+                ? [{ index, providerId: String(id), tenantId }]
+                : [],
+        );
+    });
 }

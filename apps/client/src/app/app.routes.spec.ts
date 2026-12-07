@@ -67,6 +67,7 @@ describe('Configuration routes', () => {
     ['issuance-config', ['issuance:read'], ['presentation:manage', 'credentials:status']],
     ['credential-config', ['issuance:offer'], ['presentation:manage', 'credentials:status']],
     ['attribute-providers', ['issuance:read'], ['presentation:manage']],
+    ['issuance-policies', ['issuance:read'], ['presentation:manage', 'credentials:status']],
     ['status-lists', ['issuance:read'], ['presentation:manage']],
     ['status-list-config', ['issuance:read'], ['presentation:manage']],
     ['presentation-config', ['presentation:read'], ['issuance:manage', 'sessions:read']],
@@ -84,6 +85,9 @@ describe('Configuration routes', () => {
     ['kms', ['presentation:read'], ['credentials:status', 'sessions:read']],
     ['kms', ['keys:manage'], ['credentials:status', 'sessions:read']],
     ['kms', ['issuance:manage'], ['registrar:manage', 'audit:read']],
+    // Every secrets endpoint needs secrets:manage, which tenant:admin includes.
+    ['secrets', ['secrets:manage'], ['issuance:manage', 'presentation:manage', 'keys:export']],
+    ['secrets', ['tenant:admin'], ['clients:manage', 'users:manage', 'audit:read']],
   ])('opens %s for %j and denies %j', async (path, allowed, denied) => {
     expect(await canOpen(path, allowed)).toBe(true);
     expect(await canOpen(path, denied)).toBe(false);
@@ -115,6 +119,8 @@ describe('Form routes', () => {
     ['issuance-config', 'edit', ['tenant:admin'], ['issuance:read']],
     ['attribute-providers', 'create', ['issuance:manage'], ['issuance:read']],
     ['attribute-providers', ':id/edit', ['issuance:manage'], ['issuance:read']],
+    ['issuance-policies', 'create', ['issuance:manage'], ['issuance:offer']],
+    ['issuance-policies', ':id/edit', ['issuance:manage'], ['issuance:read']],
     ['status-lists', 'create', ['issuance:manage'], ['issuance:read']],
     ['presentation-config', 'create', ['presentation:manage'], ['presentation:request']],
     ['presentation-config', ':id/edit', ['presentation:manage'], ['presentation:read']],

@@ -28,6 +28,7 @@ import {
     TENANT_FOLDER_IMAGES,
     type TenantFolderResource,
 } from "@eudiplo/config-format/tenant-folder.js";
+import { readSecretFieldPlaceholders } from "../secret-fields.js";
 import {
     CLI_VALIDATED_REGISTRY,
     kindForSchemaFile,
@@ -328,7 +329,16 @@ async function loadDocument(
     env: Record<string, string | undefined>,
 ): Promise<ConfigFile> {
     // Validated before packing: the file parses and holds an object.
-    const payload = JSON.parse(await readFile(join(tenantRoot, file), "utf8"));
+    const parsed = JSON.parse(await readFile(join(tenantRoot, file), "utf8"));
+    // A whole ${NAME} in a secret field (a KMS credential, a key chain's
+    // private key `d` and the publication key of info.json included) is the
+    // reference ${env:NAME}, which the backend reads when it uses the value:
+    // it is not filled in here, not even from --allow-env. The validation
+    // refused a default there.
+    const { payload } = readSecretFieldPlaceholders(kind, parsed, {
+        type: "tenant",
+        tenantId: basename(tenantRoot),
+    });
     // The API reads the bundle as a file: the escaped form `$${` stays, and a
     // value filled in is escaped, so that the API takes none for a
     // placeholder. A kms.json has no escaped form.

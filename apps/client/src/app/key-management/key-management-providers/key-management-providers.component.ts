@@ -13,7 +13,8 @@ import {
   JsonViewDialogComponent,
   type JsonViewDialogData,
 } from '../../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
-import { kmsConfigSchema } from '../../utils/schemas';
+import { tenantKmsConfigKeepingSchema, tenantKmsConfigSchema } from '../../utils/schemas';
+import { hostBoundProviderIds, hostBoundRefusal } from '../tenant-kms-config.schema';
 import {
   KEY_ADMIN_FORBIDDEN_MESSAGE,
   KEY_ADMIN_ROLE,
@@ -26,8 +27,11 @@ import { ConfigOwnershipDirective } from '../../config-portability/config-owners
 import { ConfigOwnershipNoticeComponent } from '../../config-portability/config-ownership-notice.component';
 import { ConfigOwnershipService } from '../../config-portability/config-ownership.service';
 import { loadSource, reportSourceFailures, type SourceLoadState } from '../../common/load-source';
-import { getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
+import { apiErrorDetail, getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
+import { SECRET_ROLES } from '../../secrets/secret.service';
+import { secretFieldLabel } from '../../secrets/secret-form';
+import { kmsSecretRefs, type KmsNamedSecret } from '../kms-named-secrets';
 
 interface ProviderHealthItem {
   providerId: string;
@@ -87,6 +91,14 @@ export class KeyManagementProvidersComponent implements OnInit {
   tenantConfig: KmsConfigDto = { providers: [] };
   hasTenantConfig = false;
   /**
+   * IDs of the tenant's stored providers that use the backend's host or cloud account (stored
+   * before 11.0): the backend keeps them but they cannot be used until the operator moves them
+   * into the global configuration.
+   */
+  get hostBoundProviders(): string[] {
+    return hostBoundProviderIds(this.tenantConfig);
+  }
+  /**
    * Whether `tenantConfig` holds the stored tenant configuration of the last load. Until then it
    * is an empty placeholder, or what an earlier load showed, and applying it in the editor would
    * replace the stored providers.
@@ -95,22 +107,18 @@ export class KeyManagementProvidersComponent implements OnInit {
     return this.sources.tenantConfig === 'loaded';
   }
   /**
-   * Why the backend does not load the stored tenant configuration, or '' when it loads or there
-   * is none. While it is set, the tenant's key operations and the provider list fail, and the
-   * editor and Reset are the way to correct or remove the stored file. It and the other refusal
-   * fields keep the answer of the last load while the page reloads, so the notice does not
-   * disappear and come back on every refresh.
+   * Why the backend does not load the tenant's providers, for example because a variable they
+   * name is unset, or '' when they load or there are none. While it is set, the tenant's key
+   * operations and the provider list fail, the stored configuration cannot be shown, and the
+   * editor (which starts empty and replaces it) and Reset are the way to correct or remove it.
+   * It and the other refusal fields keep the answer of the last load while the page reloads, so
+   * the notice does not disappear and come back on every refresh.
    */
   tenantConfigRefusal = '';
   /**
-   * Whether the refused stored file has no content to show: it is not JSON or no valid KMS
-   * configuration. The editor then starts with an empty provider list.
-   */
-  tenantConfigUnreadable = false;
-  /**
-   * Whether a configuration bundle manages the refused stored file (`KmsConfig/kms` is
+   * Whether a configuration bundle manages the refused configuration (`KmsConfig/kms` is
    * file-managed): the editor and Reset are locked, so it is corrected in its file or after a
-   * detach, and the stored file can only be viewed here.
+   * detach.
    */
   tenantConfigFileManaged = false;
   /** Where the file-managed configuration comes from, as the ownership notice names it. */
@@ -145,6 +153,22 @@ export class KeyManagementProvidersComponent implements OnInit {
    */
   get canManageTenantConfig(): boolean {
     return this.jwtService.hasRole('keys:export');
+  }
+
+  /** The name the Secrets pages show for a credential's field. */
+  readonly fieldLabel = secretFieldLabel;
+
+  /** Whether the caller may open the page of a secret a credential names. */
+  get canOpenSecrets(): boolean {
+    return this.jwtService.hasRole(SECRET_ROLES);
+  }
+
+  /**
+   * The credentials of a tenant provider that name a secret of the tenant. Only the tenant
+   * configuration, which needs `keys:export`, shows them; global providers name none.
+   */
+  namedSecrets(row: ProviderRow): KmsNamedSecret[] {
+    return this.tenantConfigLoaded ? kmsSecretRefs(this.tenantConfig, row.name) : [];
   }
 
   /** Detach and reattach happen under Config Portability, which needs `tenant:admin`. */
@@ -198,8 +222,8 @@ export class KeyManagementProvidersComponent implements OnInit {
         ? getApiErrorMessage(providers.error, 'Failed to load KMS providers')
         : '';
       this.providerLoadRefused = !!providers && hasHttpStatus(providers.error, 400);
-      // Without an answer, whether the stored configuration is refused is unknown.
-      if (tenantConfig) this.setRefusal('', false, undefined);
+      // Without an answer, whether the tenant's providers load is unknown.
+      if (tenantConfig) this.setRefusal('', undefined);
       reportSourceFailures(this.snackBar, [
         this.tenantConfigRefusal ? undefined : providers,
         tenantConfig,
@@ -236,14 +260,19 @@ export class KeyManagementProvidersComponent implements OnInit {
     // `disabledInteractive` keeps the button clickable while it cannot be used.
     if (this.tenantConfigUnavailableReason) return;
     // The dialog saves before it closes, so a rejected configuration stays in the editor.
+    const stored = this.tenantConfig;
     this.dialog.open(JsonViewDialogComponent, {
       data: {
-        title: this.tenantConfigUnreadable
-          ? 'Tenant KMS Configuration JSON (the stored file cannot be shown; saving replaces it)'
+        title: this.tenantConfigRefusal
+          ? 'Tenant KMS Configuration JSON (the stored configuration cannot be shown; saving replaces it)'
           : 'Tenant KMS Configuration JSON',
         jsonData: this.tenantConfig,
         readonly: false,
-        schema: kmsConfigSchema,
+        // A stored provider from before 11.0 may be sent back unchanged; the backend refuses a
+        // new or changed one with the reason, which the editor shows.
+        schema:
+          this.hostBoundProviders.length > 0 ? tenantKmsConfigKeepingSchema : tenantKmsConfigSchema,
+        check: (json: unknown) => hostBoundRefusal(json, stored),
         save: (json: unknown) => this.saveTenantConfig(json as KmsConfigDto),
       } satisfies JsonViewDialogData,
       disableClose: true,
@@ -254,29 +283,25 @@ export class KeyManagementProvidersComponent implements OnInit {
   }
 
   /**
-   * Shows the refused stored file of a file-managed configuration read-only: its editor and Reset
-   * are locked, and the file is corrected where the bundle comes from.
+   * Saves the tenant configuration and resolves to whether it was saved. A configuration the
+   * backend refuses (400), for example a provider only the global kms.json may hold, resolves to
+   * the backend's reason, which the editor shows under the JSON; on other failures a snackbar
+   * says why. The providers reload afterwards without being awaited, so the editor closes once
+   * the configuration is stored.
    */
-  viewStoredTenantConfig(): void {
-    this.dialog.open(JsonViewDialogComponent, {
-      data: {
-        title: 'Stored Tenant KMS Configuration JSON',
-        jsonData: this.tenantConfig,
-        readonly: true,
-        schema: kmsConfigSchema,
-      } satisfies JsonViewDialogData,
-      minWidth: '60vw',
-      maxWidth: '95vw',
-      maxHeight: '95vh',
-    });
-  }
-
-  /**
-   * Saves the tenant configuration and resolves to whether it was saved; on failure it says why.
-   * The providers reload afterwards without being awaited, so the editor closes once the
-   * configuration is stored.
-   */
-  async saveTenantConfig(config: KmsConfigDto): Promise<boolean> {
+  async saveTenantConfig(config: KmsConfigDto): Promise<boolean | string> {
+    // The editor could not show the stored providers, so a save replaces providers the user
+    // never saw.
+    if (
+      this.tenantConfigRefusal &&
+      !confirm(
+        'Replace the stored tenant KMS providers, which cannot be shown, with this configuration?' +
+          ' Every stored provider and credential that it does not hold is removed. This cannot' +
+          ' be undone.'
+      )
+    ) {
+      return false;
+    }
     this.isSavingConfig = true;
     try {
       const result = await this.keyChainService.updateTenantKmsConfig(config);
@@ -284,13 +309,20 @@ export class KeyManagementProvidersComponent implements OnInit {
       this.tenantConfig = this.editableConfig(result.tenantConfig);
       // The refusal is kept while the page reloads, but the backend stores only a configuration
       // it can load.
-      this.setRefusal('', false, undefined);
+      this.setRefusal('', undefined);
       this.snackBar.open('Tenant KMS configuration saved', 'Dismiss', { duration: 3000 });
       // Sets isLoading before it returns, so the editor stays locked until the reload is done.
       void this.loadProviders();
       return true;
     } catch (error) {
       console.error('Failed to save tenant KMS config:', error);
+      if (hasHttpStatus(error, 400)) {
+        // The backend's message names the provider and the setting; its issues repeat it.
+        return (
+          apiErrorDetail(error) ??
+          getApiErrorMessage(error, 'The backend refused the tenant KMS configuration')
+        );
+      }
       openErrorSnackBar(
         this.snackBar,
         isForbidden(error)
@@ -320,8 +352,8 @@ export class KeyManagementProvidersComponent implements OnInit {
     this.isSavingConfig = true;
     try {
       await this.keyChainService.deleteTenantKmsConfig();
-      // The refused file is gone; the reload need not show it meanwhile.
-      this.setRefusal('', false, undefined);
+      // The refused configuration is gone; the reload need not show it meanwhile.
+      this.setRefusal('', undefined);
       this.snackBar.open('Tenant KMS configuration reset to global defaults', 'Dismiss', {
         duration: 3000,
       });
@@ -341,37 +373,43 @@ export class KeyManagementProvidersComponent implements OnInit {
   }
 
   /**
-   * The stored configuration, also one the backend refuses to load, so that it can be corrected
-   * in the editor or reset. A stored file that is not JSON or no valid KMS configuration has no
-   * content to show; the editor then starts empty and saving replaces the file.
+   * The tenant's stored configuration for the editor. While its providers do not load, the
+   * backend answers 400 with the reason and shows nothing of it; the editor then starts empty and
+   * saving replaces it.
    */
   private async loadTenantConfigEditor(): Promise<void> {
-    const stored = await this.keyChainService.getStoredTenantKmsConfig();
-    const refusal = stored.refusedReason ?? '';
+    let tenantConfig: unknown;
+    let refusal = '';
+    try {
+      tenantConfig = (await this.keyChainService.getTenantKmsConfig()).tenantConfig;
+    } catch (error) {
+      if (!hasHttpStatus(error, 400)) throw error;
+      // The notice says that it does not load; the reason is the backend's.
+      refusal = apiErrorDetail(error) ?? getApiErrorMessage(error, 'No reason was given');
+    }
     // A lookup that fails leaves the actions to the backend, as appConfigManaged does.
     const ownership = refusal
       ? await this.ownershipService.get('KmsConfig', 'kms').catch(() => undefined)
       : undefined;
     // Together, so the notice never shows one wording before the other.
-    this.hasTenantConfig = stored.stored;
-    this.tenantConfig = this.editableConfig(stored.tenantConfig);
-    this.setRefusal(refusal, !!refusal && !stored.tenantConfig, ownership);
+    this.hasTenantConfig = !!refusal || !!tenantConfig;
+    this.tenantConfig = this.editableConfig(tenantConfig);
+    this.setRefusal(refusal, ownership);
   }
 
   private setRefusal(
     refusal: string,
-    unreadable: boolean,
     ownership: { ownership?: string; source?: string } | undefined
   ): void {
     this.tenantConfigRefusal = refusal;
-    this.tenantConfigUnreadable = unreadable;
     this.tenantConfigFileManaged = !!refusal && ownership?.ownership === 'file-managed';
     this.tenantConfigSource = (refusal && ownership?.source) || '';
   }
 
   /**
    * The editor holds only the tenant's own providers. Credentials arrive as
-   * `<redacted>`; sent back unchanged, the backend keeps the stored value.
+   * `<redacted>`; sent back unchanged, the backend keeps the stored value. A
+   * credential that names a secret arrives as written (`{ "secretRef": … }`).
    * Global providers are not copied in: their credentials are not stored for
    * the tenant, so saving them would be rejected.
    */

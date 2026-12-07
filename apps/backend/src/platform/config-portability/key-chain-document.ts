@@ -1,4 +1,5 @@
 import { createPrivateKey, type KeyObject, X509Certificate } from "node:crypto";
+import { normalizedCredentialHeaders } from "../../crypto/key/domain/credential-headers.js";
 import {
     type ImportedKeyChainType,
     importedKeyChainType,
@@ -40,6 +41,89 @@ export function isInternalChainWithPrivateKeys(spec: Spec): boolean {
  */
 export function appliedKmsProvider(spec: Spec): string | undefined {
     return isInternalChainWithPrivateKeys(spec) ? "db" : spec.kmsProvider;
+}
+
+/**
+ * The KMS provider applying a key chain document binds the key chain to, or
+ * undefined when it is the tenant's default, which the document does not
+ * name.
+ */
+export function documentKmsProvider(spec: Spec): string | undefined {
+    const source = spec.keySource;
+    if (source?.type === "external-reference") return source.provider;
+    if (source?.type === "regenerate")
+        return source.provider ?? spec.kmsProvider ?? "db";
+    return appliedKmsProvider(spec);
+}
+
+/** A plan issue about the provider a key chain document names. */
+export interface KeyChainProviderChange {
+    severity: "error" | "warning";
+    code: "KMS_PROVIDER_BLOCKED" | "KEY_CHAIN_PROVIDER_CHANGED";
+    path: string;
+    message: string;
+}
+
+/**
+ * The plan issue for a key chain document the plan writes whose provider is
+ * not the one the stored key chain uses, or undefined. After the operator
+ * moved the tenant's key chains to another provider
+ * (`POST /api/tenant/{id}/kms-providers/{provider}/move`), a document of
+ * the tenant's configuration folder still names the old one until the
+ * operator changes it. Applied as it is, it would bind the key chain to the
+ * old provider again and, for a `regenerate` or `private-jwk` key source,
+ * create or import the key there. On a provider of the tenant's own that is
+ * blocked since 11.0 (host-bound, `blocked`) that fails, so the plan refuses
+ * it; on another provider the plan warns.
+ *
+ * A document that names no provider uses the tenant's default. The move
+ * keeps a `defaultProvider` that names the source, so such a document is
+ * refused while that default is blocked; another default is not compared,
+ * since a key chain created without a provider may have been given any.
+ *
+ * @param stored provider of the stored key chain; undefined without one
+ * @param blocked whether `provider` is a blocked provider of the tenant's
+ * own configuration
+ * @param defaultProvider the `defaultProvider` of the tenant's own
+ * configuration after the import
+ */
+export function keyChainProviderChange(
+    id: string,
+    spec: Spec,
+    stored: string | undefined,
+    blocked: (provider: string) => boolean,
+    defaultProvider?: string,
+): KeyChainProviderChange | undefined {
+    const named = documentKmsProvider(spec);
+    const provider =
+        named ??
+        (defaultProvider !== undefined && blocked(defaultProvider)
+            ? defaultProvider
+            : undefined);
+    if (stored === undefined || provider === undefined || provider === stored)
+        return undefined;
+    const path =
+        spec.keySource?.type === "external-reference" ||
+        spec.keySource?.provider !== undefined
+            ? "/spec/keySource/provider"
+            : "/spec/kmsProvider";
+    const names =
+        named === undefined
+            ? `the document names no provider, so the import uses the tenant's default '${provider}',`
+            : `the document names '${provider}',`;
+    if (blocked(provider))
+        return {
+            severity: "error",
+            code: "KMS_PROVIDER_BLOCKED",
+            path,
+            message: `Key chain '${id}' uses KMS provider '${stored}', and ${names} a provider of the tenant's own configuration that cannot be used since 11.0. If the operator moved the key chain to '${stored}', name '${stored}' in the document.`,
+        };
+    return {
+        severity: "warning",
+        code: "KEY_CHAIN_PROVIDER_CHANGED",
+        path,
+        message: `Key chain '${id}' uses KMS provider '${stored}', and the document names '${provider}': the import binds the key chain to '${provider}'${spec.keySource?.type === "external-reference" ? "" : " and creates or imports its key there"}. If the operator moved the key chain to '${stored}', name '${stored}' in the document instead.`,
+    };
 }
 
 /**
@@ -88,10 +172,29 @@ export function externalKeyIds(source: {
     );
 }
 
-/** What applying an internal chain with private keys would reject or drop. */
-export function internalChainProblems(spec: Spec): InternalChainProblem[] {
-    const rootKey = privateKey(spec.keySource?.jwk);
-    const activeKey = privateKey(spec.keySource?.activeJwk);
+/**
+ * What applying an internal chain with private keys would reject or drop. A
+ * key that is still an unresolved placeholder or a reference that cannot be
+ * read (`wholePlaceholders`) is reported by its own issue, not as an invalid
+ * key, and only the check that its certificate belongs to it is skipped.
+ */
+export function internalChainProblems(
+    spec: Spec,
+    wholePlaceholders?: ReadonlySet<string>,
+): InternalChainProblem[] {
+    const pending = (key: "jwk" | "activeJwk") =>
+        wholePlaceholders !== undefined &&
+        holdsUnresolvedPlaceholderAt(
+            wholePlaceholders,
+            `/keySource/${key}`,
+            spec.keySource?.[key],
+        );
+    const rootPending = pending("jwk");
+    const activePending = pending("activeJwk");
+    const rootKey = rootPending ? undefined : privateKey(spec.keySource?.jwk);
+    const activeKey = activePending
+        ? undefined
+        : privateKey(spec.keySource?.activeJwk);
     const problems: Array<InternalChainProblem | undefined> = [
         spec.kmsProvider === undefined || spec.kmsProvider === "db"
             ? undefined
@@ -101,11 +204,16 @@ export function internalChainProblems(spec: Spec): InternalChainProblem[] {
                   message:
                       "An internal chain with private keys is stored in the database. Omit kmsProvider or set it to db.",
               },
-        privateKeyProblem(spec.keySource?.jwk, "/spec/keySource/jwk"),
-        privateKeyProblem(
-            spec.keySource?.activeJwk,
-            "/spec/keySource/activeJwk",
-        ),
+        rootPending
+            ? undefined
+            : privateKeyProblem(spec.keySource?.jwk, "/spec/keySource/jwk"),
+        activePending
+            ? undefined
+            : privateKeyProblem(
+                  spec.keySource?.activeJwk,
+                  "/spec/keySource/activeJwk",
+              ),
+        // A pending key is undefined here: only its key match is skipped.
         rootCertificateProblem(spec.crt, rootKey),
         activeCertificateProblem(spec.activeCertificate, activeKey),
     ];
@@ -332,6 +440,7 @@ export function keyChainSettingsColumns(
     | "rotationEnabled"
     | "rotationIntervalDays"
     | "certValidityDays"
+    | "credentialHeaders"
 > {
     const policy = appliedRotationPolicy(spec);
     return {
@@ -339,6 +448,8 @@ export function keyChainSettingsColumns(
         rotationEnabled: policy.enabled,
         rotationIntervalDays: policy.intervalDays ?? (null as any),
         certValidityDays: policy.certValidityDays ?? (null as any),
+        credentialHeaders:
+            normalizedCredentialHeaders(spec.credentialHeaders) ?? null,
     };
 }
 
@@ -355,5 +466,8 @@ export function keyChainSettingsSpec(keyChain: KeyChainEntity) {
             intervalDays: keyChain.rotationIntervalDays ?? undefined,
             certValidityDays: keyChain.certValidityDays ?? undefined,
         },
+        credentialHeaders: normalizedCredentialHeaders(
+            keyChain.credentialHeaders,
+        ),
     };
 }

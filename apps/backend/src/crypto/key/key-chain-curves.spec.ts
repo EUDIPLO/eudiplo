@@ -38,7 +38,10 @@ function serviceWith(adapter: DbKmsAdapter) {
             Object.assign(rows.get(id)!, changes);
         },
     };
-    service.kmsRegistry = { resolve: () => adapter };
+    service.kmsRegistry = {
+        resolve: () => adapter,
+        resolveForKeyChain: () => adapter,
+    };
     service.certBuilder = new CertificateBuilderService();
     return { service: service as KeyChainService, rows };
 }
@@ -129,7 +132,10 @@ describe("KeyChainService curves", () => {
         signing.keyChainRepository = {
             findOne: async () => rows.get(id),
         };
-        signing.kmsRegistry = { resolve: () => new DbKmsAdapter("db") };
+        signing.kmsRegistry = {
+            resolve: () => new DbKmsAdapter("db"),
+            resolveForKeyChain: () => new DbKmsAdapter("db"),
+        };
 
         const jwt: string = await signing.signJWT(
             { sub: "x" },

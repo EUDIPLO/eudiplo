@@ -16,9 +16,13 @@ startup from `ENCRYPTION_KEY_SOURCE`.
 | Key chains                         | `rootJwk`, `activeJwk`, `previousJwk` (private keys of `db` key chains)                  |
 | Webhook endpoints, attribute providers | The API key in `auth` (`config.value`)                                              |
 | Issuance configuration             | The upstream client secret of chained authorization servers in `authorizationServers`  |
+| Secrets of a tenant (`tenant_secret_entity`) | `value` (the value of a `stored` [secret](secrets.md)) |
+| Tenant KMS providers (`tenant_kms_config_entity`) | The credentials in `config` (`vaultToken`, `secretAccessKey`, `pin`, `auth.token`, `auth.clientSecret`, `clientSecret`, `sad`, `authorizeAuthData[].value`) |
 | Sessions                           | `credentials` (verified presentations), `credentialPayload` (offer claims), `offer`, `auth_queries`, `responseEncryptionPrivateJwk` (per-request key that decrypts the wallet response), the webhook API key in `parsedWebhook` (a webhook of the session request; a configured webhook endpoint is not copied there) |
 | Interactive authorization sessions | `authorizationDetails`, `presentationData`, `completedStepsData`                         |
 | Chained authorization sessions     | `upstreamIdTokenClaims`, `upstreamAccessTokenClaims`                                    |
+| Webhook events (`webhook_event`)   | `payload` (the webhook body, presented credentials included), `inlineWebhook` (the webhook of a presentation request with its API key) |
+| Webhook endpoint delivery (`webhook_endpoint_delivery`) | `signingSecret`                                                    |
 
 In JSON columns that mix settings and secrets, only the secret value is
 encrypted, so the rest of the setting stays readable in the database. Refresh

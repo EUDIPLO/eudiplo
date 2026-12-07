@@ -66,6 +66,7 @@ function exchange(
         publicJwk?: Jwk;
         createAccessTokenResponse?: Oauth2AuthorizationServer["createAccessTokenResponse"];
         verifyClientAttestation?: () => Promise<void>;
+        disabled?: string[];
     } = {},
 ) {
     const server = {
@@ -102,6 +103,11 @@ function exchange(
     const servers = {
         forTenant: vi.fn(() => server as unknown as Oauth2AuthorizationServer),
     };
+    const events = {
+        record: vi.fn(async () => undefined),
+        recordQuietly: vi.fn(async () => undefined),
+        keyedDigest: vi.fn(async () => ""),
+    };
     const useCase = new ExchangeAccessToken(
         servers,
         sessions as any,
@@ -125,6 +131,12 @@ function exchange(
         signingKeys,
         { publicUrl: "https://issuer.example" } as Oid4vciSettings,
         { register: vi.fn().mockResolvedValue(true) },
+        events,
+        {
+            disabledAmong: vi.fn(async (_tenantId, ids: readonly string[]) =>
+                ids.filter((id) => options.disabled?.includes(id)),
+            ),
+        },
     );
     const execute = () =>
         useCase.execute({
@@ -136,7 +148,7 @@ function exchange(
                 headers: new Headers(),
             },
         });
-    return { execute, server, servers, sessions, signingKeys };
+    return { execute, server, servers, sessions, signingKeys, events };
 }
 
 describe("ExchangeAccessToken", () => {
@@ -368,6 +380,72 @@ describe("ExchangeAccessToken", () => {
         ).not.toHaveBeenCalled();
     });
 
+    it("refuses a refresh token of a session that includes a disabled credential configuration", async () => {
+        const { execute, server, events } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            refreshTokenRequest,
+            issuanceSession({
+                consumed: true,
+                refresh_token: hashRefreshToken("refresh"),
+                credentialConfigurationIds: ["pid", "mdl"],
+            }),
+            { disabled: ["pid"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+            description:
+                "The refresh_token cannot be used: credential configuration 'pid' is disabled",
+        });
+        // Refused only after the grant was verified, before any token.
+        expect(server.verifyRefreshTokenAccessTokenRequest).toHaveBeenCalled();
+        expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "issuance.rejected",
+                details: { endpoint: "token", error: "invalid_grant" },
+            }),
+        );
+    });
+
+    it("refuses a code whose authorization_details, chosen by the wallet, name a disabled configuration", async () => {
+        const { execute } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            preAuthorizedCodeRequest,
+            issuanceSession({
+                auth_queries: {
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "mdl",
+                        },
+                    ],
+                },
+            } as never),
+            { disabled: ["mdl"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+        });
+    });
+
+    it("refuses to redeem an offer whose configuration was disabled after it was created", async () => {
+        const { execute, server } = exchange(
+            { authorizationServers: [{ type: "built-in", id: "built-in" }] },
+            preAuthorizedCodeRequest,
+            issuanceSession({ credentialConfigurationIds: ["pid"] }),
+            { disabled: ["pid"] },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_grant",
+            description:
+                "The authorization grant cannot be used: credential configuration 'pid' is disabled",
+        });
+        expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+    });
+
     it("finds the session by the refresh token hash and verifies the presented token", async () => {
         const session = issuanceSession({
             consumed: true,
@@ -408,5 +486,75 @@ describe("ExchangeAccessToken", () => {
             server.verifyRefreshTokenAccessTokenRequest.mock.calls[0][0]
                 .refreshTokenExpiresAt,
         ).toEqual(new Date(session.createdAt.getTime() + 30 * DAY_MS));
+    });
+
+    describe("event register", () => {
+        it("records the issued token", async () => {
+            const { execute, events } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                preAuthorizedCodeRequest,
+                issuanceSession(),
+            );
+            await execute();
+            expect(events.recordQuietly).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    tenantId: "tenant-1",
+                    type: "token.issued",
+                    details: expect.objectContaining({ dpopBound: false }),
+                }),
+            );
+        });
+
+        it("records a rejected client attestation and the rejection", async () => {
+            const { execute, events } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                preAuthorizedCodeRequest,
+                issuanceSession(),
+                {
+                    verifyClientAttestation: () =>
+                        Promise.reject(new Error("Attestation expired")),
+                },
+            );
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_client",
+            });
+            expect(
+                events.recordQuietly.mock.calls.map(
+                    ([input]) => (input as { type: string }).type,
+                ),
+            ).toEqual(["wallet_attestation.checked", "issuance.rejected"]);
+            expect(events.recordQuietly).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    outcome: "failure",
+                    reason: "Attestation expired",
+                    details: { endpoint: "token", error: "invalid_client" },
+                }),
+            );
+        });
+
+        it("records nothing for a replayed, already used offer", async () => {
+            const { execute, events } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                preAuthorizedCodeRequest,
+                issuanceSession({ consumed: true }),
+            );
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(events.recordQuietly).not.toHaveBeenCalled();
+            expect(events.record).not.toHaveBeenCalled();
+        });
     });
 });

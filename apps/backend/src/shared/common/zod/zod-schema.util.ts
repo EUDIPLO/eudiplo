@@ -43,7 +43,7 @@ function nonEmptyStringSchema() {
     return z.string().trim().min(1);
 }
 
-function stringOrEnvPlaceholderSchema() {
+export function stringOrEnvPlaceholderSchema() {
     return z.union([nonEmptyStringSchema(), envPlaceholderSchema()]);
 }
 
@@ -242,14 +242,23 @@ export function createAppValidationPipe() {
     return new ZodValidationPipeClass();
 }
 
+/**
+ * An issue for every `${VAR}` placeholder in `value` whose variable is unset
+ * or empty.
+ *
+ * @param skip variables not to read or report, such as refused ones, which
+ * are reported as refused instead.
+ */
 export function findMissingEnvPlaceholderIssues(
     value: unknown,
     path: Array<string | number> = [],
+    skip: (variableName: string) => boolean = () => false,
 ): ValidationIssue[] {
     if (typeof value === "string") {
         const issues: ValidationIssue[] = [];
         for (const match of value.matchAll(/\$\{([A-Z0-9_]+)\}/g)) {
             const variableName = match[1];
+            if (skip(variableName)) continue;
             const variableValue = process.env[variableName];
             if (variableValue === undefined || variableValue === "") {
                 issues.push({
@@ -264,13 +273,13 @@ export function findMissingEnvPlaceholderIssues(
 
     if (Array.isArray(value)) {
         return value.flatMap((item, index) =>
-            findMissingEnvPlaceholderIssues(item, [...path, index]),
+            findMissingEnvPlaceholderIssues(item, [...path, index], skip),
         );
     }
 
     if (value && typeof value === "object") {
         return Object.entries(value).flatMap(([key, item]) =>
-            findMissingEnvPlaceholderIssues(item, [...path, key]),
+            findMissingEnvPlaceholderIssues(item, [...path, key], skip),
         );
     }
 

@@ -1,7 +1,9 @@
 import { BadRequestException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { IssuanceConfigurationNotFound } from "./domain/issuance-configuration.js";
 import { IssuanceService } from "./issuance.service.js";
 
@@ -15,11 +17,19 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
         unregistered,
         issuance: Object.assign(Object.create(IssuanceService.prototype), {
             federationTrustAnchors: { unregistered },
+            issuancePolicies: {
+                assertIssuanceConfigMeetsPolicies: vi.fn(),
+            },
             outboundUrlPolicy: { allowHttp: () => allowHttp },
             keyChainService: {
                 authorizationServerKeyChainRefusal: vi.fn(
                     async (_tenantId: string, id: string) =>
                         id === "token-key" ? undefined : `${id} refused`,
+                ),
+                getEntities: vi.fn(async (_tenantId: string, ids: string[]) =>
+                    ids.includes("attestation-key")
+                        ? [{ id: "attestation-key", usageType: "attestation" }]
+                        : [],
                 ),
             },
             issuanceConfigRepo: {
@@ -32,6 +42,7 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                             token: { signingKeyId: "stored-key" },
                         },
                     ],
+                    signedMetadata: { keyChainId: "stored-metadata-key" },
                 }),
                 save,
             },
@@ -65,6 +76,92 @@ describe("IssuanceService.storeIssuanceConfiguration", () => {
                 },
             ] as any,
         });
+        expect(save).toHaveBeenCalled();
+    });
+
+    it("refuses a signedMetadata.keyChainId that names no usable access key chain", async () => {
+        const { issuance, save } = service();
+
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                signedMetadata: { keyChainId: "attestation-key" },
+            }),
+        ).rejects.toThrow(
+            'Key chain "attestation-key" has usage type "attestation"; signedMetadata.keyChainId needs a key chain with usage type "access".',
+        );
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                signedMetadata: { keyChainId: "gone" },
+            }),
+        ).rejects.toThrow('Key chain "gone" does not exist in this tenant.');
+        expect(save).not.toHaveBeenCalled();
+    });
+
+    it("keeps a stored signedMetadata.keyChainId and accepts clearing it", async () => {
+        const { issuance, save } = service();
+
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: {
+                keyChainId: "stored-metadata-key",
+                lifetimeSeconds: 600,
+            },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: null,
+        });
+        // Turning signing off or only changing the lifetime names no key chain.
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: { enabled: false },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: { lifetimeSeconds: 600 },
+        });
+        await issuance.storeIssuanceConfiguration("tenant-1", {
+            signedMetadata: null,
+        });
+        expect(save).toHaveBeenCalledTimes(5);
+        expect(save).toHaveBeenLastCalledWith(
+            expect.objectContaining({ signedMetadata: null }),
+        );
+    });
+
+    it("checks the configuration as stored after the change against the issuance policies in use, except for an import", async () => {
+        const { issuance, save } = service();
+        const assert = (
+            issuance as unknown as {
+                issuancePolicies: {
+                    assertIssuanceConfigMeetsPolicies: ReturnType<typeof vi.fn>;
+                };
+            }
+        ).issuancePolicies.assertIssuanceConfigMeetsPolicies;
+        assert.mockRejectedValueOnce(new Error("contradicts"));
+
+        await expect(
+            issuance.storeIssuanceConfiguration("tenant-1", {
+                walletAttestationRequired: false,
+            }),
+        ).rejects.toThrow("contradicts");
+        expect(save).not.toHaveBeenCalled();
+        expect(assert).toHaveBeenCalledWith(
+            "tenant-1",
+            expect.objectContaining({
+                walletAttestationRequired: false,
+                // Fields the change leaves are checked as stored.
+                authorizationServers: [
+                    expect.objectContaining({ id: "issuer-built-in" }),
+                ],
+            }),
+        );
+
+        assert.mockClear();
+        await issuance.storeIssuanceConfiguration(
+            "tenant-1",
+            { walletAttestationRequired: false },
+            undefined,
+            undefined,
+            { checkIssuancePolicies: false },
+        );
+        expect(assert).not.toHaveBeenCalled();
         expect(save).toHaveBeenCalled();
     });
 
@@ -317,7 +414,10 @@ describe("IssuanceService audit log", () => {
         upstream: upstream(clientSecret),
     });
 
-    function service(secrets = new SecretReferences()) {
+    function service(
+        secrets = new SecretReferences(),
+        secretStore = memorySecretStore(),
+    ) {
         const record = vi.fn();
         const save = vi.fn(async (config) => config);
         const issuance = Object.assign(
@@ -331,10 +431,14 @@ describe("IssuanceService audit log", () => {
                     save,
                 },
                 tenantActionLogService: { record },
+                issuancePolicies: {
+                    assertIssuanceConfigMeetsPolicies: vi.fn(),
+                },
                 federationTrustAnchors: {
                     unregistered: vi.fn().mockResolvedValue([]),
                 },
                 secrets,
+                secretValues: new SecretFieldValues(secretStore.repo, secrets),
             },
         ) as IssuanceService;
         return { issuance, record, save };
@@ -357,6 +461,144 @@ describe("IssuanceService audit log", () => {
         expect(entry.after.authorizationServers[0].upstream).toEqual(
             upstream(reference),
         );
+    });
+
+    describe("an upstream client secret that names a secret of the tenant", () => {
+        const FIELD =
+            "IssuanceConfig:authorizationServers.*.upstream.clientSecret" as const;
+        const named = { secretRef: "idp" };
+        const withSecret = (destinations: string[]) => {
+            const store = memorySecretStore();
+            store.put(
+                "tenant-1",
+                "idp",
+                { source: { type: "stored" }, uses: [FIELD], destinations },
+                "s3cret",
+            );
+            return service(new SecretReferences(), store);
+        };
+
+        it("stores the ID and shows it in the audit log", async () => {
+            const { issuance, record, save } = withSecret([
+                "https://idp.example",
+            ]);
+
+            await issuance.storeIssuanceConfiguration(
+                "tenant-1",
+                { authorizationServers: [chained(named as never)] } as any,
+                { client: { clientId: "admin" } } as any,
+            );
+
+            expect(
+                save.mock.calls[0][0].authorizationServers[0].upstream
+                    .clientSecret,
+            ).toEqual(named);
+            const [entry] = record.mock.calls[0];
+            expect(entry.after.authorizationServers[0].upstream).toEqual(
+                upstream(named as never),
+            );
+        });
+
+        it("tells which authorization servers name a secret, and none for a tenant without a configuration", async () => {
+            const getForTenant = vi.fn(async (tenantId: string) => {
+                if (tenantId !== "tenant-1")
+                    throw new IssuanceConfigurationNotFound(tenantId);
+                return {
+                    tenantId,
+                    authorizationServers: [
+                        chained(named as never),
+                        { ...chained("literal"), id: "other" },
+                    ],
+                };
+            });
+            const issuance = Object.assign(
+                Object.create(IssuanceService.prototype),
+                { issuanceConfigRepo: { getForTenant } },
+            ) as IssuanceService;
+
+            expect(
+                await issuance.authorizationServersNaming("tenant-1", "idp"),
+            ).toEqual([
+                {
+                    kind: "IssuanceConfig",
+                    id: "chained",
+                    description:
+                        "authorization server 'chained' of the issuance configuration",
+                },
+            ]);
+            expect(
+                await issuance.authorizationServersNaming("tenant-1", "nope"),
+            ).toEqual([]);
+            expect(
+                await issuance.authorizationServersNaming("tenant-2", "idp"),
+            ).toEqual([]);
+
+            // Any other failure is no "not in use": the secret is kept.
+            getForTenant.mockRejectedValueOnce(new Error("db"));
+            await expect(
+                issuance.authorizationServersNaming("tenant-1", "idp"),
+            ).rejects.toThrow("db");
+        });
+
+        it("lists the upstream client secrets written into the field", async () => {
+            const getForTenant = vi.fn(async (tenantId: string) => {
+                if (tenantId !== "tenant-1")
+                    throw new IssuanceConfigurationNotFound(tenantId);
+                return {
+                    tenantId,
+                    authorizationServers: [
+                        chained(named as never),
+                        { ...chained("${env:EUDIPLO_T1__IDP}"), id: "env" },
+                        { type: "built-in", id: "own" },
+                    ],
+                };
+            });
+            const issuance = Object.assign(
+                Object.create(IssuanceService.prototype),
+                { issuanceConfigRepo: { getForTenant } },
+            ) as IssuanceService;
+
+            expect(await issuance.upstreamClientSecrets("tenant-1")).toEqual([
+                {
+                    kind: "IssuanceConfig",
+                    id: "env",
+                    property: "authorizationServers",
+                    description:
+                        "authorization server 'env' of the issuance configuration (upstream.clientSecret)",
+                    value: "${env:EUDIPLO_T1__IDP}",
+                },
+            ]);
+            expect(await issuance.upstreamClientSecrets("tenant-2")).toEqual(
+                [],
+            );
+            // Any other failure is no "names nothing": the secret is refused.
+            getForTenant.mockRejectedValueOnce(new Error("db"));
+            await expect(
+                issuance.upstreamClientSecrets("tenant-1"),
+            ).rejects.toThrow("db");
+        });
+
+        it("refuses a secret the tenant does not have and one not meant for the upstream issuer, storing nothing", async () => {
+            const unknown = service();
+            await expect(
+                unknown.issuance.storeIssuanceConfiguration("tenant-1", {
+                    authorizationServers: [chained(named as never)],
+                } as any),
+            ).rejects.toThrow(
+                "authorizationServers[0].upstream.clientSecret: the tenant has no secret 'idp'",
+            );
+            expect(unknown.save).not.toHaveBeenCalled();
+
+            const elsewhere = withSecret(["https://other.example"]);
+            await expect(
+                elsewhere.issuance.storeIssuanceConfiguration("tenant-1", {
+                    authorizationServers: [chained(named as never)],
+                } as any),
+            ).rejects.toThrow(
+                /it may be sent only to https:\/\/other\.example/,
+            );
+            expect(elsewhere.save).not.toHaveBeenCalled();
+        });
     });
 
     it("refuses an upstream client secret reference outside the tenant's grant, storing nothing", async () => {

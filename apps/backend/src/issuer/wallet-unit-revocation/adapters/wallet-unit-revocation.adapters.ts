@@ -3,9 +3,9 @@ import type { SessionStore } from "../../../session/application/session-store.js
 import type { SessionData } from "../../../session/domain/session-data.js";
 import type { TrustListRef } from "../../../trust/types.js";
 import type { WalletAttestationService } from "../../../trust/wallet-attestation.service.js";
+import type { WebhookEventsService } from "../../../webhook/application/webhook-events.service.js";
 import { storedWebhook } from "../../../webhook/domain/webhook-configuration.js";
 import type { WebhookConfig } from "../../../webhook/webhook.dto.js";
-import type { WebhookService } from "../../../webhook/webhook.service.js";
 import type { CredentialConfigurationRepository } from "../../configuration/credentials/ports/credential-configuration.repository.js";
 import type { IssuanceService } from "../../configuration/issuance/issuance.service.js";
 import type { WebhookEndpointRepository } from "../../configuration/webhook-endpoint/ports/webhook-endpoint.repository.js";
@@ -118,7 +118,7 @@ export class WebhookWalletUnitRevocationNotifier
 
     constructor(
         private readonly webhooks: Pick<
-            WebhookService,
+            WebhookEventsService,
             "sendCredentialsRevokedWebhook"
         >,
         private readonly endpoints: Pick<
@@ -141,12 +141,16 @@ export class WebhookWalletUnitRevocationNotifier
                 .catch(() => undefined);
             const webhook = await this.resolveWebhook(event, session);
             if (!webhook) return;
-            await this.webhooks.sendCredentialsRevokedWebhook(webhook, {
-                session: event.sessionId,
-                ...(session?.reference && { reference: session.reference }),
-                credentialConfigurationId: event.credentialConfigurationId,
-                statusEntries: event.statusEntries,
-            });
+            await this.webhooks.sendCredentialsRevokedWebhook(
+                event.tenantId,
+                webhook,
+                {
+                    session: event.sessionId,
+                    ...(session?.reference && { reference: session.reference }),
+                    credentialConfigurationId: event.credentialConfigurationId,
+                    statusEntries: event.statusEntries,
+                },
+            );
         } catch (error) {
             this.logger.warn(
                 `Could not report credentials of session ${event.sessionId} revoked with their wallet unit to the webhook: ${error instanceof Error ? error.message : String(error)}`,

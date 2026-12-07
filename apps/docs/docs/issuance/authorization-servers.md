@@ -98,7 +98,7 @@ EUDIPLO acts as the authorization server towards the wallet and delegates the lo
 ```
 
 - Register `{PUBLIC_URL}/issuers/{tenant}/chained-as/callback` as redirect URI of the upstream client.
-- EUDIPLO uses OpenID Connect discovery, the authorization code flow with PKCE (`S256`), and sends `client_id` and `client_secret` in the token request body. Omit `clientSecret` for a public client. `scopes` defaults to `["openid"]`. `clientSecret` can also be a [secret reference](../operate/secret-references.md), read when the code is exchanged. The API returns a literal `clientSecret` as `<redacted>` (a reference as written); sending `<redacted>` back keeps the stored secret of the server with the same `id`, unless `upstream.issuer` changes, which needs the secret again.
+- EUDIPLO uses OpenID Connect discovery, the authorization code flow with PKCE (`S256`), and sends `client_id` and `client_secret` in the token request body. Omit `clientSecret` for a public client. `scopes` defaults to `["openid"]`. `clientSecret` can also name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) as `{ "secretRef": "<id>" }`, or be a [secret reference](../operate/secret-references.md); both are read when the code is exchanged. The API returns a literal `clientSecret` as `<redacted>` (a reference as written); sending `<redacted>` back keeps the stored secret of the server with the same `id`, unless `upstream.issuer` changes, which needs the secret again.
 - EUDIPLO fetches the discovery document and calls the token endpoint under the [outbound URL policy](../concepts/security-model.md#https-and-tls): both need HTTPS on a public address unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is set, and the token endpoint must answer without a redirect. Each of these requests, and token introspection at an external authorization server, must finish within 10 seconds, body included; a redirect from the introspection endpoint fails the check.
 - Attribute providers receive the upstream user as `identity`: `iss` and `sub` of the upstream ID token and the ID token claims merged over the upstream access token claims.
 - EUDIPLO's access token contains `issuer_state`, `client_id`, `upstream_iss` and `upstream_sub`; its `sub` is the wallet's `client_id`. Its `issuer_state` claim holds the EUDIPLO session ID, not the `issuer_state` of the offer.
@@ -131,7 +131,7 @@ The built-in, chained and OID4VP servers share one policy (9.0):
 - Refreshing keeps the original expiry. Chained and OID4VP servers rotate the refresh token; the built-in server keeps the original one.
 - With `refreshTokenEnabled: false`, the token endpoint answers `unsupported_grant_type` and the metadata omits the `refresh_token` grant.
 
-Refresh only helps while the issuance session exists: sessions are removed after the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings). Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
+Refresh only helps within the session retention time (`SESSION_TTL`, 24 hours by default, or the tenant's session settings): after it, the session is deleted or, when it is kept as an issuance record or under legal hold, its claims and refresh token are cleared ([Data Retention](../operate/data-retention.md)). Expired chained and OID4VP authorization sessions are removed every `SESSION_TIDY_UP_INTERVAL`.
 
 ## DPoP
 

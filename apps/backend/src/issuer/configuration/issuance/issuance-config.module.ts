@@ -4,12 +4,14 @@ import type { Repository } from "typeorm";
 import { AuditLogModule } from "../../../audit-log/audit-log.module.js";
 import { provideKeyChainReferenceSource } from "../../../crypto/key/key-chain-reference-source.provider.js";
 import { SecretsModule } from "../../../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { provideFederationTrustAnchorReferenceSource } from "../../../trust/federation-trust-anchor/adapters/federation-trust-anchor-reference-source.provider.js";
 import { FederationTrustAnchorModule } from "../../../trust/federation-trust-anchor/federation-trust-anchor.module.js";
 import { OutboundUrlPolicyModule } from "../../../webhook/outbound-url-policy.module.js";
 import { provideTrustListReferenceSource } from "../../trust-list/trust-list-reference-source.provider.js";
 import { TrustListModule } from "../../trust-list/trustlist.module.js";
 import { CredentialConfigModule } from "../credentials/credential-config.module.js";
+import { IssuancePolicyModule } from "../issuance-policy/issuance-policy.module.js";
 import { TypeOrmIssuanceConfigRepository } from "./adapters/typeorm-issuance-config.repository.js";
 import { TypeOrmIssuanceConfigFederationTrustAnchorReferences } from "./adapters/typeorm-issuance-config-federation-trust-anchor-references.js";
 import { TypeOrmIssuanceConfigKeyChainReferences } from "./adapters/typeorm-issuance-config-key-chain-references.js";
@@ -24,10 +26,12 @@ import { ISSUANCE_CONFIG_REPOSITORY } from "./ports/issuance-config.repository.j
         TypeOrmModule.forFeature([IssuanceConfig]),
         AuditLogModule,
         CredentialConfigModule,
+        IssuancePolicyModule,
         TrustListModule,
         FederationTrustAnchorModule,
         OutboundUrlPolicyModule,
         SecretsModule,
+        TenantSecretModule,
     ],
     controllers: [IssuanceConfigController],
     providers: [

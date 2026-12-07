@@ -6,12 +6,13 @@ import {
 import { Column, Entity, ManyToOne, PrimaryColumn } from "typeorm";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { encryptedJsonPaths } from "../../../../platform/data-encryption/encrypted-column.transformer.js";
+import type { StoredWebhookAuth } from "../../../../webhook/domain/webhook-configuration.js";
 import {
     WEBHOOK_EVENTS,
     type WebhookEvent,
 } from "../../../../webhook/domain/webhook-events.js";
 import {
-    WebHookAuthConfigHeader,
+    StoredWebHookAuthConfigHeader,
     WebHookAuthConfigNone,
 } from "../../../../webhook/webhook.dto.js";
 
@@ -55,16 +56,16 @@ export class WebhookEndpointEntity {
     @ApiProperty({
         oneOf: [
             { $ref: getSchemaPath(WebHookAuthConfigNone) },
-            { $ref: getSchemaPath(WebHookAuthConfigHeader) },
+            { $ref: getSchemaPath(StoredWebHookAuthConfigHeader) },
         ],
     })
     // The API key is encrypted at rest.
     @Column("json", { transformer: encryptedJsonPaths("config.value") })
-    auth!: WebHookAuthConfigNone | WebHookAuthConfigHeader;
+    auth!: StoredWebhookAuth;
 
     @ApiPropertyOptional({
         description:
-            "Events sent to this endpoint. When not set, all except session.fetched and session.expired.",
+            "Events sent to this endpoint. When not set, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked.",
         enum: WEBHOOK_EVENTS,
         isArray: true,
         nullable: true,

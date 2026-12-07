@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
     kmsConfigFilePath,
     kmsConfigFileSpec,
+    kmsCredentialReferences,
     parseKmsConfigFile,
 } from "./kms-config-file.js";
 
 const SOURCE = "global kms.json";
+const INSTANCE = { type: "instance" } as const;
+const TENANT = { type: "tenant", tenantId: "tenant-a" } as const;
 
 function kmsDocument(version: number, spec: unknown) {
     return {
@@ -101,19 +104,25 @@ describe("parseKmsConfigFile", () => {
     it("returns the content of a bare file and of a document", () => {
         const spec = { providers: [{ id: "db", type: "db" }] };
 
-        expect(parseKmsConfigFile(JSON.stringify(spec), SOURCE)).toEqual(spec);
         expect(
-            parseKmsConfigFile(JSON.stringify(kmsDocument(1, spec)), SOURCE),
+            parseKmsConfigFile(JSON.stringify(spec), SOURCE, INSTANCE),
+        ).toEqual(spec);
+        expect(
+            parseKmsConfigFile(
+                JSON.stringify(kmsDocument(1, spec)),
+                SOURCE,
+                INSTANCE,
+            ),
         ).toEqual(spec);
     });
 
     it("refuses a file that is not JSON and says where parsing stopped", () => {
         const text = '{\n    "providers": [{ "id": "db", "type": "db" }],\n}';
 
-        expect(() => parseKmsConfigFile(text, SOURCE)).toThrow(
+        expect(() => parseKmsConfigFile(text, SOURCE, INSTANCE)).toThrow(
             BadRequestException,
         );
-        expect(() => parseKmsConfigFile(text, SOURCE)).toThrow(
+        expect(() => parseKmsConfigFile(text, SOURCE, INSTANCE)).toThrow(
             "global kms.json: the file is not valid JSON (line 3 column 1)",
         );
     });
@@ -124,9 +133,111 @@ describe("parseKmsConfigFile", () => {
     ])(
         "gives the reason without position or text of the file for %s",
         (_, text) => {
-            expect(() => parseKmsConfigFile(text, SOURCE)).toThrow(
+            expect(() => parseKmsConfigFile(text, SOURCE, INSTANCE)).toThrow(
                 /^global kms.json: the file is not valid JSON$/,
             );
         },
     );
+});
+
+const vaultProvider = (vaultToken: string) => ({
+    providers: [
+        {
+            id: "vault",
+            type: "vault",
+            vaultUrl: "https://vault.example",
+            vaultToken,
+        },
+    ],
+});
+
+describe("kmsCredentialReferences", () => {
+    it("reads a whole ${NAME} in a credential as ${env:NAME}", () => {
+        for (const scope of [INSTANCE, TENANT])
+            expect(
+                kmsCredentialReferences(
+                    vaultProvider("${EUDIPLO_TENANT_A__TOKEN}"),
+                    SOURCE,
+                    scope,
+                ),
+            ).toEqual(vaultProvider("${env:EUDIPLO_TENANT_A__TOKEN}"));
+    });
+
+    it("leaves literals, references, escapes and placeholders inside a value", () => {
+        for (const token of [
+            "hvs.literal",
+            "${env:EUDIPLO_TENANT_A__TOKEN}",
+            "${vault:kv/eudiplo/tenant-a/kms#token}",
+            "$${EUDIPLO_TENANT_A__TOKEN}",
+            "Bearer ${EUDIPLO_TENANT_A__TOKEN}",
+        ]) {
+            const spec = vaultProvider(token);
+            expect(kmsCredentialReferences(spec, SOURCE, TENANT)).toBe(spec);
+        }
+        // A placeholder outside a credential stays a template.
+        const url = {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "${EUDIPLO_TENANT_A__URL}",
+                    vaultToken: "t",
+                },
+            ],
+        };
+        expect(kmsCredentialReferences(url, SOURCE, TENANT)).toBe(url);
+    });
+
+    it("refuses a default, naming the credential but not the default", () => {
+        let error: unknown;
+        try {
+            kmsCredentialReferences(
+                vaultProvider("${EUDIPLO_TENANT_A__TOKEN:hvs.default-secret}"),
+                "tenant 'tenant-a' kms.json",
+                TENANT,
+            );
+        } catch (caught) {
+            error = caught;
+        }
+        expect(error).toBeInstanceOf(BadRequestException);
+        const message = (error as Error).message;
+        expect(message).toBe(
+            "tenant 'tenant-a' kms.json: providers[0].vaultToken: ${EUDIPLO_TENANT_A__TOKEN} in a secret field is read when it is used and has no default; set EUDIPLO_TENANT_A__TOKEN instead of a default, or write the value",
+        );
+        expect(message).not.toContain("hvs.default-secret");
+    });
+});
+
+describe("parseKmsConfigFile with credentials", () => {
+    it("rewrites a whole ${NAME} credential of the global and a tenant file", () => {
+        const text = JSON.stringify(vaultProvider("${OPERATOR_TOKEN}"));
+        expect(parseKmsConfigFile(text, SOURCE, INSTANCE)).toEqual(
+            vaultProvider("${env:OPERATOR_TOKEN}"),
+        );
+        // Whether the tenant may name it, the policy decides when it is used.
+        expect(parseKmsConfigFile(text, "tenant kms.json", TENANT)).toEqual(
+            vaultProvider("${env:OPERATOR_TOKEN}"),
+        );
+        expect(
+            parseKmsConfigFile(
+                JSON.stringify(
+                    kmsDocument(2, vaultProvider("${OPERATOR_TOKEN}")),
+                ),
+                SOURCE,
+                INSTANCE,
+            ),
+        ).toEqual(vaultProvider("${env:OPERATOR_TOKEN}"));
+    });
+
+    it("refuses a file with a default in a credential", () => {
+        expect(() =>
+            parseKmsConfigFile(
+                JSON.stringify(vaultProvider("${OPERATOR_TOKEN:x}")),
+                SOURCE,
+                INSTANCE,
+            ),
+        ).toThrow(
+            "global kms.json: providers[0].vaultToken: ${OPERATOR_TOKEN} in a secret field is read when it is used and has no default",
+        );
+    });
 });

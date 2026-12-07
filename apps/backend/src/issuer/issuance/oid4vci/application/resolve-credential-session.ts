@@ -1,10 +1,12 @@
 import type { ResolveExternalAuthorizationSession } from "../../../../session/application/resolve-external-authorization-session.js";
 import type { SessionStore } from "../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
+import type { CheckSubjectBinding } from "../../../configuration/credentials/application/check-subject-binding.js";
 import type { AuthorizationIdentity } from "../../../configuration/credentials/domain/authorization-identity.js";
-import type {
-    CredentialClaimsProvider,
-    CredentialClaimsResult,
+import {
+    type CredentialClaimsProvider,
+    type CredentialClaimsResult,
+    DEFAULT_DEFERRED_INTERVAL,
 } from "../../../configuration/credentials/domain/credential-claims.js";
 import type { CredentialAuthorizationSources } from "../ports/credential-authorization-sources.js";
 import {
@@ -30,6 +32,7 @@ export class ResolveCredentialSession {
             "execute"
         >,
         private readonly claims: CredentialClaimsProvider,
+        private readonly subjectBinding: Pick<CheckSubjectBinding, "execute">,
     ) {}
     async execute(
         tenantId: string,
@@ -83,7 +86,7 @@ export class ResolveCredentialSession {
                     "The access token is not associated with a valid session",
                 );
         }
-        const claimsResult = await this.claims.resolveClaims({
+        const resolved = await this.claims.resolveClaims({
             credentialConfigurationId,
             session,
             identity,
@@ -91,11 +94,47 @@ export class ResolveCredentialSession {
             credentials: session.credentials,
             ...(reference.kind === "external" ? { requireProvider: true } : {}),
         });
+        const claimsResult = await this.checkSubjectBinding(
+            session,
+            credentialConfigurationId,
+            resolved,
+        );
         return {
             session,
             claimsResult,
             isExternalAsToken: reference.kind === "external",
             isChainedAsToken: reference.kind === "chained",
         };
+    }
+
+    /**
+     * Applies the subject-binding rule of the configuration to the claims
+     * about to be issued. A deferred answer is checked when it is completed.
+     * @throws SubjectBindingSessionMismatch, SubjectBindingRejected
+     */
+    private async checkSubjectBinding(
+        session: SessionData,
+        credentialConfigurationId: string,
+        result: CredentialClaimsResult | undefined,
+    ): Promise<CredentialClaimsResult | undefined> {
+        if (result?.deferred) return result;
+        const record = await this.subjectBinding.execute({
+            session,
+            credentialConfigurationId,
+            claims: result?.claims,
+            stage: "credential_request",
+            ...(result?.remote
+                ? { sourceAnswer: { session: result.session } }
+                : {}),
+        });
+        // Deferred for review: the claims are completed again, and checked
+        // again, through the deferred completion.
+        if (record?.action === "defer")
+            return {
+                deferred: true,
+                interval: DEFAULT_DEFERRED_INTERVAL,
+                heldForReview: true,
+            };
+        return result;
     }
 }

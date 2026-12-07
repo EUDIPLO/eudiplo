@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { escapeConfigPlaceholders } from "@eudiplo/config-format/config-values.js";
 import {
     BadRequestException,
+    ForbiddenException,
     Injectable,
     InternalServerErrorException,
     Logger,
@@ -31,11 +32,16 @@ import {
     certificateChainValidityEnd,
     signingCertificateNotAfter,
 } from "./domain/certificate-validity.js";
+import { normalizedCredentialHeaders } from "./domain/credential-headers.js";
 import {
     defaultKeyChainUsageRefusal,
     pickDefaultAccessKeyChain,
 } from "./domain/default-access-key-chain.js";
 import { KeyChainInUseError } from "./domain/key-chain-reference.js";
+import {
+    PRIVATE_KEY_EXPORT_DISABLED,
+    privateKeyExportAllowed,
+} from "./domain/private-key-export.js";
 import { toPublicJwk } from "./domain/public-jwk.js";
 import { certificateHoldsKey } from "./domain/public-jwk-match.js";
 import {
@@ -122,7 +128,7 @@ export class KeyChainService {
     ) {}
 
     /** Return registered KMS providers (delegated to the registry). */
-    getProviders(tenantId: string): KmsProvidersResponseDto {
+    getProviders(tenantId: string): Promise<KmsProvidersResponseDto> {
         return this.kmsRegistry.list(tenantId);
     }
 
@@ -208,7 +214,10 @@ export class KeyChainService {
             now.getTime() + certValidityDays * 24 * 60 * 60 * 1000,
         );
 
-        const adapter = this.kmsRegistry.resolve(dto.kmsProvider, tenantId);
+        const adapter = await this.kmsRegistry.resolve(
+            dto.kmsProvider,
+            tenantId,
+        );
         const alg = this.algForNewKeyChain(adapter, dto.alg);
 
         let keyChain: Partial<KeyChainEntity>;
@@ -248,6 +257,8 @@ export class KeyChainService {
             rotationEnabled: dto.rotationPolicy?.enabled ?? false,
             rotationIntervalDays: dto.rotationPolicy?.intervalDays,
             certValidityDays: dto.rotationPolicy?.certValidityDays,
+            credentialHeaders:
+                normalizedCredentialHeaders(dto.credentialHeaders) ?? null,
         } as KeyChainEntity;
         if (options.insertOnly) {
             try {
@@ -428,6 +439,12 @@ export class KeyChainService {
         const storedKey = keyChain.hasInternalCa()
             ? keyChain.rootJwk!
             : keyChain.activeJwk;
+        const databaseHeld = await this.isDatabaseHeld(keyChain);
+        // The export is an import body, which needs the private key of a
+        // database-held key; without it there is nothing to import.
+        if (databaseHeld && !privateKeyExportAllowed(this.configService)) {
+            throw new ForbiddenException(PRIVATE_KEY_EXPORT_DISABLED);
+        }
 
         // Nullable columns come back as null; the import schema only accepts
         // an absent field, so leave them out to keep the export importable.
@@ -444,7 +461,7 @@ export class KeyChainService {
             // For external KMS providers the entity stores the public JWK;
             // strip private components defensively so a key that belongs
             // to a KMS can never leave through this endpoint.
-            key: (this.isDatabaseHeld(keyChain)
+            key: (databaseHeld
                 ? storedKey
                 : this.getPublicJwk(storedKey)) as KeyChainExportDto["key"],
             kmsProvider: keyChain.kmsProvider,
@@ -471,6 +488,11 @@ export class KeyChainService {
                 certValidityDays: keyChain.certValidityDays ?? undefined,
             };
         }
+
+        const credentialHeaders = normalizedCredentialHeaders(
+            keyChain.credentialHeaders,
+        );
+        if (credentialHeaders) exportDto.credentialHeaders = credentialHeaders;
 
         // The export is a configuration file, and a tenant folder resolves
         // `${VAR}` in it: stored text, the ID included, keeps its `${` only
@@ -934,6 +956,21 @@ export class KeyChainService {
             }
         }
 
+        if (dto.credentialHeaders !== undefined) {
+            const credentialHeaders = normalizedCredentialHeaders(
+                dto.credentialHeaders,
+            );
+            if (
+                credentialHeaders &&
+                keyChain.usageType !== KeyUsageType.Attestation
+            ) {
+                throw new BadRequestException(
+                    "credentialHeaders is only allowed for usage type attestation.",
+                );
+            }
+            updates.credentialHeaders = credentialHeaders ?? null;
+        }
+
         if (dto.activeCertificate !== undefined) {
             updates.activeCertificate = this.checkedActiveCertificate(
                 keyChain,
@@ -1044,12 +1081,9 @@ export class KeyChainService {
     ): Promise<void> {
         // Best-effort: ask the adapter to clean up external key material.
         try {
-            const adapter = this.kmsRegistry.resolve(
-                keyChain.kmsProvider,
-                keyChain.tenantId,
-            );
+            const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
             if (adapter.capabilities.canDelete) {
-                await adapter.deleteKey(this.refFromEntity(keyChain));
+                await adapter.deleteKey(this.refFromEntity(adapter, keyChain));
             }
         } catch (err) {
             this.logger.warn(
@@ -1099,10 +1133,7 @@ export class KeyChainService {
         const previousJwk = keyChain.activeJwk;
         const previousCertificate = keyChain.activeCertificate;
 
-        const adapter = this.kmsRegistry.resolve(
-            keyChain.kmsProvider,
-            keyChain.tenantId,
-        );
+        const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
         // Keep the curve: certificates, metadata and wallets expect it.
         const newMat = await adapter.generateKey({
             // Random, so key chains with the same ID in other tenants never
@@ -1395,9 +1426,12 @@ export class KeyChainService {
      * Reconstruct a {@link KmsKeyRef} from a persisted entity so the
      * adapter can sign / delete.
      */
-    private refFromEntity(keyChain: KeyChainEntity): KmsKeyRef {
+    private refFromEntity(
+        adapter: KmsAdapter,
+        keyChain: KeyChainEntity,
+    ): KmsKeyRef {
         return this.refForStoredKey(
-            this.kmsRegistry.resolve(keyChain.kmsProvider, keyChain.tenantId),
+            adapter,
             keyChain.activeJwk,
             keyChain.externalKeyId ?? undefined,
         );
@@ -1439,16 +1473,14 @@ export class KeyChainService {
      * (`db` provider). Keys of external KMS providers are referenced by an
      * external key id and their private material never leaves the KMS.
      */
-    private isDatabaseHeld(keyChain: KeyChainEntity): boolean {
+    private async isDatabaseHeld(keyChain: KeyChainEntity): Promise<boolean> {
         if (keyChain.externalKeyId || keyChain.rootExternalKeyId) {
             return false;
         }
         try {
             return (
-                this.kmsRegistry.resolve(
-                    keyChain.kmsProvider,
-                    keyChain.tenantId,
-                ).type === "db"
+                (await this.kmsRegistry.resolveForKeyChain(keyChain)).type ===
+                "db"
             );
         } catch {
             return false;
@@ -1485,6 +1517,9 @@ export class KeyChainService {
                 certValidityDays: keyChain.certValidityDays,
                 nextRotationAt: this.calculateNextRotation(keyChain),
             },
+            credentialHeaders: normalizedCredentialHeaders(
+                keyChain.credentialHeaders,
+            ),
             createdAt: keyChain.createdAt,
             updatedAt: keyChain.updatedAt,
         };

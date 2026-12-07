@@ -31,6 +31,8 @@ const REASON_BY_FAILURE_TYPE: Record<VerificationFailureType, string> = {
     trust_list_unavailable: "the configured trust list could not be loaded",
     certificate_expired: "the issuer certificate is expired or not yet valid",
     x5c_missing: "credential does not include an x5c chain but it is required",
+    credential_revoked: "the credential has been revoked",
+    credential_suspended: "the credential is suspended",
     verification_error: "mDOC verification failed",
 };
 

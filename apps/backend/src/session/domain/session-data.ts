@@ -8,6 +8,7 @@ import type { WebhookConfiguration } from "../../webhook/domain/webhook-configur
 import type { SessionOutcome } from "./session-outcome.js";
 import type { SessionCleanupMode } from "./session-retention.js";
 import type { SessionStatus } from "./session-state.js";
+import type { SubjectBindingRecord } from "./subject-binding-record.js";
 
 export interface SessionAuthorization {
     issuer_state?: string;
@@ -40,6 +41,8 @@ export interface SessionOfferRequest {
     webhookEndpointId?: string;
     /** Overrides the issuance configuration's offer lifetime. */
     offerLifetimeSeconds?: number;
+    /** Credential lifetime in seconds per credential configuration ID; only shortens `lifeTime`. */
+    credentialLifetimeSeconds?: Record<string, number>;
     /** Caller reference stored with the session; plaintext, never personal data. */
     reference?: string;
 }
@@ -47,6 +50,21 @@ interface SessionTransactionData {
     type: string;
     credential_ids: string[];
     [key: string]: any;
+}
+/**
+ * The issuance policy a credential configuration of the session was issued
+ * under: its ID, the version that applied and the OID the credential carries.
+ */
+export interface SessionIssuancePolicy {
+    credentialConfigurationId: string;
+    policyId: string;
+    version: number;
+    oid: string;
+}
+/** The version of a credential configuration a session issued under. */
+export interface SessionCredentialConfigVersion {
+    credentialConfigurationId: string;
+    version: number;
 }
 export interface Notification {
     id: string;
@@ -105,6 +123,8 @@ export interface SessionData {
     tenant?: SessionTenant;
     /** Caller reference of the offer; plaintext, never personal data. */
     reference?: string | null;
+    /** Who created the offer: `user:<subject>` or `client:<client ID>`. */
+    createdBy?: string | null;
     status: SessionStatus;
     /** SHA-256 hash of the authorization or pre-authorized code. */
     authorization_code?: string;
@@ -124,6 +144,22 @@ export interface SessionData {
     credentialPayload?: SessionOfferRequest;
     /** Plaintext copy of the offered credential configuration ids. */
     credentialConfigurationIds?: string[] | null;
+    /** Issuance policies of the session's credential configurations. */
+    issuancePolicies?: SessionIssuancePolicy[] | null;
+    /** Versions of the session's credential configurations. */
+    credentialConfigVersions?: SessionCredentialConfigVersion[] | null;
+    /**
+     * Credential lifetime in seconds per credential configuration ID, as the
+     * offer set it (`credentialLifetimeSeconds`). Every credential of the
+     * configuration is issued with it, unless its `lifeTime` is shorter by
+     * then.
+     */
+    credentialLifetimes?: Record<string, number> | null;
+    /**
+     * Presentation configurations whose interactive authorization step the
+     * wallet completed with a verified presentation in this session.
+     */
+    completedPresentationConfigIds?: string[] | null;
     webhookEndpointId?: string;
     notifications: Notification[];
     requestId?: string;
@@ -147,6 +183,8 @@ export interface SessionData {
     errorReason?: string | null;
     failureCode?: string | null;
     outcome?: SessionOutcome | null;
+    /** Latest subject-binding check per credential configuration ID. */
+    subjectBindings?: Record<string, SubjectBindingRecord> | null;
     cancelReason?: string | null;
     txCodeFailedAttempts: number;
     consumed: boolean;

@@ -63,9 +63,28 @@
                   "description": "HTTP header name for the API key."
                 },
                 "value": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "API key value sent with webhook requests."
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "secretRef": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                          "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                        }
+                      },
+                      "required": [
+                        "secretRef"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                    }
+                  ],
+                  "description": "API key value sent with webhook requests, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
                 }
               },
               "required": [
@@ -90,7 +109,7 @@
       "anyOf": [
         {
           "minItems": 1,
-          "maxItems": 6,
+          "maxItems": 13,
           "type": "array",
           "items": {
             "type": "string",
@@ -100,10 +119,17 @@
               "session.cancelled",
               "credentials.revoked",
               "session.fetched",
-              "session.expired"
+              "session.expired",
+              "credentials.status_changed",
+              "deferred.pending",
+              "deferred.completed",
+              "deferred.failed",
+              "deferred.approved",
+              "deferred.rejected",
+              "deferred.delivered"
             ]
           },
-          "description": "Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it."
+          "description": "Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it."
         },
         {
           "type": "null"

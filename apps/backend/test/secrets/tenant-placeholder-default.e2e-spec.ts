@@ -6,28 +6,24 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * Without a secret policy, the `${VAR}` placeholders of tenant folder files
- * may name only `PUBLIC_URL`: a variable of the operator, set or not, fails
- * the import of its tenant, and other tenants continue. The policy is turned
- * off with an empty SECRET_POLICY_FILE, so that the secret-policy.json in
- * CONFIG_FOLDER, which would allow the variable, is not read.
+ * may name only `PUBLIC_URL` and the tenant's own variables: a variable of
+ * the operator, set or not, fails the import of its tenant, and other
+ * tenants continue. CONFIG_FOLDER has no secret-policy.json, so there is no
+ * secret policy.
  */
 describe("Tenant folder placeholders without a secret policy", () => {
     let app: INestApplication;
     let runtimeFolder: string;
     const publicTenant = "placeholders-public-url";
     const refusedTenant = "placeholders-operator-variable";
-    const keys = [
-        "CONFIG_FOLDER",
-        "CONFIG_IMPORT_MODE",
-        "FOLDER",
-        "SECRET_POLICY_FILE",
-        "E2E_X",
-    ];
+    const keys = ["CONFIG_FOLDER", "CONFIG_IMPORT_MODE", "FOLDER", "E2E_X"];
     const before = Object.fromEntries(
         keys.map((key) => [key, process.env[key]]),
     );
@@ -65,14 +61,8 @@ describe("Tenant folder placeholders without a secret policy", () => {
         tenantFolder(publicTenant, "${PUBLIC_URL}/hooks");
         tenantFolder(refusedTenant, "${E2E_X}");
 
-        writeFileSync(
-            join(runtimeFolder, "config", "secret-policy.json"),
-            JSON.stringify({ templates: { tenant: ["E2E_X"] } }),
-        );
-
         // Set, so that only the rule refuses it.
         process.env.E2E_X = "https://hooks.example.com/operator";
-        process.env.SECRET_POLICY_FILE = "";
         Object.assign(process.env, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
@@ -122,45 +112,64 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 .applyTenantFolder(refusedTenant, "upsert"),
         ).rejects.toMatchObject({
             message: expect.stringContaining(
-                "webhook-endpoints/hook.json: ${E2E_X} is not available to tenants",
+                "webhook-endpoints/hook.json: ${E2E_X} is not available to tenant 'placeholders-operator-variable'",
             ),
         });
     });
 
-    it("does not load a tenant kms.json that names a variable of the operator, and shows no value", async () => {
+    it("does not store or load a tenant kms.json that names a variable of the operator, and shows no value", async () => {
         const file = join(runtimeFolder, "config", publicTenant, "kms.json");
-        // Written after the startup import, as the operator would.
-        writeFileSync(
-            file,
-            JSON.stringify({
-                providers: [
-                    {
-                        id: "vault",
-                        type: "vault",
-                        vaultUrl: "https://vault.example.com",
-                        vaultToken: "${E2E_X}",
-                    },
-                ],
-            }),
-        );
-        try {
-            const issued = await token(publicTenant).expect(201);
-            const response = await request(app.getHttpServer())
+        const config = {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    // A setting that is no credential: a template, read
+                    // when the providers load. A whole ${NAME} in the
+                    // credential would be a reference instead.
+                    vaultUrl: "${E2E_X}",
+                    vaultToken: "a-token",
+                },
+            ],
+        };
+        const refusal =
+            "${E2E_X} is not available to tenant 'placeholders-public-url'";
+        const store = app.get(KmsTenantProviderStore);
+        const issued = await token(publicTenant).expect(201);
+        const getConfig = () =>
+            request(app.getHttpServer())
                 .get("/key-chain/providers/config")
-                .set("Authorization", `Bearer ${issued.body.access_token}`)
-                .expect(400);
-            expect(JSON.stringify(response.body)).toContain(
-                "${E2E_X} is not available to tenants",
-            );
+                .set("Authorization", `Bearer ${issued.body.access_token}`);
+        // Written after the startup import, as the operator would, and
+        // applied like the next startup import does.
+        writeFileSync(file, JSON.stringify(config));
+        try {
+            const applied = await app
+                .get(ConfigFolderBundleService)
+                .applyTenantFolder(publicTenant, "upsert")
+                .then(
+                    (result) => JSON.stringify(result),
+                    (error: Error) => error.message,
+                );
+            expect(applied).toContain(refusal);
+            expect(applied).not.toContain(process.env.E2E_X);
+            expect((await store.read(publicTenant)).config).toBeNull();
+            await getConfig().expect(200);
+
+            // Stored all the same (by an earlier version), it does not load.
+            await store.replace(publicTenant, config as KmsConfig);
+            const response = await getConfig().expect(400);
+            expect(JSON.stringify(response.body)).toContain(refusal);
             expect(JSON.stringify(response.body)).not.toContain(
                 process.env.E2E_X,
             );
         } finally {
             rmSync(file);
+            await store.replace(publicTenant, null);
         }
     });
 
-    it("blocks an export with a secret reference sent back to the API while no secret policy is set", async () => {
+    it("accepts an export with a secret reference sent back to the API without a secret policy", async () => {
         const issued = await token(publicTenant).expect(201);
         const auth = `Bearer ${issued.body.access_token}`;
         await request(app.getHttpServer())
@@ -182,7 +191,7 @@ describe("Tenant folder placeholders without a secret policy", () => {
             .expect(200);
         const reference = exported.body.spec.auth.config.value;
         expect(reference).toBe(
-            "${env:PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
+            "${env:EUDIPLO_PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
         );
 
         const plan = await request(app.getHttpServer())
@@ -200,18 +209,10 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 ]),
             )
             .expect(201);
-        // Stored as it is, the text of the reference would become the key.
-        expect(plan.body.applicable).toBe(false);
-        expect(plan.body.items[0].issues).toEqual([
-            expect.objectContaining({
-                code: "SECRET_REFERENCE_WITHOUT_POLICY",
-                path: "/spec/auth/config/value",
-                message:
-                    "The env secret reference at /spec/auth/config/value is read only under a secret policy (SECRET_POLICY_FILE, or secret-policy.json in CONFIG_FOLDER). Set a secret policy that grants it, or replace it with the value.",
-            }),
-        ]);
+        // The reference names one of the tenant's own variables, which it
+        // may name without a policy: it is stored and read when it is used.
+        expect(plan.body.applicable).toBe(true);
+        expect(plan.body.items[0].issues ?? []).toEqual([]);
         expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
-        // Nor the text of the reference, which might have been a literal.
-        expect(JSON.stringify(plan.body.issues)).not.toContain(reference);
     });
 });

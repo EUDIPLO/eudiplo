@@ -19,6 +19,7 @@
           "presentation:read",
           "issuance:manage",
           "issuance:offer",
+          "issuance:approve",
           "issuance:read",
           "clients:manage",
           "users:manage",
@@ -29,7 +30,8 @@
           "sessions:read",
           "credentials:status",
           "keys:manage",
-          "keys:export"
+          "keys:export",
+          "secrets:manage"
         ]
       }
     },

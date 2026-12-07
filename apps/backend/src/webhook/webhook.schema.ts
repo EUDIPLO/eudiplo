@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SecretFieldValueSchema } from "../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import { WebhookAuthType } from "./domain/webhook-configuration.js";
 import { WEBHOOK_EVENTS } from "./domain/webhook-events.js";
 
@@ -21,6 +22,28 @@ export const WebHookAuthConfigHeaderSchema = z
         config: ApiKeyConfigSchema.describe("API key authentication settings."),
     })
     .describe("Webhook API key authentication variant.")
+    .strict();
+
+/** The API key authentication of a stored endpoint, which may name a secret. */
+export const StoredWebHookAuthConfigHeaderSchema = z
+    .object({
+        type: z
+            .literal(WebhookAuthType.API_KEY)
+            .describe("Use API key authentication."),
+        config: z
+            .object({
+                headerName: z
+                    .string()
+                    .min(1)
+                    .describe("The header name used to send the API key."),
+                value: SecretFieldValueSchema.describe(
+                    'The API key: `<redacted>` for a stored value, a secret reference (`${env:…}`, `${vault:…}`) as written, or `{ "secretRef": "<id>" }` for a secret of the tenant.',
+                ),
+            })
+            .strict()
+            .describe("API key authentication settings."),
+    })
+    .describe("API key authentication of a stored endpoint.")
     .strict();
 
 export const WebHookAuthConfigNoneSchema = z
@@ -70,7 +93,7 @@ export const WebhookEventsSchema = z
         message: "Each event may be listed only once.",
     })
     .describe(
-        "Events sent to this webhook: presentation.result, credential.notification, session.cancelled, credentials.revoked, session.fetched, session.expired. When omitted, all except session.fetched and session.expired. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.",
+        "Events sent to this webhook. When omitted, the default events presentation.result, credential.notification, session.cancelled and credentials.revoked. Without presentation.result, the result of a presentation is not sent and the wallet gets no redirect URI from it.",
     );
 
 /**

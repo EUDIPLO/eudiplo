@@ -1,4 +1,8 @@
 import type { Jwk } from "@owf/jose";
+import {
+    type EventRecorder,
+    NO_EVENTS,
+} from "../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../session/domain/session-data.js";
 import type {
     RevocationCheckMode,
@@ -8,11 +12,13 @@ import {
     assertMaintenancePeriodOpen,
     maintenancePeriodEnd,
 } from "../../../configuration/credentials/domain/maintenance-period.js";
+import type { IssuedStatusEntry } from "../../../status-list/domain/issued-status-entry.js";
 import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import { InvalidCredentialProof } from "../domain/credential-proof-errors.js";
 import {
     assertKeyAttestationRequirements,
     type KeyAttestationRequirements,
+    type VerifiedCredentialProof,
 } from "../domain/key-attestation-requirements.js";
 import type { CredentialProofVerifier } from "../ports/credential-proof-verifier.js";
 import type { IssueCredentialsForKeys } from "./issue-credentials-for-keys.js";
@@ -46,6 +52,12 @@ export interface IssueCredentialsFromProofsCommand {
      * status maintenance period of its attestations bounds them.
      */
     revokeWithWalletUnit?: boolean;
+    /**
+     * Receives the status entries of the signed credentials. The caller
+     * releases them when it does not deliver the credentials, also when this
+     * use case fails after some of them were signed.
+     */
+    issuedStatusEntries?: IssuedStatusEntry[];
     onIssued: (credentialSize: number) => void;
 }
 
@@ -53,6 +65,7 @@ export class IssueCredentialsFromProofs {
     constructor(
         private readonly verifier: CredentialProofVerifier,
         private readonly issue: Pick<IssueCredentialsForKeys, "execute">,
+        private readonly events: EventRecorder = NO_EVENTS,
     ) {}
     async execute(
         command: IssueCredentialsFromProofsCommand,
@@ -83,10 +96,7 @@ export class IssueCredentialsFromProofs {
                         "Attestation proof contains more attested keys than the supported batch size",
                     );
             }
-            assertKeyAttestationRequirements(
-                command.keyAttestationsRequired,
-                verified,
-            );
+            await this.checkKeyAttestation(command, verified);
             this.assertMaintenancePeriodOpen(
                 command,
                 verified.keyAttestation?.walletUnit,
@@ -97,6 +107,45 @@ export class IssueCredentialsFromProofs {
             });
         }
         return this.issueAll(command, verifiedProofs);
+    }
+
+    /**
+     * Apply the configuration's key attestation requirements and record the
+     * outcome when the proof carried a key attestation or one was required.
+     */
+    private async checkKeyAttestation(
+        command: IssueCredentialsFromProofsCommand,
+        verified: VerifiedCredentialProof,
+    ): Promise<void> {
+        const attestation = verified.keyAttestation;
+        const event = {
+            tenantId: command.session.tenantId,
+            sessionId: command.session.id,
+            reference: command.session.reference ?? null,
+            type: "key_attestation.checked" as const,
+        };
+        const details = {
+            credentialConfigurationId: command.credentialConfigurationId,
+            present: Boolean(attestation),
+            keyStorage: attestation?.keyStorage ?? null,
+            userAuthentication: attestation?.userAuthentication ?? null,
+            attestedKeys: attestation?.attestedKeys.length ?? 0,
+        };
+        try {
+            assertKeyAttestationRequirements(
+                command.keyAttestationsRequired,
+                verified,
+            );
+        } catch (error) {
+            await this.events.recordQuietly({
+                ...event,
+                outcome: "failure",
+                reason: (error as Error).message,
+                details,
+            });
+            throw error;
+        }
+        if (attestation) await this.events.record({ ...event, details });
     }
 
     /**
@@ -126,10 +175,14 @@ export class IssueCredentialsFromProofs {
             | "claims"
             | "issuanceSetId"
             | "onIssued"
+            | "issuedStatusEntries"
         >,
         verifiedProofs: VerifiedProof[],
     ): Promise<{ credential: string }[]> {
         const result: { credential: string }[] = [];
+        // A batch is delivered whole or not at all: when a later credential
+        // fails, the ones signed before it are discarded; the caller releases
+        // their status entries.
         for (const { holderKeys, walletUnit } of verifiedProofs) {
             const credentials = await this.issue.execute({
                 credentialConfigurationId: command.credentialConfigurationId,
@@ -138,12 +191,12 @@ export class IssueCredentialsFromProofs {
                 claims: command.claims,
                 issuanceSetId: command.issuanceSetId,
                 walletUnit,
+                issuedStatusEntries: command.issuedStatusEntries,
             });
-            for (const credential of credentials) {
-                result.push({ credential });
-                command.onIssued(credential.length);
-            }
+            for (const credential of credentials) result.push({ credential });
         }
+        for (const { credential } of result)
+            command.onIssued(credential.length);
         return result;
     }
 }
