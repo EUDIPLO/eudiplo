@@ -487,17 +487,20 @@ describe("StatusListPublicationService", () => {
                 { destinations: ["https://other.example"] },
                 "may be sent only to",
             ],
-        ])("a named secret is refused when %s", async (_, overrides, message) => {
-            if (overrides) putNamedSecret(overrides);
-            await expect(
-                service.setTarget("t", NAMED, token, {}),
-            ).rejects.toThrow(
-                expect.objectContaining({
-                    status: 400,
-                    message: expect.stringContaining(message),
-                }),
-            );
-        });
+        ])(
+            "a named secret is refused when %s",
+            async (_, overrides, message) => {
+                if (overrides) putNamedSecret(overrides);
+                await expect(
+                    service.setTarget("t", NAMED, token, {}),
+                ).rejects.toThrow(
+                    expect.objectContaining({
+                        status: 400,
+                        message: expect.stringContaining(message),
+                    }),
+                );
+            },
+        );
 
         test("a bundle that brings the secret later may name it", async () => {
             await expect(
@@ -533,9 +536,7 @@ describe("StatusListPublicationService", () => {
                 { id: "l", tenantId: "t" },
                 { publicationPending: true, version: () => "version" },
             );
-            await expect(service.publishList("t", "l")).resolves.toBe(
-                "failed",
-            );
+            await expect(service.publishList("t", "l")).resolves.toBe("failed");
             const stored = await list();
             expect(stored.publicationError).toContain("secret 's3-key'");
             expect(stored.publicationError).not.toContain("named-secret");

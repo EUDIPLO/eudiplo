@@ -103,8 +103,7 @@ export function redactStatusListPublication(
     target: StatusListPublication,
     shown: (value: string) => boolean,
 ): StatusListPublication {
-    return isSecretRef(target.secretAccessKey) ||
-        shown(target.secretAccessKey)
+    return isSecretRef(target.secretAccessKey) || shown(target.secretAccessKey)
         ? target
         : { ...target, secretAccessKey: REDACTED_SECRET };
 }

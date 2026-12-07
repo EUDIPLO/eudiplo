@@ -80,9 +80,9 @@ describe("namedSecretUses", () => {
                 "acme",
             ),
         ).toEqual([]);
-        expect(namedSecretUses("Client", { secret: "literal" }, "acme")).toEqual(
-            [],
-        );
+        expect(
+            namedSecretUses("Client", { secret: "literal" }, "acme"),
+        ).toEqual([]);
         expect(
             namedSecretUses("Tenant", { statusListPublication: null }, "acme"),
         ).toEqual([]);
