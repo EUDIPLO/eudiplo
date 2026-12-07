@@ -114,6 +114,19 @@ export function tenantOwnsKmsProvider(
     );
 }
 
+/**
+ * Whether a provider of the global `kms.json` is assigned to `tenantId`
+ * alone. Only such a provider can take over key chains of a provider of the
+ * tenant's own: on one that other tenants use too, a key name the tenant
+ * chose could be another tenant's key.
+ */
+export function kmsProviderAssignedOnlyTo(
+    provider: { tenants?: readonly string[] } | undefined,
+    tenantId: string,
+): boolean {
+    return provider?.tenants?.length === 1 && provider.tenants[0] === tenantId;
+}
+
 /** Codes of the issues {@link findTenantKmsRestrictionIssues} reports. */
 export const KMS_TENANT_RESTRICTION_CODES: readonly string[] = [
     KMS_HOST_BOUND_SETTING,

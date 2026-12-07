@@ -295,7 +295,10 @@ of the provider's [signing algorithms](#signing-algorithms) and defaults to its
 `defaultAlgorithm`. Certificates,
 rotation and key import are covered in [Keys and certificates](../trust/keys-and-certificates.md).
 A key chain stays with its provider; to move it, create a new key chain in the
-target provider and switch the configurations that reference it.
+target provider and switch the configurations that reference it. Only the
+operator can point a tenant's key chains at another provider that reaches the
+same keys: [moving key chains to a provider with another
+`id`](#moving-key-chains-to-a-provider-with-another-id).
 
 ## Per-tenant providers
 
@@ -668,9 +671,9 @@ which name their provider by `id`:
    same settings, and list only the tenant that used it in `tenants`
    (`tenants` left out or naming other tenants too is not enough while key
    chains use the tenant's entry). Two tenants with their own provider `hsm`
-   cannot both move this way, since the global file holds one `hsm`: move one,
-   and for the other recreate its key chains on a provider of the catalogue.
-   Restart the
+   cannot both move this way, since the global file holds one `hsm`: move
+   one, and for the other [move its key chains to another
+   `id`](#moving-key-chains-to-a-provider-with-another-id). Restart the
    backend.
 2. Remove the tenant's own entry: with `PUT /api/key-chain/providers/config`
    without it (or `DELETE` when it was the only provider), on the **KMS
@@ -678,6 +681,63 @@ which name their provider by `id`:
    the folder is imported (`CONFIG_IMPORT_MODE` other than `disabled`). The
    tenant's key chains on that `id` then use the catalogue's provider, with
    the keys they had.
+
+#### Moving key chains to a provider with another `id`
+
+Key chains name their provider by `id`, and the global `kms.json` holds one
+provider per `id`. When the same `id` is not available, for example because
+two tenants each had their own provider `hsm` before 11.0, the operator
+points the tenant's key chains at a provider with another `id`. The key
+chains keep their key names and certificates; nothing is created again.
+
+1. Add a provider with a new `id`, such as `hsm-globex`, to the global
+   `kms.json` with the settings that reach the same keys, the same `type`,
+   and `tenants` listing only this tenant. Restart the backend.
+2. With a token that has the `tenants:manage` role:
+
+   ```http
+   POST /api/tenant/globex/kms-providers/hsm/move
+   Content-Type: application/json
+
+   { "to": "hsm-globex" }
+   ```
+
+   All key chains of the tenant on `hsm` move in one transaction, or none;
+   the response lists them (`{ "from": "hsm", "to": "hsm-globex",
+   "keyChains": ["pid-signing", …] }`). The audit log of the tenant records
+   `key_chain_provider_moved` with the source, the target and the key chain
+   IDs.
+3. Remove `hsm` from the tenant's configuration: `PUT /api/key-chain/providers/config`
+   without it, the **KMS Providers** page, or the folder's `kms.json`. A
+   `defaultProvider` that names it stays until then, since a tenant's
+   configuration can only name one of its own providers as its default:
+   remove it in the same `PUT`, after which the default of the global
+   `kms.json` applies.
+
+The call refuses with `400` a target that is not a provider of the global
+`kms.json` assigned to this tenant alone (on a provider other tenants use
+too, a key name this tenant chose could be another tenant's key), one that a
+provider of the tenant's own with the same `id` hides, the source itself, and
+one of another `type`; with `404` a tenant that does not exist or a source
+that is not a provider of the tenant's own configuration; with `409` while
+another configuration operation of the tenant is running or needs recovery.
+The source may be blocked or not. Whether source and target reach the same keys cannot be
+checked: you state it by making the call. A tenant administrator cannot make
+it, since it decides in which HSM or account the tenant's key names are
+looked up.
+
+**Key chains of a configuration folder** still name the old `id` in their
+files. Change `kmsProvider`, or `keySource.provider`, in those files in the
+same step. A file that is unchanged since it was last applied is not applied
+again, so the key chain stays on the target. A changed file that still names
+the old provider would bind the key chain to it again, and for a
+`regenerate` or `private-jwk` key source create or import the key there: the
+plan refuses it with `KMS_PROVIDER_BLOCKED` while the old provider is a
+blocked provider of the tenant's own, and warns with
+`KEY_CHAIN_PROVIDER_CHANGED` when the document names another provider than
+the stored key chain uses. A changed document that names no provider is refused the
+same way while the tenant's `defaultProvider` still names the blocked source,
+until step 3 removes it.
 
 Two rules hold for every `kms.json`, the global one included:
 

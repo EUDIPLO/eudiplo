@@ -77,6 +77,7 @@ import { clientsManagedByIdentityProvider } from "./idp-managed-clients.js";
 import {
     appliedKeyChainType,
     appliedKmsProvider,
+    documentKmsProvider,
     externalKeyIds,
     internalChainProblems,
     isInternalChainWithPrivateKeys,
@@ -944,8 +945,7 @@ export class ConfigBundleApplyService {
                     usageType: spec.usageType,
                     type: appliedKeyChainType(spec) as KeyChainType,
                     description: spec.description,
-                    kmsProvider:
-                        spec.keySource.provider ?? spec.kmsProvider ?? "db",
+                    kmsProvider: documentKmsProvider(spec) as string,
                     rotationPolicy: spec.rotationPolicy,
                     credentialHeaders: spec.credentialHeaders,
                 },

@@ -115,7 +115,7 @@ passwords):
 
 | Object | Actions |
 | --- | --- |
-| Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`) |
+| Key chains | `key_chain_created`, `key_chain_imported`, `key_chain_updated` (also for a certificate stored from the EUDI Hub, with `after.source: eudi_hub`), `key_chain_deleted`, `key_chain_rotated` (with `withdrawReplacedKey`), `key_chain_retired_key_withdrawn` (with `kid`), `key_chain_provider_moved` (the operator moved the tenant's key chains to another KMS provider: `before.kmsProvider`, `after.kmsProvider` and `after.keyChains`) |
 | Trust lists | `trust_list_created`, `trust_list_updated`, `trust_list_deleted` |
 | API clients | `client_created`, `client_updated` (role changes included), `client_deleted`, `client_secret_rotated` (also when the `tenants:manage` operator rotates it, in the client's tenant) |
 | Users | `user_created`, `user_updated`, `user_deleted` |

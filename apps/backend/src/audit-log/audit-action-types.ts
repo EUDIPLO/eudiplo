@@ -73,6 +73,7 @@ const AUDIT_ACTION_OBJECT_TYPES = {
     key_chain_deleted: "key_chain",
     key_chain_rotated: "key_chain",
     key_chain_retired_key_withdrawn: "key_chain_retired_key",
+    key_chain_provider_moved: "key_chain_provider",
     trust_list_created: "trust_list",
     trust_list_updated: "trust_list",
     trust_list_deleted: "trust_list",

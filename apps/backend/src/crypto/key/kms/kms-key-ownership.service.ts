@@ -1,3 +1,4 @@
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
 import {
     ConflictException,
     Injectable,
@@ -9,8 +10,8 @@ import { In, Repository } from "typeorm";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
-import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
 import {
+    kmsProviderAssignedOnlyTo,
     kmsProviderNotAssignedMessage,
     tenantOwnsKmsProvider,
 } from "./kms-tenant-restrictions.js";
@@ -218,8 +219,7 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
                     return !global.some(
                         (p) =>
                             p.id === id &&
-                            p.tenants?.length === 1 &&
-                            p.tenants[0] === tenantId,
+                            kmsProviderAssignedOnlyTo(p, tenantId),
                     );
                 }
                 if (!tenantOwnsKmsProvider(stored, id)) return false;

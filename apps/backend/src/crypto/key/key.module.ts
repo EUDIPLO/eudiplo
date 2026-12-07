@@ -23,10 +23,12 @@ import { KeyRotationService } from "./key-rotation.service.js";
 import { KmsConfigService } from "./kms/kms-config.service.js";
 import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsProviderRegistry } from "./kms/kms-provider.registry.js";
+import { KmsProviderMoveService } from "./kms/kms-provider-move.service.js";
 import { KmsSecretReservations } from "./kms/kms-secret-reservations.js";
 import { KmsTenantConfigService } from "./kms/kms-tenant-config.service.js";
 import { KmsTenantImportGate } from "./kms/kms-tenant-import-gate.js";
 import { KmsTenantProviderStore } from "./kms/kms-tenant-provider.store.js";
+import { KmsProviderMoveController } from "./kms-provider-move.controller.js";
 
 @Global()
 export class KeyModule {
@@ -47,13 +49,18 @@ export class KeyModule {
                     TenantKmsConfigEntity,
                 ]),
             ],
-            controllers: [KeyChainController, CertificateChainPublicController],
+            controllers: [
+                KeyChainController,
+                CertificateChainPublicController,
+                KmsProviderMoveController,
+            ],
             providers: [
                 KmsConfigService,
                 KmsProviderRegistry,
                 KmsSecretReservations,
                 KmsTenantConfigService,
                 KmsKeyOwnershipService,
+                KmsProviderMoveService,
                 KmsTenantProviderStore,
                 KmsTenantImportGate,
                 CertificateBuilderService,
