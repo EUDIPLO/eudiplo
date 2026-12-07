@@ -47,7 +47,9 @@ export class SecretUsage {
 
     /** Tells the features that the secret was replaced. */
     async replaced(tenantId: string, secretId: string): Promise<void> {
-        for (const hook of this.replacedHooks) await hook(tenantId, secretId);
+        await Promise.all(
+            this.replacedHooks.map((hook) => hook(tenantId, secretId)),
+        );
     }
 
     /**
@@ -59,8 +61,9 @@ export class SecretUsage {
         secretId: string,
         callerRoles: readonly string[],
     ): Promise<void> {
-        for (const guard of this.guards)
-            await guard(tenantId, secretId, callerRoles);
+        await Promise.all(
+            this.guards.map((guard) => guard(tenantId, secretId, callerRoles)),
+        );
     }
 
     /** Every resource of the tenant that names the secret. */

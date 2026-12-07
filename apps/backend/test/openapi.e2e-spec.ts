@@ -106,8 +106,13 @@ describe("OpenAPI contract", () => {
             "clientId",
             "description",
             "roles",
+            "secret",
             "tenantId",
         ]);
+        // Only the ID of a secret of the tenant the client names, never a value.
+        expect((schemas.ClientEntity as any).properties.secret).toMatchObject({
+            allOf: [{ $ref: "#/components/schemas/SecretRefDto" }],
+        });
     });
 
     test("documents the one-time client secret only in the create response", () => {
@@ -128,10 +133,12 @@ describe("OpenAPI contract", () => {
             "clientSecret",
             "description",
             "roles",
+            "secret",
             "tenantId",
         ]);
         expect(created.properties.clientSecret.type).toBe("string");
-        // Absent when an existing Keycloak client is taken over.
+        // Absent when an existing Keycloak client is taken over, or the
+        // client names a secret of the tenant.
         expect(created.required ?? []).not.toContain("clientSecret");
     });
 

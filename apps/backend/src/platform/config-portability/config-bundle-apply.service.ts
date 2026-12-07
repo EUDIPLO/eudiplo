@@ -45,7 +45,10 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
-import { isSecretRef } from "../secrets/domain/secret-field-value.js";
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../secrets/domain/secret-field-value.js";
 import type { CreateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { clientSecretValue } from "./client-secret-reference.js";
@@ -688,21 +691,22 @@ export class ConfigBundleApplyService {
                         clientId: resourceId(document),
                     })) > 0;
                 const generated = spec.secret === "!generate";
-                const secret = generated
-                    ? exists
+                let secret: SecretFieldValue | undefined;
+                if (generated) {
+                    secret = exists
                         ? undefined
-                        : randomBytes(32).toString("base64url")
-                    : typeof spec.secret === "string"
-                      ? await clientSecretValue(
-                            this.secrets,
-                            tenantId,
-                            resourceId(document),
-                            spec.secret,
-                        )
-                      : // A secret of the tenant, which the client names.
-                        isSecretRef(spec.secret)
-                        ? { secretRef: spec.secret.secretRef }
-                        : undefined;
+                        : randomBytes(32).toString("base64url");
+                } else if (typeof spec.secret === "string") {
+                    secret = await clientSecretValue(
+                        this.secrets,
+                        tenantId,
+                        resourceId(document),
+                        spec.secret,
+                    );
+                } else if (isSecretRef(spec.secret)) {
+                    // A secret of the tenant, which the client names.
+                    secret = { secretRef: spec.secret.secretRef };
+                }
                 delete spec.secret;
                 const client = {
                     ...spec,

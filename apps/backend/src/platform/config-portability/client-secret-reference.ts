@@ -1,5 +1,4 @@
 import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
-import { CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 import { clientSecretUse } from "../../auth/client/domain/client-secret-use.js";
 import type { SecretReferences } from "../secrets/application/secret-references.js";
 import {
@@ -8,7 +7,7 @@ import {
 } from "./secret-field-reference.js";
 
 /** The field of a client secret in grants of the secret policy. */
-export { CLIENT_SECRET_FIELD };
+export { CLIENT_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 
 /**
  * Why a value of a secret field that is a secret reference cannot be used
