@@ -26,9 +26,9 @@ import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-forma
 import { effectiveCredentialLifetime } from "../../domain/credential-lifetime.js";
 import { signingServiceCall } from "../../domain/credential-signing-failed.js";
 import {
-    hostedVctDocument,
     hostedVctUrl,
-    subresourceIntegrity,
+    sdJwtVct,
+    vctIntegrityClaim,
 } from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
@@ -172,28 +172,10 @@ export class SdjwtvcIssuerService {
                 claims,
             ) ?? {};
 
-        // A `vct` URI is used as configured. Type metadata EUDIPLO hosts is
-        // pinned with `vct#integrity` (SD-JWT VC Section 3.2.2.2, ETSI TS
-        // 119 472-1 EAA-5.2.1.2), the digest of the exact document the
-        // endpoint serves, so a wallet notices a later change to it.
-        const configuredVct = credentialConfiguration.vct;
-        let vct: string;
-        let vctIntegrity: string | undefined;
-        if (typeof configuredVct === "string") {
-            vct = configuredVct;
-        } else {
-            vct = hostedVctUrl(
-                host,
-                session.tenantId,
-                credentialConfiguration.id,
-            );
-            // Without type metadata the endpoint serves nothing to pin.
-            if (configuredVct) {
-                vctIntegrity = subresourceIntegrity(
-                    hostedVctDocument(configuredVct, vct),
-                );
-            }
-        }
+        const { vct, vctIntegrity } = sdJwtVct(
+            credentialConfiguration.vct,
+            hostedVctUrl(host, session.tenantId, credentialConfiguration.id),
+        );
 
         // Federation is opt-in only; without a trust format, x5c is used.
         const trustFormat =
@@ -265,9 +247,7 @@ export class SdjwtvcIssuerService {
         const payload = {
             ...claimed,
             nbf: iat,
-            ...(vctIntegrity && claimed.vct === vct
-                ? { "vct#integrity": vctIntegrity }
-                : {}),
+            ...vctIntegrityClaim(claimed.vct, { vct, vctIntegrity }),
             ...status,
         };
         const statusList = status?.status.status_list;
