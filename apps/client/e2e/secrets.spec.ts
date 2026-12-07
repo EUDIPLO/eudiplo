@@ -415,7 +415,11 @@ test('locks a file-managed secret on the list, its page and the edit form', asyn
   ).toBeVisible();
   await expect(page.getByText('Stored encrypted. It is never shown.')).toBeVisible();
   await expect(page.getByText('edit the secret and enter a new value')).toHaveCount(0);
-  await expect(page.getByText('Cannot name a secret yet', { exact: true })).toBeVisible();
+  // Both fields can name a secret, so neither is marked. The mark for a field that cannot is
+  // covered by the secret page's unit spec: every field the backend accepts can name one now.
+  await expect(page.getByText('Webhook endpoint: API key', { exact: true })).toBeVisible();
+  await expect(page.getByText('Attribute provider: API key', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cannot name a secret yet', { exact: true })).toHaveCount(0);
   const remove = page.getByRole('button', { name: 'Delete secret' });
   await expect(remove).not.toHaveAttribute('aria-busy', 'true');
   await expect(remove).toHaveAttribute('aria-disabled', 'true');
