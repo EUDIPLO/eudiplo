@@ -825,6 +825,9 @@ export type UpdateUserDto = {
     email?: string;
     roles?: Array<'tenants:manage' | 'tenant:admin' | 'issuance:offer' | 'issuance:approve' | 'issuance:manage' | 'issuance:read' | 'presentation:request' | 'presentation:manage' | 'presentation:read' | 'clients:manage' | 'users:manage' | 'registrar:manage' | 'audit:read' | 'sessions:read' | 'credentials:status' | 'keys:manage' | 'keys:export' | 'secrets:manage'>;
     enabled?: boolean;
+    /**
+     * New permanent password for the user, at least 8 characters. Only with Keycloak.
+     */
     password?: string;
 };
 

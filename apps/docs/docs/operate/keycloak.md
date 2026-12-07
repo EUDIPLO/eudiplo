@@ -175,7 +175,11 @@ Realm roles are in `realm_access.roles` by default.
   (role `users:manage`). EUDIPLO stores them in Keycloak with the `tenant_id`
   attribute of the caller's tenant, assigns the requested roles and returns a
   temporary password. Do not change that attribute in Keycloak; EUDIPLO uses it
-  to keep users in their tenant.
+  to keep users in their tenant. `PATCH /api/user/{id}` with `password` (at
+  least 8 characters) sets a permanent password for the user, which Keycloak
+  does not ask them to change. It needs `users:manage` and a caller who may
+  change that user
+  ([changing, deleting and taking over](../reference/roles.md#changing-deleting-and-taking-over)).
 - **Applications:** create service clients in the web client or with
   `POST /api/client`. EUDIPLO creates them in Keycloak with mappers for
   `tenant_id` and `roles`; they get tokens from Keycloak's token endpoint with

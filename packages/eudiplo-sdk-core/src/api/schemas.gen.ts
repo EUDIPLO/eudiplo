@@ -1933,6 +1933,7 @@ export const UpdateUserDtoSchema = {
         },
         password: {
             type: 'string',
+            description: 'New permanent password for the user, at least 8 characters. Only with Keycloak.',
             minLength: 8
         }
     },
