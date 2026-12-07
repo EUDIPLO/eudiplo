@@ -379,7 +379,8 @@ The API never returns credentials (`vaultToken`, `secretAccessKey`, `pin`,
 `authorizeAuthData[].value`); it returns `<redacted>` instead. In
 `tenantConfig`, a credential stored as a
 [secret reference](#secret-references-in-a-tenant-kmsjson) is returned as the
-reference, a whole `${VAR}` as `${env:VAR}`, and a placeholder in another
+reference, one that [names a secret](#credentials-that-name-a-secret) as
+written, a whole `${VAR}` as `${env:VAR}`, and a placeholder in another
 setting as written. In `effectiveConfig`, the tenant's providers appear as in
 `tenantConfig`, so a placeholder is never returned as the variable's value;
 providers of the global file appear with their non-secret settings only.
@@ -411,6 +412,52 @@ tenant's own variables, such as
 `${env:EUDIPLO_ACME__KMSCONFIG_KMS_PROVIDERS_0_VAULTTOKEN}`; set the variables
 before the provider is used
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
+A credential that names a secret is exported as written.
+
+### Credentials that name a secret
+
+A credential of a tenant's own provider can name a
+[secret of the tenant](secrets.md) instead of holding the value:
+
+```json
+{
+    "providers": [
+        {
+            "id": "vault",
+            "type": "vault",
+            "vaultUrl": "https://vault.acme.example",
+            "vaultToken": { "secretRef": "vault-token" }
+        }
+    ]
+}
+```
+
+- The secret's `uses` must list the credential's field, such as
+  `KmsConfig:providers.*.vaultToken`, and its `destinations` the origin of the
+  address the credential is sent to (`vaultUrl` here; see
+  [use a secret in a field](secrets.md#use-a-secret-in-a-field) for each
+  type). This is checked when the configuration is stored, through the API,
+  a bundle or a tenant folder (a plan blocks it with `NAMED_SECRET_REFUSED`),
+  and again at every key operation.
+- The value is read when the provider is used, without a restart. A stored
+  value that is replaced, or a source the secret is changed to, reaches the
+  provider at its next key operation; a value rotated in the variable or in
+  Vault within the cache time of secret references
+  ([when a value is read](secret-references.md#when-a-value-is-read)). While the secret is missing or
+  no longer allows the field or the address, the provider's key operations
+  fail with its credential error and the backend's log names the secret,
+  never its value; other providers and tenants keep working.
+- `tenantConfig` returns the credential as written: it is no secret, so it is
+  not `<redacted>`. A `PUT` sends it as it is, and may change the address it
+  is sent to: the secret's `destinations` decide, not the rule above for
+  stored credentials.
+- Naming a secret needs `keys:export`, as every change of the tenant's
+  providers does; `secrets:manage` decides which secrets may be used where,
+  but cannot change which provider names one. A secret that a provider names
+  cannot be deleted (`409`), and `GET /api/secrets/{id}` lists the provider
+  in `usedBy`.
+- The global `kms.json` cannot name a secret: the instance has no secrets of
+  a tenant. The backend does not start with one.
 
 ### Placeholders in a tenant `kms.json`
 

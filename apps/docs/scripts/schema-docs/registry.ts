@@ -39,6 +39,10 @@ const REFERENCE_OR_PLACEHOLDER =
 const REFERENCE_ONLY =
     "Can be a secret reference such as ${env:EUDIPLO_ACME__…} or ${vault:…}, read when it is used (see Secret references).";
 
+// KmsConfig v3: a credential of a tenant's own provider can name a secret of the tenant.
+const NAMES_SECRET =
+    'In a tenant\'s own provider it can instead name a secret of the tenant, { "secretRef": "<id>" } (see Secrets).';
+
 // The published KmsConfig v2 text says the list limits new key chains only; imports are limited too.
 // It also predates the limits of a tenant kms.json: listed files and AWS credentials of its own.
 const kmsProviderDescriptions = {
@@ -48,31 +52,31 @@ const kmsProviderDescriptions = {
 // Published before secret references: their credentials can be references.
 const vaultKmsDescriptions = {
     ...kmsProviderDescriptions,
-    vaultToken: `Authentication token for HashiCorp Vault. ${REFERENCE_OR_PLACEHOLDER}`,
+    vaultToken: `Authentication token for HashiCorp Vault. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
 };
 const cscKmsDescriptions = {
     ...kmsProviderDescriptions,
-    clientSecret: `OAuth2 client secret. ${REFERENCE_OR_PLACEHOLDER}`,
-    sad: `Static SAD token. If set, the adapter sends it directly in signatures/signHash requests. ${REFERENCE_ONLY}`,
-    "authorizeAuthData.value": `Authentication factor value sent to CSC credentials/authorize. ${REFERENCE_ONLY}`,
+    clientSecret: `OAuth2 client secret. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    sad: `Static SAD token. If set, the adapter sends it directly in signatures/signHash requests. ${REFERENCE_ONLY} ${NAMES_SECRET}`,
+    "authorizeAuthData.value": `Authentication factor value sent to CSC credentials/authorize. ${REFERENCE_ONLY} ${NAMES_SECRET}`,
 };
 const awsKmsDescriptions = {
     ...kmsProviderDescriptions,
     accessKeyId:
         "AWS access key ID. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. Supports ${ENV_VAR} placeholders.",
     secretAccessKey:
-        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. ${REFERENCE_OR_PLACEHOLDER}`,
+        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
 };
 const pkcs11KmsDescriptions = {
     ...kmsProviderDescriptions,
-    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER}`,
+    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
     library:
         "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
 };
 const httpKmsDescriptions = {
     ...kmsProviderDescriptions,
-    "auth.token": `Bearer token value. ${REFERENCE_OR_PLACEHOLDER}`,
-    "auth.clientSecret": `OAuth 2.0 client secret. ${REFERENCE_OR_PLACEHOLDER}`,
+    "auth.token": `Bearer token value. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    "auth.clientSecret": `OAuth 2.0 client secret. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
     "auth.certFile":
         "Absolute path to the PEM-encoded client certificate file. In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
     "auth.keyFile":

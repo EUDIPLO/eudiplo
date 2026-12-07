@@ -2099,6 +2099,48 @@ describe("portable schema identity and migrations", () => {
         ).toBeGreaterThan(0);
     });
 
+    it("accepts a KMS credential that names a secret only from KMS configuration v3 on", () => {
+        const spec = {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    vaultUrl: "https://vault.example",
+                    vaultToken: { secretRef: "vault-token" },
+                },
+            ],
+        };
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("KmsConfig", 3), spec }),
+            ),
+        ).toEqual([]);
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("KmsConfig", 2), spec }),
+            ).length,
+        ).toBeGreaterThan(0);
+        expect(bareFileVersion("KmsConfig", spec)).toBe(3);
+        expect(
+            bareFileVersion("KmsConfig", {
+                providers: [
+                    {
+                        id: "csc",
+                        type: "csc",
+                        authorizeAuthData: [
+                            { id: "PIN", value: { secretRef: "pin" } },
+                        ],
+                    },
+                ],
+            }),
+        ).toBe(3);
+        expect(
+            bareFileVersion("KmsConfig", {
+                providers: [{ id: "vault", type: "vault", vaultToken: "t" }],
+            }),
+        ).toBe(1);
+    });
+
     it.each(["audit:read", "sessions:read", "credentials:status", "keys:manage"])(
         "accepts the client role %s only from v2 on",
         (role) => {

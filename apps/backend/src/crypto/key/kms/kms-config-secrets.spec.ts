@@ -585,4 +585,41 @@ describe("KMS configuration secrets", () => {
             }
         });
     });
+    describe("a credential that names a secret of the tenant", () => {
+        const named = (vaultUrl: string) =>
+            ({
+                providers: [
+                    {
+                        id: "vault",
+                        type: "vault",
+                        vaultUrl,
+                        vaultToken: { secretRef: "vault-token" },
+                    },
+                ],
+            }) as never;
+
+        it("is returned as written", () => {
+            expect(
+                redactKmsConfig(named("https://vault.example"), {
+                    keepEnvPlaceholders: false,
+                }),
+            ).toEqual(named("https://vault.example"));
+        });
+
+        it("is kept for <redacted> when its address changes: the secret's destinations decide", () => {
+            const update = {
+                providers: [
+                    {
+                        id: "vault",
+                        type: "vault",
+                        vaultUrl: "https://vault2.example",
+                        vaultToken: KMS_REDACTED_SECRET,
+                    },
+                ],
+            } as never;
+            expect(
+                restoreKmsSecrets(update, named("https://vault.example")),
+            ).toEqual(named("https://vault2.example"));
+        });
+    });
 });

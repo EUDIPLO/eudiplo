@@ -1055,6 +1055,16 @@ describe("ConfigBundleService plan of fields that name a secret", () => {
             ConfigBundleService.prototype,
         ) as ConfigBundleService;
         Reflect.set(service, "secretValues", { assertAllowed });
+        // The operator's placeholders in a kms.json, resolved.
+        Reflect.set(service, "kmsTenantConfigService", {
+            resolvedForPlan: (_tenantId: string, spec: unknown) =>
+                JSON.parse(
+                    JSON.stringify(spec).replace(
+                        "${VAULT_URL}",
+                        "https://vault.acme.example",
+                    ),
+                ),
+        });
         return service;
     };
     const doc = (
@@ -1074,7 +1084,9 @@ describe("ConfigBundleService plan of fields that name a secret", () => {
         id:
             document.kind === "IssuanceConfig"
                 ? "issuance"
-                : String(document.spec.id),
+                : document.kind === "KmsConfig"
+                  ? "kms"
+                  : String(document.spec.id),
         action,
         sourceVersion: "v1",
         targetVersion: "v1",
@@ -1132,7 +1144,104 @@ describe("ConfigBundleService plan of fields that name a secret", () => {
             }),
             "/spec/authorizationServers/1/upstream/clientSecret",
         ],
+        [
+            "KmsConfig",
+            doc("KmsConfig", {
+                providers: [
+                    { id: "db", type: "db" },
+                    {
+                        id: "vault",
+                        type: "vault",
+                        vaultUrl: "${VAULT_URL}",
+                        vaultToken: crm,
+                    },
+                ],
+            }),
+            "/spec/providers/1/vaultToken",
+        ],
     ];
+
+    it("blocks deleting a secret a stored KMS provider names, unless the bundle's KmsConfig replaces it", async () => {
+        const service = createService(vi.fn());
+        Reflect.set(service, "tenantSecrets", {
+            usedBy: async () => [
+                {
+                    kind: "KmsConfig",
+                    id: "vault",
+                    description: "KMS provider 'vault'",
+                },
+            ],
+        });
+        const deleted = {
+            kind: "Secret",
+            id: "crm",
+            action: "delete",
+            sourceVersion: "stored",
+            targetVersion: "deleted",
+            migrations: [],
+            issues: [],
+        };
+        const deleting = (documents: ConfigDocument[], items: unknown[]) =>
+            (service as any).blockDeletingSecretsInUse(
+                TENANT,
+                documents,
+                items,
+            ) as Promise<{ code: string; message: string }[]>;
+
+        expect(await deleting([], [{ ...deleted }])).toEqual([
+            expect.objectContaining({
+                code: "SECRET_IN_USE",
+                message: expect.stringContaining("KMS provider 'vault'"),
+            }),
+        ]);
+        const kms = doc("KmsConfig", { providers: [{ id: "db", type: "db" }] });
+        expect(
+            await deleting([kms], [{ ...deleted }, item(kms, "update")]),
+        ).toEqual([]);
+    });
+
+    it("judges a KMS credential by the address its provider resolves to", async () => {
+        const [, document] = cases.find(([kind]) => kind === "KmsConfig")!;
+        const assertAllowed = vi.fn();
+
+        await blockRefusedNamedSecrets(
+            createService(assertAllowed),
+            [document],
+            [item(document, "create")],
+        );
+
+        expect(assertAllowed).toHaveBeenCalledWith(crm, {
+            scope: { type: "tenant", tenantId: TENANT },
+            field: "KmsConfig:providers.*.vaultToken",
+            destination: "https://vault.acme.example",
+        });
+    });
+
+    it("judges a KMS credential by the secret document of the same bundle", async () => {
+        const [, kms] = cases.find(([kind]) => kind === "KmsConfig")!;
+        const secret = doc("Secret", {
+            id: "crm",
+            uses: ["KmsConfig:providers.*.vaultToken"],
+            destinations: ["https://other.example"],
+            source: { type: "stored", value: "token" },
+        });
+        const assertAllowed = vi.fn();
+
+        const issues = await blockRefusedNamedSecrets(
+            createService(assertAllowed),
+            [secret, kms],
+            [item(secret, "create"), item(kms, "update")],
+        );
+
+        expect(issues).toEqual([
+            expect.objectContaining({
+                code: "NAMED_SECRET_REFUSED",
+                path: "/spec/providers/1/vaultToken",
+                message: expect.stringContaining("https://vault.acme.example"),
+            }),
+        ]);
+        expect(assertAllowed).not.toHaveBeenCalled();
+    });
 
     it.each(cases)(
         "blocks a %s whose field names a secret the tenant does not have, at its JSON pointer",

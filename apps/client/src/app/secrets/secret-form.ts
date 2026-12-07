@@ -1,4 +1,5 @@
 import type { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
+import { KMS_CONFIG_KIND, KMS_CREDENTIAL_PATHS } from '@eudiplo/config-format/secret-fields.js';
 import type { CreateSecretDto, SecretResponseDto } from '@eudiplo/sdk-core';
 
 import { ISSUANCE_READ_ROLES, SHARED_READ_ROLES } from '../services/resource-roles';
@@ -35,12 +36,20 @@ const NAMEABLE_FIELDS: readonly SecretField[] = [
   'WebhookEndpoint:auth.config.value',
   'AttributeProvider:auth.config.value',
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+  // Every credential of a tenant's own KMS provider.
+  ...KMS_CREDENTIAL_PATHS.map((path) => `${KMS_CONFIG_KIND}:${path}` as SecretField),
 ];
 
 /** Whether the field can name a secret today; the backend resolves none for the others yet. */
 export function canNameSecret(field: string): boolean {
   return (NAMEABLE_FIELDS as readonly string[]).includes(field);
 }
+
+/**
+ * Fields whose value goes to no address with an origin: a PKCS#11 PIN is passed to a library.
+ * A secret for one of them must allow any address, or the backend refuses every use.
+ */
+export const FIELDS_WITHOUT_ORIGIN: readonly SecretField[] = ['KmsConfig:providers.*.pin'];
 
 /** Shown with a field that cannot name a secret yet, wherever the chosen fields are listed. */
 export const CANNOT_NAME_YET = 'Cannot name a secret yet';
@@ -117,7 +126,7 @@ export const VAULT_KEY_PATTERN = /^[A-Za-z0-9._-]+$/;
  * Shown on every secrets page: which fields can name a secret now, and that the others cannot yet.
  */
 export const SECRET_USE_NOTICE =
-  'Webhook endpoints and attribute providers can name a secret as their API key, and a chained authorization server as its upstream client secret. EUDIPLO then checks the fields and origins of the secret. An API client secret and KMS provider credentials cannot name a secret yet.';
+  "Webhook endpoints and attribute providers can name a secret as their API key, a chained authorization server as its upstream client secret, and the tenant's own KMS providers as their credentials. EUDIPLO then checks the fields and origins of the secret. An API client secret cannot name a secret yet.";
 
 /**
  * The origin `text` names, normalized (`https://CRM.example:443` gives `https://crm.example`),
@@ -167,7 +176,8 @@ export function secretUsesText(usedBy: readonly SecretUse[]): string {
 
 /**
  * The page of a resource that names a secret, with the roles its route needs (`data.role` in
- * `app.routes.ts`). An authorization server has no page of its own: Issuer Settings shows it.
+ * `app.routes.ts`). An authorization server has no page of its own: Issuer Settings shows it, and
+ * a KMS provider is shown on the KMS Providers page.
  */
 export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] } | undefined {
   switch (use.kind) {
@@ -177,6 +187,10 @@ export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] }
       return { link: ['/attribute-providers', use.id], roles: ISSUANCE_READ_ROLES };
     case 'IssuanceConfig':
       return { link: ['/issuance-config'], roles: ISSUANCE_READ_ROLES };
+    case 'KmsConfig':
+      // The KMS Providers page shows which credential names a secret only with keys:export,
+      // which includes keys:manage, one of the roles its route needs.
+      return { link: ['/kms'], roles: ['keys:export'] };
     default:
       // A kind this client does not know shows as text.
       return undefined;

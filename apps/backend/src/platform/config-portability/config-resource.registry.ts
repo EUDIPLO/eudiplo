@@ -109,9 +109,9 @@ const DEFINITIONS: (Omit<ConfigResourceBase, "slug" | "currentVersion"> &
         sensitivePaths: [],
     },
     {
-        // Before the kinds whose fields name a secret.
+        // Before the kinds whose fields name a secret, KmsConfig among them.
         kind: "Secret",
-        importPhase: 40,
+        importPhase: 5,
         dependsOn: ["Tenant"],
         directory: "secrets",
         sensitivePaths: ["source.value"],

@@ -1,3 +1,4 @@
+import { isSecretRef } from "../../../platform/secrets/domain/secret-field-value.js";
 import {
     KMS_SECRET_PATHS,
     type KmsConfig,
@@ -97,7 +98,9 @@ function mapSecrets(
 }
 
 /**
- * Redact the credentials of a KMS configuration for an API response.
+ * Redact the credentials of a KMS configuration for an API response. A
+ * credential that names a secret of the tenant (`{ "secretRef": … }`) is
+ * kept: it holds the secret's ID, not its value.
  *
  * @param keepEnvPlaceholders keep `${ENV_VAR}` placeholders, which name a
  * secret without containing it. Only use it for the stored, unresolved
@@ -115,8 +118,10 @@ export function redactKmsConfig(
     },
 ): KmsConfig {
     return mapSecrets(config, (secret) =>
-        typeof secret === "string" &&
-        ((keepEnvPlaceholders && ENV_PLACEHOLDER.test(secret)) || shown(secret))
+        isSecretRef(secret) ||
+        (typeof secret === "string" &&
+            ((keepEnvPlaceholders && ENV_PLACEHOLDER.test(secret)) ||
+                shown(secret)))
             ? secret
             : KMS_REDACTED_SECRET,
     ) as KmsConfig;
@@ -129,7 +134,9 @@ export function redactKmsConfig(
  *
  * @throws KmsSecretNotStoredError when there is no stored credential.
  * @throws KmsSecretDestinationChangedError when the setting that names where
- * the credential is sent changes ({@link KMS_CREDENTIAL_DESTINATIONS}).
+ * the credential is sent changes ({@link KMS_CREDENTIAL_DESTINATIONS}). A
+ * stored credential that names a secret of the tenant is kept regardless:
+ * the secret's `destinations` decide where it may go.
  */
 export function restoreKmsSecrets(
     update: KmsConfig,
@@ -155,6 +162,9 @@ export function restoreKmsSecrets(
         ) {
             throw new KmsSecretNotStoredError(label);
         }
+        // A named secret holds no value here: its destinations are checked
+        // when the configuration is stored, wherever it is sent.
+        if (isSecretRef(storedSecret)) return storedSecret;
         const destinations = Object.entries(
             KMS_CREDENTIAL_DESTINATIONS[provider.type] ?? {},
         ).find(([pattern]) => matches(pattern, fieldPath))?.[1];

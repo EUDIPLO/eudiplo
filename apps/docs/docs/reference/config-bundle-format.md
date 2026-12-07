@@ -410,9 +410,13 @@ v1 document is migrated unchanged; 9.x cannot read v2 files.
 provider, which only the global `kms.json` may set: the tenants that may use
 the provider ([assign providers to tenants](../operate/kms.md#assign-providers-to-tenants)).
 A `KmsConfig` document of a tenant folder or bundle that sets it is refused
-(`KMS_SETTING_REFUSED` in a plan). A bare `kms.json` with `tenants` on a
-provider is read as v3. A v2 document is migrated unchanged; 10.x cannot read
-v3 files.
+(`KMS_SETTING_REFUSED` in a plan). v3 also lets a credential of a tenant's
+provider name a secret of the tenant (`{ "secretRef": "<id>" }`,
+[credentials that name a secret](../operate/kms.md#credentials-that-name-a-secret));
+a plan blocks one whose secret is missing, also from the bundle, or not meant
+for the credential or its address (`NAMED_SECRET_REFUSED`). A bare `kms.json`
+with `tenants` or a `secretRef` on a provider is read as v3. A v2 document is
+migrated unchanged; 10.x cannot read v3 files.
 
 **RegistrarConfig** was removed in EUDIPLO 10.0 together with the sandbox
 registrar integration. A `registrar.json` in a tenant folder and a
@@ -495,7 +499,7 @@ exception, when the operator sets `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint, attribute provider or upstream client secret that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), and the `source` of a secret that is read from a variable or Vault; the value of a stored secret is exported like every other stored value, as a reference at `source.value`; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)); a stored secret of the tenant reads it once, when its document is applied, and stores the value ([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint, attribute provider, upstream client secret or KMS credential that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), and the `source` of a secret that is read from a variable or Vault; the value of a stored secret is exported like every other stored value, as a reference at `source.value`; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)); a stored secret of the tenant reads it once, when its document is applied, and stores the value ([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:EUDIPLO_<TENANT>__CLIENT_<ID>_SECRET}`  | `CLIENT_SECRET_REQUIRED` | Set the variable, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material. Its `d` can be a [secret reference](../operate/secret-references.md#where-references-are-read) to one of the [tenant's keys](../operate/secret-references.md#a-tenants-keys) (`${EUDIPLO_ACME__KEY_ROOT}`, `${vault:kv/eudiplo/acme/keys/signing#d}`), read once when the document is applied; the key is stored as if the document had held it |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -524,8 +528,8 @@ works in a tenant folder, in a bundle sent to the API and with
 `${VAR}` placeholders only. A plan blocks a client secret or a key chain's
 private key `d` whose reference
 is refused or whose variable has no value (`SECRET_REFERENCE_REFUSED`), and
-a webhook endpoint, attribute provider or issuance configuration that names
-a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) the
+a webhook endpoint, attribute provider, issuance configuration or KMS
+configuration that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field) the
 tenant does not have, or one not meant for the field or its address
 (`NAMED_SECRET_REFUSED`); a secret the same bundle defines counts. It also
 blocks a `Secret` document that would be refused

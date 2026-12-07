@@ -159,6 +159,26 @@ describe('SecretCreateComponent', () => {
     expect(hint()).toBeUndefined();
   });
 
+  it('says that a PKCS#11 PIN needs Any address while only origins are allowed', async () => {
+    const { fixture, page, component } = await render(null, {});
+    const notice = () =>
+      [...page.querySelectorAll('.notice')].find((element) =>
+        element.textContent?.includes('is passed to a library, which has no origin')
+      );
+
+    component.form.controls.uses.setValue([webhook]);
+    fixture.detectChanges();
+    expect(notice()).toBeUndefined();
+
+    component.form.controls.uses.setValue([webhook, 'KmsConfig:providers.*.pin']);
+    fixture.detectChanges();
+    expect(notice()?.textContent).toContain('KMS provider (PKCS#11): PIN');
+
+    component.form.controls.destinationMode.setValue('any');
+    fixture.detectChanges();
+    expect(notice()).toBeUndefined();
+  });
+
   it('creates a stored secret with a password field and opens its page', async () => {
     const create = vi.fn().mockResolvedValue(stored);
     const { page, component, navigate, snackBar } = await render(null, { create });
@@ -624,7 +644,7 @@ describe('SecretCreateComponent', () => {
     const { page, component } = await renderEdit({ ...stored, usedBy: [] }, { replace });
     const confirm = vi.spyOn(window, 'confirm');
     expect(page.querySelector('.used-by')?.textContent).toContain(
-      'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
+      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server or KMS provider.'
     );
 
     component.destinations.at(0).setValue('https://other.example');
@@ -759,14 +779,16 @@ describe('SecretCreateComponent', () => {
   it('offers the fields that can name a secret first, and the others as not yet', async () => {
     const { fixture, component } = await render(null, {});
     expect(component.fieldGroups.map((group) => [group.label, group.fields.length])).toEqual([
-      ['Can name a secret', 3],
-      ['Cannot name a secret yet', 9],
+      ['Can name a secret', 11],
+      ['Cannot name a secret yet', 1],
     ]);
-    expect(component.fieldGroups[0].fields).toEqual([
+    expect(component.fieldGroups[0].fields.slice(0, 4)).toEqual([
       webhook,
       provider,
       'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+      'KmsConfig:providers.*.vaultToken',
     ]);
+    expect(component.fieldGroups[1].fields).toEqual(['Client:secret']);
 
     fixture.debugElement.query(By.directive(MatSelect)).componentInstance.open();
     fixture.detectChanges();
@@ -776,8 +798,8 @@ describe('SecretCreateComponent', () => {
       group.querySelectorAll('mat-option').length,
     ]);
     expect(groups).toEqual([
-      ['Can name a secret', 3],
-      ['Cannot name a secret yet', 9],
+      ['Can name a secret', 11],
+      ['Cannot name a secret yet', 1],
     ]);
     // Every field stays selectable, also one that cannot name a secret yet.
     expect(document.querySelectorAll('mat-option[aria-disabled="true"]')).toHaveLength(0);
