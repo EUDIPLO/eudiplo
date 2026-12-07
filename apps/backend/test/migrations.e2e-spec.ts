@@ -3371,6 +3371,10 @@ describe("Migration tests", () => {
 
             await migration.up(queryRunner);
             await migration.up(queryRunner);
+            // The entity also has the column and index a later migration adds.
+            await new AddTenantSecretSourceIdentity1788800000000().up(
+                queryRunner,
+            );
 
             // The table matches the entity, on PostgreSQL and SQLite.
             expect(await drift(dataSource)).toEqual(driftAfterSynchronize);
