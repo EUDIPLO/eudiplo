@@ -1222,6 +1222,288 @@ describe("EUDIPLO CLI", () => {
         expect(config.instances.local.clientUrl).toBeUndefined();
     });
 
+    it("keeps the Compose defaults for a web client on localhost", async () => {
+        const { context, cwd, configPath } = await createContext();
+
+        const code = await runCli(
+            ["init", "--public-url", "https://eudiplo.example.com", "--yes"],
+            context,
+        );
+
+        expect(code).toBe(0);
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).not.toContain("API_BASE_URL");
+        expect(env).not.toContain("CLIENT_BASE_HREF");
+        expect(env).not.toContain("CORS_ORIGINS");
+        const config = JSON.parse(await readFile(configPath, "utf8"));
+        expect(config.instances.local.clientUrl).toBe("http://localhost:4200");
+    });
+
+    it("serves the web client under a path of the backend's host", async () => {
+        const { context, output, cwd, configPath } = await createContext();
+
+        const code = await runCli(
+            [
+                "init",
+                "--public-url",
+                "https://demo.example.com",
+                "--client-url",
+                "https://demo.example.com/console",
+                "--yes",
+            ],
+            context,
+        );
+
+        expect(code).toBe(0);
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("API_BASE_URL=https://demo.example.com\n");
+        expect(env).toContain("CLIENT_BASE_HREF=/console/\n");
+        expect(env).toContain("CORS_ORIGINS=https://demo.example.com\n");
+        expect(output.stdout).toContain(
+            "Web client: https://demo.example.com/console/\n",
+        );
+        const config = JSON.parse(await readFile(configPath, "utf8"));
+        expect(config.instances.local.clientUrl).toBe(
+            "https://demo.example.com/console/",
+        );
+    });
+
+    it("serves the web client on its own host", async () => {
+        const { context, cwd, configPath } = await createContext();
+
+        const code = await runCli(
+            [
+                "init",
+                "--public-url",
+                "https://eudiplo.example.com",
+                "--client-url",
+                "https://console.example.com/",
+                "--yes",
+            ],
+            context,
+        );
+
+        expect(code).toBe(0);
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("API_BASE_URL=https://eudiplo.example.com\n");
+        expect(env).not.toContain("CLIENT_BASE_HREF");
+        expect(env).toContain("CORS_ORIGINS=https://console.example.com\n");
+        const config = JSON.parse(await readFile(configPath, "utf8"));
+        expect(config.instances.local.clientUrl).toBe(
+            "https://console.example.com",
+        );
+    });
+
+    it("asks for the web client URL in the wizard", async () => {
+        const answers = [
+            "",
+            "minimal",
+            "no",
+            "https://demo.example.com",
+            "",
+            "",
+            "yes",
+            "https://demo.example.com/admin/",
+            "no",
+        ];
+        const questions: string[] = [];
+        const { context, cwd } = await createContext({
+            interactive: true,
+            prompt: async (question) => {
+                questions.push(question);
+                return answers.shift() ?? "";
+            },
+        });
+
+        expect(await runCli(["init"], context)).toBe(0);
+
+        expect(questions[7]).toMatch(
+            /^Web client URL .*\[http:\/\/localhost:4200\]: $/,
+        );
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("CLIENT_BASE_HREF=/admin/\n");
+        expect(answers).toEqual([]);
+    });
+
+    it.each([
+        [
+            "the backend's own address",
+            ["--client-url", "https://demo.example.com/"],
+            "cannot share the backend's address",
+        ],
+        [
+            "a query",
+            ["--client-url", "https://demo.example.com/console/?x=1"],
+            "query or a fragment",
+        ],
+        [
+            "a path the client cannot serve",
+            ["--client-url", "https://demo.example.com/con sole/"],
+            "may only contain letters",
+        ],
+        [
+            "user info",
+            ["--client-url", "https://user:pw@console.example.com/"],
+            "user info",
+        ],
+        [
+            "--no-client",
+            ["--client-url", "https://console.example.com", "--no-client"],
+            "either --client-url or --no-client",
+        ],
+    ])("refuses a web client URL with %s", async (_name, flags, message) => {
+        const { context, output, cwd } = await createContext();
+
+        const code = await runCli(
+            [
+                "init",
+                "--public-url",
+                "https://demo.example.com",
+                ...flags,
+                "--yes",
+            ],
+            context,
+        );
+
+        expect(code).toBe(1);
+        expect(output.stderr).toContain(message);
+        await expect(
+            readFile(join(cwd, ".eudiplo.env"), "utf8"),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("says that a second init keeps the existing environment file", async () => {
+        const { context, output, cwd, configPath } = await createContext();
+        const init = (clientUrl: string) =>
+            runCli(
+                [
+                    "init",
+                    "--public-url",
+                    "https://eudiplo.example.com",
+                    "--client-url",
+                    clientUrl,
+                    "--yes",
+                ],
+                context,
+            );
+
+        expect(await init("https://a.example.com")).toBe(0);
+        expect(output.stderr).not.toContain("Kept the existing");
+        expect(await init("https://b.example.com")).toBe(0);
+
+        expect(output.stderr).toContain(
+            "Kept the existing .eudiplo.env: its settings, including API_BASE_URL, CORS_ORIGINS and CLIENT_BASE_HREF, are unchanged.",
+        );
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("CORS_ORIGINS=https://a.example.com\n");
+        const config = JSON.parse(await readFile(configPath, "utf8"));
+        expect(config.instances.local.clientUrl).toBe("https://b.example.com");
+    });
+
+    it("writes a new environment file on a second init with --force", async () => {
+        const { context, output, cwd } = await createContext();
+        const init = (clientUrl: string, ...extra: string[]) =>
+            runCli(
+                [
+                    "init",
+                    "--public-url",
+                    "https://eudiplo.example.com",
+                    "--client-url",
+                    clientUrl,
+                    "--yes",
+                    ...extra,
+                ],
+                context,
+            );
+
+        expect(await init("https://a.example.com")).toBe(0);
+        expect(await init("https://b.example.com", "--force")).toBe(0);
+
+        expect(output.stderr).not.toContain("Kept the existing");
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("CORS_ORIGINS=https://b.example.com\n");
+    });
+
+    it("asks no client questions in the wizard when --client-url is given", async () => {
+        const answers = [
+            "",
+            "minimal",
+            "no",
+            "https://demo.example.com",
+            "",
+            "",
+            "no",
+        ];
+        const questions: string[] = [];
+        const { context, cwd } = await createContext({
+            interactive: true,
+            prompt: async (question) => {
+                questions.push(question);
+                return answers.shift() ?? "";
+            },
+        });
+
+        expect(
+            await runCli(
+                ["init", "--client-url", "https://demo.example.com/console/"],
+                context,
+            ),
+        ).toBe(0);
+
+        expect(
+            questions.filter((q) =>
+                /Include the web client|Web client URL/.test(q),
+            ),
+        ).toEqual([]);
+        expect(answers).toEqual([]);
+        const env = await readFile(join(cwd, ".eudiplo.env"), "utf8");
+        expect(env).toContain("CLIENT_BASE_HREF=/console/\n");
+    });
+
+    it("keeps the wizard's default client URL unchecked, as --yes does", async () => {
+        const answers = [
+            "",
+            "minimal",
+            "no",
+            "http://localhost:4200",
+            "",
+            "",
+            "yes",
+            "",
+            "no",
+        ];
+        const { context } = await createContext({
+            interactive: true,
+            prompt: async () => answers.shift() ?? "",
+        });
+
+        expect(await runCli(["init"], context)).toBe(0);
+        expect(answers).toEqual([]);
+    });
+
+    it("keeps accepting a public URL on the default client address without --client-url", async () => {
+        const { context } = await createContext();
+
+        expect(
+            await runCli(
+                ["init", "--public-url", "http://localhost:4200", "--yes"],
+                context,
+            ),
+        ).toBe(0);
+    });
+
+    it("refuses --client-url with --demo", async () => {
+        const { context, output } = await createContext();
+
+        expect(
+            await runCli(
+                ["init", "--demo", "--client-url", "https://c.example.com"],
+                context,
+            ),
+        ).toBe(1);
+        expect(output.stderr).toContain("not available with --demo");
+    });
+
     it("removes the no-client override when reinitialized without the flag", async () => {
         const { context, cwd } = await createContext();
 

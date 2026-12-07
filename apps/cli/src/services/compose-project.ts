@@ -15,6 +15,7 @@ import {
     readCliTextAsset,
     templateAssetUrl,
 } from "../sea-assets.js";
+import type { ClientLocation } from "./client-url.js";
 
 export const defaultComposeFileName = "eudiplo.compose.yaml";
 export const defaultComposeOverrideFileName = "eudiplo.compose.override.yaml";
@@ -42,6 +43,8 @@ interface ComposeEnvOptions {
     authClientSecret?: string;
     /** `<uid>:<gid>` the backend container runs as, see {@link composeUser}. */
     user?: string;
+    /** Where the web client is served; omitted without the client. */
+    client?: ClientLocation;
 }
 
 export function createComposeEnv(options: ComposeEnvOptions): string {
@@ -70,6 +73,14 @@ export function createComposeEnv(options: ComposeEnvOptions): string {
         `AUTH_CLIENT_ID=${escapeEnvValue(authClientId)}`,
         `AUTH_CLIENT_SECRET=${escapeEnvValue(authClientSecret)}`,
     ];
+
+    const clientLines =
+        options.mode === "standard" && options.client
+            ? clientEnv(options.client, publicUrl)
+            : [];
+    if (clientLines.length > 0) {
+        lines.push("", ...clientLines);
+    }
 
     lines.push("", ...databaseEnv(database), "", ...storageEnv(storage));
     const kmsLines = kmsEnv(kms);
@@ -144,6 +155,27 @@ export function createGlobalKmsConfig(kms: ComposeKms): string {
         null,
         4,
     )}\n`;
+}
+
+/**
+ * The web client's settings: the path it is served under and, once it is
+ * served beyond this machine, the backend URL its login page prefills and the
+ * only browser origin the management API accepts. A client on localhost keeps
+ * the Compose defaults: it reaches the backend on localhost:3000, and any
+ * origin may call the API.
+ */
+function clientEnv(client: ClientLocation, publicUrl: string): string[] {
+    return [
+        ...(client.loopback
+            ? []
+            : [
+                  `API_BASE_URL=${escapeEnvValue(publicUrl)}`,
+                  `CORS_ORIGINS=${client.origin}`,
+              ]),
+        ...(client.baseHref === "/"
+            ? []
+            : [`CLIENT_BASE_HREF=${client.baseHref}`]),
+    ];
 }
 
 function databaseEnv(database: ComposeDatabase): string[] {

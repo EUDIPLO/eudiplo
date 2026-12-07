@@ -127,7 +127,10 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 ## Serving the client from a subpath
 
 The web client can run under a path, for example
-`https://example.com/eudiplo-client/`. Two settings are needed:
+`https://example.com/eudiplo-client/`. Two settings are needed. With the CLI,
+`eudiplo init --client-url https://example.com/eudiplo-client/` writes the
+first one for you, together with `API_BASE_URL` and `CORS_ORIGINS`
+([CLI](cli.md#demo-or-init)).
 
 1. Set `CLIENT_BASE_HREF` on the client container. The container rewrites the
    `<base href>` of the app at start, so routes and assets resolve under the

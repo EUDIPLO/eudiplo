@@ -24,6 +24,10 @@ export function createInitCommand(
         .option("--no-demo-tenant", "do not include the bundled demo tenant")
         .option("--client", "include the web client")
         .option("--no-client", "omit the web client")
+        .option(
+            "--client-url <url>",
+            "URL the web client is served at: its own host or a path on the backend's host",
+        )
         .addOption(new Option("--interactive").hideHelp())
         .option("--no-interactive", "disable the setup wizard")
         .option("--start", "start the deployment after initialization")
