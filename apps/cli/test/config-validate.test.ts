@@ -744,6 +744,104 @@ describe("eudiplo config validate tenant(s)", () => {
         ]);
     });
 
+    it("reports providers of a tenant kms.json that use the backend's host or AWS identity", async () => {
+        const { context, output, cwd } = await createContext();
+        const tenantDir = join(cwd, "root");
+        await writeTenantInfo(tenantDir, { name: "Root Tenant" });
+        await writeFile(
+            join(tenantDir, "kms.json"),
+            JSON.stringify({
+                providers: [
+                    {
+                        id: "hsm",
+                        type: "pkcs11",
+                        library: "/usr/lib/softhsm/libsofthsm2.so",
+                        slot: "0",
+                        pin: "1234",
+                    },
+                    {
+                        id: "signer",
+                        type: "http",
+                        baseUrl: "https://signer.example",
+                        auth: {
+                            type: "mtls",
+                            certFile: "/etc/certs/a.crt",
+                            keyFile: "/etc/certs/a.key",
+                        },
+                    },
+                    { id: "aws", type: "aws-kms", region: "eu-central-1" },
+                    {
+                        id: "aws-own",
+                        type: "aws-kms",
+                        region: "eu-central-1",
+                        accessKeyId: "AKIA",
+                        secretAccessKey: "secret",
+                    },
+                ],
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenant", tenantDir, "--format", "json"],
+            context,
+        );
+
+        expect(code).toBe(1);
+        const [tenant] = JSON.parse(output.stdout).tenants;
+        expect(tenant.errors).toEqual([
+            {
+                file: "kms.json",
+                path: "/spec/providers/0/type",
+                message: expect.stringMatching(
+                    /^providers\[0\] \('hsm'\) is a pkcs11 provider: .*global kms\.json/,
+                ),
+            },
+            {
+                file: "kms.json",
+                path: "/spec/providers/1/auth/type",
+                message: expect.stringContaining("('signer') uses mTLS"),
+            },
+            {
+                file: "kms.json",
+                path: "/spec/providers/2/accessKeyId",
+                message: expect.stringContaining(
+                    "('aws') needs accessKeyId and secretAccessKey",
+                ),
+            },
+        ]);
+    });
+
+    it("accepts these providers in the global kms.json", async () => {
+        const { context, output, cwd } = await createContext();
+        await writeTenantInfo(join(cwd, "root"), { name: "Root Tenant" });
+        await writeFile(
+            join(cwd, "kms.json"),
+            JSON.stringify({
+                providers: [
+                    { id: "db", type: "db" },
+                    {
+                        id: "hsm",
+                        type: "pkcs11",
+                        library: "/usr/lib/softhsm/libsofthsm2.so",
+                        slot: "0",
+                        pin: "1234",
+                        tenants: ["root"],
+                    },
+                    { id: "aws", type: "aws-kms", region: "eu-central-1" },
+                ],
+            }),
+        );
+
+        const code = await runCli(
+            ["config", "validate", "tenants", cwd, "--format", "json"],
+            context,
+        );
+
+        const { instance } = JSON.parse(output.stdout);
+        expect(instance.errors).toEqual([]);
+        expect(code, output.stdout + output.stderr).toBe(0);
+    });
+
     it("reads $${ in a kms.json as a $ and a placeholder, which has no escaped form", async () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "root");

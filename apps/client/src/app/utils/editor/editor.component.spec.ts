@@ -25,6 +25,18 @@ describe('EditorComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('shows a refusal of the backend under the editor as an alert', () => {
+    // A schema gives the editor its model, which it renders the errors with.
+    fixture.componentRef.setInput('schema', transactionDataArraySchema);
+    fixture.componentRef.setInput('errors', {
+      refused: "providers[0] ('hsm') is a pkcs11 provider",
+    });
+    fixture.detectChanges();
+
+    const alert = (fixture.nativeElement as HTMLElement).querySelector('mat-error[role="alert"]');
+    expect(alert?.textContent?.trim()).toBe("providers[0] ('hsm') is a pkcs11 provider");
+  });
+
   it('validates a transaction data array with its supplied schema', () => {
     fixture.componentRef.setInput('schema', transactionDataArraySchema);
     fixture.detectChanges();

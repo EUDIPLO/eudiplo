@@ -408,7 +408,7 @@ describe("KmsTenantConfigService", () => {
                 message: expect.stringContaining("'shared'"),
             });
             expect(
-                await service.takenProviderId("tenant-a", takingShared),
+                await service.refusedFolderSetting("tenant-a", takingShared),
             ).toEqual({
                 code: "KMS_PROVIDER_ID_TAKEN",
                 message: expect.stringContaining("'shared'"),
@@ -429,7 +429,7 @@ describe("KmsTenantConfigService", () => {
         it("keeps it in the operator's first write, the upgrade of a 10.x kms.json, also after a failed import", async () => {
             const service = createService();
             expect(
-                await service.takenProviderId("tenant-a", takingShared),
+                await service.refusedFolderSetting("tenant-a", takingShared),
             ).toBeUndefined();
             await service.saveTenantConfig("tenant-a", takingShared, {
                 operator: true,
@@ -463,7 +463,7 @@ describe("KmsTenantConfigService", () => {
                 await service.refusedSetting("tenant-a", update),
             ).toBeUndefined();
             expect(
-                await service.takenProviderId("tenant-a", update),
+                await service.refusedFolderSetting("tenant-a", update),
             ).toBeUndefined();
         });
 
@@ -481,7 +481,7 @@ describe("KmsTenantConfigService", () => {
 
             expect(await stored()).toEqual(ownDb);
             expect(
-                await service.takenProviderId("tenant-a", ownDb),
+                await service.refusedFolderSetting("tenant-a", ownDb),
             ).toBeUndefined();
             expect(
                 await service.refusedSetting("tenant-a", ownDb),
@@ -932,7 +932,7 @@ describe("KmsTenantConfigService", () => {
         });
     });
 
-    describe("files of the backend's host", () => {
+    describe("host-bound settings", () => {
         const pkcs11 = (library: string) => ({
             providers: [
                 {
@@ -958,109 +958,178 @@ describe("KmsTenantConfigService", () => {
                 },
             ],
         });
+        const aws = (credentials: Record<string, string> = {}) => ({
+            providers: [
+                {
+                    id: "aws",
+                    type: "aws-kms" as const,
+                    region: "eu-1",
+                    ...credentials,
+                },
+            ],
+        });
 
-        it("does not store a library or mTLS file the API brings in", async () => {
-            const service = createService();
-
-            for (const update of [
-                pkcs11("/app/config/uploads/3f1c2b7e"),
+        it.each([
+            [
+                "a pkcs11 provider",
+                pkcs11("/usr/lib/softhsm/libsofthsm2.so"),
+                ["providers", 0, "type"],
+                /providers\[0\] \('hsm'\) is a pkcs11 provider/,
+            ],
+            [
+                "mTLS authentication",
                 mtls("https://signer.example.com"),
-            ]) {
-                await expect(
-                    service.saveTenantConfig("tenant-a", update),
-                ).rejects.toThrow(/names a file of the backend's host/);
+                ["providers", 0, "auth", "type"],
+                /providers\[0\] \('signer'\) uses mTLS authentication/,
+            ],
+            [
+                "an aws-kms provider without credentials",
+                aws(),
+                ["providers", 0, "accessKeyId"],
+                /providers\[0\] \('aws'\) needs accessKeyId and secretAccessKey: /,
+            ],
+            [
+                "an aws-kms provider with one credential",
+                aws({ accessKeyId: "AKIA" }),
+                ["providers", 0, "secretAccessKey"],
+                /only one of them is set/,
+            ],
+        ])(
+            "refuses %s from every writer but the one-time import",
+            async (_name, update, path, reason) => {
+                const service = createService();
+
+                for (const writer of [{}, { operator: true }]) {
+                    const refused = await service
+                        .saveTenantConfig("tenant-a", update, writer)
+                        .catch((error: unknown) => error);
+                    expect(refused).toBeInstanceOf(BadRequestException);
+                    const body = (refused as BadRequestException).getResponse();
+                    expect(body).toMatchObject({
+                        message: expect.stringMatching(reason),
+                        errors: [
+                            {
+                                path,
+                                code: "host_bound_setting",
+                                message:
+                                    expect.stringContaining("global kms.json"),
+                            },
+                        ],
+                    });
+                }
                 await expect(
                     service.updateTenantConfig("tenant-a", update),
-                ).rejects.toThrow(/names a file of the backend's host/);
+                ).rejects.toThrow(reason);
                 expect(
                     await service.refusedSetting("tenant-a", update),
                 ).toEqual({
                     code: "KMS_SETTING_REFUSED",
-                    message: expect.stringContaining("KMS_TENANT_FILES"),
+                    message: expect.stringMatching(reason),
                 });
-            }
-            expect(replace).not.toHaveBeenCalled();
-        });
+                expect(
+                    await service.refusedFolderSetting("tenant-a", update),
+                ).toEqual({
+                    code: "KMS_SETTING_REFUSED",
+                    message: expect.stringMatching(reason),
+                });
+                expect(replace).not.toHaveBeenCalled();
 
-        it("keeps the files the operator stored, but not for a new address or another file", async () => {
-            const stored = mtls("https://signer.example.com");
-            store.set("tenant-a", stored);
+                // The one-time import of a 10.x kms.json keeps it.
+                await service.saveTenantConfig("tenant-a", update, {
+                    operator: true,
+                    fileImport: true,
+                });
+                expect(await stored()).toEqual(update);
+            },
+        );
+
+        it("keeps a stored one unchanged, but not a changed or a new one", async () => {
+            const kept = pkcs11("/usr/lib/softhsm/libsofthsm2.so");
+            store.set("tenant-a", kept);
             const service = createService();
+            const vault = {
+                id: "kms",
+                type: "vault" as const,
+                vaultUrl: "https://vault.example.com",
+                vaultToken: "token",
+            };
 
-            await service.saveTenantConfig("tenant-a", stored);
+            await service.saveTenantConfig("tenant-a", {
+                providers: [...kept.providers, vault],
+            });
             expect(replace).toHaveBeenCalledTimes(1);
             expect(
-                await service.refusedSetting("tenant-a", stored),
+                await service.refusedSetting("tenant-a", kept),
             ).toBeUndefined();
+            // GET redacts the PIN; sent back, it is the stored provider.
+            await service.updateTenantConfig("tenant-a", {
+                providers: [{ ...kept.providers[0], pin: "<redacted>" }, vault],
+            });
+            expect(replace).toHaveBeenCalledTimes(2);
 
             await expect(
                 service.saveTenantConfig(
                     "tenant-a",
-                    mtls("https://attacker.example.com"),
+                    pkcs11("/app/config/uploads/3f1c2b7e"),
                 ),
-            ).rejects.toThrow(/baseUrl changes/);
+            ).rejects.toThrow(/is a pkcs11 provider/);
             await expect(
-                service.saveTenantConfig(
+                service.saveTenantConfig("tenant-a", {
+                    providers: [
+                        ...kept.providers,
+                        ...mtls("https://signer.example.com").providers,
+                    ],
+                }),
+            ).rejects.toThrow(/\('signer'\) uses mTLS authentication/);
+            expect(replace).toHaveBeenCalledTimes(2);
+        });
+
+        it("keeps a stored one whose whole ${NAME} credential a folder file sends again", async () => {
+            const hsm = (pin: string) => ({
+                providers: [
+                    {
+                        id: "hsm",
+                        type: "pkcs11" as const,
+                        library: "/usr/lib/softhsm/libsofthsm2.so",
+                        slot: 0,
+                        pin,
+                    },
+                ],
+            });
+            // As the one-time import stored it: a whole ${NAME} as ${env:NAME}.
+            store.set("tenant-a", hsm("${env:EUDIPLO_TENANT_A__PIN}"));
+            const service = createService();
+
+            expect(
+                await service.refusedFolderSetting(
                     "tenant-a",
-                    mtls("https://signer.example.com", "/etc/certs/b.key"),
+                    hsm("${EUDIPLO_TENANT_A__PIN}"),
                 ),
-            ).rejects.toThrow(
-                /auth\.keyFile names a file of the backend's host/,
+            ).toBeUndefined();
+            await service.saveTenantConfig(
+                "tenant-a",
+                hsm("${EUDIPLO_TENANT_A__PIN}"),
+                { operator: true },
             );
             expect(replace).toHaveBeenCalledTimes(1);
-        });
-
-        it("does not store an aws-kms provider without credentials the API brings in", async () => {
-            store.set("tenant-a", { providers: [] });
-            const service = createService();
-            const update = {
-                providers: [
-                    { id: "aws", type: "aws-kms" as const, region: "eu-1" },
-                ],
-            };
-
-            await expect(
-                service.saveTenantConfig("tenant-a", update),
-            ).rejects.toThrow(/needs accessKeyId and secretAccessKey/);
-            await expect(
-                service.saveTenantConfig("tenant-a", update),
-            ).rejects.toThrow(BadRequestException);
-            expect(await service.refusedSetting("tenant-a", update)).toEqual({
-                code: "KMS_SETTING_REFUSED",
-                message: expect.stringContaining(
-                    "KMS_TENANT_AWS_DEFAULT_CREDENTIALS",
-                ),
-            });
-            expect(replace).not.toHaveBeenCalled();
-        });
-
-        it("keeps the one the operator stored, and reports why it cannot be loaded", async () => {
-            const stored = {
-                providers: [
-                    { id: "aws", type: "aws-kms" as const, region: "eu-1" },
-                ],
-            };
-            store.set("tenant-a", stored);
-            const service = createService();
-
-            // The load check (mocked here) accepts it, as with the setting on.
-            await service.saveTenantConfig("tenant-a", stored);
-            expect(replace).toHaveBeenCalledTimes(1);
             expect(
-                await service.refusedSetting("tenant-a", stored),
-            ).toBeUndefined();
+                await service.refusedFolderSetting(
+                    "tenant-a",
+                    hsm("${EUDIPLO_TENANT_A__OTHER}"),
+                ),
+            ).toMatchObject({ code: "KMS_SETTING_REFUSED" });
+        });
 
-            // The operator did not: the load check refuses it.
-            resolveTenantConfig.mockImplementationOnce(() => {
-                throw new BadRequestException({
-                    message: "providers[0] ('aws') needs accessKeyId",
-                    errors: [{ code: "missing_aws_credentials" }],
-                });
-            });
-            expect(await service.refusedSetting("tenant-a", stored)).toEqual({
-                code: "KMS_SETTING_REFUSED",
-                message: "providers[0] ('aws') needs accessKeyId",
-            });
+        it("accepts an aws-kms provider with both credentials, and removing a stored host-bound one", async () => {
+            store.set("tenant-a", aws());
+            const service = createService();
+
+            await service.saveTenantConfig(
+                "tenant-a",
+                aws({ accessKeyId: "AKIA", secretAccessKey: "secret" }),
+            );
+            await service.saveTenantConfig("tenant-a", { providers: [] });
+            expect(replace).toHaveBeenCalledTimes(2);
         });
     });
 });

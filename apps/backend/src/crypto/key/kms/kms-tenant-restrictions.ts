@@ -1,5 +1,9 @@
-import { isAbsolute, normalize } from "node:path";
-import { kmsTenantFileTenantsIssues } from "@eudiplo/config-format/kms-catalogue.js";
+import { isDeepStrictEqual } from "node:util";
+import {
+    kmsHostBoundSetting,
+    kmsTenantFileHostBoundIssues,
+    kmsTenantFileTenantsIssues,
+} from "@eudiplo/config-format/kms-catalogue.js";
 import type { ValidationIssue } from "../../../shared/common/zod/zod-schema.util.js";
 import type {
     KmsConfig,
@@ -10,32 +14,61 @@ import {
     kmsRequestPathFields,
 } from "./kms-request-path.js";
 
-/**
- * Name of the setting that lists the files of the backend's host a tenant
- * `kms.json` may name.
- */
-export const KMS_TENANT_FILES = "KMS_TENANT_FILES";
+/** Code of the issue for a host-bound setting in a tenant configuration. */
+const KMS_HOST_BOUND_SETTING = "host_bound_setting";
 
 /**
- * Name of the setting that lets tenant `kms.json` files hold `aws-kms`
- * providers without credentials, which use the AWS identity of the instance.
+ * The issues for the providers of a tenant configuration that use something
+ * of the backend's own host or cloud account: a `pkcs11` provider, mTLS
+ * authentication of an `http` provider, an `aws-kms` provider without
+ * `accessKeyId` and `secretAccessKey` (kmsHostBoundSetting). Only the global
+ * `kms.json`, the operator's catalogue, may hold such a provider, assigned to
+ * tenants with `tenants`; no writer of a tenant configuration, also not the
+ * operator through a tenant folder, can give one to a tenant.
+ *
+ * A provider the stored configuration (`stored`) holds unchanged, with the
+ * same `id`, is not reported: it was stored before 11.0 or imported from a
+ * 10.x `kms.json`, cannot be used (KmsConfigService blocks it), and a request
+ * that keeps it, sent back as GET returned it, changes nothing. Removing it
+ * is how the operator moves it into the catalogue.
+ *
+ * @param config the configuration to write, credentials restored
+ * @param stored the stored configuration, placeholders unresolved
  */
-export const KMS_TENANT_AWS_DEFAULT_CREDENTIALS =
-    "KMS_TENANT_AWS_DEFAULT_CREDENTIALS";
-
-type AwsKmsProviderConfig = Extract<KmsProviderConfig, { type: "aws-kms" }>;
-
-/**
- * Whether an `aws-kms` provider lacks credentials of its own. With only one
- * of the two values the AWS SDK also uses the default credential chain.
- */
-export function usesAwsDefaultCredentials(
-    provider: KmsProviderConfig,
-): provider is AwsKmsProviderConfig {
-    return (
-        provider.type === "aws-kms" &&
-        !(provider.accessKeyId && provider.secretAccessKey)
+export function hostBoundProviderIssues(
+    config: unknown,
+    stored?: Pick<KmsConfig, "providers"> | null,
+): ValidationIssue[] {
+    const providers = (config as { providers?: unknown[] } | null)?.providers;
+    const storedProviders = new Map(
+        (stored?.providers ?? []).map((provider) => [provider.id, provider]),
     );
+    // The CLI reports the same issues for a tenant kms.json.
+    return kmsTenantFileHostBoundIssues(config)
+        .filter(({ path }) => {
+            const provider = providers?.[path[1] as number];
+            const kept = storedProviders.get(
+                (provider as { id?: string }).id as string,
+            );
+            return !(kept && isDeepStrictEqual(kept, provider));
+        })
+        .map((issue) => ({ ...issue, code: KMS_HOST_BOUND_SETTING }));
+}
+
+/**
+ * Why the tenant's own provider cannot be used: it holds a host-bound
+ * setting (hostBoundProviderIssues), which a tenant provider may hold only
+ * as it was stored before 11.0 or imported from a 10.x `kms.json`. The
+ * message is for the tenant and the operator, and names what the operator
+ * does: it holds no value of the provider.
+ */
+export function kmsHostBoundProviderMessage(
+    provider: KmsProviderConfig,
+    tenantId: string,
+): string | undefined {
+    const setting = kmsHostBoundSetting(provider);
+    if (!setting) return undefined;
+    return `KMS provider '${provider.id}' of tenant '${tenantId}' ${setting.reason}. Since EUDIPLO 11.0 a tenant's own provider cannot do this, so the keys of the tenant's key chains on it cannot be used. To use them again, the operator adds a provider with the same id '${provider.id}' to the global kms.json, lists only '${tenantId}' in its tenants, and then removes the provider from the tenant's KMS configuration (DELETE or PUT /api/key-chain/providers/config, or the tenant's kms.json); the key chains keep their keys.`;
 }
 
 /**
@@ -51,12 +84,14 @@ const HOLDS_SECRET_REFERENCE = /\$\{[a-z][a-z0-9-]*:/;
 /**
  * Whether the tenant's own `kms.json` (`config`) gives the tenant a provider
  * with this ID that only it can act as: the file defines the provider and
- * holds its credentials. A provider of the global file is shared by every
- * tenant. So is a provider of a tenant file that acts with something of the
- * instance: the AWS identity of the backend's environment, the client
- * certificate of mTLS files, a value of a `${VAR}` placeholder, or a secret
- * reference, which may name an operator secret that other tenants are
- * granted too.
+ * holds its credentials. A provider of the global file is shared by the
+ * tenants it is assigned to. So is a provider of a tenant file that acts
+ * with something of the instance: a value of a `${VAR}` placeholder, or a
+ * secret reference, which may name an operator secret that other tenants
+ * are granted too. A provider with a host-bound setting (kmsHostBoundSetting)
+ * is not the tenant's own either: a tenant configuration can hold one only
+ * as stored before 11.0, where it cannot be used, and the tenant's key
+ * chains on it are meant to move to a catalogue provider of the same `id`.
  *
  * What a tenant does with its own provider concerns its own keys only. On a
  * shared provider, a key name or key ID chosen by the tenant can be a key of
@@ -72,33 +107,16 @@ export function tenantOwnsKmsProvider(
         (candidate) => candidate.id === providerId,
     );
     if (!provider) return false;
-    if (usesAwsDefaultCredentials(provider)) return false;
-    if (provider.type === "http" && provider.auth?.type === "mtls") {
-        return false;
-    }
+    if (kmsHostBoundSetting(provider)) return false;
     const text = JSON.stringify(provider);
     return (
         !HOLDS_ENV_PLACEHOLDER.test(text) && !HOLDS_SECRET_REFERENCE.test(text)
     );
 }
 
-/** What the operator allows tenant `kms.json` files to use of the instance. */
-export interface TenantKmsAllowances {
-    /** Files of the host, from `KMS_TENANT_FILES`. */
-    files: ReadonlySet<string>;
-    /** `KMS_TENANT_AWS_DEFAULT_CREDENTIALS`. */
-    awsDefaultCredentials: boolean;
-    /**
-     * Why the outbound URL policy of the instance refuses a URL, or undefined
-     * (OutboundUrlPolicyService.refusedUrl).
-     */
-    refusedUrl: (url: string) => string | undefined;
-}
-
 /** Codes of the issues {@link findTenantKmsRestrictionIssues} reports. */
 export const KMS_TENANT_RESTRICTION_CODES: readonly string[] = [
-    "refused_server_file",
-    "missing_aws_credentials",
+    KMS_HOST_BOUND_SETTING,
     "refused_request_path",
     "refused_outbound_url",
     "refused_catalogue_setting",
@@ -117,39 +135,6 @@ function kmsServerUrlFields(provider: KmsProviderConfig): string[] {
     }
     if (provider.type === "csc") return ["baseUrl", "tokenUrl"];
     return [];
-}
-
-/**
- * The settings of a provider that name a file of the backend's host, as
- * paths relative to the provider. The backend loads a PKCS#11 `library` as
- * native code and reads the mTLS files of an `http` provider.
- */
-export function kmsServerFileFields(provider: KmsProviderConfig): string[] {
-    if (provider.type === "pkcs11") return ["library"];
-    if (provider.type === "http" && provider.auth?.type === "mtls") {
-        return ["auth.certFile", "auth.keyFile", "auth.caFile"];
-    }
-    return [];
-}
-
-/**
- * The files of a `KMS_TENANT_FILES` value (comma-separated absolute paths).
- *
- * @throws when an entry is not an absolute path.
- */
-export function parseTenantKmsFiles(value: unknown): Set<string> {
-    const paths = String(value ?? "")
-        .split(",")
-        .map((path) => path.trim())
-        .filter(Boolean);
-    for (const path of paths) {
-        if (!isAbsolute(path)) {
-            throw new Error(
-                `${KMS_TENANT_FILES}: '${path}' is not an absolute path`,
-            );
-        }
-    }
-    return new Set(paths.map((path) => normalize(path)));
 }
 
 /** The value at `path` (keys and indexes) of `node`, or undefined. */
@@ -171,21 +156,16 @@ function valueAt(node: unknown, path: string): unknown {
 }
 
 /**
- * What a tenant `kms.json` may not hold although the global file may. The
- * tenant's administrators can write the file through the API, so it must not
- * give them the backend's host or the instance's cloud identity:
+ * What a tenant `kms.json` may not hold although the global file may, apart
+ * from host-bound settings (hostBoundProviderIssues), which KmsConfigService
+ * blocks per provider. The tenant's administrators can write the
+ * configuration through the API:
  *
- * - A file of the host (`library` of a `pkcs11` provider, the mTLS files of
- *   an `http` provider) must be listed in `KMS_TENANT_FILES`.
- * - An `aws-kms` provider needs its own `accessKeyId` and `secretAccessKey`.
- *   Without them the AWS SDK would sign requests with the credentials of the
- *   backend's environment, which needs `KMS_TENANT_AWS_DEFAULT_CREDENTIALS`.
  * - A server ({@link kmsServerUrlFields}) must pass the outbound URL policy
  *   of the instance, like every other address a tenant chooses. Otherwise a
  *   tenant could name a KMS service of the operator's network that does not
  *   authenticate the backend, as a provider of its own, and use every key it
  *   holds.
- *
  * - `tenants` assigns a provider of the global file, the operator's KMS
  *   catalogue, to tenants; a tenant file cannot assign providers.
  *
@@ -194,30 +174,21 @@ function valueAt(node: unknown, path: string): unknown {
  * reported here, the API answers 400 before anything is stored.
  *
  * @param config the configuration with its placeholders resolved
+ * @param refusedUrl why the outbound URL policy of the instance refuses a
+ * URL, or undefined (OutboundUrlPolicyService.refusedUrl)
  */
 export function findTenantKmsRestrictionIssues(
     config: KmsConfig,
-    allowed: TenantKmsAllowances,
+    refusedUrl: (url: string) => string | undefined,
 ): ValidationIssue[] {
     const issues: ValidationIssue[] = kmsTenantFileTenantsIssues(config).map(
         (issue) => ({ ...issue, code: "refused_catalogue_setting" }),
     );
     for (const [index, provider] of config.providers.entries()) {
-        for (const field of kmsServerFileFields(provider)) {
-            const file = valueAt(provider, field);
-            if (typeof file !== "string") continue;
-            if (!isAbsolute(file) || !allowed.files.has(normalize(file))) {
-                issues.push({
-                    path: ["providers", index, ...field.split(".")],
-                    message: `providers[${index}] ('${provider.id}').${field} names a file of the backend's host that is not listed in ${KMS_TENANT_FILES}, so a tenant kms.json cannot use it`,
-                    code: "refused_server_file",
-                });
-            }
-        }
         for (const field of kmsServerUrlFields(provider)) {
             const url = valueAt(provider, field);
             if (typeof url !== "string") continue;
-            const reason = allowed.refusedUrl(url);
+            const reason = refusedUrl(url);
             if (reason !== undefined) {
                 issues.push({
                     path: ["providers", index, ...field.split(".")],
@@ -238,21 +209,6 @@ export function findTenantKmsRestrictionIssues(
                     path: ["providers", index, field],
                     message: `providers[${index}] ('${provider.id}').${field} must be a path on the server of baseUrl`,
                     code: "refused_request_path",
-                });
-            }
-        }
-        if (usesAwsDefaultCredentials(provider)) {
-            // One value alone is a mistake, not a choice of the default chain.
-            const partial = Boolean(
-                provider.accessKeyId || provider.secretAccessKey,
-            );
-            if (partial || !allowed.awsDefaultCredentials) {
-                issues.push({
-                    path: ["providers", index, "accessKeyId"],
-                    message: partial
-                        ? `providers[${index}] ('${provider.id}') needs accessKeyId and secretAccessKey: only one of them is set`
-                        : `providers[${index}] ('${provider.id}') needs accessKeyId and secretAccessKey: an aws-kms provider of a tenant kms.json does not use the AWS credentials of the backend's environment unless ${KMS_TENANT_AWS_DEFAULT_CREDENTIALS} is set`,
-                    code: "missing_aws_credentials",
                 });
             }
         }

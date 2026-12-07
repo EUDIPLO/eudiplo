@@ -41,8 +41,8 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
     const UNLISTED_SECRET = "unlisted-operator-secret";
     const LISTED_SECRET = "listed-tenant-kms-token";
     const TENANT_ID = "kms-config-admin";
-    /** A file the operator lets tenant kms.json files name; it does not exist. */
-    const LISTED_LIBRARY = "/usr/lib/e2e-listed-pkcs11.so";
+    /** A PKCS#11 library a 10.x tenant kms.json named; it does not exist. */
+    const HOST_LIBRARY = "/usr/lib/e2e-pkcs11.so";
     /** A global provider that allows only ES256 for new key chains. */
     const ES256_ONLY = "db-es256-only";
 
@@ -101,7 +101,6 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                     load: [
                         () => ({
                             CONFIG_FOLDER: tmpConfigDir,
-                            KMS_TENANT_FILES: LISTED_LIBRARY,
                         }),
                     ],
                 }),
@@ -1240,7 +1239,7 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
         });
     });
 
-    describe("settings only the operator gives a tenant kms.json", () => {
+    describe("settings only the global kms.json may hold", () => {
         const pkcs11 = (library: string) => ({
             id: "hsm",
             type: "pkcs11",
@@ -1259,18 +1258,23 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                 .put("/key-chain/providers/config")
                 .set("Authorization", `Bearer ${authToken}`)
                 .send({ providers: [{ id: "own-db", type: "db" }, provider] });
-        const health = () =>
-            request(app.getHttpServer())
-                .get("/key-chain/providers/health")
-                .set("Authorization", `Bearer ${authToken}`);
 
         beforeEach(() => storeRaw(null));
         afterAll(() => storeRaw(null));
 
         test.each([
-            ["a PKCS#11 library", pkcs11("/app/config/uploads/3f1c2b7e")],
-            // Listed files are the operator's to hand out, tenant by tenant.
-            ["a listed PKCS#11 library", pkcs11(LISTED_LIBRARY)],
+            [
+                "a PKCS#11 library",
+                pkcs11("/app/config/uploads/3f1c2b7e"),
+                ["providers", 1, "type"],
+                "('hsm') is a pkcs11 provider",
+            ],
+            [
+                "a PKCS#11 library of the host",
+                pkcs11(HOST_LIBRARY),
+                ["providers", 1, "type"],
+                "('hsm') is a pkcs11 provider",
+            ],
             [
                 "mTLS files",
                 {
@@ -1283,13 +1287,17 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
                         keyFile: "/dev/zero",
                     },
                 },
+                ["providers", 1, "auth", "type"],
+                "('signer') uses mTLS authentication",
             ],
-        ])("the API does not store %s", async (_, provider) => {
+        ])("the API does not store %s", async (_, provider, path, reason) => {
             const res = await put(provider).expect(400);
 
-            expect(res.body.message).toContain(
-                "names a file of the backend's host",
-            );
+            expect(res.body.message).toContain(reason);
+            expect(res.body.message).toContain("global kms.json");
+            expect(res.body.errors).toEqual([
+                expect.objectContaining({ path, code: "host_bound_setting" }),
+            ]);
             expect(await storedTenantConfig()).toBeNull();
             const plan = await request(app.getHttpServer())
                 .post("/config-bundles/plan?mode=upsert")
@@ -1433,44 +1441,114 @@ describe("Key Chain — KMS configuration management (e2e)", () => {
             );
         });
 
-        test("a stored file loads a listed library and keeps it through the API", async () => {
-            await storeTenantFile(pkcs11(LISTED_LIBRARY));
-
-            const res = await health().expect(200);
-            // The library does not exist: the provider is loaded and fails.
-            expect(res.body).toContainEqual(
-                expect.objectContaining({ providerId: "hsm", ok: false }),
-            );
-            await put({ ...pkcs11(LISTED_LIBRARY), pin: "<redacted>" }).expect(
-                200,
-            );
-        });
-
         test.each([
-            ["an unlisted library", pkcs11("/app/config/uploads/3f1c2b7e")],
+            ["a PKCS#11 provider", pkcs11(HOST_LIBRARY)],
             [
                 "an aws-kms provider without credentials",
-                { id: "aws", type: "aws-kms", region: "eu-central-1" },
+                { id: "hsm", type: "aws-kms", region: "eu-central-1" },
             ],
-        ])("a stored file with %s is not loaded", async (_, provider) => {
-            await storeTenantFile(provider);
+        ])(
+            "a stored %s from before 11.0 fails its key operations, and only those",
+            async (_, provider) => {
+                const server = app.getHttpServer();
+                const auth = { Authorization: `Bearer ${authToken}` };
+                // A key chain on the tenant's provider 'hsm', then the provider
+                // as a 10.x kms.json held it.
+                await storeRaw({ providers: [{ id: "hsm", type: "db" }] });
+                const created = await request(server)
+                    .post("/key-chain")
+                    .set(auth)
+                    .send({
+                        type: "standalone",
+                        usageType: "attestation",
+                        kmsProvider: "hsm",
+                    })
+                    .expect(201);
+                const keyChainId: string = created.body.id;
+                // What the one-time import stores (unit-tested in
+                // kms-tenant-config.service.spec.ts), or a pre-11.0 row.
+                await storeRaw({
+                    providers: [provider, { id: "own-db", type: "db" }],
+                });
 
-            await health().expect(400);
-            // Sent back unchanged, it is refused for the same reason.
-            await request(app.getHttpServer())
-                .put("/key-chain/providers/config")
-                .set("Authorization", `Bearer ${authToken}`)
-                .send({ providers: [{ ...provider, pin: undefined }] })
-                .expect(400);
+                const rotated = await request(server)
+                    .post(`/key-chain/${keyChainId}/rotate`)
+                    .set(auth)
+                    .expect(400);
+                expect(rotated.body.message).toMatch(
+                    new RegExp(
+                        `^KMS provider 'hsm' of tenant '${TENANT_ID}' .*the operator adds a provider with the same id 'hsm' to the global kms\\.json, lists only '${TENANT_ID}' in its tenants, and then removes the provider from the tenant's KMS configuration`,
+                    ),
+                );
+                // The tenant's other providers keep working.
+                const health = await request(server)
+                    .get("/key-chain/providers/health")
+                    .set(auth)
+                    .expect(200);
+                expect(
+                    health.body.map(
+                        (entry: { providerId: string }) => entry.providerId,
+                    ),
+                ).not.toContain("hsm");
+                await request(server)
+                    .post("/key-chain")
+                    .set(auth)
+                    .send({
+                        type: "standalone",
+                        usageType: "attestation",
+                        kmsProvider: "own-db",
+                    })
+                    .expect(201);
+                const config = await request(server)
+                    .get("/key-chain/providers/config")
+                    .set(auth)
+                    .expect(200);
+                expect(config.body.tenantConfig.providers[0].id).toBe("hsm");
 
-            // The tenant administrator can still replace the file.
-            await request(app.getHttpServer())
-                .put("/key-chain/providers/config")
-                .set("Authorization", `Bearer ${authToken}`)
-                .send({ providers: [{ id: "own-db", type: "db" }] })
-                .expect(200);
-            await health().expect(200);
-        });
+                // Sent back as GET shows it, it is kept; changed, it is refused.
+                await request(server)
+                    .put("/key-chain/providers/config")
+                    .set(auth)
+                    .send(config.body.tenantConfig)
+                    .expect(200);
+                await request(server)
+                    .put("/key-chain/providers/config")
+                    .set(auth)
+                    .send({
+                        providers: [
+                            {
+                                ...config.body.tenantConfig.providers[0],
+                                description: "changed",
+                            },
+                            { id: "own-db", type: "db" },
+                        ],
+                    })
+                    .expect(400);
+
+                // While the key chain uses it, it goes only once the operator
+                // assigns a global provider 'hsm' to this tenant alone, which
+                // then takes the key chain over.
+                const kept = await request(server)
+                    .put("/key-chain/providers/config")
+                    .set(auth)
+                    .send({ providers: [{ id: "own-db", type: "db" }] })
+                    .expect(409);
+                expect(kept.body.message).toContain(
+                    `whose tenants list only '${TENANT_ID}'`,
+                );
+                await request(server)
+                    .delete(`/key-chain/${keyChainId}`)
+                    .set(auth)
+                    .expect((response) =>
+                        expect(response.status).toBeLessThan(300),
+                    );
+                await request(server)
+                    .put("/key-chain/providers/config")
+                    .set(auth)
+                    .send({ providers: [{ id: "own-db", type: "db" }] })
+                    .expect(200);
+            },
+        );
 
         // Last: it leaves KmsConfig/kms detached from the bundle source.
         test("a bundle plan does not block a detached KmsConfig document it skips", async () => {

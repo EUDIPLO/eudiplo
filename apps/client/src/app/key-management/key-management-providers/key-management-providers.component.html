@@ -47,8 +47,35 @@
           configuration assigned to the tenant, and a new one cannot take the id of one of them. If
           unset, only the global providers assigned to the tenant are used. Credentials are shown as
           &lt;redacted&gt; and kept when saved unchanged. Enter a credential again when you change
-          the URL or library it is sent to.
+          the URL it is sent to. A PKCS#11 provider, mTLS authentication and an aws-kms provider
+          without its own credentials use the backend's host or cloud account: only the operator can
+          add them, to the global configuration, and assign them to the tenant.
         </p>
+        @if (hostBoundProviders.length > 0) {
+          <div class="tenant-config-warning" role="status">
+            <mat-icon aria-hidden="true">warning</mat-icon>
+            <p>
+              @if (hostBoundProviders.length === 1) {
+                Provider {{ hostBoundProviders[0] }} uses the backend's host or cloud account, which
+                only the global configuration may do since EUDIPLO 11.0, so its key chains cannot be
+                used.
+              } @else {
+                Providers {{ hostBoundProviders.join(', ') }} use the backend's host or cloud
+                account, which only the global configuration may do since EUDIPLO 11.0, so their key
+                chains cannot be used.
+              }
+              Ask the operator to add a provider with the same id to the global configuration for
+              this tenant.
+              @if (tenantConfigFileManaged) {
+                Then remove it from the file of
+                {{ tenantConfigSource || 'the configuration bundle' }}, or detach KmsConfig/kms
+                under Settings &gt; Config Portability to remove it here.
+              } @else {
+                Then remove it here; its key chains keep their keys.
+              }
+            </p>
+          </div>
+        }
         @if (tenantConfigRefusal) {
           <div class="tenant-config-refused" role="alert">
             <mat-icon aria-hidden="true">error</mat-icon>

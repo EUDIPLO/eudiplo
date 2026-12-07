@@ -9,6 +9,7 @@ import { In, Repository } from "typeorm";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
 import {
     kmsProviderNotAssignedMessage,
     tenantOwnsKmsProvider,
@@ -20,10 +21,16 @@ type TenantKmsFile = Pick<KmsConfig, "providers"> | null | undefined;
  * Keeps the keys of a KMS provider that tenants share with their tenant.
  *
  * A provider of the global `kms.json`, and a tenant provider that acts with
- * something of the instance, reaches the keys of every tenant that uses it
- * (tenantOwnsKmsProvider). Key chains name their key by a provider ID and a
- * key name or key ID, so a request must not be able to choose that pair
- * freely on such a provider.
+ * a `${VAR}` placeholder or a secret reference, reaches the keys of every
+ * tenant that uses it (tenantOwnsKmsProvider). Key chains name their key by
+ * a provider ID and a key name or key ID, so a request must not be able to
+ * choose that pair freely on such a provider. A tenant provider cannot use
+ * the instance's host or AWS identity since 11.0; one stored before is
+ * blocked (KmsConfigService). While key chains use it, the tenant's
+ * configuration can drop it only once the operator assigned a catalogue
+ * provider with its `id` to this tenant alone, which then takes the key
+ * chains over (keyChainsLosingOwnProvider): on a provider other tenants use
+ * too, a key label the tenant chose could be another tenant's key.
  */
 @Injectable()
 export class KmsKeyOwnershipService implements OnApplicationBootstrap {
@@ -198,6 +205,23 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
         const lost = (stored?.providers ?? [])
             .map((provider) => provider.id)
             .filter((id) => {
+                const before = stored?.providers.find((p) => p.id === id);
+                // Stored before 11.0 with a host-bound setting: its key chains
+                // move to a catalogue provider with its id once the tenant's
+                // entry goes, which the operator decides by assigning that
+                // provider to this tenant alone.
+                if (before && kmsHostBoundSetting(before)) {
+                    if ((next?.providers ?? []).some((p) => p.id === id))
+                        return false;
+                    // A provider of the catalogue that other tenants use too could hold
+                    // a key with a label the tenant chose under 10.x.
+                    return !global.some(
+                        (p) =>
+                            p.id === id &&
+                            p.tenants?.length === 1 &&
+                            p.tenants[0] === tenantId,
+                    );
+                }
                 if (!tenantOwnsKmsProvider(stored, id)) return false;
                 if (tenantOwnsKmsProvider(next, id)) return false;
                 const after =
@@ -206,7 +230,6 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
                 // Also without a provider of that ID afterwards: one that is
                 // added later would take the key chains over. Keys held in
                 // the database row name no key of a provider.
-                const before = stored?.providers.find((p) => p.id === id);
                 return (after ?? before)?.type !== "db";
             });
         if (lost.length === 0) return undefined;
@@ -221,6 +244,9 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
             .filter((keyChain) => keyChain.kmsProvider === provider)
             .map((keyChain) => `'${keyChain.id}'`)
             .join(", ");
+        const blocked = stored?.providers.find((p) => p.id === provider);
+        if (blocked && kmsHostBoundSetting(blocked))
+            return `KMS provider '${provider}' of the tenant's configuration, which cannot be used since 11.0, holds the keys of key chain ${ids}. It can be removed once the operator has added a provider with the id '${provider}' to the global kms.json whose tenants list only '${tenantId}': the key chains then use that provider. Until then, keep it unchanged or delete the key chains first.`;
         return `KMS provider '${provider}' of the tenant's configuration holds the keys of key chain ${ids}. Without it, these key chains would use a provider '${provider}' that other tenants use too, now or once one with that ID exists. Delete the key chains first, or keep the provider with its own credentials.`;
     }
 }

@@ -34,6 +34,26 @@ mat-card mat-card-actions {
     --tone: var(--mat-sys-primary);
   }
 
+  .tenant-config-warning {
+    display: flex;
+    gap: 12px;
+    max-width: 90ch;
+    margin-top: 12px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--eudiplo-warning-soft);
+
+    mat-icon {
+      flex: none;
+      color: var(--eudiplo-warning);
+    }
+
+    p {
+      margin: 0;
+      font: var(--mat-sys-body-medium);
+    }
+  }
+
   .tenant-config-refused {
     display: flex;
     gap: 12px;

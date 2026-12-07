@@ -1,5 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { kmsProviderAssignedTo } from "@eudiplo/config-format/kms-catalogue.js";
+import {
+    kmsHostBoundSetting,
+    kmsProviderAssignedTo,
+} from "@eudiplo/config-format/kms-catalogue.js";
 import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
 import {
     BadRequestException,
@@ -30,10 +33,8 @@ import {
 } from "./kms-tenant-provider.store.js";
 import {
     findTenantKmsRestrictionIssues,
-    KMS_TENANT_AWS_DEFAULT_CREDENTIALS,
-    KMS_TENANT_FILES,
-    parseTenantKmsFiles,
-    type TenantKmsAllowances,
+    hostBoundProviderIssues,
+    kmsHostBoundProviderMessage,
 } from "./kms-tenant-restrictions.js";
 
 const DEFAULT_PROVIDER_ID = "db";
@@ -55,6 +56,11 @@ interface TenantKmsSnapshot {
     configError?: unknown;
     /** IDs of catalogue providers the tenant's own providers hide. */
     hidden: string[];
+    /**
+     * The tenant's own providers that cannot be used because they hold a
+     * host-bound setting, by ID, with the reason (kmsHostBoundProviderMessage).
+     */
+    blocked: ReadonlyMap<string, string>;
     /**
      * Why the one-time import of the tenant's `kms.json` failed: the tenant
      * then has no providers of its own (KmsTenantFileMigrationService).
@@ -78,11 +84,16 @@ interface TenantKmsSnapshot {
  * configuration can be written through the API by that tenant's
  * administrators and resolves only the variables every tenant file may use:
  * the built-in ones and the tenant's own, `EUDIPLO_<TENANT>__…`.
- * For the same reason a tenant's configuration may only name the files of
- * the host listed in `KMS_TENANT_FILES`, and gets AWS credentials from the
- * backend's environment only with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` (see
- * `kms-tenant-restrictions.ts`). The servers of its providers must pass the
- * outbound URL policy of the instance.
+ * The servers of its providers must pass the outbound URL policy of the
+ * instance (see `kms-tenant-restrictions.ts`).
+ *
+ * A tenant provider with a host-bound setting (a `pkcs11` provider, mTLS
+ * files, an `aws-kms` provider without credentials) exists only as stored
+ * before 11.0 or imported from a 10.x `kms.json`: it is blocked, so key
+ * operations on it fail with the reason, while the tenant's other providers
+ * keep working. It still hides a catalogue provider with its `id`, so the
+ * tenant's key chains never find their keys in another provider until the
+ * tenant's own entry is removed.
  */
 @Injectable()
 export class KmsConfigService {
@@ -91,7 +102,6 @@ export class KmsConfigService {
     private readonly tenantConfigCache = new Map<string, TenantKmsSnapshot>();
     /** The providers of the global file each tenant may use, by tenant. */
     private readonly catalogueCache = new Map<string, KmsConfig>();
-    private readonly tenantAllowances: TenantKmsAllowances;
 
     constructor(
         private readonly configService: ConfigService,
@@ -101,22 +111,17 @@ export class KmsConfigService {
         private readonly namespaces: TenantVariableNamespaces,
         private readonly store: KmsTenantProviderStore,
     ) {
-        this.tenantAllowances = {
-            files: parseTenantKmsFiles(
-                this.configService.get<string>(KMS_TENANT_FILES),
-            ),
-            awsDefaultCredentials:
-                this.configService.get<boolean>(
-                    KMS_TENANT_AWS_DEFAULT_CREDENTIALS,
-                ) === true,
-            refusedUrl: (url) => this.outboundUrlPolicy.refusedUrl(url),
-        };
         this.globalConfig = this.loadGlobalConfig();
     }
 
     /**
      * Validate a tenant configuration and resolve its placeholders, as
-     * loading the tenant's providers with this content would.
+     * loading the tenant's providers with this content would. Providers with
+     * a host-bound setting are left out, unresolved: they are blocked when
+     * loaded, and a write refuses them (hostBoundProviderIssues). The
+     * `defaultProvider` is kept also when it names one of them, so that a key
+     * chain created without a provider fails with the reason rather than
+     * landing in another provider.
      *
      * @throws BadRequestException when it is invalid, names a variable that
      * is unset or that a tenant configuration may not use, holds a
@@ -137,11 +142,19 @@ export class KmsConfigService {
             refuse,
         );
         if (identifiers) throw identifiers;
-        const resolved = parseResolvedKmsConfig(input, source, refuse);
-        const issues = findTenantKmsRestrictionIssues(
-            resolved,
-            this.tenantAllowances,
-        );
+        const { usable, blockedDefault } = withoutHostBoundProviders(input);
+        const parsed = parseResolvedKmsConfig(usable, source, refuse);
+        const resolved = blockedDefault
+            ? { ...parsed, defaultProvider: blockedDefault }
+            : parsed;
+        const issues = [
+            // As resolved: a placeholder may stand for an empty value, which
+            // would make an aws-kms provider use the backend's identity.
+            ...hostBoundProviderIssues(resolved),
+            ...findTenantKmsRestrictionIssues(resolved, (url) =>
+                this.outboundUrlPolicy.refusedUrl(url),
+            ),
+        ];
         if (issues.length > 0) {
             throw createValidationException(
                 issues,
@@ -254,8 +267,12 @@ export class KmsConfigService {
             return false;
         }
         try {
-            return !(await this.getProviders(tenantId)).some(
-                (candidate) => candidate.id === providerId,
+            const { config, blocked } = await this.getTenantSnapshot(tenantId);
+            return (
+                !blocked.has(providerId) &&
+                !config.providers.some(
+                    (candidate) => candidate.id === providerId,
+                )
             );
         } catch {
             // The tenant's providers do not load: its reason is the one to give.
@@ -295,10 +312,15 @@ export class KmsConfigService {
     async getTenantSnapshot(tenantId: string): Promise<{
         config: KmsConfig;
         file: KmsConfig | null;
+        blocked: ReadonlyMap<string, string>;
     }> {
         const snapshot = await this.tenantSnapshot(tenantId);
         if (!snapshot.config) throw snapshot.configError;
-        return { config: snapshot.config, file: snapshot.file };
+        return {
+            config: snapshot.config,
+            file: snapshot.file,
+            blocked: snapshot.blocked,
+        };
     }
 
     /**
@@ -347,6 +369,7 @@ export class KmsConfigService {
                 revision,
                 file,
                 hidden: [],
+                blocked: NONE_BLOCKED,
                 fileImportError,
                 configError: new BadRequestException(
                     fileImportMessage(tenantId, fileImportError),
@@ -354,28 +377,36 @@ export class KmsConfigService {
             };
         }
         if (file === null) {
-            return { revision, file, config: catalogue, hidden: [] };
-        }
-        const hidden = hiddenProviderIds(catalogue, file);
-        try {
             return {
                 revision,
                 file,
-                hidden,
-                config: combineKmsConfigs(
-                    catalogue,
-                    this.resolveTenantConfig(
-                        file,
-                        tenantKmsSource(tenantId),
-                        tenantId,
-                    ),
-                ),
+                config: catalogue,
+                hidden: [],
+                blocked: NONE_BLOCKED,
             };
+        }
+        const hidden = hiddenProviderIds(catalogue, file);
+        const blocked = new Map<string, string>();
+        for (const provider of file.providers) {
+            const message = kmsHostBoundProviderMessage(provider, tenantId);
+            if (message) blocked.set(provider.id, message);
+        }
+        try {
+            const config = combineKmsConfigs(
+                catalogue,
+                this.resolveTenantConfig(
+                    file,
+                    tenantKmsSource(tenantId),
+                    tenantId,
+                ),
+                blocked.keys(),
+            );
+            return { revision, file, hidden, blocked, config };
         } catch (err) {
             this.logger.warn(
                 `Failed to load the KMS providers of tenant '${tenantId}': ${reasonOf(err)}`,
             );
-            return { revision, file, hidden, configError: err };
+            return { revision, file, hidden, blocked, configError: err };
         }
     }
 
@@ -444,8 +475,13 @@ export class KmsConfigService {
             if (!snapshot.file) continue;
             for (const id of snapshot.hidden) {
                 this.logger.error(
-                    `Tenant '${tenantId}' has a KMS provider '${id}' of its own, and the global kms.json assigns it a provider with the same id. The tenant keeps its own provider and does not see the global one. Leave the tenant out of the global provider's tenants, or rename one of the two.`,
+                    snapshot.blocked.has(id)
+                        ? `Tenant '${tenantId}' still has its own KMS provider '${id}', which cannot be used since 11.0, and the global kms.json now assigns it a provider with the same id. Remove the tenant's own provider (DELETE or PUT /api/key-chain/providers/config, or the tenant's kms.json) so that the tenant's key chains on '${id}' use the global one.`
+                        : `Tenant '${tenantId}' has a KMS provider '${id}' of its own, and the global kms.json assigns it a provider with the same id. The tenant keeps its own provider and does not see the global one. Leave the tenant out of the global provider's tenants, or rename one of the two.`,
                 );
+            }
+            for (const [id, message] of snapshot.blocked) {
+                if (!snapshot.hidden.includes(id)) this.logger.error(message);
             }
             if (snapshot.configError) {
                 const err = snapshot.configError;
@@ -502,6 +538,42 @@ function defaultConfig(): KmsConfig {
     };
 }
 
+const NONE_BLOCKED: ReadonlyMap<string, string> = new Map();
+
+/**
+ * `input` without its providers that hold a host-bound setting, and the
+ * `defaultProvider` it names when that is one of them, which is left out too
+ * (the schema requires the default to be a provider). Unchanged when it holds
+ * none, or is no object with a list of providers.
+ */
+function withoutHostBoundProviders(input: unknown): {
+    usable: unknown;
+    blockedDefault?: string;
+} {
+    const config = input as Partial<KmsConfig> | null;
+    if (!Array.isArray(config?.providers)) return { usable: input };
+    const usable = config.providers.filter(
+        (provider) => !kmsHostBoundSetting(provider),
+    );
+    if (usable.length === config.providers.length) return { usable: input };
+    const blockedDefault = config.providers.some(
+        (provider) =>
+            provider?.id === config.defaultProvider &&
+            kmsHostBoundSetting(provider),
+    )
+        ? config.defaultProvider
+        : undefined;
+    const { defaultProvider, ...rest } = config;
+    return {
+        usable: {
+            ...rest,
+            ...(blockedDefault ? {} : { defaultProvider }),
+            providers: usable,
+        },
+        blockedDefault,
+    };
+}
+
 /** The message for a tenant whose `kms.json` could not be imported. */
 function fileImportMessage(tenantId: string, reason: string): string {
     return `The KMS providers of tenant '${tenantId}' could not be imported from its kms.json, so the tenant's key operations fail: ${reason}. Correct the file and restart, or set the providers with PUT /api/key-chain/providers/config (DELETE to go on without them).`;
@@ -538,12 +610,20 @@ export function hiddenProviderIds(
  * tenant's own provider stays and the catalogue provider is left out, so
  * that key chains never look up their keys in another provider. The
  * tenant's `defaultProvider` wins.
+ *
+ * @param blocked IDs of the tenant's own providers that cannot be used
+ * (host-bound settings): left out of `tenant`, they still hide a catalogue
+ * provider with their `id`.
  */
 export function combineKmsConfigs(
     catalogue: KmsConfig,
     tenant: KmsConfig,
+    blocked: Iterable<string> = [],
 ): KmsConfig {
-    const own = new Set((tenant.providers ?? []).map((p) => p.id));
+    const own = new Set([
+        ...(tenant.providers ?? []).map((p) => p.id),
+        ...blocked,
+    ]);
     return {
         defaultProvider: tenant.defaultProvider || catalogue.defaultProvider,
         providers: [

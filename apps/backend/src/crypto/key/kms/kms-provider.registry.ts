@@ -79,6 +79,7 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
             config: KmsConfig;
             adapters: Map<string, KmsAdapter>;
             defaultProviderId: string;
+            blocked: ReadonlyMap<string, string>;
         }
     >();
 
@@ -155,14 +156,13 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         providerId: string | undefined,
         tenantId: string,
     ): Promise<{ adapter: KmsAdapter; tenantFile: KmsConfig | null }> {
-        const { config, file } =
-            await this.kmsConfig.getTenantSnapshot(tenantId);
+        const snapshot = await this.kmsConfig.getTenantSnapshot(tenantId);
         return {
             adapter: this.adapterOf(
-                await this.getBundle(tenantId, config),
+                await this.getBundle(tenantId, snapshot),
                 providerId,
             ),
-            tenantFile: file,
+            tenantFile: snapshot.file,
         };
     }
 
@@ -208,11 +208,15 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
         bundle: {
             adapters: Map<string, KmsAdapter>;
             defaultProviderId: string;
+            blocked?: ReadonlyMap<string, string>;
         },
         providerId?: string,
     ): KmsAdapter {
         const id = providerId || bundle.defaultProviderId;
         const adapter = bundle.adapters.get(id);
+        // A tenant provider with a host-bound setting, stored before 11.0.
+        const blocked = adapter ? undefined : bundle.blocked?.get(id);
+        if (blocked) throw new BadRequestException(blocked);
         if (!adapter) {
             throw new BadRequestException(
                 `Unknown KMS provider '${id}'. Configured providers: ${[...bundle.adapters.keys()].join(", ")}`,
@@ -266,10 +270,14 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
 
     private async getBundle(
         tenantId?: string,
-        tenantConfig?: KmsConfig,
+        snapshot?: {
+            config: KmsConfig;
+            blocked: ReadonlyMap<string, string>;
+        },
     ): Promise<{
         adapters: Map<string, KmsAdapter>;
         defaultProviderId: string;
+        blocked?: ReadonlyMap<string, string>;
     }> {
         if (!tenantId) {
             return this.globalBundle;
@@ -277,14 +285,19 @@ export class KmsProviderRegistry implements OnModuleInit, OnModuleDestroy {
 
         // The configuration service hands out a new object when the tenant's
         // providers changed, also when another process wrote them.
-        const config =
-            tenantConfig ?? (await this.kmsConfig.getConfig(tenantId));
+        const { config, blocked } =
+            snapshot ?? (await this.kmsConfig.getTenantSnapshot(tenantId));
         const cached = this.tenantBundles.get(tenantId);
         if (cached?.config === config) {
             return cached;
         }
 
-        const bundle = { config, ...this.buildBundle(config, tenantId) };
+        const bundle = {
+            config,
+            ...this.buildBundle(config, tenantId),
+            // Tenant providers with a host-bound setting, stored before 11.0.
+            blocked,
+        };
         this.tenantBundles.set(tenantId, bundle);
         if (cached) this.retire(cached.adapters.values());
         return bundle;

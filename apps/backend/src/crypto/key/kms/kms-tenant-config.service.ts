@@ -7,6 +7,7 @@ import {
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
 } from "../../../platform/secrets/domain/secret-errors.js";
+import { createValidationException } from "../../../shared/common/zod/zod-schema.util.js";
 import {
     type KmsConfig,
     parseRawKmsConfig,
@@ -18,14 +19,10 @@ import {
 } from "./kms-config.service.js";
 import { kmsCredentialReferences } from "./kms-config-file.js";
 import {
-    assertNoNewKmsInstanceCredentials,
     assertNoNewKmsPlaceholders,
-    assertNoNewKmsServerFiles,
-    KmsInstanceCredentialsRefusedError,
     KmsPlaceholderRefusedError,
     KmsSecretDestinationChangedError,
     KmsSecretNotStoredError,
-    KmsServerFileRefusedError,
     redactKmsConfig,
     restoreKmsSecrets,
 } from "./kms-config-secrets.js";
@@ -35,7 +32,10 @@ import {
 } from "./kms-credential-references.js";
 import { KmsProviderRegistry } from "./kms-provider.registry.js";
 import { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
-import { KMS_TENANT_RESTRICTION_CODES } from "./kms-tenant-restrictions.js";
+import {
+    hostBoundProviderIssues,
+    KMS_TENANT_RESTRICTION_CODES,
+} from "./kms-tenant-restrictions.js";
 
 /** Why a tenant KMS configuration sent through the API is refused. */
 export interface RefusedKmsSetting {
@@ -50,13 +50,15 @@ export interface RefusedKmsSetting {
 export interface KmsTenantConfigWriter {
     /**
      * The operator, through a file of the tenant's configuration folder: it
-     * may bring in `${VAR}` placeholders and files of the backend's host,
-     * which the API refuses.
+     * may bring in `${VAR}` placeholders, which the API refuses.
      */
     operator?: boolean;
     /**
      * The one-time import of a tenant `kms.json`: written only while nothing
      * else wrote the tenant's configuration (KmsTenantProviderStore.replace).
+     * It stores a 10.x file as it is, also a provider with a host-bound
+     * setting, which then is blocked (KmsConfigService), so that nothing of
+     * the file is lost and the tenant's other providers keep working.
      */
     fileImport?: boolean;
 }
@@ -203,36 +205,32 @@ export class KmsTenantConfigService {
     }
 
     /**
-     * Why saveTenantConfig would refuse `config` for what only the operator
-     * may put into a tenant `kms.json`, or undefined: a new `${VAR}`
-     * placeholder, a kept one whose variable is unset or may not be used, a
-     * new file of the backend's host or one that is not listed, or an
-     * `aws-kms` provider without credentials, or a credential that is a
-     * secret reference the tenant's policy refuses or that reads the source of
-     * a secret of the tenant. For plans; says nothing about a configuration
-     * that is invalid in another way.
+     * Why saveTenantConfig would refuse `config` from a request, or
+     * undefined: a host-bound setting (hostBoundProviderIssues), a new
+     * `${VAR}` placeholder, a kept one whose variable is unset or may not be
+     * used, or a credential that is a secret reference the tenant's policy
+     * refuses or that reads the source of a secret of the tenant. For plans;
+     * says nothing about a configuration that is invalid in another way.
      */
     async refusedSetting(
         tenantId: string,
         config: unknown,
     ): Promise<RefusedKmsSetting | undefined> {
         try {
+            const hostBound = await this.hostBoundRefusal(tenantId, config);
+            if (hostBound)
+                return {
+                    code: "KMS_SETTING_REFUSED",
+                    message: hostBound.message,
+                };
             const stored = await this.getTenantConfig(tenantId);
             assertNoNewKmsPlaceholders(config as KmsConfig, stored);
-            assertNoNewKmsServerFiles(config as KmsConfig, stored);
-            assertNoNewKmsInstanceCredentials(config as KmsConfig, stored);
         } catch (error) {
             if (error instanceof KmsPlaceholderRefusedError) {
                 return {
                     code: "KMS_PLACEHOLDER_REFUSED",
                     message: error.message,
                 };
-            }
-            if (
-                error instanceof KmsServerFileRefusedError ||
-                error instanceof KmsInstanceCredentialsRefusedError
-            ) {
-                return { code: "KMS_SETTING_REFUSED", message: error.message };
             }
             return undefined;
         }
@@ -296,21 +294,64 @@ export class KmsTenantConfigService {
     }
 
     /**
-     * The refusal of a plan for a provider of `config` that takes the `id` of
-     * a provider of the catalogue the tenant can use, or undefined. For the
-     * plan of a folder's `kms.json`, which may hold what refusedSetting
-     * refuses for a request, as the operator's.
+     * The refusal of a plan of a folder's `kms.json`, which may hold
+     * placeholders refusedSetting refuses for a request, as the operator's:
+     * a host-bound setting, which only the global `kms.json` may hold, or a
+     * provider that takes the `id` of a provider of the catalogue the tenant
+     * can use. Undefined when neither.
      */
-    async takenProviderId(
+    async refusedFolderSetting(
         tenantId: string,
         config: unknown,
     ): Promise<RefusedKmsSetting | undefined> {
+        const hostBound = await this.hostBoundRefusal(tenantId, config);
+        if (hostBound)
+            return { code: "KMS_SETTING_REFUSED", message: hostBound.message };
         const message = await this.takenProviderIdRefusal(
             tenantId,
             config as Partial<KmsConfig> | null,
             true,
         );
         return message ? { code: "KMS_PROVIDER_ID_TAKEN", message } : undefined;
+    }
+
+    /**
+     * The `400` for providers of `config` with a host-bound setting that the
+     * stored configuration does not hold unchanged (hostBoundProviderIssues),
+     * or undefined. Every writer gets it, the operator through a tenant
+     * folder too; only the one-time import of a 10.x `kms.json` stores such
+     * a provider. Compared as stored: a whole `${NAME}` in a credential is
+     * stored as `${env:NAME}`.
+     */
+    private async hostBoundRefusal(
+        tenantId: string,
+        config: unknown,
+    ): Promise<{ message: string; exception: Error } | undefined> {
+        let normalized: unknown;
+        try {
+            normalized = kmsCredentialReferences(
+                config as KmsConfig,
+                "tenant KMS configuration",
+                { type: "tenant", tenantId },
+            );
+        } catch {
+            // An invalid reference or shape: the other checks report it
+            // with its own reason, not as a changed provider.
+            return undefined;
+        }
+        const issues = hostBoundProviderIssues(
+            normalized,
+            await this.getTenantConfig(tenantId),
+        );
+        if (issues.length === 0) return undefined;
+        const message = issues.map((issue) => issue.message).join("; ");
+        return {
+            message,
+            exception: createValidationException(
+                issues,
+                `tenant KMS configuration: ${message}`,
+            ),
+        };
     }
 
     /**
@@ -349,11 +390,11 @@ export class KmsTenantConfigService {
 
     /**
      * Write the tenant configuration sent through the API, by an update or a
-     * configuration bundle. It may keep the `${VAR}` placeholders and the
-     * files of the backend's host the stored configuration holds but not
-     * bring in new ones, nor an `aws-kms` provider without credentials (see
-     * assertNoNewKmsPlaceholders, assertNoNewKmsServerFiles,
-     * assertNoNewKmsInstanceCredentials), unless the operator writes it.
+     * configuration bundle. It may keep the `${VAR}` placeholders the stored
+     * configuration holds but not bring in new ones
+     * (assertNoNewKmsPlaceholders), unless the operator writes it. No writer
+     * but the one-time import of a 10.x `kms.json` may bring in a provider
+     * with a host-bound setting (hostBoundRefusal).
      * No provider may take the `id` of a provider of the catalogue the tenant
      * can use (takenProviderIdRefusal).
      *
@@ -372,18 +413,19 @@ export class KmsTenantConfigService {
             "tenant KMS configuration",
             { type: "tenant", tenantId },
         ) as KmsConfig;
+        if (!writer.fileImport) {
+            const hostBound = await this.hostBoundRefusal(
+                tenantId,
+                validatedConfig,
+            );
+            if (hostBound) throw hostBound.exception;
+        }
         if (!writer.operator) {
             try {
                 const stored = await this.getTenantConfig(tenantId);
                 assertNoNewKmsPlaceholders(validatedConfig, stored);
-                assertNoNewKmsServerFiles(validatedConfig, stored);
-                assertNoNewKmsInstanceCredentials(validatedConfig, stored);
             } catch (error) {
-                if (
-                    error instanceof KmsPlaceholderRefusedError ||
-                    error instanceof KmsServerFileRefusedError ||
-                    error instanceof KmsInstanceCredentialsRefusedError
-                ) {
+                if (error instanceof KmsPlaceholderRefusedError) {
                     throw new BadRequestException(error.message);
                 }
                 throw error;

@@ -15,6 +15,7 @@ import { validateConfigDocument } from "@eudiplo/config-format/config-validator.
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
     kmsCatalogueIssues,
+    kmsTenantFileHostBoundIssues,
     kmsTenantFileTenantsIssues,
 } from "@eudiplo/config-format/kms-catalogue.js";
 import {
@@ -448,8 +449,14 @@ async function validateResourceFile(
     )
         return false;
     if (kind === "KmsConfig") {
-        // As the backend: only the global kms.json assigns providers.
-        const refused = kmsTenantFileTenantsIssues(specOf(resolved));
+        // As the backend: only the global kms.json assigns providers, and
+        // only it holds providers that use the backend's host or AWS
+        // identity. The backend keeps such a provider of a 10.x file it
+        // imports once, but its key chains fail until it is moved.
+        const refused = [
+            ...kmsTenantFileTenantsIssues(specOf(resolved)),
+            ...kmsTenantFileHostBoundIssues(specOf(resolved)),
+        ];
         for (const issue of refused)
             errors.push({
                 file: relativeFile,

@@ -58,9 +58,8 @@ test('keeps a rejected tenant KMS configuration in the editor and resets to the 
     });
   });
   await dialog.getByRole('button', { name: 'Apply Changes' }).click();
-  await expect(
-    page.getByText('Failed to save tenant KMS configuration: The KMS provider is not reachable.')
-  ).toBeVisible();
+  // The backend's reason is shown under the editor, not in a snackbar.
+  await expect(dialog.getByRole('alert')).toHaveText('The KMS provider is not reachable.');
   await expect(dialog).toBeVisible();
   await expect(editor.locator('.view-lines')).toContainText('tenant-db');
 
