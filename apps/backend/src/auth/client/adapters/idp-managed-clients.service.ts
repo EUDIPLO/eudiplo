@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
+import type { SecretFieldValue } from "../../../platform/secrets/domain/secret-field-value.js";
 import { ClientsProvider } from "../client.provider.js";
 import {
     type ClientData,
@@ -93,7 +94,7 @@ export class IdpManagedClientsProvider extends ClientsProvider {
     setClientSecret(
         _tenantId: string,
         _clientId: string,
-        _secret: string,
+        _secret: SecretFieldValue,
     ): Promise<void> {
         this.unsupported();
     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { statusListPublicationSecretUse } from "../../../auth/tenant/status-list-publication-target.js";
 import {
     KMS_CONFIG_KIND,
     KMS_CREDENTIAL_DESTINATIONS,
@@ -14,6 +15,9 @@ describe("SECRET_FIELDS", () => {
         const scope = { type: "tenant", tenantId: "acme" } as const;
         const used = [
             CLIENT_SECRET_FIELD,
+            statusListPublicationSecretUse("acme", {
+                endpoint: "https://s3.example",
+            }).field,
             upstreamClientSecretUse("acme", "https://idp.example").field,
             storedWebhookSecretUse(
                 { kind: "WebhookEndpoint", tenantId: "acme" },

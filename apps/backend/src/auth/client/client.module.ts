@@ -7,6 +7,15 @@ import {
     ConfigImportOrchestratorService,
     ImportPhase,
 } from "../../platform/config-import/config-import-orchestrator.service.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    type SecretUsage,
+} from "../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { AUTH_SETTINGS, type AuthSettings } from "../auth-settings.js";
 import { AuthSettingsModule } from "../auth-settings.module.js";
 import { IdpManagedClientsProvider } from "./adapters/idp-managed-clients.service.js";
@@ -26,6 +35,8 @@ export const clientsProvider: Provider = {
         getRepositoryToken(ClientEntity),
         ConfigImportService,
         ConfigImportOrchestratorService,
+        SECRET_FIELD_VALUES,
+        SECRET_USAGE,
     ],
     useFactory: (
         settings: AuthSettings,
@@ -33,13 +44,19 @@ export const clientsProvider: Provider = {
         repo: Repository<ClientEntity>,
         configImportService: ConfigImportService,
         configImportOrchestrator: ConfigImportOrchestratorService,
+        secretValues: SecretFieldValues,
+        secretUsage: SecretUsage,
     ): ClientsProvider => {
         const providers = {
             builtin: () =>
+                // Only the built-in authorization server checks logins
+                // itself, so only its clients can name a secret.
                 new InternalClientsProvider(
                     configService,
                     repo,
                     configImportService,
+                    secretValues,
+                    secretUsage,
                 ),
             keycloak: () =>
                 new KeycloakClientsProvider(
@@ -60,7 +77,11 @@ export const clientsProvider: Provider = {
 };
 
 @Module({
-    imports: [TypeOrmModule.forFeature([ClientEntity]), AuthSettingsModule],
+    imports: [
+        TypeOrmModule.forFeature([ClientEntity]),
+        AuthSettingsModule,
+        TenantSecretModule,
+    ],
     providers: [clientsProvider, ClientAccessService],
     exports: [CLIENTS_PROVIDER, ClientAccessService],
     controllers: [ClientController],

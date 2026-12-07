@@ -26,7 +26,7 @@ const crm: SecretResponseDto = {
 const vault = {
   id: 'billing',
   source: { type: 'vault', mount: 'kv', path: 'eudiplo/billing', key: 'token' },
-  uses: ['AttributeProvider:auth.config.value', 'Client:secret'],
+  uses: ['AttributeProvider:auth.config.value', 'Future:field' as never],
   destinations: null,
   allowAnyDestination: true,
 } as SecretResponseDto;
@@ -132,11 +132,8 @@ describe('SecretListComponent', () => {
       ]);
       expect(
         [...rows[0].querySelectorAll('.role-badge')].map((badge) => badge.textContent?.trim())
-        // A field that cannot name a secret yet says so, as its group in the form does.
-      ).toEqual([
-        'Attribute provider: API key',
-        'API client: client secret (cannot name a secret yet)',
-      ]);
+        // A field this client does not know cannot name a secret as far as it can tell, and says so.
+      ).toEqual(['Attribute provider: API key', 'Future:field (cannot name a secret yet)']);
       expect(
         rows[0].querySelector('.destinations .badge.status-warning')?.textContent?.trim()
       ).toBe('Any address');
@@ -160,7 +157,7 @@ describe('SecretListComponent', () => {
 
       type('webhook');
       expect(ids(page)).toEqual(['crm-key']);
-      type('client secret');
+      type('attribute provider');
       expect(ids(page)).toEqual(['billing']);
       type('nothing');
       expect(page.querySelector('.no-match')?.textContent).toContain(

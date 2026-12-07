@@ -31,6 +31,7 @@ import { openErrorSnackBar } from '../../../utils/error-snackbar';
 import { copyToClipboard } from '../../../utils/copy-to-clipboard';
 import { ApiClientService } from '../api-client.service';
 import { groupRoles, type RoleGroup, uniqueRoles } from '../../../services/role-groups';
+import { SECRET_ROLES } from '../../../secrets/secret.service';
 
 @Component({
   selector: 'app-client-show',
@@ -114,6 +115,16 @@ export class ClientShowComponent implements OnInit {
       'Client ID copied to clipboard',
       'Could not copy the client ID'
     );
+  }
+
+  /** The ID of the secret of the tenant that is the client's secret, if it names one. */
+  get namedSecret(): string | undefined {
+    return this.client?.secret?.secretRef;
+  }
+
+  /** Whether the caller may open the page of the secret the client names. */
+  get canOpenSecrets(): boolean {
+    return this.jwtService.hasRole(SECRET_ROLES);
   }
 
   /** Whether the signed-in caller may edit or delete the client. */

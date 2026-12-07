@@ -4370,7 +4370,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
           },
           "uses": {
             "minItems": 1,
-            "maxItems": 11,
+            "maxItems": 12,
             "type": "array",
             "items": {
               "type": "string",
@@ -4379,6 +4379,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                 "AttributeProvider:auth.config.value",
                 "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
                 "Client:secret",
+                "Tenant:statusListPublication.secretAccessKey",
                 "KmsConfig:providers.*.vaultToken",
                 "KmsConfig:providers.*.secretAccessKey",
                 "KmsConfig:providers.*.auth.token",
@@ -4388,7 +4389,7 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                 "KmsConfig:providers.*.authorizeAuthData.*.value"
               ]
             },
-            "description": "The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server or a credential of a KMS provider of the tenant names the secret as `{ \"secretRef\": \"<id>\" }` only when its field is listed; a client secret can be listed but cannot name a secret."
+            "description": "The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ \"secretRef\": \"<id>\" }` only when its field is listed. A secret that lists `Client:secret` can list no other field."
           },
           "destinations": {
             "anyOf": [
@@ -17880,9 +17881,28 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
             "description": "Unique client identifier."
           },
           "secret": {
-            "description": "Optional client secret for confidential clients.",
-            "type": "string",
-            "minLength": 1
+            "description": "Optional client secret for confidential clients. Without it, EUDIPLO generates one. `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead: each login reads its value. Its `uses` must list `Client:secret` and it must allow any destination, as the secret is sent nowhere. Only with the built-in authorization server; with Keycloak, which keeps its own copy of the secret, it is rejected with 400.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "secretRef": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                    "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                  }
+                },
+                "required": [
+                  "secretRef"
+                ],
+                "additionalProperties": false,
+                "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+              }
+            ]
           },
           "description": {
             "description": "Optional human-readable client description.",
@@ -27116,9 +27136,28 @@ export const CONFIG_SCHEMAS: Record<string, any>[] = [
                     "description": "Access key ID of the credentials that may write the objects."
                   },
                   "secretAccessKey": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference."
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "secretRef": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                            "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                          }
+                        },
+                        "required": [
+                          "secretRef"
+                        ],
+                        "additionalProperties": false,
+                        "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                      }
+                    ],
+                    "description": "Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference. `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written."
                   },
                   "publicBaseUrl": {
                     "description": "HTTPS URL under which the bucket's objects are publicly readable, so that `<publicBaseUrl>/<key>` serves an object. When set, status lists created afterwards carry URIs under it, and verifiers fetch their tokens from there. Lists created before keep their URI: the URI is part of every credential already issued.",

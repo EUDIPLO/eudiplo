@@ -143,20 +143,40 @@ describe('SecretCreateComponent', () => {
       [...page.querySelectorAll('mat-hint')].find((element) =>
         element.textContent?.includes('None of these fields can name a secret yet')
       );
+    // A field of a newer backend, which this client does not know.
+    const future = 'Future:field' as never;
+
+    component.form.controls.uses.setValue([future]);
+    fixture.detectChanges();
+    expect(component.selectedFieldLabels).toBe('Future:field (cannot name a secret yet)');
+    expect(hint()).toBeDefined();
+
+    component.form.controls.uses.setValue([future, webhook]);
+    fixture.detectChanges();
+    expect(component.selectedFieldLabels).toBe(
+      'Future:field (cannot name a secret yet), Webhook endpoint: API key'
+    );
+    expect(hint()).toBeUndefined();
+  });
+
+  it('says that a client secret needs Any address while only origins are allowed', async () => {
+    const { fixture, page, component } = await render(null, {});
+    const notice = () =>
+      [...page.querySelectorAll('.notice')].find((element) =>
+        element.textContent?.includes('sent to no address with an origin')
+      );
+
+    component.form.controls.uses.setValue([webhook]);
+    fixture.detectChanges();
+    expect(notice()).toBeUndefined();
 
     component.form.controls.uses.setValue(['Client:secret']);
     fixture.detectChanges();
-    expect(component.selectedFieldLabels).toBe(
-      'API client: client secret (cannot name a secret yet)'
-    );
-    expect(hint()).toBeDefined();
+    expect(notice()?.textContent).toContain('API client: client secret is');
 
-    component.form.controls.uses.setValue(['Client:secret', webhook]);
+    component.form.controls.destinationMode.setValue('any');
     fixture.detectChanges();
-    expect(component.selectedFieldLabels).toBe(
-      'API client: client secret (cannot name a secret yet), Webhook endpoint: API key'
-    );
-    expect(hint()).toBeUndefined();
+    expect(notice()).toBeUndefined();
   });
 
   it('creates a stored secret with a password field and opens its page', async () => {
@@ -624,7 +644,7 @@ describe('SecretCreateComponent', () => {
     const { page, component } = await renderEdit({ ...stored, usedBy: [] }, { replace });
     const confirm = vi.spyOn(window, 'confirm');
     expect(page.querySelector('.used-by')?.textContent).toContain(
-      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server or KMS provider.'
+      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server, KMS provider, API client or status list publication target.'
     );
 
     component.destinations.at(0).setValue('https://other.example');
@@ -756,19 +776,19 @@ describe('SecretCreateComponent', () => {
     expect(stored$().closest('mat-form-field')?.querySelector('.required-marker')).not.toBeNull();
   });
 
-  it('offers the fields that can name a secret first, and the others as not yet', async () => {
+  it('offers every field as one that can name a secret, without an empty group', async () => {
     const { fixture, component } = await render(null, {});
     expect(component.fieldGroups.map((group) => [group.label, group.fields.length])).toEqual([
-      ['Can name a secret', 10],
-      ['Cannot name a secret yet', 1],
+      ['Can name a secret', 12],
     ]);
-    expect(component.fieldGroups[0].fields.slice(0, 4)).toEqual([
+    expect(component.fieldGroups[0].fields.slice(0, 6)).toEqual([
       webhook,
       provider,
       'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+      'Client:secret',
+      'Tenant:statusListPublication.secretAccessKey',
       'KmsConfig:providers.*.vaultToken',
     ]);
-    expect(component.fieldGroups[1].fields).toEqual(['Client:secret']);
 
     fixture.debugElement.query(By.directive(MatSelect)).componentInstance.open();
     fixture.detectChanges();
@@ -777,11 +797,8 @@ describe('SecretCreateComponent', () => {
       group.querySelector('.mat-mdc-optgroup-label')?.textContent?.trim(),
       group.querySelectorAll('mat-option').length,
     ]);
-    expect(groups).toEqual([
-      ['Can name a secret', 10],
-      ['Cannot name a secret yet', 1],
-    ]);
-    // Every field stays selectable, also one that cannot name a secret yet.
+    expect(groups).toEqual([['Can name a secret', 12]]);
+    // Every field is selectable.
     expect(document.querySelectorAll('mat-option[aria-disabled="true"]')).toHaveLength(0);
     const client = [...document.querySelectorAll<HTMLElement>('mat-option')].find((option) =>
       option.textContent?.includes('Client:secret')

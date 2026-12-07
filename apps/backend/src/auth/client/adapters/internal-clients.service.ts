@@ -1,37 +1,133 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Injectable, OnApplicationBootstrap } from "@nestjs/common";
+import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import * as bcrypt from "bcrypt";
 import { IsNull, Repository } from "typeorm";
 import { ConfigImportService } from "../../../platform/config-import/config-import.service.js";
+import {
+    SecretMissingError,
+    SecretReferenceInvalidError,
+    SecretReferenceRefusedError,
+} from "../../../platform/secrets/domain/secret-errors.js";
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../../../platform/secrets/domain/secret-field-value.js";
+import type { SecretFieldValues } from "../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import type { SecretUsage } from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
+import type { SecretUser } from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../../../platform/secrets/tenant-secrets/domain/tenant-secret.js";
+import { assertSecretFieldValueAllowed } from "../../../platform/secrets/tenant-secrets/secret-field-request.js";
 import { Role } from "../../roles/role.enum.js";
+import { assertMayGrantRoles } from "../../roles/role-grants.js";
 import { ClientsProvider } from "../client.provider.js";
 import { nextTokensValidAfter } from "../domain/client-credentials.js";
 import {
     type ClientData,
     ClientIdTaken,
+    ClientSecretNamed,
     type CreatedClient,
+    TenantSecretsUnavailable,
 } from "../domain/client-data.js";
+import { clientSecretUse } from "../domain/client-secret-use.js";
 import { ClientEntity } from "../entities/client.entity.js";
 import type { CreateClient, UpdateClient } from "../schemas/client.schema.js";
 import { CreateClientSchema } from "../schemas/client.schema.js";
 
 const BCRYPT_ROUNDS = 10;
 
+/** A named secret the client may not use (any more), or that has no value. */
+function isRefusedSecret(error: unknown): boolean {
+    return (
+        error instanceof TenantSecretUnknown ||
+        error instanceof TenantSecretRefused ||
+        error instanceof SecretMissingError ||
+        error instanceof SecretReferenceRefusedError ||
+        error instanceof SecretReferenceInvalidError
+    );
+}
+
+/** The stored secret of a client: a hash, or the ID of a secret of the tenant. */
+type StoredSecret = Pick<ClientEntity, "secret" | "secretRef">;
+
 @Injectable()
 export class InternalClientsProvider
     extends ClientsProvider
     implements OnApplicationBootstrap
 {
+    private readonly logger = new Logger(InternalClientsProvider.name);
+
     constructor(
         private readonly configService: ConfigService,
         @InjectRepository(ClientEntity)
         private readonly repo: Repository<ClientEntity>,
         private readonly configImportService: ConfigImportService,
+        // Specs may pass neither: a client that names a secret is then
+        // refused, and no secret counts as used by a client.
+        private readonly secretValues?: SecretFieldValues,
+        secretUsage?: SecretUsage,
     ) {
         super();
+        secretUsage?.register((tenantId, secretId) =>
+            this.clientsNaming(tenantId, secretId),
+        );
+        // A replaced secret ends the tokens of the clients whose secret it
+        // is, as a rotation does.
+        secretUsage?.onReplaced(async (tenantId, secretId) => {
+            await this.repo.update(
+                { tenantId, secretRef: secretId },
+                { tokensValidAfter: new Date() },
+            );
+        });
+        secretUsage?.registerChangeGuard((tenantId, secretId, callerRoles) =>
+            this.assertMayChangeSecretOfClients(
+                tenantId,
+                secretId,
+                callerRoles,
+            ),
+        );
+    }
+
+    /**
+     * Whoever sets the value of a secret that is a client's secret can sign
+     * in as that client: changing it needs what creating such a client
+     * needs, the right to grant each of its roles.
+     *
+     * @throws ForbiddenException naming the roles the caller may not grant
+     */
+    private async assertMayChangeSecretOfClients(
+        tenantId: string,
+        secretId: string,
+        callerRoles: readonly string[],
+    ): Promise<void> {
+        const clients = await this.repo.find({
+            select: { clientId: true, roles: true },
+            where: { tenant: { id: tenantId }, secretRef: secretId },
+        });
+        assertMayGrantRoles(callerRoles, [
+            ...new Set(clients.flatMap((client) => client.roles)),
+        ]);
+    }
+
+    /** The clients of the tenant whose secret is the secret, for its `usedBy`. */
+    private async clientsNaming(
+        tenantId: string,
+        secretId: string,
+    ): Promise<SecretUser[]> {
+        const clients = await this.repo.find({
+            select: { clientId: true },
+            where: { tenant: { id: tenantId }, secretRef: secretId },
+        });
+        return clients.map((client) => ({
+            kind: "Client" as const,
+            id: client.clientId,
+            description: `client '${client.clientId}'`,
+        }));
     }
 
     async onApplicationBootstrap() {
@@ -85,6 +181,7 @@ export class InternalClientsProvider
                         clientId,
                     );
                     const credentials = await this.storedCredentials(
+                        tenantId,
                         previous,
                         (data as any).secret ?? randomBytes(32).toString("hex"),
                     );
@@ -151,12 +248,12 @@ export class InternalClientsProvider
     async addClient(
         tenantId: string,
         dto: CreateClient,
-        secret = dto.secret ?? randomBytes(32).toString("hex"),
     ): Promise<CreatedClient> {
+        const { secret = randomBytes(32).toString("hex"), ...fields } = dto;
         const existing = await this.clientOfTenant(tenantId, dto.clientId);
         const entity = await this.repo.save({
-            ...dto,
-            ...(await this.storedCredentials(existing, secret)),
+            ...fields,
+            ...(await this.storedCredentials(tenantId, existing, secret)),
             tenant: { id: tenantId },
         });
         return {
@@ -164,8 +261,9 @@ export class InternalClientsProvider
             description: entity.description,
             tenantId,
             roles: entity.roles,
-            // Return the plain secret only during creation (one-time view)
-            clientSecret: secret,
+            // Return the plain secret only during creation (one-time view);
+            // a named secret is the tenant's, which shows only its ID.
+            ...(isSecretRef(secret) ? { secret } : { clientSecret: secret }),
         };
     }
 
@@ -194,15 +292,21 @@ export class InternalClientsProvider
     }
 
     /**
-     * The hashed secret and `tokensValidAfter` to store for a client that
-     * gets `secret`, replacing `previous` (null for a new client).
+     * The stored secret and `tokensValidAfter` for a client of the tenant
+     * that gets `secret`, replacing `previous` (null for a new client): the
+     * hash of a value, or the ID of a secret of the tenant, which must be
+     * one the client may name (`Client:secret` in its `uses`, any
+     * destination).
+     *
+     * @throws BadRequestException for a secret the client may not name
      */
     private async storedCredentials(
+        tenantId: string,
         previous: ClientEntity | null,
-        secret: string,
-    ): Promise<Pick<ClientEntity, "secret" | "tokensValidAfter">> {
+        secret: SecretFieldValue,
+    ): Promise<StoredSecret & Pick<ClientEntity, "tokensValidAfter">> {
         return {
-            secret: await bcrypt.hash(secret, BCRYPT_ROUNDS),
+            ...(await this.storedSecret(tenantId, secret)),
             tokensValidAfter: nextTokensValidAfter(
                 previous,
                 await InternalClientsProvider.hasSecret(previous, secret),
@@ -210,11 +314,36 @@ export class InternalClientsProvider
         };
     }
 
+    private async storedSecret(
+        tenantId: string,
+        secret: SecretFieldValue,
+    ): Promise<StoredSecret> {
+        if (!isSecretRef(secret))
+            return {
+                secret: await bcrypt.hash(secret, BCRYPT_ROUNDS),
+                secretRef: null,
+            };
+        if (!this.secretValues) throw new TenantSecretsUnavailable();
+        await assertSecretFieldValueAllowed(
+            this.secretValues,
+            secret,
+            clientSecretUse(tenantId),
+            "secret",
+        );
+        return { secret: null, secretRef: secret.secretRef };
+    }
+
+    /** Whether the client has this secret: the same value, or the same named secret. */
     private static async hasSecret(
         client: ClientEntity | null,
-        secret: string,
+        secret: SecretFieldValue,
     ): Promise<boolean> {
-        return !!client?.secret && bcrypt.compare(secret, client.secret);
+        if (isSecretRef(secret)) return client?.secretRef === secret.secretRef;
+        return (
+            !client?.secretRef &&
+            !!client?.secret &&
+            bcrypt.compare(secret, client.secret)
+        );
     }
 
     private toClientData(
@@ -228,6 +357,9 @@ export class InternalClientsProvider
             roles: client.roles,
             allowedPresentationConfigs: client.allowedPresentationConfigs,
             allowedIssuanceConfigs: client.allowedIssuanceConfigs,
+            ...(client.secretRef
+                ? { secret: { secretRef: client.secretRef } }
+                : {}),
         };
     }
 
@@ -240,6 +372,7 @@ export class InternalClientsProvider
     async rotateClientSecret(
         tenantId: string | null,
         clientId: string,
+        { replaceNamed = false }: { replaceNamed?: boolean } = {},
     ): Promise<string> {
         // Build query - if tenantId is null, allow cross-tenant access (for tenant managers)
         const whereClause: { clientId: string; tenant?: { id: string } } = {
@@ -250,12 +383,15 @@ export class InternalClientsProvider
         }
 
         const client = await this.repo.findOneByOrFail(whereClause);
+        if (client.secretRef && !replaceNamed)
+            throw new ClientSecretNamed(clientId, client.secretRef);
         const newSecret = randomBytes(32).toString("hex");
         const hashedSecret = await bcrypt.hash(newSecret, BCRYPT_ROUNDS);
         await this.repo.update(
             { clientId },
             {
                 secret: hashedSecret,
+                secretRef: null,
                 tokensValidAfter: nextTokensValidAfter(client, false),
             },
         );
@@ -265,21 +401,24 @@ export class InternalClientsProvider
     async setClientSecret(
         tenantId: string,
         clientId: string,
-        secret: string,
+        secret: SecretFieldValue,
     ): Promise<void> {
         const client = await this.repo.findOneByOrFail({
             clientId,
             tenant: { id: tenantId },
         });
         // Setting the stored secret again, as a bundle apply with a literal
-        // secret does, keeps the tokens issued with it.
+        // secret or the same named secret does, keeps the tokens issued with
+        // it. A named secret is checked again all the same.
+        if (isSecretRef(secret)) await this.storedSecret(tenantId, secret);
         if (await InternalClientsProvider.hasSecret(client, secret)) {
             return;
         }
+        const stored = await this.storedSecret(tenantId, secret);
         await this.repo.update(
             { clientId, tenant: { id: tenantId } },
             {
-                secret: await bcrypt.hash(secret, BCRYPT_ROUNDS),
+                ...stored,
                 tokensValidAfter: nextTokensValidAfter(client, false),
             },
         );
@@ -305,12 +444,50 @@ export class InternalClientsProvider
         clientSecret: string,
     ): Promise<ClientData | null> {
         const client = await this.repo.findOne({ where: { clientId } });
-        if (!client?.secret) {
-            return null;
-        }
-        const isValid = await bcrypt.compare(clientSecret, client.secret);
+        const isValid = client?.secretRef
+            ? await this.matchesNamedSecret(client, clientSecret)
+            : !!client?.secret &&
+              (await bcrypt.compare(clientSecret, client.secret));
         // The token names the credentials checked here, so a secret change
         // after this read still ends it.
-        return isValid ? this.toCredentialData(client) : null;
+        return isValid && client ? this.toCredentialData(client) : null;
+    }
+
+    /**
+     * Whether `given` is the value of the secret of the tenant that the
+     * client names, read now, so a replaced secret takes effect at the next
+     * login. A secret that is missing, refused for the field or without a
+     * value fails the login; the log names the secret, never a value. A
+     * source that cannot be read fails the request.
+     */
+    private async matchesNamedSecret(
+        client: ClientEntity,
+        given: string,
+    ): Promise<boolean> {
+        const secretRef = client.secretRef!;
+        if (!this.secretValues || !client.tenantId) return false;
+        let expected: string;
+        try {
+            expected = (
+                await this.secretValues.valueOf(
+                    { secretRef },
+                    clientSecretUse(client.tenantId),
+                )
+            ).reveal();
+        } catch (error) {
+            // A source that cannot be reached is no refusal: it fails the
+            // request instead of answering as for a wrong secret.
+            if (!isRefusedSecret(error)) throw error;
+            this.logger.warn(
+                `[${client.tenantId}] Login of client '${client.clientId}' refused: its secret '${secretRef}' cannot be used (${(error as Error).message})`,
+            );
+            return false;
+        }
+        // Digests of equal length, so the comparison takes the same time
+        // whatever the lengths.
+        return timingSafeEqual(
+            createHash("sha256").update(given).digest(),
+            createHash("sha256").update(expected).digest(),
+        );
     }
 }

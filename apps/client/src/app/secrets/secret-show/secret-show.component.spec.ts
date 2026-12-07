@@ -47,6 +47,16 @@ const kms = {
   id: 'vault',
   description: "KMS provider 'vault'",
 } as const;
+const apiClient = {
+  kind: 'Client',
+  id: 'billing',
+  description: "client 'billing'",
+} as const;
+const publication = {
+  kind: 'Tenant',
+  id: 'acme',
+  description: 'the status list publication target',
+} as const;
 
 async function render(
   service: Partial<SecretService>,
@@ -261,7 +271,7 @@ describe('SecretShowComponent', () => {
 
   it('marks a field that cannot name a secret yet', async () => {
     const { page } = await render({
-      getById: vi.fn().mockResolvedValue({ ...crm, uses: [crm.uses[0], 'Client:secret'] }),
+      getById: vi.fn().mockResolvedValue({ ...crm, uses: [crm.uses[0], 'Future:field'] }),
     });
     const items = [...page.querySelectorAll('.field-list:not(.used-by) li')];
     expect(items[0].querySelector('.badge')).toBeNull();
@@ -358,7 +368,10 @@ describe('SecretShowComponent', () => {
   });
   it('links the entries that name the secret to their pages, or says that none does', async () => {
     const used = await render({
-      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream, kms] }),
+      getById: vi.fn().mockResolvedValue({
+        ...crm,
+        usedBy: [shop, registry, upstream, kms, apiClient, publication],
+      }),
     });
     expect(
       [...used.page.querySelectorAll('ul.used-by li a')].map((link) => [
@@ -370,6 +383,8 @@ describe('SecretShowComponent', () => {
       ["attribute provider 'registry'", '/attribute-providers/registry'],
       ["authorization server 'login'", '/issuance-config'],
       ["KMS provider 'vault'", '/kms'],
+      ["client 'billing'", '/clients/billing'],
+      ['the status list publication target', '/status-list-config'],
     ]);
     TestBed.resetTestingModule();
 
@@ -377,18 +392,18 @@ describe('SecretShowComponent', () => {
     const later = await render({
       getById: vi.fn().mockResolvedValue({
         ...crm,
-        usedBy: [{ kind: 'Client', id: 'x', description: "client 'x'" }],
+        usedBy: [{ kind: 'Future', id: 'x', description: "future 'x'" }],
       }),
     });
     const entry = later.page.querySelector('ul.used-by li');
-    expect(entry?.textContent?.trim()).toBe("client 'x'");
+    expect(entry?.textContent?.trim()).toBe("future 'x'");
     expect(entry?.querySelector('a')).toBeNull();
     expect(later.fixture.componentInstance.inUse).toBe(true);
     TestBed.resetTestingModule();
 
     const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
     expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
-      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server or KMS provider.'
+      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server, KMS provider, API client or status list publication target.'
     );
   });
 
@@ -452,5 +467,37 @@ describe('SecretShowComponent', () => {
     grantRoles(['secrets:manage', 'keys:export']);
     const exporter = await render({ getById: getById() });
     expect(link(exporter.page)).toBe('/kms');
+  });
+
+  it('links an API client and the status list publication target only with the roles of their pages', async () => {
+    const entries = (page: HTMLElement) =>
+      [...page.querySelectorAll('ul.used-by li')].map((li) => [
+        li.textContent?.trim(),
+        li.querySelector('a')?.getAttribute('href') ?? null,
+      ]);
+    const getById = () => vi.fn().mockResolvedValue({ ...crm, usedBy: [apiClient, publication] });
+
+    grantRoles(['secrets:manage']);
+    const plain = await render({ getById: getById() });
+    expect(entries(plain.page)).toEqual([
+      ["client 'billing'", null],
+      ['the status list publication target', null],
+    ]);
+    TestBed.resetTestingModule();
+
+    grantRoles(['secrets:manage', 'clients:manage']);
+    const clients = await render({ getById: getById() });
+    expect(entries(clients.page)).toEqual([
+      ["client 'billing'", '/clients/billing'],
+      ['the status list publication target', null],
+    ]);
+    TestBed.resetTestingModule();
+
+    grantRoles(['secrets:manage', 'issuance:read']);
+    const issuer = await render({ getById: getById() });
+    expect(entries(issuer.page)).toEqual([
+      ["client 'billing'", null],
+      ['the status list publication target', '/status-list-config'],
+    ]);
   });
 });

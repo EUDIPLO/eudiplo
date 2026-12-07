@@ -1,5 +1,5 @@
 import { cborDecode, cborEncode, DateOnly } from "@owf/cose";
-import { DeviceResponse, Verifier } from "@owf/mdoc";
+import { DeviceResponse, VerificationError, Verifier } from "@owf/mdoc";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CertificatePathLimitExceeded } from "../../../../shared/utils/certificate-path.util.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
@@ -727,6 +727,55 @@ describe("classifyVerificationError", () => {
                     `Could not fetch either a JWT or CWT as status list. Failed to fetch status list from https://status.example/1: ${tlsError}`,
                 ),
             ).toBe("trust_list_unavailable");
+        },
+    );
+
+    it.each([
+        {
+            type: "statusListEntryNotValid" as const,
+            uri: "https://status.example/1",
+            idx: 5,
+            status: 1,
+            expected: "credential_revoked",
+        },
+        {
+            type: "statusListEntryNotValid" as const,
+            uri: "https://status.example/1",
+            idx: 5,
+            status: 2,
+            expected: "credential_suspended",
+        },
+        {
+            type: "statusListEntryNotValid" as const,
+            uri: "https://status.example/1",
+            idx: 5,
+            status: 3,
+            expected: "verification_error",
+        },
+        {
+            type: "identifierListEntryRevoked" as const,
+            uri: "https://status.example/ids",
+            id: new Uint8Array([1, 2, 3]),
+            expected: "credential_revoked",
+        },
+    ])(
+        "classifies an mDOC its list refuses ($type) as $expected, not as an unavailable trust list",
+        ({ expected, ...result }) => {
+            const reason = `Verifying the status list ${result.uri} failed: revoked`;
+            const error = new VerificationError(reason, {
+                status: "FAILED",
+                category: "ISSUER_AUTH",
+                check: "Status information must be valid",
+                reason,
+                result,
+            });
+            expect(
+                (
+                    MdocverifierService.prototype as unknown as {
+                        classifyVerificationError(e: unknown): string;
+                    }
+                ).classifyVerificationError(error),
+            ).toBe(expected);
         },
     );
 

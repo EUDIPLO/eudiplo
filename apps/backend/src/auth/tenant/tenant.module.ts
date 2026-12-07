@@ -1,3 +1,4 @@
+import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
@@ -24,6 +25,7 @@ import { TenantService } from "./tenant.service.js";
         ClientModule,
         CryptoModule,
         SecretsModule,
+        TenantSecretModule,
         OutboundUrlPolicyModule,
     ],
     providers: [

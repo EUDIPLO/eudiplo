@@ -63,9 +63,28 @@
           "description": "Unique client identifier."
         },
         "secret": {
-          "description": "Optional client secret for confidential clients.",
-          "type": "string",
-          "minLength": 1
+          "description": "Optional client secret for confidential clients. Without it, EUDIPLO generates one. `{ \"secretRef\": \"<id>\" }` names a secret of the tenant instead: each login reads its value. Its `uses` must list `Client:secret` and it must allow any destination, as the secret is sent nowhere. Only with the built-in authorization server; with Keycloak, which keeps its own copy of the secret, it is rejected with 400.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "properties": {
+                "secretRef": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                  "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                }
+              },
+              "required": [
+                "secretRef"
+              ],
+              "additionalProperties": false,
+              "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+            }
+          ]
         },
         "description": {
           "description": "Optional human-readable client description.",

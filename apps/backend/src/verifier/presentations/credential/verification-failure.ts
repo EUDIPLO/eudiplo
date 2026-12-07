@@ -21,7 +21,35 @@ export type VerificationFailureType =
     | "trust_list_unavailable"
     | "certificate_expired"
     | "x5c_missing"
+    | "credential_revoked"
+    | "credential_suspended"
     | "verification_error";
+
+// Kept apart from issuer/status-list/domain/status-value.ts so that the
+// verifier does not depend on the issuer.
+/** Token Status List status `0x01` (INVALID): revoked. */
+const STATUS_INVALID = 1;
+/** Token Status List status `0x02` (SUSPENDED). */
+const STATUS_SUSPENDED = 2;
+
+/**
+ * Failure type of a credential whose status list entry is not Valid:
+ * `credential_revoked` for INVALID (`0x01`), which the relying party should
+ * treat as final, `credential_suspended` for SUSPENDED (`0x02`), which may
+ * become Valid again, and `verification_error` for the application-specific
+ * and unassigned values, whose meaning EUDIPLO does not know (Token Status
+ * List Section 7.1).
+ */
+export function statusFailureType(status: number): VerificationFailureType {
+    switch (status) {
+        case STATUS_INVALID:
+            return "credential_revoked";
+        case STATUS_SUSPENDED:
+            return "credential_suspended";
+        default:
+            return "verification_error";
+    }
+}
 
 /**
  * Map a {@link ChainValidationResult.error} code to a stable failure type.
@@ -69,6 +97,10 @@ export function shortVerificationMessage(
             return "The credential issuer certificate is expired or not yet valid.";
         case "x5c_missing":
             return "The credential is missing its issuer certificate chain.";
+        case "credential_revoked":
+            return "The credential has been revoked.";
+        case "credential_suspended":
+            return "The credential is suspended.";
         default:
             return "The credential could not be verified.";
     }

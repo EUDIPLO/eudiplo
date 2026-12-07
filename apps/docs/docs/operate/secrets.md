@@ -109,9 +109,12 @@ can name one, or delete the secret.
 ## Use a secret in a field
 
 The API key of a webhook endpoint or an attribute provider, the upstream
-client secret of a chained authorization server, and the credentials of the
-tenant's own [KMS providers](kms.md#credentials-that-name-a-secret) can name
-a secret:
+client secret of a chained authorization server, the credentials of the
+tenant's own [KMS providers](kms.md#credentials-that-name-a-secret), the
+secret of an [API client](tenants-and-access.md#api-clients-with-least-privilege) of the built-in
+authorization server and the secret access key of the
+[status list publication target](../issuance/revocation.md#publish-status-lists-outside-eudiplo) can
+name a secret:
 
 ```json
 {
@@ -134,6 +137,8 @@ a secret:
 | KMS configuration of the tenant: `secretAccessKey` (`aws-kms`) | `KmsConfig:providers.*.secretAccessKey` |
 | KMS configuration of the tenant: `auth.token`, `auth.clientSecret` (`http`) | `KmsConfig:providers.*.auth.token`, `KmsConfig:providers.*.auth.clientSecret` |
 | KMS configuration of the tenant: `clientSecret`, `sad`, `authorizeAuthData[].value` (`csc`) | `KmsConfig:providers.*.clientSecret`, `KmsConfig:providers.*.sad`, `KmsConfig:providers.*.authorizeAuthData.*.value` |
+| API client (`secret`) | `Client:secret` |
+| Status list publication target (`statusListPublication.secretAccessKey` of the tenant) | `Tenant:statusListPublication.secretAccessKey` |
 
 - The secret must be one of the same tenant whose `uses` list the field, and
   the origin of the entry's `url` must be one of its `destinations`. For an
@@ -144,16 +149,22 @@ a secret:
   `auth.tokenUrl` or `tokenUrl`), and for `aws-kms` the regional endpoint
   `https://kms.<region>.amazonaws.com`. A tenant cannot add a `pkcs11`
   provider (only the global `kms.json` holds one), so a PKCS#11 `pin` cannot
-  name a secret.
+  name a secret. For the status list publication key it is the origin of
+  `endpoint`. A client secret is sent nowhere: EUDIPLO compares it with the
+  secret a client sends to the token endpoint. It has no origin, so only a
+  secret with `allowAnyDestination` can be named there.
 - A secret with `"allowAnyDestination": true` instead of `destinations` goes
   to any address the outbound URL policy allows. Whoever may write a field
   that names the secret then decides where its value is sent, so use it only
   for a value all of them may know.
 - EUDIPLO checks this when the entry is created or changed, also when only
-  its `url` or `upstream.issuer` changes, and answers `400` with the reason. It checks again each
+  its `url`, `upstream.issuer` or `endpoint` changes, and answers `400` with the reason. It checks again each
   time it sends a request, together with the secret policy for a secret that
   is read from a source; a request whose secret is refused or has no value is
   not sent ([when a value is read](secret-references.md#when-a-value-is-read)).
+  A client secret is checked again at each login: a login whose secret is
+  refused, missing or cannot be read fails with `401`, and the log names the
+  secret, never a value.
 - Responses and the audit log show `{ "secretRef": "…" }` as written. It is no
   secret.
 - Whoever may write the entry chooses among the secrets whose `uses` list
@@ -161,11 +172,31 @@ a secret:
   Listing secrets needs `secrets:manage` too, so tell the people who
   configure these fields the ID to use. A refused `secretRef` is answered with
   the reason, which names the origins the secret allows.
+- The private key `d` of a key chain takes no secret. Name it with a
+  [key reference](secret-references.md#a-tenants-keys)
+  (`EUDIPLO_<TENANT>__KEY_…` or `<mount>/eudiplo/<tenant>/keys/`) instead:
+  `d` is read once, when the key chain is imported, so a secret's `uses`,
+  `destinations`, `usedBy` and a replaced value would not apply to it, and a
+  stored secret would keep a second copy of the private key.
 - A webhook defined in a session request cannot name a secret, nor can a
   provider of the global `kms.json`, which belongs to the instance: the
   backend does not start with one, and `eudiplo config validate` reports it.
-- An API client secret can be listed in `uses`, but that field cannot name a
-  secret.
+- A client secret can name a secret only with the built-in authorization
+  server, which checks the logins itself. Whoever sets the value of such a
+  secret can sign in as the client, so replacing it, through
+  `PUT /api/secrets/{id}` or a bundle, also needs the right to grant each of
+  the client's roles (`403` otherwise). With Keycloak, which keeps its own
+  copy of the secret, `POST /api/client` answers `400` and a plan blocks the
+  client document (`NAMED_SECRET_REFUSED`). A client that names a secret
+  stores no secret of its own: each login reads the secret's value, so a
+  replaced value takes effect at the next login. Replacing the secret in
+  EUDIPLO also ends the tokens the client has, as a rotation does; a value
+  that changes in its `env` or `vault` source does not, and those tokens
+  stay valid until they expire. A secret that lists `Client:secret` can list
+  no other field (`400` otherwise): it allows any destination, so another
+  field could send the value wherever whoever writes that field chooses. `POST /api/client/{id}/rotate-secret` answers
+  `409` for such a client: replace the secret's value instead, or apply a
+  client document with another `secret` (`!generate` too).
 - A configuration file or bundle holds the `secretRef` in the entry and the
   secret as a document of its own
   ([secrets in files and bundles](#secrets-in-files-and-bundles)). A plan
@@ -179,9 +210,12 @@ A secret is a configuration document of kind `Secret`
 ([bundle format](../reference/config-bundle-format.md)): a file in
 `<tenant>/secrets/` of a [tenant folder](configuration-as-code.md), and a
 document of an export or bundle. Its `spec` has the fields of the request
-above. Secrets are applied before the KMS configuration, webhook endpoints,
-attribute providers and issuance configuration, so one bundle or folder can
-define a secret and name it.
+above. Secrets are applied before the KMS configuration, clients, webhook
+endpoints, attribute providers and issuance configuration, so one bundle or
+folder can define a secret and name it. The tenant settings (`info.json`)
+come first of all: a status list publication key there may name a secret
+that the same bundle or folder brings, which is checked when it is applied
+and at the first push; a secret the tenant already has is checked at once.
 
 ```json
 {
@@ -243,12 +277,14 @@ define a secret and name it.
 `GET /api/secrets` and `GET /api/secrets/{id}` return the source, `uses`,
 `destinations`, `allowAnyDestination` and, for a stored value, when it was
 last written (`valueUpdatedAt`). `GET /api/secrets/{id}` also lists the
-webhook endpoints, attribute providers, authorization servers and KMS
-providers that name the secret (`usedBy`), each with its `kind`
-(`WebhookEndpoint`, `AttributeProvider`, `IssuanceConfig` or `KmsConfig`;
+webhook endpoints, attribute providers, authorization servers, KMS
+providers, clients and the status list publication target that name the
+secret (`usedBy`), each with its `kind` (`WebhookEndpoint`,
+`AttributeProvider`, `IssuanceConfig`, `KmsConfig`, `Client` or `Tenant`;
 later releases may add kinds), its `id` and a `description`. For
 `IssuanceConfig`, `id` is the ID of the authorization server, for
-`KmsConfig` the ID of the KMS provider.
+`KmsConfig` the ID of the KMS provider, for `Client` the client ID and for
+`Tenant` (the publication target) the tenant's ID.
 Changing `uses` or `destinations` is not refused while they name it: an entry
 the secret no longer allows stops sending its requests. A value is never returned, by any request, and the
 [audit log](logging.md#audit-log) records that a value was replaced, never the

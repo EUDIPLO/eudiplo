@@ -115,10 +115,15 @@ export class TenantSecretController {
     @ApiOperation({
         summary: "Replace a secret",
         description:
-            "Replaces the secret; fields that are left out are removed. For a `stored` source, leaving out `source.value` keeps the stored value, unless the request adds a field to `uses` or lets the value go to another origin: then the value must be sent again (400). Requires the `secrets:manage` role.",
+            "Replaces the secret; fields that are left out are removed. For a `stored` source, leaving out `source.value` keeps the stored value, unless the request adds a field to `uses` or lets the value go to another origin: then the value must be sent again (400). Requires the `secrets:manage` role, and for a secret that is the secret of a client the right to grant each of the client's roles (403 otherwise): whoever sets its value can sign in as the client.",
     })
     @ApiResponse({ status: 200, type: SecretResponseDto })
     @ApiResponse({ status: 400, description: REFUSED })
+    @ApiResponse({
+        status: 403,
+        description:
+            "The secret is the secret of a client with a role the caller may not grant",
+    })
     @ApiResponse({ status: 404, description: "Secret not found" })
     @ApiResponse({
         status: 409,

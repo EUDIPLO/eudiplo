@@ -62,6 +62,8 @@ import {
   type Secret,
   SECRET_ID_PATTERN,
   secretIdRouteValidator,
+  clientSecretAloneValidator,
+  FIELDS_WITHOUT_ORIGIN,
   type SecretField,
   secretFieldLabel,
   secretFieldText,
@@ -181,7 +183,7 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
     }),
     uses: new FormControl<SecretField[]>([], {
       nonNullable: true,
-      validators: [Validators.required],
+      validators: [Validators.required, clientSecretAloneValidator],
     }),
     /** Only the listed origins, or any address (`allowAnyDestination`). */
     destinationMode: new FormControl<'origins' | 'any'>('origins', { nonNullable: true }),
@@ -282,6 +284,14 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   /** Whether the value may go to any address, which the form warns about. */
   get allowsAnyDestination(): boolean {
     return this.form.controls.destinationMode.value === 'any';
+  }
+
+  /** The chosen fields whose value goes to no origin, such as a client secret, by their labels. */
+  get fieldsWithoutOrigin(): string {
+    return (this.form.controls.uses.value ?? [])
+      .filter((field) => (FIELDS_WITHOUT_ORIGIN as readonly string[]).includes(field))
+      .map((field) => secretFieldLabel(field))
+      .join(', ');
   }
 
   get destinations(): FormArray<FormControl<string>> {

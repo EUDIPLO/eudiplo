@@ -171,12 +171,24 @@ export class ClientListComponent extends BaseAsyncListComponent<ClientEntity> {
   }
 
   /**
+   * Why Rotate is locked for the client, or empty when it is not: the caller may not manage the
+   * client, or the client names a secret of the tenant, which EUDIPLO does not generate.
+   */
+  rotateDeniedHint(client: ClientEntity): string {
+    if (!this.canManage(client)) return this.manageDeniedHint;
+    const named = client.secret?.secretRef;
+    return named
+      ? `This client's secret is the secret "${named}" of the tenant: replace that secret's value instead`
+      : '';
+  }
+
+  /**
    * Rotate (regenerate) a client's secret.
    * Shows the new secret in a dialog for one-time viewing.
    */
   async rotateSecret(client: ClientEntity): Promise<void> {
     // Rotate stays focusable on a locked row (disabledInteractive), so it checks again here.
-    if (!this.canManage(client)) {
+    if (this.rotateDeniedHint(client)) {
       return;
     }
     if (!confirm(clientRotateConfirmation(client.clientId, this.apiService.getClientId()))) {

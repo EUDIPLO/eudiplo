@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { STATUS_LIST_PUBLICATION_SECRET_FIELD } from "@eudiplo/config-format/secret-fields.js";
 import { BadRequestException } from "@nestjs/common";
-import type { SecretReferences } from "../../platform/secrets/application/secret-references.js";
+import { isSecretRef } from "../../platform/secrets/domain/secret-field-value.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
-import { assertSecretFieldAllowed } from "../../platform/secrets/secret-reference-request.js";
+import type { SecretFieldValues } from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { assertSecretFieldValueAllowed } from "../../platform/secrets/tenant-secrets/secret-field-request.js";
 import {
     REDACTED_SECRET,
     SecretNotStoredError,
@@ -34,26 +35,34 @@ export function statusListPublicationSecretUse(
 /**
  * Checks a publication target before it is stored: the endpoint against the
  * outbound URL policy (without resolving its host; every connection checks
- * the address again), and a secret reference against the secret policy.
+ * the address again), a secret reference against the secret policy, and a
+ * secret of the tenant it names against the secret's `uses` and
+ * `destinations`.
  *
+ * @param options.later Secrets that are stored after the target, as those of
+ * a configuration folder or bundle that also brings the `info.json`: a
+ * target that names one passes while the tenant does not have it yet. Every
+ * push checks it again.
  * @throws BadRequestException naming the field and the reason
  */
 export async function assertStatusListPublicationTarget(
-    secrets: SecretReferences,
+    secrets: SecretFieldValues,
     outbound: Pick<OutboundUrlPolicyService, "refusedUrl">,
     tenantId: string,
     target: StatusListPublication,
     path = "statusListPublication",
+    options: { later?: (secretId: string) => boolean } = {},
 ): Promise<void> {
     const refused = outbound.refusedUrl(target.endpoint);
     if (refused) throw new BadRequestException(`${path}.endpoint: ${refused}`);
     if (target.secretAccessKey === REDACTED_SECRET)
         throw new SecretNotStoredError(`${path}.secretAccessKey`);
-    await assertSecretFieldAllowed(
+    await assertSecretFieldValueAllowed(
         secrets,
         target.secretAccessKey,
         statusListPublicationSecretUse(tenantId, target),
         `${path}.secretAccessKey`,
+        options,
     );
 }
 
@@ -88,15 +97,23 @@ export function restoreStatusListPublicationSecret(
 
 /**
  * The target for a response or audit entry: a literal secret redacted, a
- * secret reference (no secret) shown.
+ * secret reference and the ID of a secret of the tenant (no secret) shown.
  */
 export function redactStatusListPublication(
     target: StatusListPublication,
     shown: (value: string) => boolean,
 ): StatusListPublication {
-    return shown(target.secretAccessKey)
+    return isSecretRef(target.secretAccessKey) || shown(target.secretAccessKey)
         ? target
         : { ...target, secretAccessKey: REDACTED_SECRET };
+}
+
+/** The ID of the secret of the tenant that the target names, if any. */
+export function statusListPublicationSecretRef(
+    target: Pick<StatusListPublication, "secretAccessKey"> | null | undefined,
+): string | undefined {
+    const value = target?.secretAccessKey;
+    return isSecretRef(value) ? value.secretRef : undefined;
 }
 
 /** The key prefix of a target, with the default applied. */
