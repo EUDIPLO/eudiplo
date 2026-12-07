@@ -468,4 +468,77 @@ describe("KMS catalogue tenants", () => {
             ).resolves.toContain("is not a key of this tenant");
         });
     });
+
+    describe("a tenant's own provider with a host-bound setting, stored before 11.0", () => {
+        const hsm = {
+            id: "hsm",
+            type: "pkcs11",
+            library: "/usr/lib/softhsm/libsofthsm2.so",
+            slot: 0,
+            pin: "1234",
+        };
+
+        it("fails the key operations on it with the reason; the tenant's other providers keep working", async () => {
+            files["/config/tenant-b/kms.json"] = {
+                providers: [hsm, vault("own")],
+            };
+            const { registry } = setup();
+
+            for (const resolve of [
+                () => registry.resolve("hsm", "tenant-b"),
+                () =>
+                    registry.resolveForKeyChain({
+                        kmsProvider: "hsm",
+                        tenantId: "tenant-b",
+                    }),
+            ]) {
+                const refused = await resolve().catch((error) => error);
+                expect(refused).toBeInstanceOf(BadRequestException);
+                expect(refused.message).toMatch(
+                    /^KMS provider 'hsm' of tenant 'tenant-b' is a pkcs11 provider: .*adds a provider with the same id 'hsm' to the global kms\.json, lists only 'tenant-b' in its tenants, and then removes the provider from the tenant's KMS configuration/,
+                );
+                // Not the message for a catalogue provider of another tenant.
+                expect(refused.message).not.toContain("is not assigned");
+            }
+            expect((await registry.resolve("own", "tenant-b")).providerId).toBe(
+                "own",
+            );
+            expect((await registry.resolve("db", "tenant-b")).providerId).toBe(
+                "db",
+            );
+            expect(
+                (await registry.list("tenant-b")).providers.map((p) => p.name),
+            ).toEqual(["db", "shared", "own"]);
+        });
+
+        it("hides the catalogue provider the operator assigns with its id until the tenant's entry is removed", async () => {
+            files["/config/tenant-a/kms.json"] = { providers: [hsm] };
+            const { registry, kmsConfig } = setup();
+            const logged = vi
+                .spyOn(Logger.prototype, "error")
+                .mockImplementation(() => {});
+
+            await expect(registry.resolve("hsm", "tenant-a")).rejects.toThrow(
+                /^KMS provider 'hsm' of tenant 'tenant-a' is a pkcs11 provider/,
+            );
+            await kmsConfig.reportTenantProviders(["tenant-a"]);
+            expect(logged.mock.calls.map((call) => call[0])).toEqual([
+                expect.stringMatching(
+                    /^Tenant 'tenant-a' still has its own KMS provider 'hsm', which cannot be used since 11\.0, and the global kms\.json now assigns it a provider with the same id\. Remove the tenant's own provider/,
+                ),
+            ]);
+
+            // The tenant's entry goes: its key chains on 'hsm' use the
+            // catalogue's provider.
+            files["/config/tenant-a/kms.json"] = { providers: [] };
+            expect(
+                (
+                    await registry.resolveForKeyChain({
+                        kmsProvider: "hsm",
+                        tenantId: "tenant-a",
+                    })
+                ).type,
+            ).toBe("vault");
+        });
+    });
 });

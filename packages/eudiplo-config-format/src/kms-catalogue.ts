@@ -114,6 +114,94 @@ export function kmsProviderAssignedTo(
     return provider.tenants === undefined || provider.tenants.includes(tenantId);
 }
 
+/** Why a provider uses something of the backend's own host or cloud account. */
+export interface KmsHostBoundSetting {
+    /** Keys from the provider to the setting. */
+    path: string[];
+    /** Why, without the provider's position; ends with what to do. */
+    reason: string;
+}
+
+const CATALOGUE_ONLY =
+    "which only a provider of the global kms.json, the operator's KMS catalogue, may do. The operator adds such a provider there and lists the tenants that may use it in its tenants";
+
+/**
+ * The setting that makes `provider` use something of the backend's own host
+ * or cloud account, or undefined: a `pkcs11` provider (its `library` is
+ * loaded as native code), an `http` provider with mTLS authentication (its
+ * `certFile`, `keyFile` and `caFile` are read from the host), or an `aws-kms`
+ * provider without both `accessKeyId` and `secretAccessKey` (the AWS SDK then
+ * signs with the identity of the backend's environment). Only the global
+ * `kms.json` may hold such a provider; the backend refuses it in a tenant's
+ * configuration and the CLI reports it in a tenant `kms.json`.
+ */
+export function kmsHostBoundSetting(
+    provider: unknown,
+): KmsHostBoundSetting | undefined {
+    if (!provider || typeof provider !== "object") return undefined;
+    const p = provider as {
+        type?: unknown;
+        auth?: { type?: unknown } | null;
+        accessKeyId?: unknown;
+        secretAccessKey?: unknown;
+    };
+    if (p.type === "pkcs11") {
+        return {
+            path: ["type"],
+            reason: `is a pkcs11 provider: the backend loads its library from its own host as native code, ${CATALOGUE_ONLY}`,
+        };
+    }
+    if (p.type === "http" && p.auth?.type === "mtls") {
+        return {
+            path: ["auth", "type"],
+            reason: `uses mTLS authentication: the backend reads its certFile, keyFile and caFile from its own host, ${CATALOGUE_ONLY}. A provider of a tenant can use bearer or oauth2-client-credentials authentication instead`,
+        };
+    }
+    if (p.type === "aws-kms" && !(p.accessKeyId && p.secretAccessKey)) {
+        const partial = Boolean(p.accessKeyId || p.secretAccessKey);
+        return {
+            path: [p.accessKeyId ? "secretAccessKey" : "accessKeyId"],
+            reason: `needs accessKeyId and secretAccessKey${partial ? " (only one of them is set)" : ""}: without them the backend calls AWS KMS with the AWS identity of its own environment, ${CATALOGUE_ONLY}`,
+        };
+    }
+    return undefined;
+}
+
+/**
+ * The message for a provider of a tenant configuration that holds a
+ * host-bound setting ({@link kmsHostBoundSetting}).
+ */
+export function kmsHostBoundMessage(
+    index: number,
+    providerId: unknown,
+    setting: KmsHostBoundSetting,
+): string {
+    return `providers[${index}] ('${String(providerId)}') ${setting.reason}`;
+}
+
+/**
+ * The providers of a tenant `kms.json` (or a `KmsConfig` document of a
+ * tenant folder or bundle) that use something of the backend's own host or
+ * cloud account ({@link kmsHostBoundSetting}).
+ */
+export function kmsTenantFileHostBoundIssues(
+    spec: unknown,
+): KmsCatalogueIssue[] {
+    const providers = (spec as { providers?: unknown } | null)?.providers;
+    if (!Array.isArray(providers)) return [];
+    return providers.flatMap((provider: unknown, index) => {
+        const setting = kmsHostBoundSetting(provider);
+        if (!setting) return [];
+        const id = (provider as { id?: unknown }).id;
+        return [
+            {
+                path: ["providers", index, ...setting.path],
+                message: kmsHostBoundMessage(index, id, setting),
+            },
+        ];
+    });
+}
+
 /**
  * Credentials of the global `kms.json` that name a secret of a tenant
  * (`{ "secretRef": … }`): the instance's providers have no tenant whose

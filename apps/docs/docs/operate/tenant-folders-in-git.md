@@ -84,9 +84,9 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    of the tenant, `EUDIPLO_<TENANT>__…` (`EUDIPLO_<TENANT>__KEY_…` for a key
    chain's `d`, see [a tenant's keys](secret-references.md#a-tenants-keys)),
    and set it on the backend.
-   It also refuses a new `pkcs11` provider, new mTLS files and a new `aws-kms`
-   provider without credentials there
-   ([files and AWS credentials in a tenant `kms.json`](kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)),
+   It also refuses a `pkcs11` provider, mTLS authentication and an `aws-kms`
+   provider without credentials there, which only the global `kms.json` holds
+   ([files and AWS credentials only in the catalogue](kms.md#files-and-aws-credentials-only-in-the-catalogue)),
    and a provider whose server the outbound URL policy refuses
    ([servers in a tenant `kms.json`](kms.md#servers-in-a-tenant-kmsjson)).
 3. It sends the folder as a bundle archive, `info.json` and `images/` included.

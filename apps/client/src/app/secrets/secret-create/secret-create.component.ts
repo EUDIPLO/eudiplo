@@ -55,7 +55,6 @@ import {
   ENV_NAME_PATTERN,
   MAX_DESTINATIONS,
   SECRET_USE_NOTICE,
-  FIELDS_WITHOUT_ORIGIN,
   originOf,
   originValidator,
   SECRET_FIELD_GROUPS,
@@ -283,14 +282,6 @@ export class SecretCreateComponent implements OnInit, PageWithUnsavedChanges {
   /** Whether the value may go to any address, which the form warns about. */
   get allowsAnyDestination(): boolean {
     return this.form.controls.destinationMode.value === 'any';
-  }
-
-  /** The chosen fields whose value goes to no origin, such as a PKCS#11 PIN, by their labels. */
-  get fieldsWithoutOrigin(): string {
-    return (this.form.controls.uses.value ?? [])
-      .filter((field) => (FIELDS_WITHOUT_ORIGIN as readonly string[]).includes(field))
-      .map((field) => secretFieldLabel(field))
-      .join(', ');
   }
 
   get destinations(): FormArray<FormControl<string>> {

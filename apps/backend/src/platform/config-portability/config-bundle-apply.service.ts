@@ -731,7 +731,7 @@ export class ConfigBundleApplyService {
                         tenantId,
                         spec as any,
                         // A folder's kms.json is the operator's: it may hold
-                        // placeholders and files of the backend's host.
+                        // placeholders, but no host-bound setting.
                         { operator: !fromRequest },
                     ),
                 );

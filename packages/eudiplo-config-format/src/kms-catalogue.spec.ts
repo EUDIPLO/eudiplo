@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
     kmsCatalogueIssues,
+    kmsHostBoundSetting,
     kmsInstanceSecretRefIssues,
     kmsProviderAssignedTo,
+    kmsTenantFileHostBoundIssues,
     kmsTenantFileTenantsIssues,
 } from "./kms-catalogue.js";
 
@@ -154,5 +156,90 @@ describe("kmsInstanceSecretRefIssues", () => {
                 providers: [vault("a"), { ...vault("b"), vaultToken: "${env:T}" }],
             }),
         ).toEqual([]);
+    });
+});
+
+describe("kmsTenantFileHostBoundIssues", () => {
+    it("reports a pkcs11 provider at its type", () => {
+        expect(
+            kmsTenantFileHostBoundIssues({
+                providers: [
+                    vault("kms"),
+                    { id: "hsm", type: "pkcs11", library: "/lib.so" },
+                ],
+            }),
+        ).toEqual([
+            {
+                path: ["providers", 1, "type"],
+                message: expect.stringMatching(
+                    /^providers\[1\] \('hsm'\) is a pkcs11 provider: .*global kms\.json.*tenants$/,
+                ),
+            },
+        ]);
+    });
+
+    it("reports mTLS authentication of an http provider", () => {
+        const [issue] = kmsTenantFileHostBoundIssues({
+            providers: [
+                {
+                    id: "remote",
+                    type: "http",
+                    baseUrl: "https://kms.example",
+                    auth: {
+                        type: "mtls",
+                        certFile: "/c.pem",
+                        keyFile: "/k.pem",
+                    },
+                },
+            ],
+        });
+        expect(issue.path).toEqual(["providers", 0, "auth", "type"]);
+        expect(issue.message).toMatch(/mTLS.*certFile.*bearer/);
+    });
+
+    it("reports an aws-kms provider without both credentials", () => {
+        expect(
+            kmsHostBoundSetting({ id: "aws", type: "aws-kms", region: "x" }),
+        ).toEqual({
+            path: ["accessKeyId"],
+            reason: expect.stringMatching(/^needs accessKeyId and secretAccessKey: /),
+        });
+        expect(
+            kmsHostBoundSetting({
+                id: "aws",
+                type: "aws-kms",
+                region: "x",
+                accessKeyId: "AKIA",
+            }),
+        ).toEqual({
+            path: ["secretAccessKey"],
+            reason: expect.stringContaining("only one of them is set"),
+        });
+    });
+
+    it("accepts providers that act with their own credentials", () => {
+        expect(
+            kmsTenantFileHostBoundIssues({
+                providers: [
+                    { id: "db", type: "db" },
+                    vault("kms"),
+                    {
+                        id: "aws",
+                        type: "aws-kms",
+                        region: "x",
+                        accessKeyId: "AKIA",
+                        secretAccessKey: "${env:AWS_SECRET}",
+                    },
+                    {
+                        id: "remote",
+                        type: "http",
+                        baseUrl: "https://kms.example",
+                        auth: { type: "bearer", token: "t" },
+                    },
+                ],
+            }),
+        ).toEqual([]);
+        expect(kmsTenantFileHostBoundIssues(null)).toEqual([]);
+        expect(kmsTenantFileHostBoundIssues({ providers: [null] })).toEqual([]);
     });
 });

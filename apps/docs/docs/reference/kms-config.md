@@ -33,10 +33,11 @@ the global file cannot.
 The body of `PUT /api/key-chain/providers/config` accepts no new placeholders
 outside a credential
 ([placeholders in a tenant `kms.json`](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
-A tenant file can also name a PKCS#11 `library` or an mTLS file only if
-`KMS_TENANT_FILES` lists it, and its `aws-kms` providers need `accessKeyId` and
-`secretAccessKey` unless `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is set
-([files and AWS credentials in a tenant `kms.json`](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)).
+A tenant file cannot hold a `pkcs11` provider or mTLS authentication, and its
+`aws-kms` providers need `accessKeyId` and `secretAccessKey`: only the global
+file holds providers that use the backend's host or AWS identity, and assigns
+them to tenants with `tenants`
+([files and AWS credentials only in the catalogue](../operate/kms.md#files-and-aws-credentials-only-in-the-catalogue)).
 The servers of its providers must pass the outbound URL policy
 ([servers in a tenant `kms.json`](../operate/kms.md#servers-in-a-tenant-kmsjson)).
 Unlike configuration import files, `kms.json` has no `${VAR:default}` syntax. `defaultProvider` must match a provider `id`, and
@@ -105,7 +106,7 @@ development only, is in [EUDIPLO/examples](https://github.com/EUDIPLO/examples/t
 
 `keysPath` defaults to `/keys`, `healthPath` to `/health`. Both must be paths
 on the server of `baseUrl`, as must `apiPath` of a `csc` provider
-([Key management](../operate/kms.md#files-and-aws-credentials-in-a-tenant-kmsjson)).
+([Key management](../operate/kms.md#files-and-aws-credentials-only-in-the-catalogue)).
 
 `alg` is `ES256`, `ES384` or `ES512`; the provider's `algorithms` decide which
 ones EUDIPLO sends for new and imported keys (only `defaultAlgorithm`, `ES256`

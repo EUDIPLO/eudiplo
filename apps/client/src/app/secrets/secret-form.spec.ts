@@ -33,7 +33,7 @@ const provider = 'AttributeProvider:auth.config.value' as const;
 
 describe('secret form helpers', () => {
   it('names every field the backend lists', () => {
-    expect(SECRET_FIELDS).toHaveLength(12);
+    expect(SECRET_FIELDS).toHaveLength(11);
     for (const field of SECRET_FIELDS) expect(secretFieldLabel(field)).not.toBe(field);
     expect(secretFieldLabel('Unknown:field')).toBe('Unknown:field');
   });

@@ -990,20 +990,23 @@ export class ConfigBundleService {
                     : await this.readClientSecret(tenantId, result.document);
             // A document the plan skips is not written, so what it would
             // store does not matter. A folder's kms.json is the operator's:
-            // it may hold placeholders and files of the backend's host, but
-            // no provider may take the id of one of the catalogue.
-            const refusedSetting =
-                result.document.kind === "KmsConfig" && !skipped
-                    ? startupFolder
-                        ? await this.kmsTenantConfigService.takenProviderId(
-                              tenantId,
-                              result.document.spec,
-                          )
-                        : await this.kmsTenantConfigService.refusedSetting(
-                              tenantId,
-                              result.document.spec,
-                          )
-                    : undefined;
+            // it may hold placeholders, but no host-bound setting, which only
+            // the global kms.json may hold, and no provider may take the id
+            // of one of the catalogue.
+            let refusedSetting: Awaited<
+                ReturnType<KmsTenantConfigService["refusedSetting"]>
+            >;
+            if (result.document.kind === "KmsConfig" && !skipped) {
+                refusedSetting = startupFolder
+                    ? await this.kmsTenantConfigService.refusedFolderSetting(
+                          tenantId,
+                          result.document.spec,
+                      )
+                    : await this.kmsTenantConfigService.refusedSetting(
+                          tenantId,
+                          result.document.spec,
+                      );
+            }
             if (refusedSetting) {
                 itemIssues.push({
                     severity: "error",

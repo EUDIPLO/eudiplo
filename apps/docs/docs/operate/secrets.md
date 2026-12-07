@@ -134,7 +134,6 @@ a secret:
 | KMS configuration of the tenant: `secretAccessKey` (`aws-kms`) | `KmsConfig:providers.*.secretAccessKey` |
 | KMS configuration of the tenant: `auth.token`, `auth.clientSecret` (`http`) | `KmsConfig:providers.*.auth.token`, `KmsConfig:providers.*.auth.clientSecret` |
 | KMS configuration of the tenant: `clientSecret`, `sad`, `authorizeAuthData[].value` (`csc`) | `KmsConfig:providers.*.clientSecret`, `KmsConfig:providers.*.sad`, `KmsConfig:providers.*.authorizeAuthData.*.value` |
-| KMS configuration of the tenant: `pin` (`pkcs11`) | `KmsConfig:providers.*.pin` |
 
 - The secret must be one of the same tenant whose `uses` list the field, and
   the origin of the entry's `url` must be one of its `destinations`. For an
@@ -143,9 +142,9 @@ a secret:
   document names: list both when they differ. For a KMS credential it is the
   origin of the setting the credential is sent to (`vaultUrl`, `baseUrl`,
   `auth.tokenUrl` or `tokenUrl`), and for `aws-kms` the regional endpoint
-  `https://kms.<region>.amazonaws.com`. A PKCS#11 `pin` is passed to a
-  library, which has no origin: only a secret with `allowAnyDestination` can
-  be named there.
+  `https://kms.<region>.amazonaws.com`. A tenant cannot add a `pkcs11`
+  provider (only the global `kms.json` holds one), so a PKCS#11 `pin` cannot
+  name a secret.
 - A secret with `"allowAnyDestination": true` instead of `destinations` goes
   to any address the outbound URL policy allows. Whoever may write a field
   that names the secret then decides where its value is sent, so use it only

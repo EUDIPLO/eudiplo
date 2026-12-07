@@ -19,6 +19,9 @@
         {{ errors['invalidSchema'] }}
       </mat-error>
     }
+    @if (errors?.['refused']) {
+      <mat-error role="alert">{{ errors['refused'] }}</mat-error>
+    }
     @if (errors?.['invalidJson']) {
       <mat-error> Input must be valid JSON. </mat-error>
     }

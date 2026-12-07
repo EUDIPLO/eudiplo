@@ -245,7 +245,7 @@ describe("KMS credentials that name a secret of the tenant", () => {
         expect((await store.read("acme")).config).toEqual(named());
     });
 
-    it("lets a PKCS#11 PIN name only a secret that allows any address: a library has no origin", async () => {
+    it("refuses a PKCS#11 provider, also one whose PIN names a secret: only the global kms.json holds pkcs11", async () => {
         const hsm = {
             providers: [
                 {
@@ -257,26 +257,10 @@ describe("KMS credentials that name a secret of the tenant", () => {
                 },
             ],
         } as KmsConfig;
-        const putPin = (reach: Record<string, unknown>) =>
-            secrets.put(
-                "acme",
-                "hsm-pin",
-                {
-                    source: { type: "stored" },
-                    uses: ["KmsConfig:providers.*.pin"],
-                    ...reach,
-                },
-                "1234",
-            );
-
-        putPin({ destinations: ["https://hsm.example"] });
         await expect(
             service.saveTenantConfig("acme", hsm, { operator: true }),
-        ).rejects.toThrow(/pin: secret 'hsm-pin' is refused/);
-
-        putPin({ allowAnyDestination: true });
-        await service.saveTenantConfig("acme", hsm, { operator: true });
-        expect((await store.read("acme")).config).toEqual(hsm);
+        ).rejects.toThrow(/providers\[0\] \('hsm'\) is a pkcs11 provider/);
+        expect((await store.read("acme")).config).toBeNull();
     });
 });
 

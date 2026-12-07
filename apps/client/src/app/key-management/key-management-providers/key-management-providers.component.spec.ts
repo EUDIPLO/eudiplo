@@ -41,7 +41,7 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
   }
 
   /** The save the editor runs on Apply Changes before it closes. */
-  function editorSave(): (json: unknown) => Promise<boolean> {
+  function editorSave(): (json: unknown) => Promise<boolean | string> {
     return dialog.open.mock.lastCall?.[1]?.data.save;
   }
 
@@ -144,14 +144,63 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     await component.openTenantConfigEditor();
     const edited = { providers: [{ id: 'vault', type: 'nope' }] };
 
-    // false keeps the editor open with the edited JSON.
-    expect(await editorSave()(edited)).toBe(false);
+    // The backend's reason keeps the editor open with the edited JSON and is shown under it.
+    expect(await editorSave()(edited)).toBe('providers.0.type must be one of db, vault');
     expect(keyChainService['updateTenantKmsConfig']).toHaveBeenCalledWith(edited);
-    expect(snackBar.open.mock.lastCall?.[0]).toBe(
-      'Failed to save tenant KMS configuration: providers.0.type must be one of db, vault'
-    );
+    expect(snackBar.open).not.toHaveBeenCalled();
     expect(component.tenantConfig).toEqual(tenantProviders);
     expect(component.isSavingConfig).toBe(false);
+  });
+
+  it('says in a snackbar why a save failed that the backend did not refuse', async () => {
+    roles = ['tenant:admin'];
+    keyChainService['updateTenantKmsConfig'].mockRejectedValue({
+      statusCode: 409,
+      message: "KMS provider 'kms' of the tenant's configuration holds the keys of key chain 'a'",
+    });
+    const component = create();
+
+    expect(await component.saveTenantConfig({ providers: [] } as never)).toBe(false);
+    expect(snackBar.open.mock.lastCall?.[0]).toContain('holds the keys of key chain');
+  });
+
+  it('edits with the schema of a tenant configuration', async () => {
+    roles = ['tenant:admin'];
+    const component = create();
+    await component.refresh();
+
+    await component.openTenantConfigEditor();
+
+    expect(dialog.open.mock.lastCall?.[1]?.data.schema.getSchemaUrl()).toMatch(
+      /TenantKmsConfig\.schema\.json$/
+    );
+  });
+
+  it('names a stored provider from before 11.0 and lets the editor keep it', async () => {
+    roles = ['tenant:admin'];
+    const stored = {
+      providers: [
+        { id: 'hsm', type: 'pkcs11', library: '/usr/lib/hsm.so', slot: '0', pin: '<redacted>' },
+        { id: 'aws', type: 'aws-kms', region: 'eu-central-1' },
+        { id: 'vault', type: 'vault' },
+      ],
+    };
+    keyChainService['getTenantKmsConfig'].mockResolvedValue({
+      tenantConfig: stored,
+      effectiveConfig: stored,
+    });
+    const component = create();
+    await component.refresh();
+
+    expect(component.hostBoundProviders).toEqual(['hsm', 'aws']);
+    await component.openTenantConfigEditor();
+    const data = dialog.open.mock.lastCall?.[1]?.data;
+    // The schema that keeps them: the backend keeps them unchanged and names a changed one.
+    expect(data.schema.getSchemaUrl()).toMatch(/TenantKmsConfigKeeping\.schema\.json$/);
+    expect(data.check(stored)).toBeUndefined();
+    expect(data.check({ providers: [{ ...stored.providers[0], slot: '1' }] })).toContain(
+      "('hsm') is a pkcs11 provider"
+    );
   });
 
   it('closes the editor once the configuration is saved and reloads the providers', async () => {
@@ -368,6 +417,44 @@ describe('KeyManagementProvidersComponent tenant KMS configuration', () => {
     expect(openDialog).toHaveBeenCalledOnce();
     expect(keyChainService['updateTenantKmsConfig']).toHaveBeenCalledOnce();
     expectUnavailable(fixture, button, 'Wait until the tenant KMS configuration has been saved');
+  });
+
+  it('shows which stored providers from before 11.0 cannot be used, and what to do', async () => {
+    roles = ['tenant:admin'];
+    const stored = {
+      providers: [
+        { id: 'hsm', type: 'pkcs11', library: '/usr/lib/hsm.so', slot: '0', pin: '<redacted>' },
+        { id: 'aws', type: 'aws-kms', region: 'eu-central-1' },
+      ],
+    };
+    keyChainService['getTenantKmsConfig'].mockResolvedValue({
+      tenantConfig: stored,
+      effectiveConfig: stored,
+    });
+    const { fixture } = render();
+    const status = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('.tenant-config [role="status"]');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(status()).not.toBeNull();
+    });
+
+    expect(status()?.textContent).toContain('Providers hsm, aws use the backend');
+    expect(status()?.textContent).toContain('Then remove it here');
+  });
+
+  it('shows no such notice without such a provider', async () => {
+    roles = ['tenant:admin'];
+    keyChainService['getTenantKmsConfig'].mockResolvedValue(tenantSet);
+    const { fixture } = render();
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.componentInstance.tenantConfigLoaded).toBe(true);
+    });
+
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.tenant-config [role="status"]')
+    ).toBeNull();
   });
 
   it('opens no editor while the tenant configuration loads', async () => {

@@ -195,14 +195,16 @@ The encryption key for data at rest is a separate setting
 ([Encryption keys](encryption-keys.md#vault)).
 
 **AWS KMS.** Omit `accessKeyId` and `secretAccessKey` to use the AWS SDK
-default credential chain (IAM role, IRSA); in a tenant `kms.json` this needs
-`KMS_TENANT_AWS_DEFAULT_CREDENTIALS` ([files and AWS credentials in a tenant `kms.json`](#files-and-aws-credentials-in-a-tenant-kmsjson)). The backend calls `CreateKey` (with a
+default credential chain (IAM role, IRSA); only a provider of the global
+`kms.json` can do this ([files and AWS credentials only in the catalogue](#files-and-aws-credentials-only-in-the-catalogue)). The backend calls `CreateKey` (with a
 tag, so `kms:TagResource` is needed as well), `GetPublicKey`, `Sign`,
 `ScheduleKeyDeletion` and, for the health check, `ListKeys`.
 
-**PKCS#11.** The vendor's PKCS#11 library must be available in the backend
-container, and for a provider in a tenant `kms.json` listed in
-`KMS_TENANT_FILES`. The backend's non-root user must be able to read it, and
+**PKCS#11.** Only the global `kms.json` holds `pkcs11` providers; assign one
+to the tenants that need it with `tenants`
+([files and AWS credentials only in the catalogue](#files-and-aws-credentials-only-in-the-catalogue)).
+The vendor's PKCS#11 library must be available in the backend
+container. The backend's non-root user must be able to read it, and
 for a software HSM such as SoftHSM also write its token folder
 ([Non-root user](docker-compose.md#non-root-user)); `slot` is the slot index or the token label. `readOnly: true` opens a
 read-only session, which cannot create or delete keys. Keys are created with
@@ -217,7 +219,7 @@ ecdsa-with-SHA256/384/512).
 
 **HTTP.** EUDIPLO calls your service for key generation, signing, deletion and
 health. Authenticate it with `auth` of type `bearer`, `oauth2-client-credentials`
-or `mtls`. A service without authentication (`none`) serves everyone who
+or `mtls` (only in the global `kms.json`, [see below](#files-and-aws-credentials-only-in-the-catalogue)). A service without authentication (`none`) serves everyone who
 reaches its address; [tenants are kept from the addresses of your
 network](#servers-in-a-tenant-kmsjson) only while
 `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is off. The endpoints your service must
@@ -328,9 +330,10 @@ stored configuration:
   for example `kms.json` in the tenant's folder
   `<CONFIG_FOLDER>/<tenant-id>/kms.json`. The startup import applies it like
   every other file of the folder and records it as file-managed. Because you
-  write that file, it may hold what the API refuses: `${VAR}` placeholders
-  outside a credential ([below](#placeholders-in-a-tenant-kmsjson)) and files
-  of the backend's host ([below](#files-and-aws-credentials-in-a-tenant-kmsjson)).
+  write that file, it may hold `${VAR}` placeholders outside a credential,
+  which the API refuses ([below](#placeholders-in-a-tenant-kmsjson)), but no
+  provider that only the global file may hold
+  ([below](#files-and-aws-credentials-only-in-the-catalogue)).
   The backend does not read the file while it runs: a change applies at the
   next startup import or a [reattach](configuration-as-code.md).
 - From 10.x: a tenant `kms.json` that exists when you upgrade. The startup
@@ -340,7 +343,10 @@ stored configuration:
   logs that it did. The file stays where it is: the backend never writes or
   renames it, and no longer reads it while it runs. It is imported only while
   nothing else wrote the tenant's KMS configuration, so a later `DELETE`
-  sticks with `CONFIG_IMPORT_MODE=disabled`. A file it cannot import, for
+  sticks with `CONFIG_IMPORT_MODE=disabled`. A provider of the file that only
+  the global file may hold is imported too, so nothing of the file is lost,
+  but cannot be used
+  ([below](#files-and-aws-credentials-only-in-the-catalogue)). A file it cannot import, for
   example one that is not JSON or no valid KMS configuration, is logged as an
   error, without its content, and tried again at the next start. Until then
   every key operation of the tenant and `GET /api/key-chain/providers/config`
@@ -351,15 +357,16 @@ stored configuration:
   KMS configuration yet; otherwise use the API or an import
   ([upgrade guide](../upgrade/10.x-to-11.0.md#operators-and-integrators-tenant-kms-providers-are-stored-in-the-database)).
 
-When the tenant's providers change, every backend process connects to them
-anew at the tenant's next key operation. For `pkcs11`, `aws-kms` and `http`
-providers with mTLS, operations that already run have one minute to finish on
-the earlier connections, which are then closed (for PKCS#11: the session); one
-that still runs after that fails and can be retried.
+When the tenant's providers change, every backend process connects anew to
+them and to the global providers the tenant uses at the tenant's next key
+operation. For `pkcs11`, `aws-kms` and `http` providers with mTLS, operations
+that already run have one minute to finish on the earlier connections, which
+are then closed (for PKCS#11: the session); one that still runs after that
+fails and can be retried.
 
 Placeholders are resolved when the providers are loaded, not when they are
-stored. While a variable they name is refused or unset, or a host file is no
-longer listed, the providers do not load: the tenant's key operations and
+stored. While a variable they name is refused or unset, the providers do not
+load: the tenant's key operations and
 `GET /api/key-chain/providers/config` answer `400` with the reason, and the
 startup logs the tenant. Set the variable, or replace the providers with `PUT`
 or remove them with `DELETE`.
@@ -391,17 +398,16 @@ provider with the same `id` and `type`. Any other value replaces the
 credential. `<redacted>` for a credential that is not stored, for example of
 a global provider copied from `effectiveConfig`, is rejected with `400`. So
 are a new `${VAR}` placeholder outside a credential
-([below](#placeholders-in-a-tenant-kmsjson)), a PKCS#11 `library` or mTLS
-file, and an `aws-kms` provider without credentials
-([below](#files-and-aws-credentials-in-a-tenant-kmsjson)), a server the
+([below](#placeholders-in-a-tenant-kmsjson)), a `pkcs11` provider, mTLS
+authentication and an `aws-kms` provider without credentials
+([below](#files-and-aws-credentials-only-in-the-catalogue)), a server the
 outbound URL policy refuses ([below](#servers-in-a-tenant-kmsjson)), and the
 `id` of a global provider the tenant uses.
 
 A stored credential is also kept only while the setting that says where it is
 sent stays the same: `vaultUrl` for `vaultToken`, `baseUrl` for an `http`
 bearer `token` and for the CSC `sad` and `authorizeAuthData` values,
-`auth.tokenUrl` and `tokenUrl` for OAuth client secrets, and `library` for the
-PKCS#11 `pin`. A `PUT` that changes one of these settings must send the
+and `auth.tokenUrl` and `tokenUrl` for OAuth client secrets. A `PUT` that changes one of these settings must send the
 credential again; with `<redacted>` it is rejected with `400`, so that nobody
 who may edit the configuration can redirect a credential they cannot read. The
 AWS secret access key only signs requests and is kept when `region` changes.
@@ -509,7 +515,7 @@ repository of tenant folders, can use every variable of that tenant.
 A credential of a provider
 (`vaultToken`; `auth.token` and `auth.clientSecret` of `http`; `clientSecret`,
 `sad` and `authorizeAuthData[].value` of `csc`; `secretAccessKey` of
-`aws-kms`; `pin` of `pkcs11`) can be a secret reference such
+`aws-kms`) can be a secret reference such
 as `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:kv/eudiplo/acme/kms#token}`
 ([secret references](secret-references.md)); a whole `${VAR}` there is the
 reference `${env:VAR}`. Unlike a `${VAR}` placeholder in another setting,
@@ -529,8 +535,7 @@ what it may name:
   (`vaultUrl`, `baseUrl`, `auth.tokenUrl`, `tokenUrl`; the region's endpoint
   for `aws-kms`), not against the provider's `id` or position, which the
   tenant chooses: a provider named like the operator's gets the secret only
-  for the granted server. A PKCS#11 `pin` goes to a library of the host, no
-  server, so it can only be a reference of the tenant's own namespace.
+  for the granted server.
 - A provider with a reference counts as shared, like one with a `${VAR}`
   placeholder: EUDIPLO keeps the tenant to its own keys on it
   ([shared providers](#keys-of-a-provider-that-tenants-share)).
@@ -563,9 +568,9 @@ what it may name:
   as written, and a whole `${VAR}` in a credential as the reference
   `${env:VAR}` it is read as; a literal credential, and every credential of
   the global file, stays `<redacted>`.
-- The rules on placeholders in other settings, `KMS_TENANT_FILES`, the AWS
-  default credentials and the outbound URL policy still apply: a reference is
-  no file of the host and no server address.
+- The rules on placeholders in other settings, on the providers only the
+  global file may hold, and the outbound URL policy still apply: a reference
+  is no file of the host and no server address.
 
 The credentials of the global `kms.json` are references too, read when the
 provider is used. It may name every variable that is no setting of EUDIPLO,
@@ -577,66 +582,108 @@ reference of a tenant's, a variable `EUDIPLO_<TENANT>__…` or a secret below
 `<mount>/eudiplo/<tenant>/`, not even of a tenant that does not exist yet: a
 tenant created with that ID could name it.
 
-### Files and AWS credentials in a tenant `kms.json`
+### Files and AWS credentials only in the catalogue
 
 Two kinds of settings make the backend use something of its own host or cloud
 account: a path (the PKCS#11 `library`, which the backend loads as native
 code, and the mTLS `certFile`, `keyFile` and `caFile` of an `http` provider,
 which it reads), and an `aws-kms` provider without credentials, for which the
-AWS SDK uses the credentials of the backend's environment. The global
-`kms.json` can hold all of them. A tenant `kms.json` is limited, like its
-placeholders:
+AWS SDK uses the credentials of the backend's environment. Only the global
+`kms.json`, your KMS catalogue, holds such providers. To give one to some
+tenants, list them in its [`tenants`](#assign-providers-to-tenants):
 
-- **Only listed files load.** A tenant `kms.json` can name a file only if
-  `KMS_TENANT_FILES` lists its absolute path, for example
-  `KMS_TENANT_FILES=/usr/lib/softhsm/libsofthsm2.so,/etc/certs/tenant-a.crt,/etc/certs/tenant-a.key`.
-  It is empty by default, so a tenant file can hold neither a `pkcs11`
-  provider nor mTLS authentication. With an entry that is not an absolute
-  path, the backend does not start. The path is compared as written, after
-  `.` and `..` are resolved; symbolic links are not followed, so list the path
-  the file names.
-- **An `aws-kms` provider needs `accessKeyId` and `secretAccessKey`.** To let
-  every tenant use the instance's AWS identity, define the provider in the
-  global `kms.json`. To give it to single tenants, set
-  `KMS_TENANT_AWS_DEFAULT_CREDENTIALS=true` and write the provider without
-  credentials to the `kms.json` of the tenant's configuration folder
-  yourself. The setting is not per tenant: every tenant configuration that
-  holds such a provider then loads.
-  A tenant provider with only one of the two values is never loaded.
-  All these tenants, and the tenants that use a global `aws-kms` provider,
-  act as the same AWS identity; which keys of it a tenant can use is described
-  [below](#keys-of-a-provider-that-tenants-share).
-- **The API accepts no new file paths and no new use of the AWS identity.**
-  `PUT /api/key-chain/providers/config` and the import of a configuration
-  bundle reject a `library`, `certFile`, `keyFile` or `caFile` with `400`
-  (plan issue `KMS_SETTING_REFUSED`), also for a listed file: every tenant
-  could otherwise use every file on the list. Write the provider to the
-  `kms.json` of the tenant's configuration folder yourself. A path that the
-  stored configuration already holds in the same setting of the provider
-  with the same `id` and `type` is accepted unchanged, as long as the file is
-  still listed; for an `http` provider only while `baseUrl` stays the same,
-  so the client certificate is not presented to another server.
+```json
+{
+    "providers": [
+        { "id": "db", "type": "db" },
+        {
+            "id": "hsm",
+            "type": "pkcs11",
+            "library": "/usr/lib/softhsm/libsofthsm2.so",
+            "slot": "0",
+            "pin": "${HSM_PIN}",
+            "tenants": ["acme"]
+        },
+        {
+            "id": "aws",
+            "type": "aws-kms",
+            "region": "eu-central-1",
+            "tenants": ["acme", "globex"]
+        }
+    ]
+}
+```
 
-  They reject an `aws-kms` provider without credentials in the same way, also
-  with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS`. One that the stored configuration already
-  holds without credentials is accepted while the setting is on and its `id`
-  and `region` stay the same.
+A tenant's own configuration cannot hold them, whoever writes it:
 
-This applies to every tenant configuration, whoever wrote it. A `kms.json`
-of the tenant's folder that breaks one of the first two rules is refused by
-the startup import. Stored providers that break them later, for example once
-a file is no longer listed, do not load. All key use of that tenant then
-answers `400`, also for key chains of other providers such as `db`: issuance,
-presentation and status list signing stop until the configuration is
-corrected, an import of key chains from the tenant's folder fails, and so does
-`GET /api/key-chain/providers/config`. The backend logs the tenant at
-startup. Replace the providers with `PUT` or remove them with `DELETE`.
+| Provider | Refused setting |
+| --- | --- |
+| `pkcs11` | the provider (`type`) |
+| `http` with `auth.type` `mtls` | `auth.type`; use `bearer` or `oauth2-client-credentials` |
+| `aws-kms` without both `accessKeyId` and `secretAccessKey` | the missing value; one of the two alone does not choose the AWS identity of the instance either |
+
+`PUT /api/key-chain/providers/config` answers `400` with a reason that names
+the provider and the setting, the plan of a configuration bundle is blocked
+(`KMS_SETTING_REFUSED`), also for a `kms.json` in the tenant's folder, and
+`eudiplo config validate tenants <CONFIG_FOLDER>` reports such a provider in a
+tenant `kms.json` with file and path. All tenants a provider of the catalogue is assigned to act as
+the same host or AWS identity; which keys of it a tenant can use is described
+[below](#keys-of-a-provider-that-tenants-share).
+
+**Tenant providers from before 11.0.** Up to 10.x a tenant `kms.json` could
+hold such a provider. The one-time import of the file
+([above](#per-tenant-providers)) stores it as it is, so nothing is lost, but
+it is blocked:
+
+- Key operations on it, such as signing with a key chain on it or creating a
+  key chain on it, answer `400` with a reason that names the tenant, the
+  provider and what you do. The tenant's other providers and the providers of
+  the catalogue keep working. It is not listed in
+  `GET /api/key-chain/providers` or in the provider health.
+- The startup logs each such provider of each tenant as an error.
+- A `PUT` may keep it unchanged, as `GET` returns it, so the tenant can still
+  change its other providers, also on the **KMS Providers** page of the Web
+  Client, which names such a provider; a changed one is refused. While no key
+  chain uses it, it can be removed. While key chains use it, it can be
+  removed only once a provider with its `id` in the global `kms.json` lists
+  only this tenant in `tenants` (`409` otherwise): that provider then takes
+  the key chains over. On a provider other tenants use too, a key label the
+  tenant chose could be another tenant's key, so give each tenant its own.
+- With `CONFIG_IMPORT_MODE` other than `disabled`, the plan of a tenant
+  folder whose `kms.json` holds such a provider that is not stored yet is
+  blocked, so on the first start after the upgrade nothing of that folder is
+  applied. The one-time import then stores the `kms.json` as it is, and from
+  the next start the unchanged provider passes the plan and the folder
+  applies again. Remove the provider from the folder's `kms.json` before the
+  upgrade to avoid this. The same holds for a new tenant folder with such a
+  provider: its `kms.json` is stored with the provider blocked.
+- It keeps its `id` from the catalogue: a provider with the same `id` that
+  you assign to the tenant is not used for the tenant until the tenant's
+  entry is removed, and the startup logs that.
+
+To move such a provider into the catalogue without losing its key chains,
+which name their provider by `id`:
+
+1. Add the provider to the global `kms.json` with the **same `id`** and the
+   same settings, and list only the tenant that used it in `tenants`
+   (`tenants` left out or naming other tenants too is not enough while key
+   chains use the tenant's entry). Two tenants with their own provider `hsm`
+   cannot both move this way, since the global file holds one `hsm`: move one,
+   and for the other recreate its key chains on a provider of the catalogue.
+   Restart the
+   backend.
+2. Remove the tenant's own entry: with `PUT /api/key-chain/providers/config`
+   without it (or `DELETE` when it was the only provider), on the **KMS
+   Providers** page of the Web Client, or from the tenant's `kms.json` when
+   the folder is imported (`CONFIG_IMPORT_MODE` other than `disabled`). The
+   tenant's key chains on that `id` then use the catalogue's provider, with
+   the keys they had.
 
 Two rules hold for every `kms.json`, the global one included:
 
 - An mTLS file is read only if it is a regular file of at most 1 MiB.
-  Otherwise the provider cannot be created: key use of the tenant fails, and
-  for the global file the backend does not start.
+  Otherwise the provider cannot be created and the backend does not start
+  (only the global file holds mTLS authentication).
 - `keysPath` and `healthPath` of an `http` provider and `apiPath` of a `csc`
   provider must be paths on the server of `baseUrl`, such as `/v1/keys`. A
   value that makes the request go to another server, such as
@@ -662,9 +709,12 @@ provider of its own.
 
 `PUT /api/key-chain/providers/config` and the import of a configuration bundle
 answer `400` (plan issue `KMS_SETTING_REFUSED`) for a server the policy
-refuses. Stored providers with one do not load, as described
-[above](#files-and-aws-credentials-in-a-tenant-kmsjson), and the backend logs
-the tenant at startup.
+refuses, and the startup import refuses a tenant `kms.json` with one. Stored
+providers with one, for example after you changed the policy, do not load:
+all key use of that tenant then answers `400`, also for key chains of other
+providers such as `db`, and so does `GET /api/key-chain/providers/config`.
+The backend logs the tenant at startup. Replace the providers with `PUT` or
+remove them with `DELETE`.
 A host name that resolves to a private address passes
 these checks and fails when the provider is used.
 
@@ -688,10 +738,10 @@ the same credentials:
   are stored with their key chain. This holds also for a provider whose
   [`tenants`](#assign-providers-to-tenants) list a single tenant, since you can
   add others; a tenant it does not list cannot reach its keys at all;
-- a provider of a tenant `kms.json` that uses the instance's AWS identity
-  (`aws-kms` without credentials), the client certificate of mTLS files, a
-  value from a `${VAR}` placeholder, or a secret reference (which may name an
-  operator secret other tenants are granted too).
+- a provider of a tenant `kms.json` that takes a value from a `${VAR}`
+  placeholder, or a secret reference (which may name an operator secret other
+  tenants are granted too). A tenant provider cannot use the instance's AWS
+  identity or mTLS files ([only the catalogue can](#files-and-aws-credentials-only-in-the-catalogue)).
 
 Every other provider of a tenant `kms.json` is the tenant's own, also an
 `http` provider without authentication. EUDIPLO does not notice two tenant
@@ -705,8 +755,8 @@ keeps them from the addresses of your network. If you set
 `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK=true`, a KMS service there that does not
 authenticate the backend serves every tenant that names its address, as that
 tenant's own provider, with every key it holds. Give each such service
-authentication (`bearer`, `oauth2-client-credentials` or `mtls`), also one of
-the global `kms.json`.
+authentication (`bearer` or `oauth2-client-credentials`, or `mtls` for a
+provider of the global `kms.json`), also one of the global `kms.json`.
 
 :::
 
