@@ -3,7 +3,11 @@ import {
   statusListConfigControllerGetConfig,
   statusListConfigControllerUpdateConfig,
   statusListConfigControllerResetConfig,
+  statusListPublicationControllerGetTarget,
+  statusListPublicationControllerRemoveTarget,
+  statusListPublicationControllerSetTarget,
   StatusListConfig,
+  StatusListPublicationTargetDto,
   UpdateStatusListConfigDto,
 } from '@eudiplo/sdk-core';
 
@@ -43,5 +47,29 @@ export class StatusListConfigService {
    */
   async resetConfig(): Promise<void> {
     await statusListConfigControllerResetConfig<true>({});
+  }
+
+  /**
+   * The tenant's status list publication target, or null without one. A
+   * literal secret access key comes back as `<redacted>`.
+   */
+  async getPublicationTarget(): Promise<StatusListPublicationTargetDto | null> {
+    // Without a target the backend answers an empty body without a Content-Type,
+    // which the SDK parses as `{}`.
+    const response = await statusListPublicationControllerGetTarget<true>({ parseAs: 'json' });
+    return response.data?.type ? response.data : null;
+  }
+
+  /** Replaces the publication target; returns it as stored, the secret redacted. */
+  async setPublicationTarget(
+    target: StatusListPublicationTargetDto
+  ): Promise<StatusListPublicationTargetDto> {
+    const response = await statusListPublicationControllerSetTarget<true>({ body: target });
+    return response.data;
+  }
+
+  /** Removes the publication target; refused (409) while status lists are served from it. */
+  async removePublicationTarget(): Promise<void> {
+    await statusListPublicationControllerRemoveTarget<true>({});
   }
 }

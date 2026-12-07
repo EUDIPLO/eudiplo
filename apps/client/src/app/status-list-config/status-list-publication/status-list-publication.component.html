@@ -1,0 +1,273 @@
+<div class="page form-page">
+  <a class="back-link" matButton routerLink="/status-lists" aria-label="Back to Status Lists">
+    <mat-icon>arrow_back</mat-icon>
+    Status Lists
+  </a>
+
+  <app-config-ownership-notice kind="Tenant" resourceId="tenant" />
+
+  <header class="page-header">
+    <div class="heading">
+      <span class="form-avatar" aria-hidden="true"><mat-icon>cloud_upload</mat-icon></span>
+      <div>
+        <h1 #pageHeading tabindex="-1">Status List Publication Target</h1>
+        <p>
+          Object storage that EUDIPLO pushes every signed status list token to, so verifiers can
+          fetch status lists without this instance.
+        </p>
+      </div>
+    </div>
+    <a
+      matButton="outlined"
+      href="https://docs.eudiplo.dev/issuance/revocation#publish-status-lists-outside-eudiplo"
+      target="_blank"
+      rel="noopener"
+      aria-label="Documentation (opens in a new tab)"
+    >
+      <mat-icon>open_in_new</mat-icon>
+      Documentation
+    </a>
+  </header>
+
+  @if (isLoading) {
+    <p class="loading-state"><output>Loading the publication target…</output></p>
+  } @else if (loadError) {
+    <app-load-error
+      [message]="loadError"
+      hint="The target can only be changed after it has been loaded."
+      (retry)="load()"
+    />
+  } @else {
+    @if (readOnly) {
+      <app-read-only-notice subject="the publication target" [roles]="writeRoles" />
+    }
+    <output class="target-state">
+      <mat-icon aria-hidden="true">{{ stored ? 'cloud_done' : 'cloud_off' }}</mat-icon>
+      @if (stored) {
+        <span>
+          Status list tokens are pushed to bucket <strong>{{ stored.bucket }}</strong> at
+          {{ stored.endpoint }}.
+          @if (servedCount) {
+            {{ servedLists }} served from it.
+          }
+        </span>
+      } @else {
+        <span>
+          No publication target. Verifiers fetch status lists from this instance.
+          @if (!readOnly) {
+            Fill in the form to push them to S3-compatible object storage.
+          }
+        </span>
+      }
+    </output>
+    @if (stored && failedPushes.count) {
+      <p class="target-state warning" role="alert">
+        <mat-icon aria-hidden="true">error</mat-icon>
+        <span>
+          The last push of
+          {{ failedPushes.count === 1 ? '1 status list' : failedPushes.count + ' status lists' }}
+          failed: {{ failedPushes.error }}. Failed pushes are retried; each list on the
+          <a routerLink="/status-lists">Status Lists</a> page shows its push state.
+        </span>
+      </p>
+    }
+
+    <form #formElement [formGroup]="form" (ngSubmit)="onSave()">
+      <section class="form-section" aria-labelledby="storage-heading">
+        <div class="section-intro">
+          <h2 id="storage-heading">Storage</h2>
+          <p>
+            S3-compatible object storage, such as AWS S3, MinIO, RustFS or Ceph. The endpoint must
+            be allowed by the outbound URL policy of this instance. Each list's tokens are written
+            to
+            <code>&lt;prefix&gt;&lt;list ID&gt;.jwt</code> and <code>.cwt</code>.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content class="field-stack">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Endpoint</mat-label>
+              <input
+                matInput
+                formControlName="endpoint"
+                type="url"
+                autocomplete="off"
+                placeholder="https://s3.eu-central-1.amazonaws.com"
+              />
+              @if (locationLocked) {
+                <mat-hint>{{ locationLockReason }}</mat-hint>
+              } @else {
+                <mat-hint>URL of the S3 API.</mat-hint>
+              }
+              <mat-error>{{ error('endpoint') }}</mat-error>
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Region</mat-label>
+              <input
+                matInput
+                formControlName="region"
+                autocomplete="off"
+                placeholder="eu-central-1"
+              />
+              <mat-error>{{ error('region') }}</mat-error>
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Bucket</mat-label>
+              <input matInput formControlName="bucket" autocomplete="off" />
+              @if (locationLocked) {
+                <mat-hint>{{ locationLockReason }}</mat-hint>
+              }
+              <mat-error>{{ error('bucket') }}</mat-error>
+            </mat-form-field>
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Key prefix</mat-label>
+              <input
+                matInput
+                formControlName="prefix"
+                autocomplete="off"
+                [placeholder]="defaultPrefix"
+              />
+              @if (urisLocked) {
+                <mat-hint>{{ uriLockReason }}</mat-hint>
+              } @else {
+                <mat-hint>Ends in /. Leave empty for {{ defaultPrefix }}.</mat-hint>
+              }
+              <mat-error>{{ error('prefix') }}</mat-error>
+            </mat-form-field>
+            <mat-checkbox formControlName="forcePathStyle">
+              Address the bucket in the path instead of the host name, as most S3-compatible servers
+              other than AWS need
+            </mat-checkbox>
+          </mat-card-content>
+        </mat-card>
+      </section>
+
+      <section class="form-section" aria-labelledby="credentials-heading">
+        <div class="section-intro">
+          <h2 id="credentials-heading">Credentials</h2>
+          <p>
+            An access key that may write the objects. Enter its secret here, or choose
+            <strong>Use a secret</strong> to take it from a secret of this tenant. An entered value
+            may also name a secret of the instance's secret policy, such as
+            <code>{{ referenceExample }}</code>.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content class="field-stack">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Access key ID</mat-label>
+              <input matInput formControlName="accessKeyId" autocomplete="off" />
+              <mat-error>{{ error('accessKeyId') }}</mat-error>
+            </mat-form-field>
+            <app-api-key-value-fields
+              [valueSource]="secretSourceControl"
+              [headerValue]="form.controls.secretAccessKey"
+              [valueType]="secretIsReference ? 'text' : 'password'"
+              [secretRef]="secretRefControl"
+              [loadedStoredValue]="storedSecretKept"
+              [valueRequired]="!storedSecretKept"
+              [secrets]="secretPicker.secrets"
+              [secretsLoading]="secretPicker.loading"
+              [secretsError]="secretPicker.error"
+              [options]="secretPicker.options"
+              [unlisted]="secretPicker.unlisted(secretRefControl.value)"
+              [chosen]="secretPicker.chosen(secretRefControl.value)"
+              [headerValueError]="error('secretAccessKey')"
+              [secretRefError]="secretRefError"
+              [fieldLabel]="secretPicker.fieldLabel"
+              [field]="secretPicker.fieldName"
+              valueLabel="Secret access key"
+              valueHint="Stored encrypted and never shown again; a secret reference is shown as written."
+              keptHint="Stored. Leave empty to keep it; enter it again for another endpoint or bucket."
+              sourceLabel="How the secret access key is given"
+              [secretHint]="secretHint"
+              idPlaceholder="status-bucket-secret"
+              (retry)="secretPicker.load()"
+              (createOpened)="secretPicker.creating = true"
+            />
+          </mat-card-content>
+        </mat-card>
+      </section>
+
+      <section class="form-section" aria-labelledby="public-url-heading">
+        <div class="section-intro">
+          <h2 id="public-url-heading">Public URL</h2>
+          <p>
+            The HTTPS URL under which the bucket's objects are publicly readable. Status lists
+            created afterwards carry URIs under it, and verifiers fetch their tokens from there.
+            Lists created before keep their URI, which credentials already issued contain. Without
+            it, tokens are pushed but verifiers still fetch them from this instance.
+          </p>
+        </div>
+        <mat-card appearance="outlined">
+          <mat-card-content class="field-stack">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
+              <mat-label>Public base URL</mat-label>
+              <input
+                matInput
+                formControlName="publicBaseUrl"
+                type="url"
+                autocomplete="off"
+                placeholder="https://status.example.com"
+              />
+              @if (!readOnly && urisLocked) {
+                <mat-hint>{{ uriLockReason }}</mat-hint>
+              } @else if (!readOnly && !isTenantAdmin) {
+                <mat-hint>{{ publicBaseUrlLockReason }}</mat-hint>
+              } @else {
+                <mat-hint>No trailing slash.</mat-hint>
+              }
+              <mat-error>{{ error('publicBaseUrl') }}</mat-error>
+            </mat-form-field>
+          </mat-card-content>
+        </mat-card>
+      </section>
+
+      <!-- Stays in view at the bottom while the form scrolls -->
+      <div class="action-bar">
+        @if (stored) {
+          <button
+            matButton
+            type="button"
+            class="remove-button"
+            (click)="onRemove()"
+            [disabled]="isSaving || !!servedCount"
+            disabledInteractive
+            [matTooltip]="removeTooltip"
+            [appRequiresRole]="writeRoles"
+            appConfigManaged
+            managedKind="Tenant"
+            managedResourceId="tenant"
+          >
+            <mat-icon>delete</mat-icon>
+            Remove Target
+          </button>
+        }
+        <output class="change-state" [class.dirty]="form.dirty">
+          @if (form.dirty) {
+            Unsaved changes
+          }
+        </output>
+        <button
+          #saveButton
+          matButton="filled"
+          type="submit"
+          [disabled]="isSaving"
+          disabledInteractive
+          [matTooltip]="saveTooltip"
+          [appRequiresRole]="writeRoles"
+          appConfigManaged
+          managedKind="Tenant"
+          managedResourceId="tenant"
+        >
+          @if (isSaving) {
+            <mat-spinner diameter="20" class="button-spinner"></mat-spinner>
+          } @else {
+            <mat-icon>save</mat-icon>
+          }
+          Save Target
+        </button>
+      </div>
+    </form>
+  }
+</div>

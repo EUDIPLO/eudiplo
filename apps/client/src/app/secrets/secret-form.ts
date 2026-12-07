@@ -298,12 +298,7 @@ export function secretUseRefusal(secret: Secret, field: string, url: string): st
   if (allowed.length === 0) {
     return `Secret "${secret.id}" lists no origins and does not allow any address, so it is sent nowhere. Edit the secret first.`;
   }
-  let origin: string | undefined;
-  try {
-    origin = url.trim() ? new URL(url.trim()).origin : undefined;
-  } catch {
-    origin = undefined;
-  }
+  const origin = urlOrigin(url);
   // Without a URL yet there is nothing to compare; the URL field says what is missing.
   if (origin === undefined || allowed.includes(origin)) return undefined;
   return `Secret "${secret.id}" may be sent only to ${allowed.join(', ')}, not to ${origin}.`;
@@ -364,4 +359,13 @@ export function secretDeleteConfirmation(secret: Pick<SecretResponseDto, 'id' | 
       ? ' Its stored value is deleted with it.'
       : ' The value at its source stays where it is.';
   return `Delete secret "${secret.id}"?${value} This cannot be undone.`;
+}
+
+/** The origin of a URL a value is sent to, such as an endpoint; undefined while it is no URL. */
+export function urlOrigin(url: string): string | undefined {
+  try {
+    return url.trim() ? new URL(url.trim()).origin : undefined;
+  } catch {
+    return undefined;
+  }
 }

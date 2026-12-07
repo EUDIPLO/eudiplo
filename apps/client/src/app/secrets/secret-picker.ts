@@ -33,10 +33,12 @@ export class SecretPicker {
   /**
    * @param field The field, read when needed, since a subclass may set it after construction.
    * @param loaded Called after the secrets loaded, to check the chosen IDs again.
+   * @param changed Called after every load, also a failed one, for a host that renders OnPush.
    */
   constructor(
     private readonly field: () => SecretField,
-    private readonly loaded: () => void = () => undefined
+    private readonly loaded: () => void = () => undefined,
+    private readonly changed: () => void = () => undefined
   ) {}
 
   /** The field the secrets must list in their `uses`. */
@@ -70,7 +72,10 @@ export class SecretPicker {
           this.error = getApiErrorMessage(error, 'Failed to load the secrets');
         }
       )
-      .finally(() => (this.loading = false));
+      .finally(() => {
+        this.loading = false;
+        this.changed();
+      });
   }
 
   /** After creating a secret in another tab, the user returns: the list loads again. */
