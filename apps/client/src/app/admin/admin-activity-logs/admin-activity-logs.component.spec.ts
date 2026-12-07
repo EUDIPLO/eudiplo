@@ -42,12 +42,16 @@ describe('describeAction', () => {
     );
     expect(describeAction('key_chain_retired_key_withdrawn').object).toBe('key_chain_retired_key');
     expect(describeAction('kms_config_reset').label).toBe('KMS Config Reset');
+    expect(describeAction('key_chain_provider_moved')).toEqual(
+      expect.objectContaining({ object: 'key_chain_provider', label: 'Key Chain Provider Moved' })
+    );
     // Each new verb has its own colour and icon, not the fallback.
     for (const action of [
       'session_listed',
       'session_read',
       'key_chain_rotated',
       'key_chain_retired_key_withdrawn',
+      'key_chain_provider_moved',
       'client_authentication_failed',
       'access_denied',
       'cache_cleared',

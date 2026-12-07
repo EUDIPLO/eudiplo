@@ -540,6 +540,44 @@ describe("IssuanceService audit log", () => {
             ).rejects.toThrow("db");
         });
 
+        it("lists the upstream client secrets written into the field", async () => {
+            const getForTenant = vi.fn(async (tenantId: string) => {
+                if (tenantId !== "tenant-1")
+                    throw new IssuanceConfigurationNotFound(tenantId);
+                return {
+                    tenantId,
+                    authorizationServers: [
+                        chained(named as never),
+                        { ...chained("${env:EUDIPLO_T1__IDP}"), id: "env" },
+                        { type: "built-in", id: "own" },
+                    ],
+                };
+            });
+            const issuance = Object.assign(
+                Object.create(IssuanceService.prototype),
+                { issuanceConfigRepo: { getForTenant } },
+            ) as IssuanceService;
+
+            expect(await issuance.upstreamClientSecrets("tenant-1")).toEqual([
+                {
+                    kind: "IssuanceConfig",
+                    id: "env",
+                    property: "authorizationServers",
+                    description:
+                        "authorization server 'env' of the issuance configuration (upstream.clientSecret)",
+                    value: "${env:EUDIPLO_T1__IDP}",
+                },
+            ]);
+            expect(await issuance.upstreamClientSecrets("tenant-2")).toEqual(
+                [],
+            );
+            // Any other failure is no "names nothing": the secret is refused.
+            getForTenant.mockRejectedValueOnce(new Error("db"));
+            await expect(
+                issuance.upstreamClientSecrets("tenant-1"),
+            ).rejects.toThrow("db");
+        });
+
         it("refuses a secret the tenant does not have and one not meant for the upstream issuer, storing nothing", async () => {
             const unknown = service();
             await expect(

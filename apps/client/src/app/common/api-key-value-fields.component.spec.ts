@@ -103,7 +103,7 @@ describe('ApiKeyValueFieldsComponent', () => {
   });
 
   it.each([
-    ['may not be used by this field', 'kms-pin (may not be used by this field)'],
+    ['may not be used by this field', 'kms-token (may not be used by this field)'],
     ['not found', 'gone-key (not found)'],
   ])('keeps an unlisted ID selectable and says why: %s', async (reason, label) => {
     const id = label.split(' ')[0];

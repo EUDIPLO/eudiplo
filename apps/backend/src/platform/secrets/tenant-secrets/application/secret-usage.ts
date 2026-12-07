@@ -1,4 +1,6 @@
-import type { SecretUser } from "../domain/secret-user.js";
+import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
+import { secretIdentity } from "../../domain/secret-identity.js";
+import type { SecretUser, StoredSecretField } from "../domain/secret-user.js";
 
 export const SECRET_USAGE = Symbol("SECRET_USAGE");
 
@@ -8,15 +10,29 @@ export type SecretUsageFinder = (
     secretId: string,
 ) => Promise<SecretUser[]>;
 
+/** Lists the stored secret fields of a tenant that hold a string. */
+export type StoredSecretFieldFinder = (
+    tenantId: string,
+) => Promise<StoredSecretField[]>;
+
 /**
  * Where the secrets of tenants are used. Each feature whose fields can name
  * a secret registers a finder, so that a secret in use is not deleted.
+ *
+ * Each feature whose stored fields can hold a secret reference also
+ * registers a field finder, so that a secret is not defined over a source
+ * one of those fields names directly: the field would stop being read.
  */
 export class SecretUsage {
     private readonly finders: SecretUsageFinder[] = [];
+    private readonly fieldFinders: StoredSecretFieldFinder[] = [];
 
     register(finder: SecretUsageFinder): void {
         this.finders.push(finder);
+    }
+
+    registerFields(finder: StoredSecretFieldFinder): void {
+        this.fieldFinders.push(finder);
     }
 
     /** Every resource of the tenant that names the secret. */
@@ -26,6 +42,30 @@ export class SecretUsage {
         );
         return found
             .flat()
+            .sort((a, b) => a.description.localeCompare(b.description));
+    }
+
+    /**
+     * Every stored field of the tenant that names, as a secret reference, a
+     * source with the identity `identity` (`secretSourceIdentity`; another
+     * Vault version counts).
+     */
+    async namingSource(
+        tenantId: string,
+        identity: string,
+    ): Promise<StoredSecretField[]> {
+        const found = await Promise.all(
+            this.fieldFinders.map((finder) => finder(tenantId)),
+        );
+        return found
+            .flat()
+            .filter((field) => {
+                const parsed = parseSecretReference(field.value);
+                return (
+                    parsed?.ok === true &&
+                    secretIdentity(parsed.reference) === identity
+                );
+            })
             .sort((a, b) => a.description.localeCompare(b.description));
     }
 }

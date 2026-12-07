@@ -63,26 +63,26 @@ const cscKmsDescriptions = {
 const awsKmsDescriptions = {
     ...kmsProviderDescriptions,
     accessKeyId:
-        "AWS access key ID. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. Supports ${ENV_VAR} placeholders.",
+        "AWS access key ID. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant's own configuration. Supports ${ENV_VAR} placeholders.",
     secretAccessKey:
-        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant kms.json unless KMS_TENANT_AWS_DEFAULT_CREDENTIALS is set and both values are omitted. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+        `AWS secret access key. Optional in the global kms.json, which then uses the AWS SDK default credential chain; required in a tenant's own configuration. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
 };
 const pkcs11KmsDescriptions = {
     ...kmsProviderDescriptions,
-    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER}`,
     library:
-        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Only the global kms.json holds pkcs11 providers. Supports ${ENV_VAR} placeholders.",
 };
 const httpKmsDescriptions = {
     ...kmsProviderDescriptions,
     "auth.token": `Bearer token value. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
     "auth.clientSecret": `OAuth 2.0 client secret. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
     "auth.certFile":
-        "Absolute path to the PEM-encoded client certificate file. In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PEM-encoded client certificate file. Only the global kms.json holds mTLS authentication. Supports ${ENV_VAR} placeholders.",
     "auth.keyFile":
-        "Absolute path to the PEM-encoded private key file for the client certificate. In a tenant kms.json only a path listed in KMS_TENANT_FILES. Supports ${ENV_VAR} placeholders.",
+        "Absolute path to the PEM-encoded private key file for the client certificate. Only the global kms.json holds mTLS authentication. Supports ${ENV_VAR} placeholders.",
     "auth.caFile":
-        "Absolute path to the PEM-encoded CA bundle to trust for the remote server's certificate. Omit to use the system CA store. In a tenant kms.json only a path listed in KMS_TENANT_FILES.",
+        "Absolute path to the PEM-encoded CA bundle to trust for the remote server's certificate. Omit to use the system CA store. Only the global kms.json holds mTLS authentication.",
 };
 
 /**

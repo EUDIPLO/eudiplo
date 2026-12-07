@@ -47,6 +47,7 @@ describe("KmsProviderRegistry", () => {
                 getTenantSnapshot: async () => ({
                     config: tenantConfig,
                     file: tenantFile,
+                    blocked: new Map(),
                 }),
             } as never,
             globalHttp as never,
@@ -60,6 +61,33 @@ describe("KmsProviderRegistry", () => {
             },
         };
     }
+
+    it("answers a blocked tenant provider with its reason, also as the default", async () => {
+        const reason = "KMS provider 'hsm' of tenant 't' is a pkcs11 provider";
+        const config = {
+            defaultProvider: "hsm",
+            providers: [{ id: "db", type: "db" }],
+        } as KmsConfig;
+        const registry = new KmsProviderRegistry(
+            {
+                getGlobalConfig: () => globalConfig,
+                getTenantSnapshot: async () => ({
+                    config,
+                    file: config,
+                    blocked: new Map([["hsm", reason]]),
+                }),
+            } as never,
+            globalHttp as never,
+            { safeLookup } as never,
+        );
+
+        await expect(registry.resolve("hsm", "t")).rejects.toThrow(reason);
+        await expect(registry.getDefault("t")).rejects.toThrow(reason);
+        await expect(registry.resolve("other", "t")).rejects.toThrow(
+            "Unknown KMS provider 'other'",
+        );
+        expect((await registry.resolve("db", "t")).providerId).toBe("db");
+    });
 
     it("binds the requests of a tenant file's providers to the outbound URL policy, not those of global providers", async () => {
         const { registry, replaceConfig } = setup();
@@ -130,6 +158,11 @@ describe("KmsProviderRegistry", () => {
                     getGlobalConfig: () => global,
                     getConfig: async (tenantId?: string) =>
                         tenantId ? tenant : global,
+                    getTenantSnapshot: async () => ({
+                        config: tenant,
+                        file: tenant,
+                        blocked: new Map(),
+                    }),
                 } as never,
                 new HttpService(),
                 new OutboundUrlPolicyService({
@@ -403,6 +436,7 @@ describe("KmsProviderRegistry", () => {
                     getTenantSnapshot: async () => ({
                         config: tenantConfig,
                         file: tenantConfig,
+                        blocked: new Map(),
                     }),
                 } as never,
                 globalHttp as never,

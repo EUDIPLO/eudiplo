@@ -34,7 +34,10 @@ import {
     SECRET_USAGE,
     type SecretUsage,
 } from "../../../platform/secrets/tenant-secrets/application/secret-usage.js";
-import type { SecretUser } from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
+import type {
+    SecretUser,
+    StoredSecretField,
+} from "../../../platform/secrets/tenant-secrets/domain/secret-user.js";
 import { assertSecretFieldValueAllowed } from "../../../platform/secrets/tenant-secrets/secret-field-request.js";
 import { loadConfigDto } from "../../../shared/utils/config-file-loader.util.js";
 import { FilesService } from "../../../storage/files.service.js";
@@ -109,6 +112,9 @@ export class IssuanceService {
     ) {
         secretUsage.register((tenantId, secretId) =>
             this.authorizationServersNaming(tenantId, secretId),
+        );
+        secretUsage.registerFields((tenantId) =>
+            this.upstreamClientSecrets(tenantId),
         );
         this.configImportOrchestrator.register(
             "issuance",
@@ -209,19 +215,7 @@ export class IssuanceService {
         tenantId: string,
         secretId: string,
     ): Promise<SecretUser[]> {
-        let config: IssuanceConfig;
-        try {
-            config = await this.getIssuanceConfiguration(tenantId);
-        } catch (error) {
-            // A tenant without an issuance configuration names no secret.
-            if (!(error instanceof IssuanceConfigurationNotFound)) throw error;
-            return [];
-        }
-        const servers = (config.authorizationServers ?? []) as Array<{
-            id: string;
-            upstream?: { clientSecret?: unknown };
-        }>;
-        return servers
+        return (await this.authorizationServersOf(tenantId))
             .filter(
                 (server) =>
                     isSecretRef(server.upstream?.clientSecret) &&
@@ -232,6 +226,53 @@ export class IssuanceService {
                 id: server.id,
                 description: `authorization server '${server.id}' of the issuance configuration`,
             }));
+    }
+
+    /**
+     * The upstream client secrets of the tenant's chained authorization
+     * servers that are written into the field, a value or a secret
+     * reference, not a named secret.
+     */
+    async upstreamClientSecrets(
+        tenantId: string,
+    ): Promise<StoredSecretField[]> {
+        return (await this.authorizationServersOf(tenantId)).flatMap(
+            (server) => {
+                const value = server.upstream?.clientSecret;
+                return typeof value === "string"
+                    ? [
+                          {
+                              kind: "IssuanceConfig" as const,
+                              id: server.id,
+                              property: "authorizationServers",
+                              description: `authorization server '${server.id}' of the issuance configuration (upstream.clientSecret)`,
+                              value,
+                          },
+                      ]
+                    : [];
+            },
+        );
+    }
+
+    /**
+     * The tenant's authorization servers; none for a tenant without an
+     * issuance configuration.
+     */
+    private async authorizationServersOf(
+        tenantId: string,
+    ): Promise<Array<{ id: string; upstream?: { clientSecret?: unknown } }>> {
+        let config: IssuanceConfig;
+        try {
+            config = await this.getIssuanceConfiguration(tenantId);
+        } catch (error) {
+            // A tenant without an issuance configuration names no secret.
+            if (!(error instanceof IssuanceConfigurationNotFound)) throw error;
+            return [];
+        }
+        return (config.authorizationServers ?? []) as Array<{
+            id: string;
+            upstream?: { clientSecret?: unknown };
+        }>;
     }
 
     /**

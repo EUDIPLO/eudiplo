@@ -9,13 +9,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { schemaUrl } from "@eudiplo/config-format/config-format.js";
-import type { INestApplication } from "@nestjs/common";
+import { type INestApplication, Logger } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { AppModule } from "../../src/app.module.js";
+import { KmsProviderRegistry } from "../../src/crypto/key/kms/kms-provider.registry.js";
 import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { documentBundle } from "../shared/config-bundle.js";
@@ -37,6 +38,11 @@ describe("KMS providers of a tenant in the database (e2e)", () => {
     const BROKEN_TENANT = "kms-db-broken";
     /** The same, fixed through the API. */
     const BROKEN_PUT_TENANT = "kms-db-broken-put";
+    /**
+     * Has a kms.json of 10.x with providers only the global kms.json may
+     * hold since 11.0.
+     */
+    const HOST_TENANT = "kms-db-host-bound";
     /** Created by its configuration folder, kms.json included. */
     const FOLDER_TENANT = "kms-db-folder";
     /**
@@ -183,6 +189,7 @@ describe("KMS providers of a tenant in the database (e2e)", () => {
             FILE_TENANT,
             BROKEN_TENANT,
             BROKEN_PUT_TENANT,
+            HOST_TENANT,
         ]) {
             await createTenant(tenantId);
         }
@@ -475,6 +482,107 @@ describe("KMS providers of a tenant in the database (e2e)", () => {
         expect((await stored(BROKEN_PUT_TENANT)).config).toEqual(fixed);
     });
 
+    test("imports a 10.x kms.json with host-bound providers as it is, and blocks only those", async () => {
+        // A key chain on the tenant's provider 'hsm', as 10.x left it: the
+        // provider in its kms.json, nothing in the database.
+        const before = await api(HOST_TENANT);
+        await before
+            .put("/key-chain/providers/config")
+            .send({ providers: [{ id: "hsm", type: "db" }] })
+            .expect(200);
+        const keyChain = (
+            await before
+                .post("/key-chain")
+                .send({
+                    type: "standalone",
+                    usageType: "attestation",
+                    kmsProvider: "hsm",
+                })
+                .expect(201)
+        ).body.id as string;
+        await app
+            .get(DataSource)
+            .createQueryBuilder()
+            .delete()
+            .from("tenant_kms_config_entity")
+            .where(`"tenantId" = :tenantId`, { tenantId: HOST_TENANT })
+            .execute();
+        const fileConfig = {
+            providers: [
+                {
+                    id: "hsm",
+                    type: "pkcs11",
+                    library: "/usr/lib/e2e-pkcs11.so",
+                    slot: 0,
+                    pin: "1234",
+                },
+                { id: "aws", type: "aws-kms", region: "eu-central-1" },
+                { id: "own-db", type: "db" },
+            ],
+        };
+        writeTenantFile(HOST_TENANT, fileConfig);
+        const logged = vi
+            .spyOn(Logger.prototype, "error")
+            .mockImplementation(() => undefined);
+        try {
+            await restart("disabled");
+            const lines = logged.mock.calls
+                .map((call) => String(call[0]))
+                .filter((line) => line.includes(`'${HOST_TENANT}'`));
+            // Once per provider, nothing about the import itself.
+            expect(lines).toEqual([
+                expect.stringMatching(
+                    new RegExp(
+                        `^KMS provider 'hsm' of tenant '${HOST_TENANT}' is a pkcs11 provider`,
+                    ),
+                ),
+                expect.stringMatching(
+                    new RegExp(
+                        `^KMS provider 'aws' of tenant '${HOST_TENANT}' needs accessKeyId and secretAccessKey`,
+                    ),
+                ),
+            ]);
+        } finally {
+            logged.mockRestore();
+        }
+
+        // Nothing of the file is lost.
+        expect((await stored(HOST_TENANT)).config).toEqual(fileConfig);
+        expect((await rawRow(HOST_TENANT))?.fileImportError).toBeNull();
+        const tenant = await api(HOST_TENANT);
+        const rotate = await tenant.post(`/key-chain/${keyChain}/rotate`);
+        expect(rotate.status, JSON.stringify(rotate.body)).toBe(400);
+        expect(rotate.body.message).toContain(
+            `KMS provider 'hsm' of tenant '${HOST_TENANT}' is a pkcs11 provider`,
+        );
+        expect(rotate.body.message).toContain(
+            "the operator adds a provider with the same id 'hsm' to the global kms.json",
+        );
+        // The tenant's other providers, and the catalogue, keep working.
+        const providers = await tenant.get("/key-chain/providers").expect(200);
+        expect(
+            providers.body.providers.map((p: { name: string }) => p.name),
+        ).toEqual(["db", GLOBAL_ID, "own-db"]);
+        for (const kmsProvider of ["own-db", "db"]) {
+            await tenant
+                .post("/key-chain")
+                .send({
+                    type: "standalone",
+                    usageType: "attestation",
+                    kmsProvider,
+                })
+                .expect(201);
+        }
+        await tenant
+            .post("/key-chain")
+            .send({
+                type: "standalone",
+                usageType: "attestation",
+                kmsProvider: "aws",
+            })
+            .expect(400);
+    });
+
     test("a startup import stores a folder's kms.json with a tenant variable outside a credential unresolved", async () => {
         for (const tenantId of [
             FILE_TENANT,
@@ -553,5 +661,86 @@ describe("KMS providers of a tenant in the database (e2e)", () => {
         expect(JSON.stringify(read.body)).not.toContain(
             environment[FOLDER_TOKEN_VARIABLE],
         );
+    });
+
+    test("a startup import keeps a host-bound provider stored before 11.0 unchanged, and refuses a new or changed one", async () => {
+        const writeFolder = (tenantId: string, providers: unknown[]) => {
+            const folder = join(configFolder, tenantId);
+            const write = (path: string, document: unknown) => {
+                mkdirSync(join(path, ".."), { recursive: true });
+                writeFileSync(path, JSON.stringify(document));
+            };
+            write(join(folder, "info.json"), {
+                $schema: schemaUrl("Tenant"),
+                metadata: { generation: 1 },
+                spec: { name: tenantId },
+            });
+            write(join(folder, "clients", "admin.json"), {
+                $schema: schemaUrl("Client"),
+                metadata: { generation: 1 },
+                spec: {
+                    clientId: `${tenantId}-admin`,
+                    secret: CLIENT_SECRET,
+                    roles: ["tenant:admin"],
+                },
+            });
+            write(join(folder, "kms.json"), {
+                $schema: schemaUrl("KmsConfig"),
+                metadata: { generation: 1 },
+                spec: { providers },
+            });
+        };
+        // What the one-time import stored for HOST_TENANT.
+        const kept = (await stored(HOST_TENANT)).config;
+        expect(kept?.providers.map((p) => p.id)).toEqual([
+            "hsm",
+            "aws",
+            "own-db",
+        ]);
+        writeFolder(HOST_TENANT, kept?.providers ?? []);
+        // A new tenant folder may not bring one in through its plan.
+        const newTenant = "kms-db-host-folder";
+        writeFolder(newTenant, [
+            {
+                id: "hsm",
+                type: "pkcs11",
+                library: "/usr/lib/e2e-pkcs11.so",
+                slot: 0,
+                pin: "1234",
+            },
+        ]);
+        await restart("upsert");
+
+        // The unchanged provider passes the plan: the folder applies, so
+        // its client signs in.
+        expect((await stored(HOST_TENANT)).config).toEqual(kept);
+        clients.delete(HOST_TENANT);
+        await (await api(HOST_TENANT))
+            .get("/key-chain/providers/config")
+            .expect(200);
+        // The new one blocks the folder plan of the new tenant; the one-time
+        // import, which runs for a tenant whose plan did not apply, keeps the
+        // file as it is, with the provider blocked.
+        expect((await rawRow(newTenant))?.fileImportedAt).not.toBeNull();
+        await expect(
+            app.get(KmsProviderRegistry).resolve("hsm", newTenant),
+        ).rejects.toThrow("is a pkcs11 provider");
+
+        // Changed, it is refused too, and the stored one stays.
+        writeFolder(
+            HOST_TENANT,
+            (kept?.providers ?? []).map((provider) =>
+                provider.id === "hsm"
+                    ? { ...provider, library: "/app/config/uploads/3f1c2b7e" }
+                    : provider,
+            ),
+        );
+        await restart("upsert");
+        expect((await stored(HOST_TENANT)).config).toEqual(kept);
+        rmSync(join(configFolder, HOST_TENANT), {
+            recursive: true,
+            force: true,
+        });
+        rmSync(join(configFolder, newTenant), { recursive: true, force: true });
     });
 });
