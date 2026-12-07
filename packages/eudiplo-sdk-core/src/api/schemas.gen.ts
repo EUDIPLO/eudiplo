@@ -2056,8 +2056,8 @@ export const CreateSecretDtoSchema = {
     properties: {
         id: {
             type: 'string',
-            pattern: '^[a-z0-9][a-z0-9_-]{0,62}$',
-            description: 'Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.'
+            pattern: '^(?!(?:create)$)[a-z0-9][a-z0-9_-]{0,62}$',
+            description: 'Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters. `create` is reserved.'
         },
         description: {
             anyOf: [
@@ -2094,7 +2094,7 @@ export const CreateSecretDtoSchema = {
                     'KmsConfig:providers.*.authorizeAuthData.*.value'
                 ]
             },
-            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed.'
+            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed. A secret that lists `Client:secret` can list no other field.'
         },
         destinations: {
             anyOf: [
@@ -2253,7 +2253,7 @@ export const UpdateSecretDtoSchema = {
                     'KmsConfig:providers.*.authorizeAuthData.*.value'
                 ]
             },
-            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed.'
+            description: 'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed. A secret that lists `Client:secret` can list no other field.'
         },
         destinations: {
             anyOf: [

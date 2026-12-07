@@ -918,7 +918,7 @@ export type SecretResponseDto = {
  */
 export type CreateSecretDto = {
     /**
-     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.
+     * Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters. `create` is reserved.
      */
     id: string;
     /**
@@ -926,7 +926,7 @@ export type CreateSecretDto = {
      */
     description?: string | null;
     /**
-     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed.
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed. A secret that lists `Client:secret` can list no other field.
      */
     uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'Tenant:statusListPublication.secretAccessKey' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
     /**
@@ -982,7 +982,7 @@ export type UpdateSecretDto = {
      */
     description?: string | null;
     /**
-     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed.
+     * The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed. A secret that lists `Client:secret` can list no other field.
      */
     uses: Array<'WebhookEndpoint:auth.config.value' | 'AttributeProvider:auth.config.value' | 'IssuanceConfig:authorizationServers.*.upstream.clientSecret' | 'Client:secret' | 'Tenant:statusListPublication.secretAccessKey' | 'KmsConfig:providers.*.vaultToken' | 'KmsConfig:providers.*.secretAccessKey' | 'KmsConfig:providers.*.pin' | 'KmsConfig:providers.*.auth.token' | 'KmsConfig:providers.*.auth.clientSecret' | 'KmsConfig:providers.*.clientSecret' | 'KmsConfig:providers.*.sad' | 'KmsConfig:providers.*.authorizeAuthData.*.value'>;
     /**

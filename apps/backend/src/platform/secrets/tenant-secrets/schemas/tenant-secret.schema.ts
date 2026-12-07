@@ -1,3 +1,7 @@
+import {
+    RESERVED_SECRET_IDS,
+    reservedSecretIdMessage,
+} from "@eudiplo/config-format/secret-ids.js";
 import { z } from "zod";
 import { SECRET_FIELDS } from "../../domain/secret-fields.js";
 import { SECRET_USER_KINDS } from "../domain/secret-user.js";
@@ -78,6 +82,26 @@ const sourceSchema = <T extends z.ZodType>(value: T) =>
         ])
         .describe("Where the value of the secret comes from.");
 
+/**
+ * The ID of a secret that is created or written: a secret ID that is not
+ * reserved. A reference keeps {@link SECRET_ID_PATTERN}, so a secret that a
+ * development build stored with a reserved ID can still be named.
+ */
+// SECRET_ID_PATTERN starts with `^` and has no flags; the lookahead goes
+// after that anchor.
+export const NEW_SECRET_ID_PATTERN = new RegExp(
+    `^(?!(?:${RESERVED_SECRET_IDS.join("|")})$)${SECRET_ID_PATTERN.source.slice(1)}`,
+);
+
+const newSecretId = z
+    .string()
+    .regex(NEW_SECRET_ID_PATTERN, {
+        error: (issue) => reservedSecretIdMessage(issue.input),
+    })
+    .describe(
+        "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters. `create` is reserved.",
+    );
+
 const spec = {
     description: z
         .string()
@@ -119,12 +143,7 @@ const spec = {
 
 export const CreateSecretSchema = z
     .object({
-        id: z
-            .string()
-            .regex(SECRET_ID_PATTERN)
-            .describe(
-                "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.",
-            ),
+        id: newSecretId,
         ...spec,
         source: sourceSchema(storedValue),
     })
@@ -138,12 +157,7 @@ export const CreateSecretSchema = z
  */
 export const SecretConfigSchema = z
     .object({
-        id: z
-            .string()
-            .regex(SECRET_ID_PATTERN)
-            .describe(
-                "Unique ID of the secret in the tenant: lowercase letters, digits, `_` and `-`, at most 63 characters.",
-            ),
+        id: newSecretId,
         ...spec,
         source: sourceSchema(
             storedValue

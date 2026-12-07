@@ -137,7 +137,10 @@ writes no entry, and neither does deleting a session the client may not change
 (of another type than its roles cover, or of a configuration outside its
 limits). A cache clear by the `tenants:manage` operator, who has no tenant, is
 in no tenant's audit log. Changes made by a configuration import are recorded
-as the import (`config_bundle_imported`), not per object.
+as the import, not per object: a bundle import as `config_bundle_imported`,
+which lists each resource with its action, and a reattach as
+`config_resource_reattached`. The startup import of the tenant folders in
+`CONFIG_FOLDER` writes no entry.
 
 ### Access and authentication
 

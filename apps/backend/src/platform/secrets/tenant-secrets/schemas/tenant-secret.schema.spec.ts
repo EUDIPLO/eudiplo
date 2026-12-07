@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { SECRET_ID_PATTERN, SecretRefSchema } from "./secret-ref.schema.js";
 import {
     CreateSecretSchema,
+    NEW_SECRET_ID_PATTERN,
+    SecretConfigSchema,
     UpdateSecretSchema,
 } from "./tenant-secret.schema.js";
 
@@ -33,6 +37,51 @@ const issuePaths = (input: unknown) => {
 };
 
 describe("CreateSecretSchema", () => {
+    it.each([
+        ["CreateSecretSchema", CreateSecretSchema],
+        ["SecretConfigSchema", SecretConfigSchema],
+    ])("%s refuses the reserved ID create with the reason", (_, schema) => {
+        const parsed = schema.safeParse(stored({ id: "create" }));
+        expect(parsed.success).toBe(false);
+        expect(parsed.error?.issues).toEqual([
+            expect.objectContaining({
+                path: ["id"],
+                message: expect.stringContaining(
+                    '"create" is reserved and cannot be the ID of a secret',
+                ),
+            }),
+        ]);
+    });
+
+    it.each(["creates", "create-crm", "my-create", "c"])(
+        "accepts the ID %s",
+        (id) => {
+            expect(issuePaths(stored({ id }))).toEqual([]);
+        },
+    );
+
+    it("keeps the default message for an ID that breaks the pattern", () => {
+        const parsed = CreateSecretSchema.safeParse(stored({ id: "Create" }));
+        expect(parsed.success).toBe(false);
+        expect(parsed.error?.issues[0]?.message).toContain(
+            "Invalid string: must match pattern",
+        );
+    });
+
+    it("publishes the reservation in the JSON schema", () => {
+        const id = (z.toJSONSchema(SecretConfigSchema) as any).properties.id;
+        expect(id.pattern).toBe(NEW_SECRET_ID_PATTERN.source);
+        expect(new RegExp(id.pattern).test("create")).toBe(false);
+        expect(new RegExp(id.pattern).test("crm")).toBe(true);
+    });
+
+    it("still lets a reference name a secret stored as create", () => {
+        expect(SECRET_ID_PATTERN.test("create")).toBe(true);
+        expect(SecretRefSchema.safeParse({ secretRef: "create" }).success).toBe(
+            true,
+        );
+    });
+
     it("accepts a Vault source as a secret reference reads it", () => {
         expect(issuePaths(vault({}))).toEqual([]);
         expect(issuePaths(vault({ version: 3 }))).toEqual([]);

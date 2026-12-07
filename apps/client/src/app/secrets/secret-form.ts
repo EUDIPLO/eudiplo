@@ -5,6 +5,7 @@ import {
   KMS_CREDENTIAL_PATHS,
   STATUS_LIST_PUBLICATION_SECRET_FIELD,
 } from '@eudiplo/config-format/secret-fields.js';
+import { RESERVED_SECRET_IDS } from '@eudiplo/config-format/secret-ids.js';
 import type { CreateSecretDto, SecretResponseDto } from '@eudiplo/sdk-core';
 
 import { ISSUANCE_READ_ROLES, SHARED_READ_ROLES } from '../services/resource-roles';
@@ -116,12 +117,9 @@ export const MAX_DESTINATIONS = 20;
 export const SECRET_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 /**
- * IDs the backend accepts but whose page cannot be opened: `/secrets/create` is the create form.
+ * Refuses an ID that is a route word of the secrets pages, saying why, before the backend does.
  * `edit` is no such word, since `/secrets/edit` and `/secrets/edit/edit` still match `:id`.
  */
-const RESERVED_SECRET_IDS: readonly string[] = ['create'];
-
-/** Refuses an ID that is a route word of the secrets pages, saying why. */
 export const secretIdRouteValidator: ValidatorFn = (
   control: AbstractControl
 ): ValidationErrors | null => {
