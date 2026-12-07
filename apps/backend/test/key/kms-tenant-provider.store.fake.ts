@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { parseKmsConfigFile } from "../../src/crypto/key/kms/kms-config-file.js";
+import {
+    kmsConfigFilePath,
+    parseKmsConfigFile,
+} from "../../src/crypto/key/kms/kms-config-file.js";
 import type {
     KmsTenantProviderStore,
     StoredTenantKms,
@@ -83,7 +85,9 @@ export class FileKmsTenantProviderStore implements Store {
     constructor(private readonly configFolder: string) {}
 
     private text(tenantId: string): string | null {
-        const path = join(this.configFolder, tenantId, "kms.json");
+        // Only a tenant ID that is one folder name, inside the folder.
+        const path = kmsConfigFilePath(this.configFolder, tenantId);
+        if (!path) return null;
         return existsSync(path) ? String(readFileSync(path, "utf8")) : null;
     }
 
