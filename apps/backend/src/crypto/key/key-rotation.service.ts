@@ -10,6 +10,7 @@ import { KeyChainSignedLifetimes } from "./application/key-chain-signed-lifetime
 import { rotationDue } from "./domain/rotation-due.js";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
 import { KeyChainService } from "./key-chain.service.js";
+import { KmsTenantImportGate } from "./kms/kms-tenant-import-gate.js";
 import { KeyUsageType } from "./types/key-usage-type.js";
 
 /**
@@ -36,17 +37,22 @@ export class KeyRotationService implements OnApplicationBootstrap {
         private readonly keyChainRepository: Repository<KeyChainEntity>,
         private readonly keyChainService: KeyChainService,
         private readonly signedLifetimes: KeyChainSignedLifetimes,
+        private readonly importGate: KmsTenantImportGate,
     ) {}
 
     /**
      * Run the check once at startup, without holding the startup up: after
      * an upgrade or a longer downtime a key chain may no longer cover the
-     * credentials it signs, and those are refused until it is rotated.
+     * credentials it signs, and those are refused until it is rotated. Only
+     * once the tenants' KMS providers are imported, so that a key chain is
+     * rotated in its own provider.
      */
     onApplicationBootstrap(): void {
-        this.checkForRotation().catch((error: unknown) => {
-            this.logger.error(`Rotation check at startup failed: ${error}`);
-        });
+        this.importGate.opened
+            .then(() => this.checkForRotation())
+            .catch((error: unknown) => {
+                this.logger.error(`Rotation check at startup failed: ${error}`);
+            });
     }
 
     /**

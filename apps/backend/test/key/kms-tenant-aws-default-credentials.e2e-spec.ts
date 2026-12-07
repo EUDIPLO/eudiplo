@@ -1,11 +1,4 @@
-import {
-    existsSync,
-    mkdirSync,
-    mkdtempSync,
-    readFileSync,
-    rmSync,
-    writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INestApplication } from "@nestjs/common";
@@ -21,16 +14,17 @@ import {
     test,
 } from "vitest";
 import { AppModule } from "../../src/app.module.js";
-import { KmsConfigService } from "../../src/crypto/key/kms/kms-config.service.js";
-import { KmsProviderRegistry } from "../../src/crypto/key/kms/kms-provider.registry.js";
+import { KmsTenantConfigService } from "../../src/crypto/key/kms/kms-tenant-config.service.js";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { documentBundle } from "../shared/config-bundle.js";
 import { getTenantAdminToken } from "../utils.js";
 
 /**
- * With KMS_TENANT_AWS_DEFAULT_CREDENTIALS, a tenant kms.json may hold an
- * aws-kms provider that uses the AWS identity of the instance, but only the
- * operator adds it, by file. No test calls the provider, so nothing reaches
+ * With KMS_TENANT_AWS_DEFAULT_CREDENTIALS, a tenant's own KMS providers may
+ * include an aws-kms provider that uses the AWS identity of the instance,
+ * but only the operator adds it, by a folder kms.json. No test calls the provider, so nothing reaches
  * AWS.
  */
 describe("Key Chain — tenant aws-kms providers on the instance's AWS identity (e2e)", () => {
@@ -40,11 +34,9 @@ describe("Key Chain — tenant aws-kms providers on the instance's AWS identity 
     const TENANT_ID = "kms-aws-default-credentials";
     const AWS = { id: "aws", type: "aws-kms", region: "eu-central-1" };
 
-    const tenantFile = () => join(tmpConfigDir, TENANT_ID, "kms.json");
-    const refresh = () => {
-        app.get(KmsConfigService).invalidateTenantCache(TENANT_ID);
-        app.get(KmsProviderRegistry).invalidateTenant(TENANT_ID);
-    };
+    /** The tenant's own providers as stored. */
+    const stored = async () =>
+        (await app.get(KmsTenantProviderStore).read(TENANT_ID)).config;
     const put = (provider: Record<string, unknown>) =>
         request(app.getHttpServer())
             .put("/key-chain/providers/config")
@@ -81,10 +73,9 @@ describe("Key Chain — tenant aws-kms providers on the instance's AWS identity 
         );
     });
 
-    beforeEach(() => {
-        rmSync(tenantFile(), { force: true });
-        refresh();
-    });
+    beforeEach(() =>
+        app.get(KmsTenantConfigService).deleteTenantConfig(TENANT_ID),
+    );
 
     afterAll(async () => {
         await app.close();
@@ -97,7 +88,7 @@ describe("Key Chain — tenant aws-kms providers on the instance's AWS identity 
         expect(res.body.message).toContain(
             "KMS_TENANT_AWS_DEFAULT_CREDENTIALS",
         );
-        expect(existsSync(tenantFile())).toBe(false);
+        expect(await stored()).toBeNull();
         const plan = await request(app.getHttpServer())
             .post("/config-bundles/plan?mode=upsert")
             .set("Authorization", `Bearer ${authToken}`)
@@ -114,9 +105,12 @@ describe("Key Chain — tenant aws-kms providers on the instance's AWS identity 
     });
 
     test("a provider the operator stored loads and is kept, for its region only", async () => {
-        mkdirSync(join(tmpConfigDir, TENANT_ID), { recursive: true });
-        writeFileSync(tenantFile(), JSON.stringify({ providers: [AWS] }));
-        refresh();
+        // As the startup import of the tenant's folder kms.json stores it.
+        await app
+            .get(KmsTenantConfigService)
+            .saveTenantConfig(TENANT_ID, { providers: [AWS] } as KmsConfig, {
+                operator: true,
+            });
 
         const config = await request(app.getHttpServer())
             .get("/key-chain/providers/config")
@@ -128,8 +122,9 @@ describe("Key Chain — tenant aws-kms providers on the instance's AWS identity 
         await put({ ...AWS, description: "kept" }).expect(200);
 
         await put({ ...AWS, region: "us-east-1" }).expect(400);
-        expect(
-            JSON.parse(readFileSync(tenantFile(), "utf8")).providers[0],
-        ).toMatchObject({ region: "eu-central-1", description: "kept" });
+        expect((await stored())?.providers[0]).toMatchObject({
+            region: "eu-central-1",
+            description: "kept",
+        });
     });
 });

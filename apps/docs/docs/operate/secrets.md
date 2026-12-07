@@ -55,7 +55,7 @@ The request is answered with `400` and the reason, for example when:
   the private key of a key chain reads;
 - the instance has no Vault server set (`SECRET_VAULT_ADDRESS`), or does not
   list the mount;
-- the tenant's `kms.json` names the same secret, or cannot be read, also
+- the tenant's KMS configuration names the same secret, or cannot be read, also
   when `uses` lists only fields of the KMS configuration: the credential
   would stop being read once the secret exists
   ([grants](secret-references.md#grants)).

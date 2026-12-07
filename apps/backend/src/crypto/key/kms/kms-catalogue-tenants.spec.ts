@@ -12,14 +12,16 @@ vi.mock("@eudiplo/config-format/config-io.js", () => ({
     atomicWriteFileSync: vi.fn(),
 }));
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { NAMESPACES_BY_TENANT_ID } from "@eudiplo/config-format/secret-policy.js";
 import { BadRequestException, Logger } from "@nestjs/common";
+import { FileKmsTenantProviderStore } from "../../../../test/key/kms-tenant-provider.store.fake.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import { KmsConfigService } from "./kms-config.service.js";
 import { KmsKeyOwnershipService } from "./kms-key-ownership.service.js";
 import { KmsProviderRegistry } from "./kms-provider.registry.js";
 import { KmsTenantConfigService } from "./kms-tenant-config.service.js";
+import type { KmsTenantProviderStore } from "./kms-tenant-provider.store.js";
 
 /**
  * The global kms.json as the operator's catalogue: `tenants` of a provider
@@ -45,7 +47,6 @@ describe("KMS catalogue tenants", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         files = { "/config/kms.json": catalogue };
-        vi.mocked(readdirSync).mockReturnValue([]);
         vi.mocked(existsSync).mockImplementation(
             (path) => String(path) === "/config" || String(path) in files,
         );
@@ -70,10 +71,15 @@ describe("KMS catalogue tenants", () => {
                 key === "CONFIG_FOLDER" ? "/config" : undefined,
             ),
         };
+        // The tenants' stored configurations: the files the test sets.
+        const store = new FileKmsTenantProviderStore(
+            "/config",
+        ) as unknown as KmsTenantProviderStore;
         const kmsConfig = new KmsConfigService(
             configService as never,
             new OutboundUrlPolicyService(configService as never),
             NAMESPACES_BY_TENANT_ID,
+            store,
         );
         const registry = new KmsProviderRegistry(
             kmsConfig,
@@ -98,7 +104,7 @@ describe("KMS catalogue tenants", () => {
             kmsConfig,
         );
         const tenantConfig = new KmsTenantConfigService(
-            configService as never,
+            store,
             kmsConfig,
             registry,
         );
@@ -109,15 +115,15 @@ describe("KMS catalogue tenants", () => {
         providers.map((provider) => provider.id ?? provider.name);
 
     describe("visibility", () => {
-        it("gives a provider with tenants only to those tenants", () => {
+        it("gives a provider with tenants only to those tenants", async () => {
             const { kmsConfig } = setup();
 
-            expect(ids(kmsConfig.getProviders("tenant-a"))).toEqual([
+            expect(ids(await kmsConfig.getProviders("tenant-a"))).toEqual([
                 "db",
                 "shared",
                 "hsm",
             ]);
-            expect(ids(kmsConfig.getProviders("tenant-b"))).toEqual([
+            expect(ids(await kmsConfig.getProviders("tenant-b"))).toEqual([
                 "db",
                 "shared",
             ]);
@@ -127,27 +133,27 @@ describe("KMS catalogue tenants", () => {
             ]);
         });
 
-        it("gives every provider to calls without a tenant", () => {
+        it("gives every provider to calls without a tenant", async () => {
             const { kmsConfig, registry } = setup();
 
-            expect(ids(kmsConfig.getProviders())).toEqual([
+            expect(ids(await kmsConfig.getProviders())).toEqual([
                 "db",
                 "shared",
                 "hsm",
             ]);
-            expect(registry.resolve("hsm").providerId).toBe("hsm");
+            expect((await registry.resolve("hsm")).providerId).toBe("hsm");
         });
 
         it("lists and checks only the providers of the tenant", async () => {
             const { registry } = setup();
             vi.spyOn(Logger.prototype, "log").mockImplementation(() => {});
 
-            expect(ids(registry.list("tenant-a").providers)).toEqual([
+            expect(ids((await registry.list("tenant-a")).providers)).toEqual([
                 "db",
                 "shared",
                 "hsm",
             ]);
-            expect(ids(registry.list("tenant-b").providers)).toEqual([
+            expect(ids((await registry.list("tenant-b")).providers)).toEqual([
                 "db",
                 "shared",
             ]);
@@ -158,11 +164,11 @@ describe("KMS catalogue tenants", () => {
             ).not.toContain("hsm");
         });
 
-        it("answers for a provider of another tenant as for an unknown one", () => {
+        it("answers for a provider of another tenant as for an unknown one", async () => {
             const { registry } = setup();
-            const message = (id: string) => {
+            const message = async (id: string) => {
                 try {
-                    registry.resolve(id, "tenant-b");
+                    await registry.resolve(id, "tenant-b");
                 } catch (error) {
                     expect(error).toBeInstanceOf(BadRequestException);
                     return (error as Error).message;
@@ -170,20 +176,22 @@ describe("KMS catalogue tenants", () => {
                 return expect.unreachable();
             };
 
-            expect(message("hsm")).toBe(
+            expect(await message("hsm")).toBe(
                 "Unknown KMS provider 'hsm'. Configured providers: db, shared",
             );
-            expect(message("hsm").replace("'hsm'", "'x'")).toBe(message("x"));
-            expect(() =>
+            expect((await message("hsm")).replace("'hsm'", "'x'")).toBe(
+                await message("x"),
+            );
+            await expect(
                 registry.resolveWithTenantFile("hsm", "tenant-b"),
-            ).toThrow("Unknown KMS provider 'hsm'");
+            ).rejects.toThrow("Unknown KMS provider 'hsm'");
         });
 
-        it("shows the tenant's providers of the catalogue without their tenants", () => {
+        it("shows the tenant's providers of the catalogue without their tenants", async () => {
             const { tenantConfig } = setup();
 
-            const forA = tenantConfig.getEffectiveConfigView("tenant-a");
-            const forB = tenantConfig.getEffectiveConfigView("tenant-b");
+            const forA = await tenantConfig.getEffectiveConfigView("tenant-a");
+            const forB = await tenantConfig.getEffectiveConfigView("tenant-b");
 
             expect(ids(forA.providers)).toEqual(["db", "shared", "hsm"]);
             expect(ids(forB.providers)).toEqual(["db", "shared"]);
@@ -192,25 +200,60 @@ describe("KMS catalogue tenants", () => {
             );
         });
 
-        it("keeps an assigned catalogue provider the operator's, not the tenant's own", () => {
+        it("keeps an assigned catalogue provider the operator's, not the tenant's own", async () => {
             const { kmsConfig, registry } = setup();
 
             // The global file's object, which the registry tells from a
             // tenant's provider: instance scope and the unbound HTTP client.
-            const global = kmsConfig
-                .getProviders()
-                .find((provider) => provider.id === "hsm");
-            expect(
-                kmsConfig
-                    .getProviders("tenant-a")
-                    .find((provider) => provider.id === "hsm"),
-            ).toBe(global);
-            expect((registry.resolve("hsm", "tenant-a") as any).http).toBe(
-                (registry.resolve("hsm") as any).http,
+            const global = (await kmsConfig.getProviders()).find(
+                (provider) => provider.id === "hsm",
             );
+            expect(
+                (await kmsConfig.getProviders("tenant-a")).find(
+                    (provider) => provider.id === "hsm",
+                ),
+            ).toBe(global);
+            expect(
+                ((await registry.resolve("hsm", "tenant-a")) as any).http,
+            ).toBe(((await registry.resolve("hsm")) as any).http);
         });
 
-        it("keeps a provider of the tenant's file with the ID of a catalogue provider it is not assigned", () => {
+        it("keeps a provider of the tenant's own with the ID of an assigned catalogue provider, which it hides", async () => {
+            files["/config/tenant-a/kms.json"] = {
+                providers: [
+                    vault("hsm", {
+                        vaultUrl: "https://tenant-a.example",
+                        vaultToken: "own-token",
+                    }),
+                ],
+            };
+            const { kmsConfig, registry, tenantConfig } = setup();
+
+            const providers = await kmsConfig.getProviders("tenant-a");
+            expect(providers.filter((p) => p.id === "hsm")).toEqual([
+                expect.objectContaining({
+                    vaultUrl: "https://tenant-a.example",
+                }),
+            ]);
+            expect(
+                await kmsConfig.hiddenCatalogueProviders("tenant-a"),
+            ).toEqual(["hsm"]);
+            // The tenant's HTTP client, not the operator's.
+            expect(
+                ((await registry.resolve("hsm", "tenant-a")) as any).http,
+            ).not.toBe(((await registry.resolve("hsm")) as any).http);
+            expect(
+                (
+                    await tenantConfig.getEffectiveConfigView("tenant-a")
+                ).providers.filter((p) => p.id === "hsm"),
+            ).toEqual([
+                expect.objectContaining({
+                    vaultUrl: "https://tenant-a.example",
+                }),
+            ]);
+        });
+
+        it("keeps a provider of the tenant's file with the ID of a catalogue provider it is not assigned", async () => {
             files["/config/tenant-b/kms.json"] = {
                 providers: [
                     vault("hsm", {
@@ -221,33 +264,43 @@ describe("KMS catalogue tenants", () => {
             };
             const { kmsConfig, registry, tenantConfig } = setup();
 
-            const provider = kmsConfig
-                .getProviders("tenant-b")
-                .find((candidate) => candidate.id === "hsm");
+            const provider = (await kmsConfig.getProviders("tenant-b")).find(
+                (candidate) => candidate.id === "hsm",
+            );
             expect(provider).toMatchObject({
                 vaultUrl: "https://tenant-b.example",
             });
             expect(provider).not.toHaveProperty("tenants");
-            expect(registry.resolve("hsm", "tenant-b").providerId).toBe("hsm");
+            expect((await registry.resolve("hsm", "tenant-b")).providerId).toBe(
+                "hsm",
+            );
             expect(
-                kmsConfig.isUnassignedCatalogueProvider("hsm", "tenant-b"),
+                await kmsConfig.isUnassignedCatalogueProvider(
+                    "hsm",
+                    "tenant-b",
+                ),
             ).toBe(false);
+            // It hides nothing: the catalogue gives tenant-b no 'hsm'.
             expect(
-                tenantConfig
-                    .getEffectiveConfigView("tenant-b")
-                    .providers.find((candidate) => candidate.id === "hsm"),
+                await kmsConfig.hiddenCatalogueProviders("tenant-b"),
+            ).toEqual([]);
+            expect(
+                (
+                    await tenantConfig.getEffectiveConfigView("tenant-b")
+                ).providers.find((candidate) => candidate.id === "hsm"),
             ).toMatchObject({ vaultUrl: "https://tenant-b.example" });
         });
     });
 
     describe("a tenant kms.json with tenants", () => {
-        it("is refused with the reason", () => {
+        it("is refused with the reason", async () => {
             files["/config/tenant-b/kms.json"] = {
                 providers: [vault("own", { tenants: ["tenant-b"] })],
             };
+            vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
             const { kmsConfig } = setup();
 
-            expect(() => kmsConfig.getProviders("tenant-b")).toThrow(
+            await expect(kmsConfig.getProviders("tenant-b")).rejects.toThrow(
                 "tenants is a setting of the global kms.json",
             );
         });
@@ -271,22 +324,24 @@ describe("KMS catalogue tenants", () => {
             });
         });
 
-        it("is reported at startup", () => {
+        it("is reported at startup", async () => {
             files["/config/tenant-b/kms.json"] = {
                 providers: [vault("own", { tenants: ["tenant-b"] })],
             };
-            vi.mocked(readdirSync).mockReturnValue([
-                { name: "tenant-b", isDirectory: () => true },
-            ] as never);
+            vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
             const logged = vi
                 .spyOn(Logger.prototype, "error")
                 .mockImplementation(() => {});
 
-            setup();
+            await setup().kmsConfig.reportTenantProviders([
+                "tenant-a",
+                "tenant-b",
+            ]);
 
+            expect(logged).toHaveBeenCalledTimes(1);
             expect(logged).toHaveBeenCalledWith(
                 expect.stringMatching(
-                    /tenant-b\/kms\.json cannot be loaded.*tenants is a setting of the global kms\.json/,
+                    /KMS providers of tenant 'tenant-b' cannot be loaded.*tenants is a setting of the global kms\.json/,
                 ),
             );
         });
@@ -305,15 +360,17 @@ describe("KMS catalogue tenants", () => {
             );
         });
 
-        it("gives every tenant the global default", () => {
+        it("gives every tenant the global default", async () => {
             files["/config/kms.json"] = {
                 defaultProvider: "shared",
                 providers: [vault("shared"), vault("hsm", { tenants: ["a"] })],
             };
             const { kmsConfig } = setup();
 
-            expect(kmsConfig.getDefaultProviderId("tenant-b")).toBe("shared");
-            expect(kmsConfig.getDefaultProviderId("a")).toBe("shared");
+            expect(await kmsConfig.getDefaultProviderId("tenant-b")).toBe(
+                "shared",
+            );
+            expect(await kmsConfig.getDefaultProviderId("a")).toBe("shared");
         });
     });
 
@@ -324,29 +381,31 @@ describe("KMS catalogue tenants", () => {
             { id: "rows", tenantId: "tenant-b", kmsProvider: "db" },
         ];
 
-        it("fail their key operations naming the provider", () => {
+        it("fail their key operations naming the provider", async () => {
             const { registry } = setup();
 
-            expect(() =>
+            await expect(
                 registry.resolveForKeyChain({
                     kmsProvider: "hsm",
                     tenantId: "tenant-b",
                 }),
-            ).toThrow(
+            ).rejects.toThrow(
                 "KMS provider 'hsm' of the global kms.json is not assigned to tenant 'tenant-b'",
             );
             expect(
-                registry.resolveForKeyChain({
-                    kmsProvider: "hsm",
-                    tenantId: "tenant-a",
-                }).providerId,
+                (
+                    await registry.resolveForKeyChain({
+                        kmsProvider: "hsm",
+                        tenantId: "tenant-a",
+                    })
+                ).providerId,
             ).toBe("hsm");
-            expect(() =>
+            await expect(
                 registry.resolveForKeyChain({
                     kmsProvider: "gone",
                     tenantId: "tenant-b",
                 }),
-            ).toThrow("Unknown KMS provider 'gone'");
+            ).rejects.toThrow("Unknown KMS provider 'gone'");
         });
 
         it("are logged once at startup", async () => {
@@ -365,21 +424,25 @@ describe("KMS catalogue tenants", () => {
             );
         });
 
-        it("give the reason of the tenant's own kms.json when it does not load", () => {
-            files["/config/tenant-b/kms.json"] = "{ not json";
+        it("give the reason of the tenant's own providers when they do not load", async () => {
+            files["/config/tenant-b/kms.json"] = {
+                providers: [vault("own", { vaultToken: "x${MASTER_SECRET}" })],
+            };
             const { registry } = setup();
             vi.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
 
             let message = "";
             try {
-                registry.resolveForKeyChain({
+                await registry.resolveForKeyChain({
                     kmsProvider: "hsm",
                     tenantId: "tenant-b",
                 });
             } catch (error) {
                 message = (error as Error).message;
             }
-            expect(message).toContain("tenant 'tenant-b' kms.json");
+            expect(message).toContain(
+                "KMS configuration of tenant 'tenant-b': ${MASTER_SECRET}",
+            );
             expect(message).not.toContain("is not assigned");
         });
 

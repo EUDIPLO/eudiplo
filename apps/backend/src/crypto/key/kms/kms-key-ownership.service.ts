@@ -50,7 +50,7 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
      */
     async reportUnassignedKeyChains(): Promise<void> {
         const restricted = this.kmsConfigService
-            .getConfig()
+            .getGlobalConfig()
             .providers.filter((provider) => provider.tenants !== undefined)
             .map((provider) => provider.id);
         if (restricted.length === 0) return;
@@ -61,7 +61,7 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
         });
         for (const keyChain of keyChains) {
             if (
-                this.kmsConfigService.isUnassignedCatalogueProvider(
+                await this.kmsConfigService.isUnassignedCatalogueProvider(
                     keyChain.kmsProvider,
                     keyChain.tenantId,
                 )
@@ -113,7 +113,7 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
     replaceTenantFile<T>(
         tenantId: string,
         next: TenantKmsFile,
-        write: () => T,
+        write: () => T | Promise<T>,
     ): Promise<T> {
         return this.exclusive(tenantId, async () => {
             const refusal = await this.keyChainsLosingOwnProvider(
@@ -126,19 +126,12 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
     }
 
     /**
-     * The stored tenant file. One that is no valid KMS configuration gives
-     * the tenant no provider; only the operator can store such a file, and
-     * the tenant must stay able to replace or remove it. A valid file whose
-     * providers do not load, for example because it names a variable that
-     * is not the tenant's own, still says which providers are the tenant's
-     * own.
+     * The tenant's own KMS configuration as stored. One whose providers do
+     * not load, for example because it names a variable that is not the
+     * tenant's own, still says which providers are the tenant's own.
      */
-    storedFile(tenantId: string): TenantKmsFile {
-        try {
-            return this.kmsConfigService.getTenantFile(tenantId);
-        } catch {
-            return null;
-        }
+    storedFile(tenantId: string): Promise<TenantKmsFile> {
+        return this.kmsConfigService.getTenantFile(tenantId);
     }
 
     /**
@@ -148,15 +141,19 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
      * hold; any other key may belong to another tenant. A provider the tenant
      * does not have is left to the check that reports it.
      *
-     * @param tenantFile the tenant's `kms.json` the provider is taken from,
-     * when it is not the stored one (a bundle that also writes the file)
+     * @param tenantFile the tenant's own configuration the provider is taken
+     * from, when it is not the stored one (a bundle that also writes or
+     * deletes it: null)
      */
     async refusedExternalKeys(
         tenantId: string,
         providerId: string,
         externalKeyIds: readonly string[],
-        tenantFile: TenantKmsFile = this.storedFile(tenantId),
+        tenantFile?: TenantKmsFile,
     ): Promise<string | undefined> {
+        // Null is a bundle that deletes the configuration.
+        if (tenantFile === undefined)
+            tenantFile = await this.storedFile(tenantId);
         if (tenantOwnsKmsProvider(tenantFile, providerId)) return undefined;
         // A provider of the global file the tenant is not assigned to is
         // left to the check that reports an unknown provider.
@@ -196,7 +193,7 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
         tenantId: string,
         next: TenantKmsFile,
     ): Promise<string | undefined> {
-        const stored = this.storedFile(tenantId);
+        const stored = await this.storedFile(tenantId);
         const global = this.kmsConfigService.getCatalogue(tenantId).providers;
         const lost = (stored?.providers ?? [])
             .map((provider) => provider.id)

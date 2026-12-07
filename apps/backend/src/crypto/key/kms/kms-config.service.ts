@@ -1,14 +1,17 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { kmsProviderAssignedTo } from "@eudiplo/config-format/kms-catalogue.js";
 import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import {
+    BadRequestException,
+    Inject,
+    Injectable,
+    Logger,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { refusedConfigVariable } from "../../../platform/config/config-variable-scope.js";
 import { TENANT_VARIABLE_NAMESPACES } from "../../../platform/secrets/application/tenant-variable-namespaces.js";
 import {
     createValidationException,
-    findRefusedEnvPlaceholderIssues,
     type ValidationIssue,
 } from "../../../shared/common/zod/zod-schema.util.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -17,57 +20,67 @@ import {
     type KmsConfig,
     type KmsProviderConfig,
     kmsConfigIssuesException,
-    parseRawKmsConfig,
     parseResolvedKmsConfig,
 } from "../schemas/kms-config.schema.js";
 import { kmsConfigFilePath, parseKmsConfigFile } from "./kms-config-file.js";
 import { findKmsIdentifierPlaceholderIssues } from "./kms-identifier-placeholders.js";
+import {
+    KmsTenantProviderStore,
+    type StoredTenantKms,
+} from "./kms-tenant-provider.store.js";
 import {
     findTenantKmsRestrictionIssues,
     KMS_TENANT_AWS_DEFAULT_CREDENTIALS,
     KMS_TENANT_FILES,
     parseTenantKmsFiles,
     type TenantKmsAllowances,
-    valueAtPath,
 } from "./kms-tenant-restrictions.js";
 
 const DEFAULT_PROVIDER_ID = "db";
 
-/** What one content of a tenant's `kms.json` gives; errors are kept too. */
+/** What one revision of a tenant's own KMS configuration gives; errors are kept too. */
 interface TenantKmsSnapshot {
-    /** The content of the file, null without a file. */
-    text: string | null;
+    /** The revision of the stored configuration it was built from. */
+    revision: number;
     /**
-     * The prefix of the tenant's variables the file was resolved with: it
-     * changes when a tenant whose ID collided is deleted.
+     * The prefix of the tenant's variables the configuration was resolved
+     * with: it changes when a tenant whose ID collided is deleted.
      */
     prefix?: string;
-    /** The file as stored, placeholders unresolved. */
+    /** The configuration as stored, placeholders unresolved, or null. */
     file: KmsConfig | null;
-    /** Why the file is no valid KMS configuration. */
-    fileError?: unknown;
-    /** The global configuration with the tenant's resolved file over it. */
+    /** The catalogue and the tenant's resolved providers together. */
     config?: KmsConfig;
-    /** Why the providers of the file do not load. */
+    /** Why the tenant's providers do not load. */
     configError?: unknown;
+    /** IDs of catalogue providers the tenant's own providers hide. */
+    hidden: string[];
+    /**
+     * Why the one-time import of the tenant's `kms.json` failed: the tenant
+     * then has no providers of its own (KmsTenantFileMigrationService).
+     */
+    fileImportError?: string;
 }
 
 /**
- * Loads, validates and exposes the parsed `kms.json` configuration.
+ * Loads, validates and exposes the KMS configuration: the global `kms.json`
+ * (the operator's catalogue) and the providers of each tenant's own, which
+ * are stored in the database (KmsTenantProviderStore).
  *
- * Centralises file-system access and `${ENV_VAR}` placeholder resolution
- * so the rest of the KMS code only ever sees a typed, resolved view.
- * The global file is read once at construction time. A tenant file is read
- * on every call and parsed again when its content changed.
+ * Centralises `${ENV_VAR}` placeholder resolution so the rest of the KMS
+ * code only ever sees a typed, resolved view. The global file is read once
+ * at construction time. A tenant's providers are built again whenever the
+ * revision of its stored configuration changed, also when another process
+ * wrote it.
  *
- * Which variables a file may name depends on who can write it (see
- * `config-variable-scope.ts`): the global file is the operator's, a tenant
- * file can be written through the API by that tenant's administrators and
- * resolves only the variables every tenant file may use: the built-in ones
- * and the tenant's own, `EUDIPLO_<TENANT>__…`.
- * For the same reason a tenant file may only name the files of the host
- * listed in `KMS_TENANT_FILES`, and gets AWS credentials from the backend's
- * environment only with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` (see
+ * Which variables a configuration may name depends on who can write it (see
+ * `config-variable-scope.ts`): the global file is the operator's, a tenant's
+ * configuration can be written through the API by that tenant's
+ * administrators and resolves only the variables every tenant file may use:
+ * the built-in ones and the tenant's own, `EUDIPLO_<TENANT>__…`.
+ * For the same reason a tenant's configuration may only name the files of
+ * the host listed in `KMS_TENANT_FILES`, and gets AWS credentials from the
+ * backend's environment only with `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` (see
  * `kms-tenant-restrictions.ts`). The servers of its providers must pass the
  * outbound URL policy of the instance.
  */
@@ -86,6 +99,7 @@ export class KmsConfigService {
         // Provided by SecretsModule, which KeyModule imports.
         @Inject(TENANT_VARIABLE_NAMESPACES)
         private readonly namespaces: TenantVariableNamespaces,
+        private readonly store: KmsTenantProviderStore,
     ) {
         this.tenantAllowances = {
             files: parseTenantKmsFiles(
@@ -98,17 +112,17 @@ export class KmsConfigService {
             refusedUrl: (url) => this.outboundUrlPolicy.refusedUrl(url),
         };
         this.globalConfig = this.loadGlobalConfig();
-        this.reportRefusedTenantFiles();
     }
 
     /**
      * Validate a tenant configuration and resolve its placeholders, as
-     * loading the tenant's `kms.json` with this content would.
+     * loading the tenant's providers with this content would.
      *
      * @throws BadRequestException when it is invalid, names a variable that
-     * is unset or that a tenant `kms.json` may not use, holds a placeholder
-     * in an identifier (findKmsIdentifierPlaceholderIssues), or holds a setting
-     * only the global file may hold (findTenantKmsRestrictionIssues).
+     * is unset or that a tenant configuration may not use, holds a
+     * placeholder in an identifier (findKmsIdentifierPlaceholderIssues), or
+     * holds a setting only the global file may hold
+     * (findTenantKmsRestrictionIssues).
      */
     resolveTenantConfig(
         input: unknown,
@@ -158,7 +172,7 @@ export class KmsConfigService {
         ]);
     }
 
-    /** Why the `kms.json` of `tenantId` may not name a variable. */
+    /** Why the configuration of `tenantId` may not name a variable. */
     private refuseInTenantFile(tenantId: string) {
         const tenant = {
             id: tenantId,
@@ -168,26 +182,34 @@ export class KmsConfigService {
             refusedConfigVariable(name, "tenant-kms", tenant);
     }
 
-    getDefaultProviderId(tenantId?: string): string {
-        return this.getConfig(tenantId).defaultProvider || DEFAULT_PROVIDER_ID;
+    async getDefaultProviderId(tenantId?: string): Promise<string> {
+        return (
+            (await this.getConfig(tenantId)).defaultProvider ||
+            DEFAULT_PROVIDER_ID
+        );
     }
 
-    getProviders(tenantId?: string): KmsProviderConfig[] {
-        return this.getConfig(tenantId).providers;
+    async getProviders(tenantId?: string): Promise<KmsProviderConfig[]> {
+        return (await this.getConfig(tenantId)).providers;
+    }
+
+    /** The global file with every provider, for the instance and the startup. */
+    getGlobalConfig(): KmsConfig {
+        return this.globalConfig;
     }
 
     /**
      * The configuration of the tenant: the providers of the global file
-     * assigned to it (getCatalogue) with the tenant's own file over them.
-     * Without a tenant, for the instance and the startup, the global file
-     * with every provider.
+     * assigned to it (getCatalogue) and the tenant's own (combineKmsConfigs).
+     * Without a tenant, the global file with every provider.
+     *
+     * @throws why the tenant's providers do not load
      */
-    getConfig(tenantId?: string): KmsConfig {
+    async getConfig(tenantId?: string): Promise<KmsConfig> {
         if (!tenantId) {
             return this.globalConfig;
         }
-
-        return this.getTenantSnapshot(tenantId).config;
+        return (await this.getTenantSnapshot(tenantId)).config;
     }
 
     /**
@@ -195,7 +217,8 @@ export class KmsConfigService {
      * only the providers whose `tenants` list the tenant or that list none.
      * The providers are the global file's objects, so that
      * KmsProviderRegistry still tells them from the tenant's own. Without a
-     * tenant, the whole global file.
+     * tenant, the whole global file. Includes a provider the tenant's own
+     * provider of the same `id` hides (combineKmsConfigs).
      */
     getCatalogue(tenantId?: string): KmsConfig {
         if (!tenantId) return this.globalConfig;
@@ -214,16 +237,16 @@ export class KmsConfigService {
 
     /**
      * Whether `providerId` names a provider of the global file that is not
-     * assigned to the tenant (its `tenants` do not list it) and that no
-     * provider of the tenant's own file replaces. Only for messages about
-     * key chains the tenant already has on such a provider: a request that
-     * names a new provider gets the answer for an unknown one, so that a
-     * tenant does not learn of the providers of others.
+     * assigned to the tenant (its `tenants` do not list it) and that is no
+     * provider of the tenant's own. Only for messages about key chains the
+     * tenant already has on such a provider: a request that names a new
+     * provider gets the answer for an unknown one, so that a tenant does not
+     * learn of the providers of others.
      */
-    isUnassignedCatalogueProvider(
+    async isUnassignedCatalogueProvider(
         providerId: string,
         tenantId: string,
-    ): boolean {
+    ): Promise<boolean> {
         const provider = this.globalConfig.providers.find(
             (candidate) => candidate.id === providerId,
         );
@@ -231,63 +254,78 @@ export class KmsConfigService {
             return false;
         }
         try {
-            return !this.getProviders(tenantId).some(
+            return !(await this.getProviders(tenantId)).some(
                 (candidate) => candidate.id === providerId,
             );
         } catch {
-            // The tenant's file does not load: its reason is the one to give.
+            // The tenant's providers do not load: its reason is the one to give.
             return false;
         }
     }
 
     /**
-     * The tenant's own `kms.json` as stored, placeholders unresolved, or
-     * null. Also for a file whose providers do not load, for example
-     * because it names a variable it may not use.
-     *
-     * @throws when the file is no valid KMS configuration
+     * The tenant's own configuration as stored, placeholders unresolved, or
+     * null. Also when its providers do not load, for example because it names
+     * a variable it may not use.
      */
-    getTenantFile(tenantId: string): KmsConfig | null {
-        const snapshot = this.tenantSnapshot(tenantId);
-        if (snapshot.fileError) throw snapshot.fileError;
-        return snapshot.file;
+    async getTenantFile(tenantId: string): Promise<KmsConfig | null> {
+        return (await this.tenantSnapshot(tenantId)).file;
     }
 
     /**
-     * The tenant's configuration together with the stored file it was built
-     * from, from one read: what a provider ID resolves to and whose the
-     * provider is must not come from two states of the file.
-     *
-     * @throws like getConfig when the file cannot be loaded
+     * The tenant's own configuration as last loaded by this process, or
+     * undefined when it was not loaded or its `kms.json` could not be
+     * imported. For synchronous checks that ran
+     * getTenantFile just before (KmsSecretReservations).
      */
-    getTenantSnapshot(tenantId: string): {
+    loadedTenantFile(tenantId: string): KmsConfig | null | undefined {
+        const snapshot = this.tenantConfigCache.get(tenantId);
+        // Without the file whose import failed, nothing tells which secrets
+        // it names.
+        return snapshot?.fileImportError ? undefined : snapshot?.file;
+    }
+
+    /**
+     * The tenant's configuration together with the stored configuration it
+     * was built from, from one read: what a provider ID resolves to and whose
+     * the provider is must not come from two states.
+     *
+     * @throws like getConfig when the tenant's providers do not load
+     */
+    async getTenantSnapshot(tenantId: string): Promise<{
         config: KmsConfig;
         file: KmsConfig | null;
-    } {
-        const snapshot = this.tenantSnapshot(tenantId);
+    }> {
+        const snapshot = await this.tenantSnapshot(tenantId);
         if (!snapshot.config) throw snapshot.configError;
         return { config: snapshot.config, file: snapshot.file };
     }
 
     /**
-     * What the tenant's `kms.json` gives, loaded again when the content of
-     * the file is no longer what the cached result was built from. The
-     * cache is per process, and several processes may share the folder: a
-     * process that did not write the file would otherwise keep the provider
-     * an ID named before, for example the global one that the tenant's own
-     * provider now replaces. The content is compared, not the file's
-     * metadata, which a second write can repeat.
+     * IDs of the catalogue providers assigned to the tenant that one of its
+     * own providers hides, because it has the same `id`.
      */
-    private tenantSnapshot(tenantId: string): TenantKmsSnapshot {
-        const text = this.readTenantFile(tenantId);
+    async hiddenCatalogueProviders(tenantId: string): Promise<string[]> {
+        return (await this.tenantSnapshot(tenantId)).hidden;
+    }
+
+    /**
+     * What the tenant's stored configuration gives, built again when its
+     * revision is no longer the one the cached result was built from. The
+     * cache is per process, and several processes share the database: a
+     * process that did not write the configuration would otherwise keep the
+     * provider an ID named before.
+     */
+    private async tenantSnapshot(tenantId: string): Promise<TenantKmsSnapshot> {
         const prefix = this.namespaces.prefix(tenantId);
         const cached = this.tenantConfigCache.get(tenantId);
-        if (cached?.text === text && cached.prefix === prefix) {
-            return cached;
+        if (cached && cached.prefix === prefix) {
+            const revision = await this.store.revision(tenantId);
+            if (cached.revision === revision) return cached;
         }
-
+        const stored = await this.store.read(tenantId);
         const snapshot = {
-            ...this.loadTenantSnapshot(tenantId, text),
+            ...this.loadTenantSnapshot(tenantId, stored),
             prefix,
         };
         this.tenantConfigCache.set(tenantId, snapshot);
@@ -296,57 +334,48 @@ export class KmsConfigService {
 
     private loadTenantSnapshot(
         tenantId: string,
-        text: string | null,
+        { revision, config: file, fileImportError }: StoredTenantKms,
     ): TenantKmsSnapshot {
         const catalogue = this.getCatalogue(tenantId);
-        if (text === null) {
-            return { text, file: null, config: catalogue };
+        if (fileImportError) {
+            // Without the providers of the file, a key chain on one whose id
+            // a catalogue provider has would find its key there: so every
+            // key operation of the tenant fails until the import succeeds or
+            // a write replaces it, as when a stored configuration does not
+            // load.
+            return {
+                revision,
+                file,
+                hidden: [],
+                fileImportError,
+                configError: new BadRequestException(
+                    fileImportMessage(tenantId, fileImportError),
+                ),
+            };
         }
-        const source = `tenant '${tenantId}' kms.json`;
-        let spec: unknown;
-        let file: KmsConfig;
-        try {
-            spec = parseKmsConfigFile(text, source, {
-                type: "tenant",
-                tenantId,
-            });
-            file = parseRawKmsConfig(spec, source);
-        } catch (err) {
-            this.warnTenantFile(tenantId, err);
-            return { text, file: null, fileError: err, configError: err };
+        if (file === null) {
+            return { revision, file, config: catalogue, hidden: [] };
         }
+        const hidden = hiddenProviderIds(catalogue, file);
         try {
             return {
-                text,
+                revision,
                 file,
-                config: mergeConfigs(
+                hidden,
+                config: combineKmsConfigs(
                     catalogue,
-                    this.resolveTenantConfig(spec, source, tenantId),
+                    this.resolveTenantConfig(
+                        file,
+                        tenantKmsSource(tenantId),
+                        tenantId,
+                    ),
                 ),
             };
         } catch (err) {
-            this.warnTenantFile(tenantId, err);
-            return { text, file, configError: err };
-        }
-    }
-
-    private warnTenantFile(tenantId: string, err: unknown): void {
-        this.logger.warn(
-            `Failed to read tenant kms.json for '${tenantId}': ${
-                err instanceof Error ? err.message : String(err)
-            }`,
-        );
-    }
-
-    private readTenantFile(tenantId: string): string | null {
-        const path = this.resolveConfigPath(tenantId);
-        if (!path) return null;
-        try {
-            return readFileSync(path, "utf8");
-        } catch (err) {
-            // Removed since it was found.
-            if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-            throw err;
+            this.logger.warn(
+                `Failed to load the KMS providers of tenant '${tenantId}': ${reasonOf(err)}`,
+            );
+            return { revision, file, hidden, configError: err };
         }
     }
 
@@ -389,104 +418,66 @@ export class KmsConfigService {
     }
 
     /**
-     * Log every tenant `kms.json` that names a variable it may not use or
-     * holds a setting only the global file may hold. Such a file fails to
-     * load when the tenant first needs a key, so the operator should hear
-     * about it at startup, for example after an upgrade.
+     * Log every tenant whose own providers do not load (a variable it may not
+     * use, a setting only the global file may hold) or hide a catalogue
+     * provider of the same `id`. The first fails the tenant's key operations,
+     * the second gives the tenant's key chains its own provider, so the
+     * operator should hear about both at startup, for example after an
+     * upgrade or a change of the global file.
      */
-    private reportRefusedTenantFiles(): void {
-        const configFolder = this.configService.get<string>("CONFIG_FOLDER");
-        if (!configFolder || !existsSync(configFolder)) {
-            return;
-        }
-        let tenantIds: string[];
-        try {
-            tenantIds = readdirSync(resolve(configFolder), {
-                withFileTypes: true,
-            })
-                .filter((entry) => entry.isDirectory())
-                .map((entry) => entry.name);
-        } catch {
-            return;
-        }
+    async reportTenantProviders(tenantIds: readonly string[]): Promise<void> {
         for (const tenantId of tenantIds) {
-            const path = this.resolveConfigPath(tenantId);
-            if (!path) continue;
+            let snapshot: TenantKmsSnapshot;
             try {
-                const source = `tenant '${tenantId}' kms.json`;
-                const spec = parseKmsConfigFile(
-                    readFileSync(path, "utf8"),
-                    source,
-                    { type: "tenant", tenantId },
+                snapshot = await this.tenantSnapshot(tenantId);
+            } catch (err) {
+                this.logger.error(
+                    `The KMS configuration of tenant '${tenantId}' cannot be read: ${reasonOf(err)}`,
                 );
-                // Before the schema, as when the file is loaded: it may not
-                // accept an identifier with a placeholder.
-                const reportVariables = (issues: { message: string }[]) =>
-                    this.logger.error(
-                        `${path} cannot be loaded, so the tenant's key operations fail: ${[...new Set(issues.map((issue) => issue.message))].join("; ")}. The file waits for the operator: rename the variable to one starting with the tenant's prefix, EUDIPLO_<TENANT>__, or replace the placeholder with the value.`,
-                    );
-                const identifiers = findKmsIdentifierPlaceholderIssues(spec);
-                if (identifiers.length > 0) {
-                    // Without the schema: it may not accept such an identifier.
-                    reportVariables([
-                        ...identifiers,
-                        ...findRefusedEnvPlaceholderIssues(
-                            spec,
-                            this.refuseInTenantFile(tenantId),
-                        ),
-                    ]);
-                    continue;
-                }
-                const raw = parseRawKmsConfig(spec, source);
-                const variables = findRefusedEnvPlaceholderIssues(
-                    raw,
-                    this.refuseInTenantFile(tenantId),
+                continue;
+            }
+            if (snapshot.fileImportError) {
+                this.logger.error(
+                    fileImportMessage(tenantId, snapshot.fileImportError),
                 );
-                if (variables.length > 0) {
-                    reportVariables(variables);
-                    continue;
-                }
-                // Checked as stored: a path behind a placeholder is the
-                // operator's and is checked when the file is loaded, as are
-                // request paths, whose baseUrl may be a placeholder.
-                const settings = findTenantKmsRestrictionIssues(
-                    raw,
-                    this.tenantAllowances,
-                )
-                    .filter(
-                        (issue) =>
-                            issue.code === "missing_aws_credentials" ||
-                            issue.code === "refused_catalogue_setting" ||
-                            ((issue.code === "refused_server_file" ||
-                                issue.code === "refused_outbound_url") &&
-                                !HOLDS_PLACEHOLDER.test(
-                                    String(valueAtPath(raw, issue.path)),
-                                )),
-                    )
-                    .map((issue) => issue.message);
-                if (settings.length > 0) {
-                    this.logger.error(
-                        `${path} cannot be loaded, so the tenant's key operations fail: ${settings.join("; ")}. If you did not write these settings, check what the backend loaded or read for this tenant.`,
-                    );
-                }
-            } catch {
-                // An invalid file is reported when the tenant loads it.
+            }
+            if (!snapshot.file) continue;
+            for (const id of snapshot.hidden) {
+                this.logger.error(
+                    `Tenant '${tenantId}' has a KMS provider '${id}' of its own, and the global kms.json assigns it a provider with the same id. The tenant keeps its own provider and does not see the global one. Leave the tenant out of the global provider's tenants, or rename one of the two.`,
+                );
+            }
+            if (snapshot.configError) {
+                const err = snapshot.configError;
+                this.logger.error(
+                    `The KMS providers of tenant '${tenantId}' cannot be loaded, so the tenant's key operations fail: ${reasonOf(err)}. Correct them with PUT /api/key-chain/providers/config or the tenant's kms.json.`,
+                );
             }
         }
     }
 
-    private resolveConfigPath(tenantId?: string): string | null {
+    /** Path of the global `kms.json`, or null without one. */
+    private resolveConfigPath(): string | null {
         const configFolder = this.configService.get<string>("CONFIG_FOLDER");
         if (!configFolder) {
             return null;
         }
 
-        const path = kmsConfigFilePath(configFolder, tenantId);
+        const path = kmsConfigFilePath(configFolder);
         return path && existsSync(path) ? path : null;
     }
 }
 
-const HOLDS_PLACEHOLDER = /\$\{[A-Z0-9_]+\}/;
+/**
+ * Why a configuration does not load, with the schema's issues, which the
+ * message of a validation exception does not name.
+ */
+export function reasonOf(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    const issues = validationIssuesOf(error).map((issue) => issue.message);
+    const missing = issues.filter((issue) => !message.includes(issue));
+    return missing.length > 0 ? `${message}: ${missing.join("; ")}` : message;
+}
 
 /** The issues of a validation exception, else none. */
 function validationIssuesOf(error: unknown): ValidationIssue[] {
@@ -511,20 +502,55 @@ function defaultConfig(): KmsConfig {
     };
 }
 
-/** A tenant configuration over the global one: a provider with the same `id` replaces. */
-export function mergeConfigs(global: KmsConfig, tenant: KmsConfig): KmsConfig {
-    const mergedProviders = new Map<string, KmsProviderConfig>();
+/** The message for a tenant whose `kms.json` could not be imported. */
+function fileImportMessage(tenantId: string, reason: string): string {
+    return `The KMS providers of tenant '${tenantId}' could not be imported from its kms.json, so the tenant's key operations fail: ${reason}. Correct the file and restart, or set the providers with PUT /api/key-chain/providers/config (DELETE to go on without them).`;
+}
 
-    for (const provider of global.providers ?? []) {
-        mergedProviders.set(provider.id, provider);
-    }
+/** Where a tenant's own configuration comes from, for messages. */
+function tenantKmsSource(tenantId: string): string {
+    return `KMS configuration of tenant '${tenantId}'`;
+}
 
-    for (const provider of tenant.providers ?? []) {
-        mergedProviders.set(provider.id, provider);
-    }
+/**
+ * IDs of `catalogue`'s providers that a provider of `tenant` hides. Two `db`
+ * providers do not count: their keys are stored with their key chain, so
+ * either one finds them.
+ */
+export function hiddenProviderIds(
+    catalogue: KmsConfig,
+    tenant: Pick<KmsConfig, "providers"> | null,
+): string[] {
+    const own = new Map((tenant?.providers ?? []).map((p) => [p.id, p.type]));
+    return catalogue.providers
+        .filter(
+            (provider) =>
+                own.has(provider.id) &&
+                !(provider.type === "db" && own.get(provider.id) === "db"),
+        )
+        .map((provider) => provider.id);
+}
 
+/**
+ * The catalogue providers a tenant can use and its own together. A tenant
+ * provider may not take the `id` of a catalogue provider; where one does
+ * (stored before 11.0, or the operator assigned the provider later), the
+ * tenant's own provider stays and the catalogue provider is left out, so
+ * that key chains never look up their keys in another provider. The
+ * tenant's `defaultProvider` wins.
+ */
+export function combineKmsConfigs(
+    catalogue: KmsConfig,
+    tenant: KmsConfig,
+): KmsConfig {
+    const own = new Set((tenant.providers ?? []).map((p) => p.id));
     return {
-        defaultProvider: tenant.defaultProvider || global.defaultProvider,
-        providers: [...mergedProviders.values()],
+        defaultProvider: tenant.defaultProvider || catalogue.defaultProvider,
+        providers: [
+            ...(catalogue.providers ?? []).filter(
+                (provider) => !own.has(provider.id),
+            ),
+            ...(tenant.providers ?? []),
+        ],
     };
 }

@@ -35,12 +35,12 @@ import { ConfigGenerationInterceptor } from "./config-generation.interceptor.js"
 import { ConfigImportJournalService } from "./config-import-journal.service.js";
 import { ConfigKmsReferenceService } from "./config-kms-reference.service.js";
 import { ConfigOwnershipService } from "./config-ownership.service.js";
-import { ConfigOwnershipBootstrapService } from "./config-ownership-bootstrap.service.js";
 import { ConfigPortabilityController } from "./config-portability.controller.js";
 import { ConfigResourceCoreModule } from "./config-resource-core.module.js";
 import { ConfigResourceRouteService } from "./config-resource-route.service.js";
 import { ConfigImportRunEntity } from "./entities/config-import-run.entity.js";
 import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadata.entity.js";
+import { KmsTenantFileMigrationService } from "./kms-tenant-file-migration.service.js";
 
 @Global()
 @Module({
@@ -85,7 +85,7 @@ import { ConfigResourceMetadataEntity } from "./entities/config-resource-metadat
         ConfigBundleService,
         ConfigBundleArchiveService,
         ConfigKmsReferenceService,
-        ConfigOwnershipBootstrapService,
+        KmsTenantFileMigrationService,
         ConfigFolderBundleService,
         ConfigBundleApplyService,
         {

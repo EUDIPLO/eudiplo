@@ -143,6 +143,13 @@ export class SecretResolver {
         this.owners = owners;
     }
 
+    /** Has every reservation load what it reads for the scope's tenant. */
+    private async prepare(scope: SecretUse["scope"]): Promise<void> {
+        if (scope.type !== "tenant") return;
+        for (const reservation of this.reservations)
+            await reservation.prepare?.(scope.tenantId);
+    }
+
     /**
      * Checks that `use` may name the reference, without reading it.
      *
@@ -151,6 +158,7 @@ export class SecretResolver {
      * reads the source of one of the tenant's secrets
      */
     async check(text: string, use: SecretUse): Promise<SecretReference> {
+        await this.prepare(use.scope);
         const reference = this.checkPolicy(text, use);
         if (use.scope.type === "tenant" && this.owners) {
             const owner = await this.owners.ownerOf(
@@ -182,7 +190,21 @@ export class SecretResolver {
      * @throws SecretReferenceRefusedError when the reference is not one of
      * the tenant's own, or a kind keeps it from one of the fields
      */
-    checkOwn(text: string, tenantId: string, fields: readonly string[]): void {
+    async checkOwn(
+        text: string,
+        tenantId: string,
+        fields: readonly string[],
+    ): Promise<void> {
+        await this.prepare({ type: "tenant", tenantId });
+        this.checkOwnPolicy(text, tenantId, fields);
+    }
+
+    /** {@link checkOwn} once the reservations are prepared. */
+    private checkOwnPolicy(
+        text: string,
+        tenantId: string,
+        fields: readonly string[],
+    ): void {
         const reason = this.policy.ownRefusal(
             parse(text),
             tenantId,
@@ -219,7 +241,8 @@ export class SecretResolver {
                 text,
                 "only a tenant defines secrets of its own",
             );
-        this.checkOwn(text, use.scope.tenantId, [use.field]);
+        await this.prepare(use.scope);
+        this.checkOwnPolicy(text, use.scope.tenantId, [use.field]);
         return this.fetch(this.checkPolicy(text, use));
     }
 

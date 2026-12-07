@@ -2427,7 +2427,7 @@ describe("startup configuration reconciliation", () => {
                 },
             ]);
             expect(deferred.applicable).toBe(true);
-            kmsConfig.deleteTenantConfig("demo");
+            await kmsConfig.deleteTenantConfig("demo");
 
             // A key chain applied before the provider was narrowed is left alone.
             await apply.apply("demo", keyChainBundle(internalChain), "upsert");
@@ -2465,7 +2465,7 @@ describe("startup configuration reconciliation", () => {
                     ],
                 },
             ]);
-            kmsConfig.deleteTenantConfig("demo");
+            await kmsConfig.deleteTenantConfig("demo");
             await keyChains.delete({ tenantId: "demo", id: internalChain.id });
             await dataSource
                 .getRepository(ConfigResourceMetadataEntity)
@@ -2509,7 +2509,7 @@ describe("startup configuration reconciliation", () => {
                 }),
             ).toBe(0);
         } finally {
-            kmsConfig.deleteTenantConfig("demo");
+            await kmsConfig.deleteTenantConfig("demo");
             await keyChains.delete({ tenantId: "demo", id: internalChain.id });
             await dataSource
                 .getRepository(ConfigResourceMetadataEntity)

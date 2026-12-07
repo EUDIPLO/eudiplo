@@ -456,7 +456,8 @@ export class ConfigBundleService {
             );
         }
 
-        const kmsConfig = this.kmsTenantConfigService.getTenantConfig(tenantId);
+        const kmsConfig =
+            await this.kmsTenantConfigService.getTenantConfig(tenantId);
         if (kmsConfig) {
             await this.addDocument(
                 documents,
@@ -956,19 +957,6 @@ export class ConfigBundleService {
                     },
                 });
             }
-            if (
-                result.document.kind === "KmsConfig" &&
-                !this.kmsTenantConfigService.canStoreTenantConfig(tenantId)
-            ) {
-                itemIssues.push({
-                    severity: "error",
-                    code: "KMS_CONFIG_FOLDER_MISSING",
-                    path: "/spec",
-                    message:
-                        "The tenant ID is not a folder name, so the tenant has no configuration folder for a kms.json. Import this configuration into a tenant with a valid ID.",
-                    resource: { kind: "KmsConfig", id: reference.id },
-                });
-            }
             const skipExisting =
                 exists && mode === "create" && !skipDiverged && !skipReserved;
             if (skipExisting) {
@@ -995,16 +983,20 @@ export class ConfigBundleService {
                     ? undefined
                     : await this.readClientSecret(tenantId, result.document);
             // A document the plan skips is not written, so what it would
-            // store does not matter. A folder's kms.json is the operator's
-            // file and is not written either.
+            // store does not matter. A folder's kms.json is the operator's:
+            // it may hold placeholders and files of the backend's host, but
+            // no provider may take the id of one of the catalogue.
             const refusedSetting =
-                result.document.kind === "KmsConfig" &&
-                !startupFolder &&
-                !skipped
-                    ? await this.kmsTenantConfigService.refusedSetting(
-                          tenantId,
-                          result.document.spec,
-                      )
+                result.document.kind === "KmsConfig" && !skipped
+                    ? startupFolder
+                        ? await this.kmsTenantConfigService.takenProviderId(
+                              tenantId,
+                              result.document.spec,
+                          )
+                        : await this.kmsTenantConfigService.refusedSetting(
+                              tenantId,
+                              result.document.spec,
+                          )
                     : undefined;
             if (refusedSetting) {
                 itemIssues.push({
@@ -1111,7 +1103,7 @@ export class ConfigBundleService {
                     itemIssues.push(...secretIssues);
                     action = "blocked";
                 }
-                const algorithmIssue = this.keyChainAlgorithmIssue(
+                const algorithmIssue = await this.keyChainAlgorithmIssue(
                     tenantId,
                     result.document,
                     includesKmsConfig,
@@ -1231,7 +1223,6 @@ export class ConfigBundleService {
                 tenantId,
                 upgradedDocuments,
                 items,
-                ownershipSource,
             )),
             ...(await this.blockTrustListProfileChangesInUse(
                 tenantId,
@@ -1858,7 +1849,7 @@ export class ConfigBundleService {
                 }))
                 .sort((a, b) => a.id.localeCompare(b.id)),
             ownership: await this.ownershipService.list(tenantId),
-            kms: this.kmsTenantConfigService.getTenantConfig(tenantId),
+            kms: await this.kmsTenantConfigService.getTenantConfig(tenantId),
         };
         return sha256(
             stableConfigJson(canonicalize(state, REVISION_OMITTED_FIELDS)),
@@ -2345,15 +2336,15 @@ export class ConfigBundleService {
     }
 
     /**
-     * The tenant's own `kms.json` once the plan is applied: the `KmsConfig`
-     * document the plan writes, nothing when the plan deletes the file, else
-     * the stored file.
+     * The tenant's own KMS configuration once the plan is applied: the
+     * `KmsConfig` document the plan writes, nothing when the plan deletes
+     * it, else the stored one.
      */
-    private tenantKmsFileAfter(
+    private async tenantKmsFileAfter(
         tenantId: string,
         documents: ConfigDocument[],
         items: ConfigImportPlanItem[],
-    ): Pick<KmsConfig, "providers"> | null {
+    ): Promise<Pick<KmsConfig, "providers"> | null> {
         const action = items.find((item) => item.kind === "KmsConfig")?.action;
         if (action === "delete") return null;
         const document = documents.find(
@@ -2362,12 +2353,12 @@ export class ConfigBundleService {
         if (document && (action === "create" || action === "update")) {
             return document.spec as unknown as Pick<KmsConfig, "providers">;
         }
-        return this.kmsKeyOwnershipService.storedFile(tenantId) ?? null;
+        return (await this.kmsKeyOwnershipService.storedFile(tenantId)) ?? null;
     }
 
     /**
-     * Blocks writing or deleting the tenant's `kms.json` for a request while
-     * key chains would lose a provider of their own
+     * Blocks writing or deleting the tenant's own KMS configuration, also
+     * from a folder's `kms.json`, while key chains would lose a provider of their own
      * (KmsKeyOwnershipService.keyChainsLosingOwnProvider). Runs once the
      * deletions of `replace` are planned.
      */
@@ -2375,14 +2366,11 @@ export class ConfigBundleService {
         tenantId: string,
         documents: ConfigDocument[],
         items: ConfigImportPlanItem[],
-        ownershipSource: string,
     ): Promise<ConfigMigrationIssue[]> {
-        // A folder's kms.json is the operator's and is not written.
-        if (isFolderSource(ownershipSource)) return [];
         const inUse =
             await this.kmsKeyOwnershipService.keyChainsLosingOwnProvider(
                 tenantId,
-                this.tenantKmsFileAfter(tenantId, documents, items),
+                await this.tenantKmsFileAfter(tenantId, documents, items),
             );
         if (!inUse) return [];
         const issue: ConfigMigrationIssue = {
@@ -2617,7 +2605,7 @@ export class ConfigBundleService {
         // A folder is the operator's: it may name any key.
         const fromRequest = !isFolderSource(ownershipSource);
         const tenantKmsFile = fromRequest
-            ? this.tenantKmsFileAfter(tenantId, documents, items)
+            ? await this.tenantKmsFileAfter(tenantId, documents, items)
             : null;
         for (const document of documents.filter(
             (candidate) => candidate.kind === "KeyChain",
@@ -2704,13 +2692,13 @@ export class ConfigBundleService {
      * the algorithm of one of its keys, checked against the configuration in
      * place; only a warning when the bundle also changes KMS configuration.
      */
-    private keyChainAlgorithmIssue(
+    private async keyChainAlgorithmIssue(
         tenantId: string,
         document: ConfigDocument,
         includesKmsConfig: boolean,
-    ): ConfigMigrationIssue | undefined {
+    ): Promise<ConfigMigrationIssue | undefined> {
         if (document.kind !== "KeyChain") return undefined;
-        const unsupported = this.kmsReferenceService.unsupportedAlgorithm(
+        const unsupported = await this.kmsReferenceService.unsupportedAlgorithm(
             tenantId,
             document.spec,
         );
@@ -3761,8 +3749,9 @@ export class ConfigBundleService {
             }
             case "KmsConfig":
                 return (
-                    this.kmsTenantConfigService.getTenantConfig(tenantId) ??
-                    undefined
+                    (await this.kmsTenantConfigService.getTenantConfig(
+                        tenantId,
+                    )) ?? undefined
                 );
             case "KeyChain": {
                 entity = await this.keyChains.findOneBy({ tenantId, id });
@@ -3860,8 +3849,9 @@ export class ConfigBundleService {
                 );
             case "KmsConfig":
                 return (
-                    this.kmsTenantConfigService.getTenantConfig(tenantId) !==
-                    null
+                    (await this.kmsTenantConfigService.getTenantConfig(
+                        tenantId,
+                    )) !== null
                 );
             case "KeyChain":
                 return (await this.keyChains.countBy({ tenantId, id })) > 0;

@@ -1236,28 +1236,13 @@ export type KmsConfigDto = {
 
 export type KmsTenantConfigResponseDto = {
     /**
-     * Tenant-specific KMS configuration from <CONFIG_FOLDER>/<tenantId>/kms.json. Null when no tenant file exists. Credentials are `<redacted>` or the secret reference they hold, a whole `${ENV_VAR}` as `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders are returned as stored.
+     * The tenant's own KMS providers as stored. Null when the tenant has none. Credentials are `<redacted>` or the secret reference they hold, a whole `${ENV_VAR}` as `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders are returned as stored.
      */
     tenantConfig?: KmsConfigDto | null;
     /**
-     * Effective configuration of the tenant (global + tenant merge). Credentials are `<redacted>`; providers of the tenant are shown as stored, secret references and `${ENV_VAR}` placeholders outside credentials included, and providers from the global configuration with their non-secret settings only.
+     * Effective configuration of the tenant: the providers of the global `kms.json` assigned to it and its own, which cannot share an `id` with them. Credentials are `<redacted>`; providers of the tenant are shown as stored, secret references and `${ENV_VAR}` placeholders outside credentials included, and providers from the global configuration with their non-secret settings only.
      */
     effectiveConfig: KmsConfigDto;
-};
-
-export type KmsStoredTenantConfigResponseDto = {
-    /**
-     * Whether the tenant has a `kms.json` in <CONFIG_FOLDER>/<tenantId>/, also one that is not loaded.
-     */
-    stored: boolean;
-    /**
-     * The stored tenant configuration as `GET /api/key-chain/providers/config` returns `tenantConfig`: credentials are `<redacted>` or the secret reference they hold (a whole `${ENV_VAR}` as `${env:ENV_VAR}`), other `${ENV_VAR}` placeholders are returned as stored, never resolved. Null when the tenant has no `kms.json`, or when the file is not JSON or no valid KMS configuration.
-     */
-    tenantConfig: KmsConfigDto | null;
-    /**
-     * Why the backend does not load the stored file, for example a variable a tenant file may not use, a file of the backend's host or a server the tenant may not use; the same reason `GET /api/key-chain/providers/config` answers with 400. Absent when the file loads or the tenant has none. While it is set, the tenant's key operations fail until the file is replaced with `PUT` or removed with `DELETE /api/key-chain/providers/config`.
-     */
-    refusedReason?: string;
 };
 
 export type CertificateInfoDto = {
@@ -9452,7 +9437,7 @@ export type KeyChainControllerGetTenantKmsConfigData = {
 
 export type KeyChainControllerGetTenantKmsConfigErrors = {
     /**
-     * The stored tenant kms.json is not JSON, is no valid KMS configuration or holds a setting it may not use.
+     * The tenant's providers do not load: they name a variable, a file or a server they may not use.
      */
     400: unknown;
     /**
@@ -9500,29 +9485,6 @@ export type KeyChainControllerUpdateTenantKmsConfigResponses = {
 };
 
 export type KeyChainControllerUpdateTenantKmsConfigResponse = KeyChainControllerUpdateTenantKmsConfigResponses[keyof KeyChainControllerUpdateTenantKmsConfigResponses];
-
-export type KeyChainControllerGetStoredTenantKmsConfigData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/key-chain/providers/config/stored';
-};
-
-export type KeyChainControllerGetStoredTenantKmsConfigErrors = {
-    /**
-     * The caller lacks the `keys:export` role or a tenant context.
-     */
-    403: unknown;
-};
-
-export type KeyChainControllerGetStoredTenantKmsConfigResponses = {
-    /**
-     * The stored tenant KMS configuration and why it is not loaded, if it is not.
-     */
-    200: KmsStoredTenantConfigResponseDto;
-};
-
-export type KeyChainControllerGetStoredTenantKmsConfigResponse = KeyChainControllerGetStoredTenantKmsConfigResponses[keyof KeyChainControllerGetStoredTenantKmsConfigResponses];
 
 export type KeyChainControllerGetAllData = {
     body?: never;

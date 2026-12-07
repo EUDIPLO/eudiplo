@@ -1517,9 +1517,9 @@ const RETIRED_ISSUE_CODES = new Set(["REGISTRAR_CONFIG_REMOVED"]);
 
 /**
  * Whether a configuration folder file of this kind may hold only its `spec`
- * (a bare file). Only `kms.json` may: the backend writes the tenant's
- * `kms.json` in that form when its KMS settings are changed through the API or
- * a bundle, and reads both forms when it loads the file.
+ * (a bare file). Only `kms.json` may: 10.x wrote the tenant's `kms.json` in
+ * that form when its KMS settings were changed through the API or a bundle,
+ * and the backend reads both forms.
  */
 export function acceptsBareConfigFile(kind: ConfigResourceKind): boolean {
     return kind === "KmsConfig";

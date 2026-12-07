@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +10,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
+import { KmsTenantConfigService } from "../../src/crypto/key/kms/kms-tenant-config.service.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
 import { mockKms, startKmsServer } from "../shared/http-kms-mock.js";
 import { getToken } from "../utils.js";
 
 /**
- * A tenant that writes its own kms.json through the API chooses both the
+ * A tenant that writes its own KMS providers through the API chooses both the
  * secret reference of a credential and the server it is sent to. It may
  * name only the variables of its own namespace, those starting with
  * EUDIPLO_KMSREFS__, so it cannot send a secret of the instance or of
@@ -48,8 +50,8 @@ describe("Secret references in a tenant kms.json", () => {
             .put("/key-chain/providers/config")
             .set("Authorization", authorization)
             .send({
-                defaultProvider: "db",
-                providers: [{ id: "db", type: "db" }, provider(token)],
+                defaultProvider: "own-db",
+                providers: [{ id: "own-db", type: "db" }, provider(token)],
             });
     const createKeyChain = () =>
         request(app.getHttpServer())
@@ -64,7 +66,7 @@ describe("Secret references in a tenant kms.json", () => {
 
     beforeAll(async () => {
         ({ server: kmsServer, baseUrl } = await startKmsServer());
-        // Holds the tenant's kms.json of the last test; no secret policy.
+        // No secret policy.
         configFolder = mkdtempSync(join(tmpdir(), "eudiplo-kms-refs-"));
         Object.assign(process.env, variables);
 
@@ -179,18 +181,17 @@ describe("Secret references in a tenant kms.json", () => {
     });
 
     it("refuses at use a reference outside the namespace that a file names", async () => {
-        // The operator's file is not checked like an API write, so the
-        // policy is checked again when the credential is used.
-        const folder = join(configFolder, tenantId);
-        mkdirSync(folder, { recursive: true });
-        writeFileSync(
-            join(folder, "kms.json"),
-            JSON.stringify({
+        // The operator's folder kms.json is not checked like an API write,
+        // so the policy is checked again when the credential is used.
+        await app.get(KmsTenantConfigService).saveTenantConfig(
+            tenantId,
+            {
                 providers: [
-                    { id: "db", type: "db" },
+                    { id: "own-db", type: "db" },
                     provider("${env:OTHER_KMS_TOKEN}"),
                 ],
-            }),
+            } as KmsConfig,
+            { operator: true },
         );
         mockKms.lastAuthorization = undefined;
 

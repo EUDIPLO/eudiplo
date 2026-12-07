@@ -160,10 +160,11 @@ export class KeyChainImportService {
         const alg = this.signingAlgOf(privateKey);
         privateKey.alg = alg;
 
-        const { adapter, tenantFile } = this.kmsRegistry.resolveWithTenantFile(
-            dto.kmsProvider,
-            tenantId,
-        );
+        const { adapter, tenantFile } =
+            await this.kmsRegistry.resolveWithTenantFile(
+                dto.kmsProvider,
+                tenantId,
+            );
         // Checked before either import path hands the key to the provider.
         this.assertProviderSupports(adapter, alg);
         // External adapters must not overwrite the active key while a

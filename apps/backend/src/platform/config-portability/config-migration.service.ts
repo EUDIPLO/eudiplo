@@ -57,7 +57,7 @@ export class ConfigMigrationService {
     /**
      * The document a configuration folder file holds. A file without
      * `$schema` is refused with {@link BareConfigFileError}, except a bare
-     * `kms.json`, which the backend writes itself (acceptsBareConfigFile)
+     * `kms.json`, which 10.x wrote in that form (acceptsBareConfigFile)
      * and which is read as the version `bareFileVersion` gives it (bareDocument).
      *
      * @param file the file as the error names it, such as `info.json`.

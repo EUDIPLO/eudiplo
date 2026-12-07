@@ -6,6 +6,8 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KmsTenantProviderStore } from "../../src/crypto/key/kms/kms-tenant-provider.store.js";
+import type { KmsConfig } from "../../src/crypto/key/schemas/kms-config.schema.js";
 import { ConfigFolderBundleService } from "../../src/platform/config-portability/config-folder-bundle.service.js";
 import { documentsBundle } from "../shared/config-bundle.js";
 
@@ -115,39 +117,55 @@ describe("Tenant folder placeholders without a secret policy", () => {
         });
     });
 
-    it("does not load a tenant kms.json that names a variable of the operator, and shows no value", async () => {
+    it("does not store or load a tenant kms.json that names a variable of the operator, and shows no value", async () => {
         const file = join(runtimeFolder, "config", publicTenant, "kms.json");
-        // Written after the startup import, as the operator would.
-        writeFileSync(
-            file,
-            JSON.stringify({
-                providers: [
-                    {
-                        id: "vault",
-                        type: "vault",
-                        // A setting that is no credential: a template,
-                        // read when the file loads. A whole ${NAME} in the
-                        // credential would be a reference instead.
-                        vaultUrl: "${E2E_X}",
-                        vaultToken: "a-token",
-                    },
-                ],
-            }),
-        );
-        try {
-            const issued = await token(publicTenant).expect(201);
-            const response = await request(app.getHttpServer())
+        const config = {
+            providers: [
+                {
+                    id: "vault",
+                    type: "vault",
+                    // A setting that is no credential: a template, read
+                    // when the providers load. A whole ${NAME} in the
+                    // credential would be a reference instead.
+                    vaultUrl: "${E2E_X}",
+                    vaultToken: "a-token",
+                },
+            ],
+        };
+        const refusal =
+            "${E2E_X} is not available to tenant 'placeholders-public-url'";
+        const store = app.get(KmsTenantProviderStore);
+        const issued = await token(publicTenant).expect(201);
+        const getConfig = () =>
+            request(app.getHttpServer())
                 .get("/key-chain/providers/config")
-                .set("Authorization", `Bearer ${issued.body.access_token}`)
-                .expect(400);
-            expect(JSON.stringify(response.body)).toContain(
-                "${E2E_X} is not available to tenant 'placeholders-public-url'",
-            );
+                .set("Authorization", `Bearer ${issued.body.access_token}`);
+        // Written after the startup import, as the operator would, and
+        // applied like the next startup import does.
+        writeFileSync(file, JSON.stringify(config));
+        try {
+            const applied = await app
+                .get(ConfigFolderBundleService)
+                .applyTenantFolder(publicTenant, "upsert")
+                .then(
+                    (result) => JSON.stringify(result),
+                    (error: Error) => error.message,
+                );
+            expect(applied).toContain(refusal);
+            expect(applied).not.toContain(process.env.E2E_X);
+            expect((await store.read(publicTenant)).config).toBeNull();
+            await getConfig().expect(200);
+
+            // Stored all the same (by an earlier version), it does not load.
+            await store.replace(publicTenant, config as KmsConfig);
+            const response = await getConfig().expect(400);
+            expect(JSON.stringify(response.body)).toContain(refusal);
             expect(JSON.stringify(response.body)).not.toContain(
                 process.env.E2E_X,
             );
         } finally {
             rmSync(file);
+            await store.replace(publicTenant, null);
         }
     });
 
