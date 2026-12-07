@@ -4,6 +4,11 @@ import { getRepositoryToken } from "@nestjs/typeorm";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigImportService } from "../platform/config-import/config-import.service.js";
 import { ConfigImportOrchestratorService } from "../platform/config-import/config-import-orchestrator.service.js";
+import { SECRET_FIELD_VALUES } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import {
+    SECRET_USAGE,
+    SecretUsage,
+} from "../platform/secrets/tenant-secrets/application/secret-usage.js";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
 import { oidcIssuerMetadataProvider } from "./auth.module.js";
 import { AUTH_SETTINGS } from "./auth-settings.js";
@@ -56,6 +61,8 @@ async function wiringFor(env: Record<string, string>) {
             { provide: OutboundUrlPolicyService, useValue: outbound },
             { provide: getRepositoryToken(ClientEntity), useValue: {} },
             { provide: ConfigImportService, useValue: {} },
+            { provide: SECRET_FIELD_VALUES, useValue: {} },
+            { provide: SECRET_USAGE, useValue: new SecretUsage() },
             {
                 provide: ConfigImportOrchestratorService,
                 useValue: orchestrator,

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import KeycloakAdminClient from "@keycloak/keycloak-admin-client";
 import { Credentials } from "@keycloak/keycloak-admin-client/lib/utils/auth.js";
 import {
+    BadRequestException,
     ConflictException,
     Injectable,
     Logger,
@@ -13,6 +14,10 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { decodeJwt } from "jose";
 import { Repository } from "typeorm";
 import { ConfigImportService } from "../../../platform/config-import/config-import.service.js";
+import {
+    isSecretRef,
+    type SecretFieldValue,
+} from "../../../platform/secrets/domain/secret-field-value.js";
 import { splitCommaSeparatedList } from "../../../shared/domain/comma-separated-list.js";
 import { OIDC_DEFAULTS } from "../../auth-settings.js";
 import { keycloakAuthorizationRoles } from "../../keycloak-authorization-roles.js";
@@ -27,6 +32,7 @@ import {
     type ClientData,
     ClientIdTaken,
     type CreatedClient,
+    NAMED_CLIENT_SECRET_KEYCLOAK,
 } from "../domain/client-data.js";
 import { CreateClientDto } from "../dto/create-client.dto.js";
 import { UpdateClientDto } from "../dto/update-client.dto.js";
@@ -468,8 +474,10 @@ export class KeycloakClientsProvider
     async setClientSecret(
         tenantId: string,
         clientId: string,
-        secret: string,
+        secret: SecretFieldValue,
     ): Promise<void> {
+        if (isSecretRef(secret))
+            throw new BadRequestException(NAMED_CLIENT_SECRET_KEYCLOAK);
         const client = (await this.kc.clients.find({ clientId }))[0];
         if (!client?.id) {
             throw new Error(`Client ${clientId} not found in Keycloak`);
@@ -493,6 +501,9 @@ export class KeycloakClientsProvider
     ): Promise<CreatedClient> {
         // The mirror's primary key is the client ID, so saving the mirror row
         // below would move a client of another tenant.
+        if (isSecretRef(dto.secret))
+            throw new BadRequestException(NAMED_CLIENT_SECRET_KEYCLOAK);
+        const secretValue = dto.secret;
         const mirrored = await this.clientRepo.findOneBy({
             clientId: dto.clientId,
         });
@@ -508,7 +519,7 @@ export class KeycloakClientsProvider
             directAccessGrantsEnabled: false,
             standardFlowEnabled: false,
             webOrigins: ["*"],
-            secret: dto.secret,
+            secret: secretValue,
             attributes: { tenant_id: tenantId },
             protocolMappers: [
                 // hardcode tenant_id claim into tokens
@@ -591,8 +602,8 @@ export class KeycloakClientsProvider
         }
 
         // 3) Generate secret once (show only on creation)
-        const secret = dto.secret
-            ? { value: dto.secret }
+        const secret = secretValue
+            ? { value: secretValue }
             : createdNow
               ? await this.kc.clients.generateNewClientSecret({ id })
               : { value: undefined };

@@ -24,8 +24,8 @@
           @if (loaded) {
             Change what the client may do and which configurations it may use.
           } @else {
-            A client lets a service sign in with a client ID and secret. The secret is shown once,
-            after the client is created.
+            A client lets a service sign in with a client ID and secret. A generated secret is shown
+            once, after the client is created.
           }
         </p>
       </div>
@@ -93,6 +93,41 @@
           </mat-card-content>
         </mat-card>
       </section>
+
+      @if (!loaded && namesSecrets) {
+        <section class="form-section" aria-labelledby="client-secret-heading">
+          <div class="section-intro">
+            <h2 id="client-secret-heading">Secret</h2>
+            <p>The secret the service signs in with. It is set once, when the client is created.</p>
+          </div>
+          <mat-card appearance="outlined">
+            <mat-card-content class="field-stack">
+              <app-api-key-value-fields
+                [valueSource]="secretSourceControl"
+                [secretRef]="secretRefControl"
+                [secrets]="secretPicker.secrets"
+                [secretsLoading]="secretPicker.loading"
+                [secretsError]="secretPicker.error"
+                [options]="secretPicker.options"
+                [unlisted]="secretPicker.unlisted(secretRefControl.value)"
+                [chosen]="secretPicker.chosen(secretRefControl.value)"
+                [secretRefError]="secretRefError"
+                [fieldLabel]="secretPicker.fieldLabel"
+                [field]="secretPicker.fieldName"
+                valueChoiceLabel="Generate a secret"
+                secretChoiceLabel="Use a secret of the tenant"
+                sourceLabel="Where the client secret comes from"
+                valueHint="EUDIPLO generates the secret and shows it once, after the client is created. Rotate Secret replaces it later."
+                anyDestinationHint="Allows any address, as a client secret needs: it is sent nowhere."
+                idPlaceholder="billing-client-secret"
+                secretHint="Each sign-in reads the secret's value, so replacing that value changes the client's secret. The secret must allow any address. This works only with the built-in authorization server: Keycloak keeps its own copy of the secret and refuses a secret of the tenant."
+                (retry)="secretPicker.load()"
+                (createOpened)="secretPicker.creating = true"
+              />
+            </mat-card-content>
+          </mat-card>
+        </section>
+      }
 
       <section class="form-section" aria-labelledby="client-roles-heading">
         <div class="section-intro">

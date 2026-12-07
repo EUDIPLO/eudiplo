@@ -484,3 +484,78 @@ describe('ClientShowComponent load failure', () => {
     expect(fetchStub).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('ClientShowComponent named secret', () => {
+  async function render(callerRoles: string[], shown: object) {
+    client.setConfig({
+      fetch: vi.fn<typeof fetch>(
+        async () =>
+          new Response(JSON.stringify(shown), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      ),
+    });
+    await TestBed.configureTestingModule({
+      imports: [ClientShowComponent],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { paramMap: convertToParamMap({ id: 'shop' }) } },
+        },
+        { provide: ApiService, useValue: { getClientId: () => 'admin', sessionEnded$: NEVER } },
+        {
+          provide: JwtService,
+          useValue: {
+            getRoles: () => callerRoles,
+            hasRole: (role: string | string[]) =>
+              (Array.isArray(role) ? role : [role]).some((r) => callerRoles.includes(r)),
+            canUseConfigPortability: () => false,
+          },
+        },
+        { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ClientShowComponent);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.client).toBeDefined());
+    fixture.detectChanges();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  const named = { clientId: 'shop', roles: ['issuance:offer'], secret: { secretRef: 'shop-key' } };
+
+  afterEach(() => {
+    client.setConfig({ fetch: () => new Promise<Response>(() => undefined) });
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  it('names the secret of the tenant, linked for a caller who may open secrets', async () => {
+    const page = await render(['clients:manage', 'secrets:manage'], named);
+    const note = page.querySelector('.named-secret');
+    expect(note?.querySelector('.named-secret-text > span')?.textContent?.trim()).toBe(
+      'Secret: secret of the tenant shop-key'
+    );
+    expect(note?.querySelector('small')?.textContent?.replace(/\s+/g, ' ')).toContain(
+      'Rotate Secret does not apply'
+    );
+    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/secrets/shop-key');
+  });
+
+  it('names the secret as text for a caller without secrets:manage', async () => {
+    const page = await render(['clients:manage'], named);
+    const note = page.querySelector('.named-secret');
+    expect(note?.querySelector('a')).toBeNull();
+    expect(note?.querySelector('code')?.textContent).toBe('shop-key');
+  });
+
+  it('says nothing about a secret the client holds itself', async () => {
+    const page = await render(['clients:manage', 'secrets:manage'], {
+      clientId: 'shop',
+      roles: ['issuance:offer'],
+    });
+    expect(page.querySelector('.named-secret')).toBeNull();
+  });
+});

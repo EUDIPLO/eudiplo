@@ -95,5 +95,13 @@ export const UpdateTenantSchema = z
     })
     .describe("Payload for partially updating tenant metadata.");
 
+/**
+ * The spec of a Tenant document of a configuration bundle, which carries
+ * the status list publication target too, as `info.json` does.
+ */
+export const TenantDocumentSpecSchema = UpdateTenantSchema.extend({
+    statusListPublication: ImportTenantSchema.shape.statusListPublication,
+});
+
 export type CreateTenant = z.infer<typeof CreateTenantSchema>;
 export type UpdateTenant = z.infer<typeof UpdateTenantSchema>;

@@ -126,11 +126,11 @@ describe("InternalClientsProvider", () => {
         it("keeps their tokens when stored again with the same secret", async () => {
             const { clients, repo } = await legacyClient();
 
-            await clients.addClient(
-                "tenant-1",
-                { clientId: "app", roles: ["issuance:offer" as never] },
-                "kept",
-            );
+            await clients.addClient("tenant-1", {
+                clientId: "app",
+                roles: ["issuance:offer" as never],
+                secret: "kept",
+            });
             await clients.setClientSecret("tenant-1", "app", "kept");
 
             expect(repo.save.mock.calls[0][0].tokensValidAfter).toBeUndefined();
@@ -140,11 +140,11 @@ describe("InternalClientsProvider", () => {
         it("ends their tokens when the secret changes", async () => {
             const { clients, repo } = await legacyClient();
 
-            await clients.addClient(
-                "tenant-1",
-                { clientId: "app", roles: ["issuance:offer" as never] },
-                "changed",
-            );
+            await clients.addClient("tenant-1", {
+                clientId: "app",
+                roles: ["issuance:offer" as never],
+                secret: "changed",
+            });
             await clients.setClientSecret("tenant-1", "app", "changed");
 
             expect(repo.save.mock.calls[0][0].tokensValidAfter).toBeInstanceOf(

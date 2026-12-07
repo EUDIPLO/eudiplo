@@ -36,6 +36,9 @@ const crm = {
       field="WebhookEndpoint:auth.config.value"
       [valueLabel]="valueLabel"
       [valueRequired]="valueRequired"
+      [valueHint]="valueHint"
+      [valueChoiceLabel]="valueChoiceLabel"
+      [secretChoiceLabel]="secretChoiceLabel"
       (retry)="retries = retries + 1"
     />
   `,
@@ -44,7 +47,7 @@ class HostComponent {
   valueSource = new FormControl<AuthFormValue['authValueSource']>('secret', {
     nonNullable: true,
   });
-  headerValue = new FormControl<string | null>('');
+  headerValue: FormControl<string | null> | undefined = new FormControl<string | null>('');
   secretRef = new FormControl('', { nonNullable: true });
   secrets: Secret[] | undefined;
   secretsLoading = false;
@@ -53,6 +56,9 @@ class HostComponent {
   unlisted: { id: string; reason: string } | undefined;
   valueLabel = 'Header value';
   valueRequired = false;
+  valueHint = 'Stored encrypted. It is never shown again.';
+  valueChoiceLabel = 'Enter a value';
+  secretChoiceLabel = 'Use a secret';
   retries = 0;
 }
 
@@ -141,13 +147,30 @@ describe('ApiKeyValueFieldsComponent', () => {
     const optional = render({ valueSource: valueSource('value') });
     expect(marker(optional.page)).toBeNull();
     // An optional value stays valid while empty.
-    expect(optional.host.headerValue.valid).toBe(true);
+    expect(optional.host.headerValue?.valid).toBe(true);
     TestBed.resetTestingModule();
 
     const required = render({ valueSource: valueSource('value'), valueRequired: true });
     // No validator of the field's own: one would stay on the control after the input is gone.
-    expect(required.host.headerValue.valid).toBe(true);
+    expect(required.host.headerValue?.valid).toBe(true);
     expect(marker(required.page)?.textContent).toContain('(required)');
+  });
+
+  it('offers a value without a field to enter it, such as a secret EUDIPLO generates', () => {
+    const { page } = render({
+      valueSource: valueSource('value'),
+      headerValue: undefined,
+      valueHint: 'EUDIPLO generates the secret.',
+      valueChoiceLabel: 'Generate a secret',
+      secretChoiceLabel: 'Use a secret of the tenant',
+    });
+
+    expect(
+      [...page.querySelectorAll('mat-radio-button')].map((radio) => radio.textContent?.trim())
+    ).toEqual(['Generate a secret', 'Use a secret of the tenant']);
+    expect(page.querySelector('input')?.getAttribute('type')).toBe('radio');
+    expect(page.querySelector('input[type="password"]')).toBeNull();
+    expect(page.querySelector('p.hint')?.textContent?.trim()).toBe('EUDIPLO generates the secret.');
   });
 
   it('marks the secret as required, in the select and in the ID field', () => {

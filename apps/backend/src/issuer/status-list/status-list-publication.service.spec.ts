@@ -6,7 +6,10 @@ import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import type { StatusListPublication } from "../../auth/tenant/schemas/status-list-publication.schema.js";
 import { statusListPublicationFingerprint } from "../../auth/tenant/status-list-publication-target.js";
 import { initializeEncryptionTransformer } from "../../platform/data-encryption/encrypted-column.transformer.js";
+import { memorySecretStore } from "../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { SecretUsage } from "../../platform/secrets/tenant-secrets/application/secret-usage.js";
 import { REDACTED_SECRET } from "../../shared/utils/write-only-secrets.util.js";
 import { StatusListEntity } from "./entities/status-list.entity.js";
 import type {
@@ -54,6 +57,23 @@ describe("StatusListPublicationService", () => {
         listUri: (list: StatusListEntity, format?: string) => string;
     };
     let refused: string | undefined;
+    let namedSecrets: ReturnType<typeof memorySecretStore>;
+    let usage: SecretUsage;
+
+    /** The secret `s3-key` of tenant `t`, for the publication key. */
+    const putNamedSecret = (overrides: Record<string, unknown> = {}) =>
+        namedSecrets.put(
+            "t",
+            "s3-key",
+            {
+                source: { type: "stored" },
+                uses: ["Tenant:statusListPublication.secretAccessKey"],
+                destinations: ["https://s3.example"],
+                ...overrides,
+            },
+            "named-secret",
+        );
+    const NAMED = { ...TARGET, secretAccessKey: { secretRef: "s3-key" } };
 
     const lists = () => dataSource.getRepository(StatusListEntity);
     const list = () => lists().findOneByOrFail({ tenantId: "t", id: "l" });
@@ -83,6 +103,8 @@ describe("StatusListPublicationService", () => {
                 `https://issuer.example/${entry.id}${format === "cwt" ? "#cwt" : ""}`,
         };
         refused = undefined;
+        namedSecrets = memorySecretStore();
+        usage = new SecretUsage();
         service = new StatusListPublicationService(
             dataSource.getRepository(TenantEntity),
             lists(),
@@ -98,6 +120,8 @@ describe("StatusListPublicationService", () => {
             ],
             auditLog as never,
             events as never,
+            new SecretFieldValues(namedSecrets.repo, new SecretReferences()),
+            usage,
         );
         await dataSource.getRepository(TenantEntity).save({
             id: "t",
@@ -434,6 +458,88 @@ describe("StatusListPublicationService", () => {
             const entry = auditLog.record.mock.calls[0][0];
             expect(entry.actionType).toBe("status_list_publication_updated");
             expect(JSON.stringify(entry)).not.toContain('"secret"');
+        });
+
+        test("a named secret is stored and shown as written, and lists the target among its users", async () => {
+            putNamedSecret();
+            const result = await service.setTarget("t", NAMED, token, {});
+            expect(result.secretAccessKey).toEqual({ secretRef: "s3-key" });
+            expect(await service.getTarget("t")).toEqual(NAMED);
+            expect(await usage.usedBy("t", "s3-key")).toEqual([
+                {
+                    kind: "Tenant",
+                    id: "t",
+                    description: "the status list publication target",
+                },
+            ]);
+            expect(await usage.usedBy("t", "other")).toEqual([]);
+        });
+
+        test.each([
+            ["the tenant has no such secret", undefined, "has no secret"],
+            [
+                "its uses do not list the field",
+                { uses: ["Client:secret"] },
+                "its uses do not list",
+            ],
+            [
+                "its destinations do not list the endpoint",
+                { destinations: ["https://other.example"] },
+                "may be sent only to",
+            ],
+        ])(
+            "a named secret is refused when %s",
+            async (_, overrides, message) => {
+                if (overrides) putNamedSecret(overrides);
+                await expect(
+                    service.setTarget("t", NAMED, token, {}),
+                ).rejects.toThrow(
+                    expect.objectContaining({
+                        status: 400,
+                        message: expect.stringContaining(message),
+                    }),
+                );
+            },
+        );
+
+        test("a bundle that brings the secret later may name it", async () => {
+            await expect(
+                service.assertImportedTarget("t", NAMED, undefined, {
+                    later: (id) => id === "s3-key",
+                }),
+            ).resolves.toBeUndefined();
+            putNamedSecret({ uses: ["Client:secret"] });
+            // A secret the tenant has is judged as it is.
+            await expect(
+                service.assertImportedTarget("t", NAMED, undefined, {
+                    later: (id) => id === "s3-key",
+                }),
+            ).rejects.toThrow("its uses do not list");
+        });
+
+        test("a push reads the named secret, checked again, every time", async () => {
+            putNamedSecret();
+            await dataSource
+                .getRepository(TenantEntity)
+                .update({ id: "t" }, { statusListPublication: NAMED });
+            await expect(service.publishList("t", "l")).resolves.toBe(
+                "published",
+            );
+            expect(pushed[0].target.secretAccessKey.reveal()).toBe(
+                "named-secret",
+            );
+
+            // The secret no longer allows the endpoint: the push fails and
+            // names the secret, never a value.
+            putNamedSecret({ destinations: ["https://other.example"] });
+            await lists().update(
+                { id: "l", tenantId: "t" },
+                { publicationPending: true, version: () => "version" },
+            );
+            await expect(service.publishList("t", "l")).resolves.toBe("failed");
+            const stored = await list();
+            expect(stored.publicationError).toContain("secret 's3-key'");
+            expect(stored.publicationError).not.toContain("named-secret");
         });
 
         test("a redacted secret is refused for another endpoint", async () => {

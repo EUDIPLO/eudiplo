@@ -36,7 +36,10 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { compare as compareSecret } from "bcrypt";
 import { In, Not, Repository } from "typeorm";
 import { AUTH_SETTINGS, type AuthSettings } from "../../auth/auth-settings.js";
-import { ClientsManagedByIdentityProvider } from "../../auth/client/domain/client-data.js";
+import {
+    ClientsManagedByIdentityProvider,
+    NAMED_CLIENT_SECRET_KEYCLOAK,
+} from "../../auth/client/domain/client-data.js";
 import {
     DEFAULT_KEY_CHAIN_ENTRIES,
     type DefaultKeyChains,
@@ -946,6 +949,23 @@ export class ConfigBundleService {
                 this.clientsManagedByIdentityProvider
             ) {
                 itemIssues.push(clientDocumentRefusal(reference.id));
+            } else if (
+                result.document.kind === "Client" &&
+                this.authSettings.mode === "keycloak" &&
+                isSecretRef(
+                    (result.document.spec as { secret?: unknown }).secret,
+                )
+            ) {
+                itemIssues.push({
+                    severity: "error",
+                    code: "NAMED_SECRET_REFUSED",
+                    path: "/spec/secret",
+                    message: NAMED_CLIENT_SECRET_KEYCLOAK,
+                    resource: {
+                        kind: "Client",
+                        id: resourceId(result.document),
+                    },
+                });
             } else if (
                 !exists &&
                 result.document.kind === "Client" &&
@@ -3008,7 +3028,11 @@ export class ConfigBundleService {
             allowedPresentationConfigs: client.allowedPresentationConfigs,
             allowedIssuanceConfigs: client.allowedIssuanceConfigs,
         });
-        if (client.secret || this.authSettings.mode === "keycloak") {
+        if (client.secretRef) {
+            // The ID of a secret of the tenant is no secret: exported as
+            // written, it names the same secret on import.
+            spec.secret = { secretRef: client.secretRef };
+        } else if (client.secret || this.authSettings.mode === "keycloak") {
             const secret = exportedSecret(
                 client.tenantId,
                 "Client",
@@ -3546,8 +3570,9 @@ export class ConfigBundleService {
 
     /**
      * Blocks the delete of a secret that replace mode leaves out while a
-     * webhook endpoint, attribute provider, the issuance configuration or
-     * the tenant's KMS configuration still names it after the plan (`SECRET_IN_USE`): the apply would
+     * webhook endpoint, attribute provider, client, the issuance
+     * configuration, the tenant's KMS configuration or its status list
+     * publication target still names it after the plan (`SECRET_IN_USE`): the apply would
      * refuse the delete after writing the documents before it.
      */
     private async blockDeletingSecretsInUse(
@@ -3588,7 +3613,9 @@ export class ConfigBundleService {
                 // Singletons: one document holds every server or provider.
                 const planned = itemOf(
                     user.kind,
-                    user.kind === "IssuanceConfig" || user.kind === "KmsConfig"
+                    user.kind === "IssuanceConfig" ||
+                        user.kind === "KmsConfig" ||
+                        user.kind === "Tenant"
                         ? undefined
                         : user.id,
                 );
@@ -3918,7 +3945,11 @@ export class ConfigBundleService {
                           clientId: entity.clientId,
                           description: entity.description ?? undefined,
                           roles: entity.roles,
-                          secret: entity.secret,
+                          // A named secret as the document gives it; else
+                          // the hash, which only the plan compares.
+                          secret: entity.secretRef
+                              ? { secretRef: entity.secretRef }
+                              : entity.secret,
                           allowedPresentationConfigs:
                               entity.allowedPresentationConfigs,
                           allowedIssuanceConfigs: entity.allowedIssuanceConfigs,

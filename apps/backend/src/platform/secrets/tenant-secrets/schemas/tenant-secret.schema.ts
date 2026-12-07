@@ -114,8 +114,15 @@ const spec = {
         .array(z.enum(SECRET_FIELDS))
         .min(1)
         .max(SECRET_FIELDS.length)
+        // A client secret must allow any destination: shared with a field
+        // that sends its value out, it would go wherever whoever writes that
+        // field chooses, who could then sign in as the client.
+        .refine(
+            (uses) => !uses.includes("Client:secret") || uses.length === 1,
+            "A secret that lists Client:secret can list no other field",
+        )
         .describe(
-            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server or a credential of a KMS provider of the tenant names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret can be listed but cannot name a secret.',
+            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server, a credential of a KMS provider of the tenant, the secret of a client of the built-in authorization server or the secret access key of the status list publication target names the secret as `{ "secretRef": "<id>" }` only when its field is listed. A secret that lists `Client:secret` can list no other field.',
         ),
     destinations: z
         .array(z.string().min(1).max(2048))
@@ -228,7 +235,7 @@ export const SecretResponseSchema = z
                         id: z
                             .string()
                             .describe(
-                                "The ID of the webhook endpoint or attribute provider, of the authorization server in the issuance configuration, or of the KMS provider in the tenant's KMS configuration.",
+                                "The ID of the webhook endpoint, attribute provider or client, of the authorization server in the issuance configuration, of the KMS provider in the tenant's KMS configuration, or the tenant's ID for its status list publication target.",
                             ),
                         description: z
                             .string()

@@ -1,5 +1,10 @@
 import type { AbstractControl, ValidationErrors, ValidatorFn } from '@angular/forms';
-import { KMS_CONFIG_KIND, KMS_CREDENTIAL_PATHS } from '@eudiplo/config-format/secret-fields.js';
+import {
+  CLIENT_SECRET_FIELD,
+  KMS_CONFIG_KIND,
+  KMS_CREDENTIAL_PATHS,
+  STATUS_LIST_PUBLICATION_SECRET_FIELD,
+} from '@eudiplo/config-format/secret-fields.js';
 import { RESERVED_SECRET_IDS } from '@eudiplo/config-format/secret-ids.js';
 import type { CreateSecretDto, SecretResponseDto } from '@eudiplo/sdk-core';
 
@@ -19,6 +24,7 @@ const fieldLabels: Record<SecretField, string> = {
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret':
     'Chained authorization server: upstream client secret',
   'Client:secret': 'API client: client secret',
+  'Tenant:statusListPublication.secretAccessKey': 'Status list publication: secret access key',
   'KmsConfig:providers.*.vaultToken': 'KMS provider (Vault): token',
   'KmsConfig:providers.*.secretAccessKey': 'KMS provider (AWS KMS): secret access key',
   'KmsConfig:providers.*.auth.token': 'KMS provider (HTTP): bearer token',
@@ -36,6 +42,8 @@ const NAMEABLE_FIELDS: readonly SecretField[] = [
   'WebhookEndpoint:auth.config.value',
   'AttributeProvider:auth.config.value',
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
+  CLIENT_SECRET_FIELD as SecretField,
+  STATUS_LIST_PUBLICATION_SECRET_FIELD as SecretField,
   // Every credential of a tenant's own KMS provider, except the PIN of a pkcs11 provider, which
   // only the global kms.json holds.
   ...KMS_CREDENTIAL_PATHS.filter((path) => path !== 'providers.*.pin').map(
@@ -48,20 +56,38 @@ export function canNameSecret(field: string): boolean {
   return (NAMEABLE_FIELDS as readonly string[]).includes(field);
 }
 
+/**
+ * Fields whose value goes to no address with an origin: an API client secret is only compared
+ * with the one a client signs in with. A secret for one of them must allow any address, or the
+ * backend refuses every use.
+ */
+export const FIELDS_WITHOUT_ORIGIN: readonly SecretField[] = [CLIENT_SECRET_FIELD as SecretField];
+
 /** Shown with a field that cannot name a secret yet, wherever the chosen fields are listed. */
 export const CANNOT_NAME_YET = 'Cannot name a secret yet';
 
-/** The fields as the form offers them: those that can name a secret first, then the others. */
-export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[] }[] = [
-  {
-    label: 'Can name a secret',
-    fields: SECRET_FIELDS.filter((field) => NAMEABLE_FIELDS.includes(field)),
-  },
-  {
-    label: CANNOT_NAME_YET,
-    fields: SECRET_FIELDS.filter((field) => !NAMEABLE_FIELDS.includes(field)),
-  },
-];
+/**
+ * The fields as the form offers them: those that can name a secret first, then the others. A
+ * group without fields is left out, so the select shows no empty heading.
+ */
+export function secretFieldGroups(
+  fields: readonly SecretField[] = SECRET_FIELDS
+): { label: string; fields: SecretField[] }[] {
+  return [
+    {
+      label: 'Can name a secret',
+      fields: fields.filter((field) => NAMEABLE_FIELDS.includes(field)),
+    },
+    {
+      label: CANNOT_NAME_YET,
+      fields: fields.filter((field) => !NAMEABLE_FIELDS.includes(field)),
+    },
+  ].filter((group) => group.fields.length > 0);
+}
+
+/** The fields as the form offers them, grouped by {@link secretFieldGroups}. */
+export const SECRET_FIELD_GROUPS: readonly { label: string; fields: SecretField[] }[] =
+  secretFieldGroups();
 
 /** The name the page shows for a field; a field this client does not know shows as it is. */
 export function secretFieldLabel(field: string): string {
@@ -116,11 +142,9 @@ export const VAULT_PATH_PATTERN = /^[A-Za-z0-9._~+=,:-]+(?:\/[A-Za-z0-9._~+=,:-]
 /** A key inside a Vault secret. */
 export const VAULT_KEY_PATTERN = /^[A-Za-z0-9._-]+$/;
 
-/**
- * Shown on every secrets page: which fields can name a secret now, and that the others cannot yet.
- */
+/** Shown on every secrets page: which fields can name a secret. */
 export const SECRET_USE_NOTICE =
-  "Webhook endpoints and attribute providers can name a secret as their API key, a chained authorization server as its upstream client secret, and the tenant's own KMS providers as their credentials. EUDIPLO then checks the fields and origins of the secret. An API client secret cannot name a secret yet.";
+  "Webhook endpoints and attribute providers can name a secret as their API key, a chained authorization server as its upstream client secret, the tenant's own KMS providers as their credentials, the status list publication target as its secret access key, and an API client as its client secret (only with the built-in authorization server). EUDIPLO then checks the fields and origins of the secret.";
 
 /**
  * The origin `text` names, normalized (`https://CRM.example:443` gives `https://crm.example`),
@@ -143,6 +167,22 @@ export function originOf(text: string): string | undefined {
     !/[?#]/.test(text);
   return onlyOrigin ? url.origin : undefined;
 }
+
+/**
+ * Refuses `Client:secret` together with another field, as the backend does: a client secret must
+ * allow any address, so another field could send it wherever whoever writes that field chooses.
+ */
+export const clientSecretAloneValidator: ValidatorFn = (
+  control: AbstractControl
+): ValidationErrors | null => {
+  const uses = (control.value as string[] | null) ?? [];
+  return uses.includes('Client:secret') && uses.length > 1
+    ? {
+        clientSecretAlone:
+          'A secret for an API client secret can be used by no other field: whoever writes that field could send it anywhere and sign in as the client',
+      }
+    : null;
+};
 
 /** Accepts an empty field or an origin such as `https://crm.example`. */
 export const originValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
@@ -170,8 +210,9 @@ export function secretUsesText(usedBy: readonly SecretUse[]): string {
 
 /**
  * The page of a resource that names a secret, with the roles its route needs (`data.role` in
- * `app.routes.ts`). An authorization server has no page of its own: Issuer Settings shows it, and
- * a KMS provider is shown on the KMS Providers page.
+ * `app.routes.ts`). An authorization server has no page of its own: Issuer Settings shows it; a
+ * KMS provider is shown on the KMS Providers page, and the status list publication target of the
+ * tenant belongs to the Status List Settings page.
  */
 export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] } | undefined {
   switch (use.kind) {
@@ -185,6 +226,10 @@ export function secretUsePage(use: SecretUse): { link: string[]; roles: Role[] }
       // The KMS Providers page shows which credential names a secret only with keys:export,
       // which includes keys:manage, one of the roles its route needs.
       return { link: ['/kms'], roles: ['keys:export'] };
+    case 'Client':
+      return { link: ['/clients', use.id], roles: ['clients:manage'] };
+    case 'Tenant':
+      return { link: ['/status-list-config'], roles: ISSUANCE_READ_ROLES };
     default:
       // A kind this client does not know shows as text.
       return undefined;
@@ -238,13 +283,17 @@ export function narrows(stored: SecretReach, next: SecretReach): boolean {
 
 /**
  * Why a field that names `secret` and sends its value to `url` is refused, or undefined when it
- * is not. Mirrors `useRefusal` in the backend's `tenant-secret.ts`.
+ * is not. A field of {@link FIELDS_WITHOUT_ORIGIN} has no URL: its secret must allow any address.
+ * Mirrors `useRefusal` in the backend's `tenant-secret.ts`.
  */
 export function secretUseRefusal(secret: Secret, field: string, url: string): string | undefined {
   if (!(secret.uses as readonly string[]).includes(field)) {
     return `Secret "${secret.id}" may not be used by this field: its uses do not list it. Edit the secret first.`;
   }
   if (secret.allowAnyDestination) return undefined;
+  if ((FIELDS_WITHOUT_ORIGIN as readonly string[]).includes(field)) {
+    return `Secret "${secret.id}" must allow any address: ${secretFieldLabel(field)} is sent to no address with an origin. Edit the secret first.`;
+  }
   const allowed = (secret.destinations ?? []).map((entry) => originOf(entry) ?? entry);
   if (allowed.length === 0) {
     return `Secret "${secret.id}" lists no origins and does not allow any address, so it is sent nowhere. Edit the secret first.`;

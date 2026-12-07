@@ -112,3 +112,26 @@ app-config-ownership-notice,
 app-role-lock-notice {
   display: contents;
 }
+
+// The secret of the tenant the client names as its secret
+.named-secret {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+
+  mat-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    font-size: 20px;
+  }
+}
+
+.named-secret-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

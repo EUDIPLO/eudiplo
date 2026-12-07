@@ -364,7 +364,8 @@ test('locks a file-managed secret on the list, its page and the edit form', asyn
   const bundle = managedSecretBundle(own.id, {
     id: 'bundled-key',
     description: 'From a bundle',
-    uses: ['WebhookEndpoint:auth.config.value', 'Client:secret'],
+    // A client secret is listed alone, so the second field is another API key.
+    uses: ['WebhookEndpoint:auth.config.value', 'AttributeProvider:auth.config.value'],
     destinations: ['https://crm.example'],
     allowAnyDestination: false,
     source: { type: 'stored', value: 'bundled-s3cret' },
@@ -383,9 +384,7 @@ test('locks a file-managed secret on the list, its page and the edit form', asyn
 
   // The list: Edit and Delete are locked and say why; Delete asks nothing.
   await page.goto('/secrets');
-  await expect(
-    page.getByText('API client: client secret (cannot name a secret yet)', { exact: true })
-  ).toBeVisible();
+  await expect(page.getByText('Attribute provider: API key', { exact: true })).toBeVisible();
   for (const name of ['Edit secret bundled-key', 'Delete secret bundled-key']) {
     const action = page.getByRole(name.startsWith('Edit') ? 'link' : 'button', { name });
     await expect(action).not.toHaveAttribute('aria-busy', 'true');

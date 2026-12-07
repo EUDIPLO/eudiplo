@@ -491,6 +491,8 @@ describe("portable schema identity and migrations", () => {
             1,
         ],
         ["TrustList", { entities: "none" }, 1],
+        ["Client", { roles: ["clients:manage"], secret: "s3cret" }, 1],
+        ["Client", { roles: ["clients:manage"], secret: { secretRef: "api" } }, 4],
         ["TrustList", { profile: "eaa-providers", entities: [] }, 3],
         [
             "TrustList",

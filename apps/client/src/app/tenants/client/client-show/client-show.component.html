@@ -23,6 +23,25 @@
         <p class="hero-description" [class.muted]="!client.description">
           {{ client.description || 'No description' }}
         </p>
+        @if (namedSecret) {
+          <p class="named-secret">
+            <mat-icon aria-hidden="true">key</mat-icon>
+            <span class="named-secret-text">
+              <span
+                >Secret: secret of the tenant
+                @if (canOpenSecrets) {
+                  <a [routerLink]="['/secrets', namedSecret]">{{ namedSecret }}</a>
+                } @else {
+                  <code>{{ namedSecret }}</code>
+                }
+              </span>
+              <small
+                >Replace the value of that secret to change the client's secret. Rotate Secret does
+                not apply.</small
+              >
+            </span>
+          </p>
+        }
       </div>
       <div class="hero-actions">
         <button
