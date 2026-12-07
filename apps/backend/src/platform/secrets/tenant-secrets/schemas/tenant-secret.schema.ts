@@ -91,7 +91,7 @@ const spec = {
         .min(1)
         .max(SECRET_FIELDS.length)
         .describe(
-            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider or the upstream client secret of a chained authorization server names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret and KMS provider credentials can be listed but cannot name a secret.',
+            'The fields that may use the secret, as `<Kind>:<path>`. A webhook endpoint, an attribute provider, the upstream client secret of a chained authorization server or a credential of a KMS provider of the tenant names the secret as `{ "secretRef": "<id>" }` only when its field is listed; a client secret can be listed but cannot name a secret.',
         ),
     destinations: z
         .array(z.string().min(1).max(2048))
@@ -214,7 +214,7 @@ export const SecretResponseSchema = z
                         id: z
                             .string()
                             .describe(
-                                "The ID of the webhook endpoint or attribute provider, or of the authorization server in the issuance configuration.",
+                                "The ID of the webhook endpoint or attribute provider, of the authorization server in the issuance configuration, or of the KMS provider in the tenant's KMS configuration.",
                             ),
                         description: z
                             .string()

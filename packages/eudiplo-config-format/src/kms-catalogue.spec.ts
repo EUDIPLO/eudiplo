@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     kmsCatalogueIssues,
+    kmsInstanceSecretRefIssues,
     kmsProviderAssignedTo,
     kmsTenantFileTenantsIssues,
 } from "./kms-catalogue.js";
@@ -120,5 +121,38 @@ describe("kmsProviderAssignedTo", () => {
     it("assigns a provider with tenants only to those", () => {
         expect(kmsProviderAssignedTo({ tenants: ["a"] }, "a")).toBe(true);
         expect(kmsProviderAssignedTo({ tenants: ["a"] }, "b")).toBe(false);
+    });
+});
+
+describe("kmsInstanceSecretRefIssues", () => {
+    it("refuses every credential of the global kms.json that names a secret", () => {
+        expect(
+            kmsInstanceSecretRefIssues({
+                providers: [
+                    vault("plain"),
+                    {
+                        id: "http",
+                        type: "http",
+                        baseUrl: "https://kms.example",
+                        auth: { type: "bearer", token: { secretRef: "key" } },
+                    },
+                ],
+            }),
+        ).toEqual([
+            {
+                path: ["providers", 1, "auth", "token"],
+                message: expect.stringMatching(
+                    /^providers\[1\] \('http'\)\.auth\.token names the secret 'key' of a tenant/,
+                ),
+            },
+        ]);
+    });
+
+    it("accepts values and secret references", () => {
+        expect(
+            kmsInstanceSecretRefIssues({
+                providers: [vault("a"), { ...vault("b"), vaultToken: "${env:T}" }],
+            }),
+        ).toEqual([]);
     });
 });

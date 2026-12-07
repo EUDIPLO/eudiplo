@@ -8,6 +8,7 @@ import {
     kmsCredentials,
     kmsCredentialUse,
     withCredential,
+    withoutSecretRefs,
 } from "./kms-credential-references.js";
 
 const provider = (config: Record<string, unknown>) =>
@@ -156,5 +157,22 @@ describe("KMS credential references", () => {
                 ["pin"],
             ).destination,
         ).toBe("/usr/lib/softhsm/libsofthsm2.so");
+    });
+});
+
+describe("withoutSecretRefs", () => {
+    it("refuses a provider whose credential still names a secret, which would be sent as text", () => {
+        expect(() =>
+            withoutSecretRefs({
+                id: "vault",
+                type: "vault",
+                vaultToken: { secretRef: "vault-token" },
+            }),
+        ).toThrow("KMS provider credential vaultToken still names a secret");
+    });
+
+    it("hands a provider with values on unchanged", () => {
+        const provider = { id: "vault", type: "vault", vaultToken: "token" };
+        expect(withoutSecretRefs(provider)).toBe(provider);
     });
 });

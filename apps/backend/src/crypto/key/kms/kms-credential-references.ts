@@ -5,12 +5,39 @@
 export {
     KMS_CONFIG_KIND,
     KMS_CREDENTIAL_DESTINATIONS,
-    type KmsCredential,
     kmsCredentials,
     kmsCredentialUse,
+    kmsSecretRefCredentials,
     matches,
     valueAt,
 } from "@eudiplo/config-format/secret-fields.js";
+
+import { kmsSecretRefCredentials as secretRefCredentials } from "@eudiplo/config-format/secret-fields.js";
+
+/** `T` with every `{ "secretRef": … }` alternative removed. */
+export type WithoutSecretRefs<T> = T extends { secretRef: string }
+    ? never
+    : T extends readonly (infer U)[]
+      ? WithoutSecretRefs<U>[]
+      : T extends object
+        ? { [K in keyof T]: WithoutSecretRefs<T[K]> }
+        : T;
+
+/**
+ * `provider` as an adapter takes it: every credential that named a secret
+ * of the tenant was replaced by its value (ReferencedKmsAdapter).
+ *
+ * @throws Error when a credential still names a secret, which would
+ * otherwise be sent as `[object Object]`
+ */
+export function withoutSecretRefs<T>(provider: T): WithoutSecretRefs<T> {
+    const left = secretRefCredentials(provider);
+    if (left.length > 0)
+        throw new Error(
+            `KMS provider credential ${left[0].path.join(".")} still names a secret`,
+        );
+    return provider as WithoutSecretRefs<T>;
+}
 
 /** `provider` with the credential at `path` replaced by `value`. */
 export function withCredential<T>(

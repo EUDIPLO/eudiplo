@@ -42,6 +42,11 @@ const upstream = {
   id: 'login',
   description: "authorization server 'login'",
 } as const;
+const kms = {
+  kind: 'KmsConfig',
+  id: 'vault',
+  description: "KMS provider 'vault'",
+} as const;
 
 async function render(
   service: Partial<SecretService>,
@@ -353,7 +358,7 @@ describe('SecretShowComponent', () => {
   });
   it('links the entries that name the secret to their pages, or says that none does', async () => {
     const used = await render({
-      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream] }),
+      getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [shop, registry, upstream, kms] }),
     });
     expect(
       [...used.page.querySelectorAll('ul.used-by li a')].map((link) => [
@@ -364,6 +369,7 @@ describe('SecretShowComponent', () => {
       ["webhook endpoint 'shop'", '/webhook-endpoints/shop'],
       ["attribute provider 'registry'", '/attribute-providers/registry'],
       ["authorization server 'login'", '/issuance-config'],
+      ["KMS provider 'vault'", '/kms'],
     ]);
     TestBed.resetTestingModule();
 
@@ -382,7 +388,7 @@ describe('SecretShowComponent', () => {
 
     const unused = await render({ getById: vi.fn().mockResolvedValue({ ...crm, usedBy: [] }) });
     expect(unused.page.querySelector('.used-by-empty')?.textContent?.trim()).toBe(
-      'Nothing names this secret: no webhook endpoint, attribute provider or authorization server.'
+      'Nothing names this secret: no webhook endpoint, attribute provider, authorization server or KMS provider.'
     );
   });
 
@@ -422,5 +428,29 @@ describe('SecretShowComponent', () => {
       '/attribute-providers/registry',
       '/issuance-config',
     ]);
+  });
+
+  it('links a KMS provider that names the secret only for a caller who sees its credentials there', async () => {
+    const link = (page: HTMLElement) =>
+      page.querySelector('ul.used-by li a')?.getAttribute('href') ?? null;
+    const getById = () => vi.fn().mockResolvedValue({ ...crm, usedBy: [kms] });
+
+    grantRoles(['secrets:manage']);
+    const plain = await render({ getById: getById() });
+    expect(plain.page.querySelector('ul.used-by li')?.textContent?.trim()).toBe(
+      "KMS provider 'vault'"
+    );
+    expect(link(plain.page)).toBeNull();
+    TestBed.resetTestingModule();
+
+    // keys:manage opens KMS Providers, but only keys:export shows the credentials there.
+    grantRoles(['secrets:manage', 'keys:manage']);
+    const keys = await render({ getById: getById() });
+    expect(link(keys.page)).toBeNull();
+    TestBed.resetTestingModule();
+
+    grantRoles(['secrets:manage', 'keys:export']);
+    const exporter = await render({ getById: getById() });
+    expect(link(exporter.page)).toBe('/kms');
   });
 });

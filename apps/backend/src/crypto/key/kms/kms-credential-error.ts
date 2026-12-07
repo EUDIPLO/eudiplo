@@ -4,7 +4,9 @@
  * the operator's policy, which the log keeps.
  *
  * - `refused`: the secret policy refuses a reference, it is malformed, or
- *   its source holds no value. The stored configuration has to change.
+ *   its source holds no value; or a secret of the tenant that a credential
+ *   names is missing, or its `uses` or `destinations` no longer allow it.
+ *   The stored configuration or the secret has to change.
  * - `unavailable`: the source of a reference does not answer and no cached
  *   value may be used any longer. A later attempt may succeed.
  *
@@ -37,6 +39,6 @@ function messageOf(
     if (operatorsProvider)
         return `The credentials of KMS provider '${providerId}' cannot be read. The operator's log names the reason.`;
     if (kind === "refused")
-        return `The credentials of KMS provider '${providerId}' cannot be used: the secret policy refuses a secret reference of them, or one is malformed or has no value. Fix the provider's configuration; the backend's log names the reference.`;
+        return `The credentials of KMS provider '${providerId}' cannot be used: the secret policy refuses a secret reference of them, or one is malformed or has no value, or a secret of the tenant they name is missing or not meant for this credential or its address. Fix the provider's configuration or the secret; the backend's log names the reference or the secret.`;
     return `The credentials of KMS provider '${providerId}' cannot be read: the source of a secret reference does not answer. Try again later.`;
 }

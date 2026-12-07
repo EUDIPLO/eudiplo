@@ -4,6 +4,7 @@ import { ConfigModule } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { KeyChainReferences } from "./application/key-chain-references.js";
 import { KeyChainSignedLifetimes } from "./application/key-chain-signed-lifetimes.js";
@@ -38,6 +39,8 @@ export class KeyModule {
                 CryptoImplementationModule,
                 OutboundUrlPolicyModule,
                 SecretsModule,
+                // The secrets of a tenant that its KMS providers name.
+                TenantSecretModule,
                 TypeOrmModule.forFeature([
                     KeyChainEntity,
                     TenantEntity,

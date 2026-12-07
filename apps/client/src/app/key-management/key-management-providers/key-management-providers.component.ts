@@ -28,6 +28,9 @@ import { ConfigOwnershipService } from '../../config-portability/config-ownershi
 import { loadSource, reportSourceFailures, type SourceLoadState } from '../../common/load-source';
 import { apiErrorDetail, getApiErrorMessage, hasHttpStatus } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
+import { SECRET_ROLES } from '../../secrets/secret.service';
+import { secretFieldLabel } from '../../secrets/secret-form';
+import { kmsSecretRefs, type KmsNamedSecret } from '../kms-named-secrets';
 
 interface ProviderHealthItem {
   providerId: string;
@@ -141,6 +144,22 @@ export class KeyManagementProvidersComponent implements OnInit {
    */
   get canManageTenantConfig(): boolean {
     return this.jwtService.hasRole('keys:export');
+  }
+
+  /** The name the Secrets pages show for a credential's field. */
+  readonly fieldLabel = secretFieldLabel;
+
+  /** Whether the caller may open the page of a secret a credential names. */
+  get canOpenSecrets(): boolean {
+    return this.jwtService.hasRole(SECRET_ROLES);
+  }
+
+  /**
+   * The credentials of a tenant provider that name a secret of the tenant. Only the tenant
+   * configuration, which needs `keys:export`, shows them; global providers name none.
+   */
+  namedSecrets(row: ProviderRow): KmsNamedSecret[] {
+    return this.tenantConfigLoaded ? kmsSecretRefs(this.tenantConfig, row.name) : [];
   }
 
   /** Detach and reattach happen under Config Portability, which needs `tenant:admin`. */
@@ -366,7 +385,8 @@ export class KeyManagementProvidersComponent implements OnInit {
 
   /**
    * The editor holds only the tenant's own providers. Credentials arrive as
-   * `<redacted>`; sent back unchanged, the backend keeps the stored value.
+   * `<redacted>`; sent back unchanged, the backend keeps the stored value. A
+   * credential that names a secret arrives as written (`{ "secretRef": … }`).
    * Global providers are not copied in: their credentials are not stored for
    * the tenant, so saving them would be rejected.
    */

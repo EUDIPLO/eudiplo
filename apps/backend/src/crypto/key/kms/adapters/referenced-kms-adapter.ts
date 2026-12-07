@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto";
 import { Logger } from "@nestjs/common";
 import type { JWK } from "jose";
-import type { SecretReferences } from "../../../../platform/secrets/application/secret-references.js";
 import {
     SecretMissingError,
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
     SecretUnavailableError,
 } from "../../../../platform/secrets/domain/secret-errors.js";
+import type { SecretFieldValue } from "../../../../platform/secrets/domain/secret-field-value.js";
 import type { SecretUse } from "../../../../platform/secrets/domain/secret-use.js";
+import type { SecretValue } from "../../../../platform/secrets/domain/secret-value.js";
+import {
+    TenantSecretRefused,
+    TenantSecretUnknown,
+} from "../../../../platform/secrets/tenant-secrets/domain/tenant-secret.js";
 import type { KmsProviderConfig } from "../../schemas/kms-config.schema.js";
 import type {
     KmsAdapter,
@@ -19,10 +24,23 @@ import type {
     KmsSigningAlg,
 } from "../kms-adapter.js";
 import { KmsCredentialError } from "../kms-credential-error.js";
-import {
-    type KmsCredential,
-    withCredential,
-} from "../kms-credential-references.js";
+import { withCredential } from "../kms-credential-references.js";
+
+/**
+ * A credential of a provider that is read when the provider is used: a
+ * secret reference (`${env:…}`, `${vault:…}`), or a secret of the tenant
+ * that it names (`{ "secretRef": "<id>" }`).
+ */
+export interface KmsReadCredential {
+    /** Its path below the provider. */
+    path: (string | number)[];
+    value: SecretFieldValue;
+}
+
+/** Reads a credential, checked for its use each time (SecretFieldValues). */
+export interface KmsCredentialReader {
+    valueOf(value: SecretFieldValue, use: SecretUse): Promise<SecretValue>;
+}
 
 /** Which kind of credential error a resolver error is, or undefined. */
 function credentialErrorKind(
@@ -32,20 +50,24 @@ function credentialErrorKind(
     if (
         error instanceof SecretReferenceRefusedError ||
         error instanceof SecretReferenceInvalidError ||
-        error instanceof SecretMissingError
+        error instanceof SecretMissingError ||
+        error instanceof TenantSecretUnknown ||
+        error instanceof TenantSecretRefused
     )
         return "refused";
     return undefined;
 }
 
 /**
- * A KMS provider whose credentials include secret references. The
- * references are read when the provider is used, under the operator's
- * secret policy, and an adapter is built from the values. While the values
+ * A KMS provider whose credentials include secret references or name
+ * secrets of the tenant. They are read when the provider is used, under the
+ * operator's secret policy and, for a named secret, its `uses` and
+ * `destinations`, and an adapter is built from the values. While the values
  * stay the same, that adapter is reused; when one changes (a rotated
- * secret, after the resolver's cache time), a new adapter is built and the
- * old one retired, so its connections or HSM session close once running
- * operations had time to finish.
+ * secret after the resolver's cache time, or a secret of the tenant whose
+ * value was replaced), a new adapter is built and the old one retired, so
+ * its connections or HSM session close once running operations had time to
+ * finish.
  */
 export class ReferencedKmsAdapter implements KmsAdapter {
     readonly providerId: string;
@@ -56,6 +78,7 @@ export class ReferencedKmsAdapter implements KmsAdapter {
 
     /**
      * @param references the credentials of `provider` that are references
+     * or name a secret of the tenant
      * @param useOf how the credential at a path is used, for the policy
      * @param build builds an adapter; it must do no I/O, as the adapters'
      * constructors do not
@@ -67,15 +90,28 @@ export class ReferencedKmsAdapter implements KmsAdapter {
      */
     constructor(
         private readonly provider: KmsProviderConfig,
-        private readonly references: readonly KmsCredential[],
-        private readonly useOf: (path: KmsCredential["path"]) => SecretUse,
-        private readonly secrets: SecretReferences,
+        private readonly references: readonly KmsReadCredential[],
+        private readonly useOf: (path: KmsReadCredential["path"]) => SecretUse,
+        private readonly secrets: KmsCredentialReader,
         private readonly build: (provider: KmsProviderConfig) => KmsAdapter,
         private readonly retire: (adapter: KmsAdapter) => void,
         private readonly hideReasons = false,
     ) {
-        // Only for what is known without the credentials; never used.
-        const probe = build(provider);
+        // Only for what is known without the credentials; never used. A
+        // credential that names a secret is no string, so it gets a text.
+        const probe = build(
+            references.reduce(
+                (probed, credential) =>
+                    typeof credential.value === "string"
+                        ? probed
+                        : withCredential(
+                              probed,
+                              credential.path,
+                              `secret '${credential.value.secretRef}'`,
+                          ),
+                provider,
+            ),
+        );
         this.providerId = probe.providerId;
         this.type = probe.type;
         this.capabilities = probe.capabilities;
@@ -85,7 +121,8 @@ export class ReferencedKmsAdapter implements KmsAdapter {
      * The credentials' current values.
      *
      * @throws KmsCredentialError, whose message names no reference; the log
-     * and the error's cause have the reason
+     * (which names the reference or the secret's ID, never a value) and the
+     * error's cause have the reason
      */
     private async values(): Promise<string[]> {
         try {

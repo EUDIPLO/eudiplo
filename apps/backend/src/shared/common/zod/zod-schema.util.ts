@@ -43,7 +43,7 @@ function nonEmptyStringSchema() {
     return z.string().trim().min(1);
 }
 
-function stringOrEnvPlaceholderSchema() {
+export function stringOrEnvPlaceholderSchema() {
     return z.union([nonEmptyStringSchema(), envPlaceholderSchema()]);
 }
 

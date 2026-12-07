@@ -364,7 +364,7 @@ export const keyChainControllerDeleteTenantKmsConfig = <ThrowOnError extends boo
 /**
  * Get tenant KMS provider configuration
  *
- * Returns the tenant's own KMS configuration (`tenantConfig`, null without one) and the effective configuration: the providers of the global `kms.json` assigned to the tenant and the tenant's own, which cannot share an `id`. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) as stored, and a whole `${ENV_VAR}` in a credential as the reference `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders, which only a file of the tenant's configuration folder can bring in, are returned as stored. Answers 400 with the reason when the tenant's providers do not load, for example because a variable they name is unset or no longer allowed; replace them with `PUT` or remove them with `DELETE`. Requires the `keys:export` role.
+ * Returns the tenant's own KMS configuration (`tenantConfig`, null without one) and the effective configuration: the providers of the global `kms.json` assigned to the tenant and the tenant's own, which cannot share an `id`. Credentials are returned as `<redacted>`, a secret reference (`${vault:…}`, `${env:…}`) and a credential that names a secret of the tenant (`{ "secretRef": "<id>" }`) as stored, and a whole `${ENV_VAR}` in a credential as the reference `${env:ENV_VAR}`; other `${ENV_VAR}` placeholders, which only a file of the tenant's configuration folder can bring in, are returned as stored. Answers 400 with the reason when the tenant's providers do not load, for example because a variable they name is unset or no longer allowed; replace them with `PUT` or remove them with `DELETE`. Requires the `keys:export` role.
  */
 export const keyChainControllerGetTenantKmsConfig = <ThrowOnError extends boolean = true>(options?: Options<KeyChainControllerGetTenantKmsConfigData, ThrowOnError>): RequestResult<KeyChainControllerGetTenantKmsConfigResponses, KeyChainControllerGetTenantKmsConfigErrors, ThrowOnError> => (options?.client ?? client).get<KeyChainControllerGetTenantKmsConfigResponses, KeyChainControllerGetTenantKmsConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -375,7 +375,7 @@ export const keyChainControllerGetTenantKmsConfig = <ThrowOnError extends boolea
 /**
  * Create or replace tenant KMS provider configuration
  *
- * A credential sent as `<redacted>` keeps the stored value of the provider with the same `id` and `type`; send a new value to replace it. `<redacted>` for a credential that is not stored is rejected with 400. A whole `${ENV_VAR}` in a credential is the secret reference `${env:ENV_VAR}` and stored in that form. A `${ENV_VAR}` placeholder outside a credential, or with a default in a credential, is rejected with 400, unless the stored configuration holds the same value in the same field of the provider and the address its credentials are sent to stays the same, and never in `defaultProvider` or the `id` of a provider: only the operator writes placeholders, through a `kms.json` of the tenant's configuration folder. The same holds for a file of the backend's host (`library` of a `pkcs11` provider, `certFile`, `keyFile` and `caFile` of mTLS authentication): a new path is rejected with 400, and a stored one is kept only while it is listed in `KMS_TENANT_FILES`. An `aws-kms` provider without `accessKeyId` and `secretAccessKey` is rejected with 400, unless the stored configuration holds it without credentials and with the same `region` and `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is set. The servers of the providers (`vaultUrl`; `baseUrl` and `auth.tokenUrl` of an `http` provider; `baseUrl` and `tokenUrl` of a `csc` provider) must pass the outbound URL policy of the instance (HTTPS, a public address and, when set, a host of `OUTBOUND_URL_ALLOWED_HOSTS`); another server is rejected with 400. A provider that holds its own credentials and is not a `db` provider cannot be removed, or changed into one that uses a `${ENV_VAR}` placeholder, mTLS files or the AWS credentials of the backend's environment, while key chains of the tenant use it: the request is rejected with 409. `tenants` on a provider is rejected with 400: only the global `kms.json` assigns providers to tenants. A provider whose `id` is that of a provider of the global `kms.json` the tenant can use is rejected with 400, unless the stored configuration already holds a provider with that `id`. A credential that is a secret reference is rejected with 400 unless it is one of the tenant's own references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/`) or a bound grant of the operator's secret policy lets the tenant name it for the server it is sent to. The response is redacted like GET. Requires the `keys:export` role.
+ * A credential sent as `<redacted>` keeps the stored value of the provider with the same `id` and `type`; send a new value to replace it. `<redacted>` for a credential that is not stored is rejected with 400. A whole `${ENV_VAR}` in a credential is the secret reference `${env:ENV_VAR}` and stored in that form. A `${ENV_VAR}` placeholder outside a credential, or with a default in a credential, is rejected with 400, unless the stored configuration holds the same value in the same field of the provider and the address its credentials are sent to stays the same, and never in `defaultProvider` or the `id` of a provider: only the operator writes placeholders, through a `kms.json` of the tenant's configuration folder. The same holds for a file of the backend's host (`library` of a `pkcs11` provider, `certFile`, `keyFile` and `caFile` of mTLS authentication): a new path is rejected with 400, and a stored one is kept only while it is listed in `KMS_TENANT_FILES`. An `aws-kms` provider without `accessKeyId` and `secretAccessKey` is rejected with 400, unless the stored configuration holds it without credentials and with the same `region` and `KMS_TENANT_AWS_DEFAULT_CREDENTIALS` is set. The servers of the providers (`vaultUrl`; `baseUrl` and `auth.tokenUrl` of an `http` provider; `baseUrl` and `tokenUrl` of a `csc` provider) must pass the outbound URL policy of the instance (HTTPS, a public address and, when set, a host of `OUTBOUND_URL_ALLOWED_HOSTS`); another server is rejected with 400. A provider that holds its own credentials and is not a `db` provider cannot be removed, or changed into one that uses a `${ENV_VAR}` placeholder, mTLS files or the AWS credentials of the backend's environment, while key chains of the tenant use it: the request is rejected with 409. `tenants` on a provider is rejected with 400: only the global `kms.json` assigns providers to tenants. A provider whose `id` is that of a provider of the global `kms.json` the tenant can use is rejected with 400, unless the stored configuration already holds a provider with that `id`. A credential that is a secret reference is rejected with 400 unless it is one of the tenant's own references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/`) or a bound grant of the operator's secret policy lets the tenant name it for the server it is sent to. A credential can name a secret of the tenant as `{ "secretRef": "<id>" }`: it is rejected with 400 unless the secret exists, its `uses` list the credential's field and its `destinations` the origin the credential is sent to (or it allows any destination). Such a credential needs no `<redacted>` and may be sent to a new address, which the secret's `destinations` decide. The response is redacted like GET. Requires the `keys:export` role.
  */
 export const keyChainControllerUpdateTenantKmsConfig = <ThrowOnError extends boolean = true>(options: Options<KeyChainControllerUpdateTenantKmsConfigData, ThrowOnError>): RequestResult<KeyChainControllerUpdateTenantKmsConfigResponses, KeyChainControllerUpdateTenantKmsConfigErrors, ThrowOnError> => (options.client ?? client).put<KeyChainControllerUpdateTenantKmsConfigResponses, KeyChainControllerUpdateTenantKmsConfigErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -502,59 +502,6 @@ export const keyChainControllerWithdrawRetiredKey = <ThrowOnError extends boolea
 });
 
 /**
- * List all attribute providers
- */
-export const attributeProviderControllerGetAll = <ThrowOnError extends boolean = true>(options?: Options<AttributeProviderControllerGetAllData, ThrowOnError>): RequestResult<AttributeProviderControllerGetAllResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AttributeProviderControllerGetAllResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/issuer/attribute-providers',
-    ...options
-});
-
-/**
- * Create a new attribute provider
- */
-export const attributeProviderControllerCreate = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerCreateData, ThrowOnError>): RequestResult<AttributeProviderControllerCreateResponses, AttributeProviderControllerCreateErrors, ThrowOnError> => (options.client ?? client).post<AttributeProviderControllerCreateResponses, AttributeProviderControllerCreateErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/issuer/attribute-providers',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Delete an attribute provider
- */
-export const attributeProviderControllerDelete = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerDeleteData, ThrowOnError>): RequestResult<AttributeProviderControllerDeleteResponses, AttributeProviderControllerDeleteErrors, ThrowOnError> => (options.client ?? client).delete<AttributeProviderControllerDeleteResponses, AttributeProviderControllerDeleteErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/issuer/attribute-providers/{id}',
-    ...options
-});
-
-/**
- * Get an attribute provider by ID
- */
-export const attributeProviderControllerGetById = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerGetByIdData, ThrowOnError>): RequestResult<AttributeProviderControllerGetByIdResponses, AttributeProviderControllerGetByIdErrors, ThrowOnError> => (options.client ?? client).get<AttributeProviderControllerGetByIdResponses, AttributeProviderControllerGetByIdErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/issuer/attribute-providers/{id}',
-    ...options
-});
-
-/**
- * Update an attribute provider
- */
-export const attributeProviderControllerUpdate = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerUpdateData, ThrowOnError>): RequestResult<AttributeProviderControllerUpdateResponses, AttributeProviderControllerUpdateErrors, ThrowOnError> => (options.client ?? client).patch<AttributeProviderControllerUpdateResponses, AttributeProviderControllerUpdateErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/issuer/attribute-providers/{id}',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
  * List the secrets of the tenant
  *
  * Returns where each secret comes from, which fields may use it and which origins it may be sent to. A value is never returned. Requires the `secrets:manage` role.
@@ -610,6 +557,59 @@ export const tenantSecretControllerGetById = <ThrowOnError extends boolean = tru
 export const tenantSecretControllerReplace = <ThrowOnError extends boolean = true>(options: Options<TenantSecretControllerReplaceData, ThrowOnError>): RequestResult<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError> => (options.client ?? client).put<TenantSecretControllerReplaceResponses, TenantSecretControllerReplaceErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/secrets/{id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List all attribute providers
+ */
+export const attributeProviderControllerGetAll = <ThrowOnError extends boolean = true>(options?: Options<AttributeProviderControllerGetAllData, ThrowOnError>): RequestResult<AttributeProviderControllerGetAllResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AttributeProviderControllerGetAllResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/issuer/attribute-providers',
+    ...options
+});
+
+/**
+ * Create a new attribute provider
+ */
+export const attributeProviderControllerCreate = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerCreateData, ThrowOnError>): RequestResult<AttributeProviderControllerCreateResponses, AttributeProviderControllerCreateErrors, ThrowOnError> => (options.client ?? client).post<AttributeProviderControllerCreateResponses, AttributeProviderControllerCreateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/issuer/attribute-providers',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete an attribute provider
+ */
+export const attributeProviderControllerDelete = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerDeleteData, ThrowOnError>): RequestResult<AttributeProviderControllerDeleteResponses, AttributeProviderControllerDeleteErrors, ThrowOnError> => (options.client ?? client).delete<AttributeProviderControllerDeleteResponses, AttributeProviderControllerDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/issuer/attribute-providers/{id}',
+    ...options
+});
+
+/**
+ * Get an attribute provider by ID
+ */
+export const attributeProviderControllerGetById = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerGetByIdData, ThrowOnError>): RequestResult<AttributeProviderControllerGetByIdResponses, AttributeProviderControllerGetByIdErrors, ThrowOnError> => (options.client ?? client).get<AttributeProviderControllerGetByIdResponses, AttributeProviderControllerGetByIdErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/issuer/attribute-providers/{id}',
+    ...options
+});
+
+/**
+ * Update an attribute provider
+ */
+export const attributeProviderControllerUpdate = <ThrowOnError extends boolean = true>(options: Options<AttributeProviderControllerUpdateData, ThrowOnError>): RequestResult<AttributeProviderControllerUpdateResponses, AttributeProviderControllerUpdateErrors, ThrowOnError> => (options.client ?? client).patch<AttributeProviderControllerUpdateResponses, AttributeProviderControllerUpdateErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/issuer/attribute-providers/{id}',
     ...options,
     headers: {
         'Content-Type': 'application/json',

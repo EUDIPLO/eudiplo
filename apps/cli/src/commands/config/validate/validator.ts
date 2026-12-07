@@ -15,6 +15,7 @@ import { validateConfigDocument } from "@eudiplo/config-format/config-validator.
 import { resolveConfigVariables } from "@eudiplo/config-format/config-values.js";
 import {
     kmsCatalogueIssues,
+    kmsInstanceSecretRefIssues,
     kmsTenantFileTenantsIssues,
 } from "@eudiplo/config-format/kms-catalogue.js";
 import {
@@ -608,7 +609,8 @@ function resolvePlaceholders(
  * references without a listed mount, and credentials with a default. Its
  * other `${VAR}` placeholders are resolved from `env`. Of the rest of the
  * file, only its `tenants` are checked (kmsCatalogueIssues), with a warning
- * for each entry that names no tenant folder.
+ * for each entry that names no tenant folder, and that no credential names
+ * a secret of a tenant (kmsInstanceSecretRefIssues).
  *
  * @returns undefined when the folder has no global kms.json
  */
@@ -662,7 +664,11 @@ export async function validateInstanceKms(
         }));
         errors.push(...secretReferenceIssues(fields, secretPolicy, new Set()));
         const spec = specOf(read.payload);
-        for (const issue of kmsCatalogueIssues(spec))
+        // As the backend: the instance has no secrets of a tenant to name.
+        for (const issue of [
+            ...kmsCatalogueIssues(spec),
+            ...kmsInstanceSecretRefIssues(spec),
+        ])
             errors.push({
                 file,
                 path: filePointer(read.payload, issue.path),

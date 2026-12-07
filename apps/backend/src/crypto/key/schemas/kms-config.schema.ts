@@ -1,6 +1,7 @@
 import { TENANT_ID_PATTERN } from "@eudiplo/config-format/config-format.js";
 import { kmsCatalogueIssues } from "@eudiplo/config-format/kms-catalogue.js";
 import { z } from "zod";
+import { SecretRefSchema } from "../../../platform/secrets/tenant-secrets/schemas/secret-ref.schema.js";
 import {
     booleanField,
     createValidationException,
@@ -8,6 +9,7 @@ import {
     findRefusedEnvPlaceholderIssues,
     optionalTextField,
     resolveEnvPlaceholders,
+    stringOrEnvPlaceholderSchema,
     textField,
     toValidationIssues,
     urlField,
@@ -26,6 +28,36 @@ const secretFields = new WeakSet<z.ZodType>();
 function secretField<T extends z.ZodType>(schema: T): T {
     secretFields.add(schema);
     return schema;
+}
+
+/** What the description of a credential field adds. */
+const NAMES_SECRET =
+    ' In a tenant\'s own provider, `{ "secretRef": "<id>" }` names a secret of the tenant instead.';
+
+/**
+ * A credential: the value, a `${ENV_VAR}` placeholder or a secret reference
+ * (`${env:…}`, `${vault:…}`), or, in a tenant's own provider, a secret of the
+ * tenant (`{ "secretRef": "<id>" }`). The global `kms.json` refuses the
+ * last (`kmsInstanceSecretRefIssues`).
+ */
+function credentialField(description: string, example?: string) {
+    return withMeta(
+        z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]),
+        {
+            description: `${description}${NAMES_SECRET}`,
+            ...(example ? { examples: [example] } : {}),
+        },
+    );
+}
+
+function optionalCredentialField(description: string, example?: string) {
+    return withMeta(
+        z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]).optional(),
+        {
+            description: `${description}${NAMES_SECRET}`,
+            ...(example ? { examples: [example] } : {}),
+        },
+    );
 }
 
 const KMS_PROVIDER_TYPES = [
@@ -52,7 +84,7 @@ export const HttpAuthBearerConfigSchema = z.strictObject({
         examples: ["bearer"],
     }),
     token: secretField(
-        textField(
+        credentialField(
             "Bearer token value. Supports ${ENV_VAR} placeholders.",
             "${KMS_API_KEY}",
         ),
@@ -74,7 +106,7 @@ export const HttpAuthOauth2ConfigSchema = z.strictObject({
         "${KMS_CLIENT_ID}",
     ),
     clientSecret: secretField(
-        textField(
+        credentialField(
             "OAuth 2.0 client secret. Supports ${ENV_VAR} placeholders.",
             "${KMS_CLIENT_SECRET}",
         ),
@@ -173,7 +205,7 @@ export const VaultKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${VAULT_URL}",
     ),
     vaultToken: secretField(
-        textField(
+        credentialField(
             "Authentication token for HashiCorp Vault. Supports ${ENV_VAR} placeholders.",
             "${VAULT_TOKEN}",
         ),
@@ -194,7 +226,7 @@ export const AwsKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${AWS_ACCESS_KEY_ID}",
     ),
     secretAccessKey: secretField(
-        optionalTextField(
+        optionalCredentialField(
             "AWS secret access key. Optional — uses SDK credential chain if not provided. Supports ${ENV_VAR} placeholders.",
             "${AWS_SECRET_ACCESS_KEY}",
         ),
@@ -216,7 +248,7 @@ export const Pkcs11KmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         examples: ["${PKCS11_SLOT}"],
     }),
     pin: secretField(
-        textField(
+        credentialField(
             "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
             "${PKCS11_PIN}",
         ),
@@ -264,7 +296,7 @@ const CscAuthorizeAuthDataSchema = z.strictObject({
         "PIN",
     ),
     value: secretField(
-        textField(
+        credentialField(
             "Authentication factor value sent to CSC credentials/authorize.",
             "123456",
         ),
@@ -289,7 +321,7 @@ export const CscKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "${CSC_CLIENT_ID}",
     ),
     clientSecret: secretField(
-        textField(
+        credentialField(
             "OAuth2 client secret. Supports ${ENV_VAR} placeholders.",
             "${CSC_CLIENT_SECRET}",
         ),
@@ -319,7 +351,7 @@ export const CscKmsConfigSchema = BaseKmsProviderConfigSchema.extend({
         "1.2.840.10045.4.3.2",
     ),
     sad: secretField(
-        optionalTextField(
+        optionalCredentialField(
             "Static SAD token. If set, the adapter sends it directly in signatures/signHash requests.",
         ),
     ),

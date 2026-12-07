@@ -253,3 +253,20 @@ mat-card mat-card-actions {
   color: var(--mat-sys-error);
   overflow-wrap: anywhere;
 }
+
+.named-secrets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+}

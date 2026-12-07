@@ -47,7 +47,15 @@
           configuration assigned to the tenant, and a new one cannot take the id of one of them. If
           unset, only the global providers assigned to the tenant are used. Credentials are shown as
           &lt;redacted&gt; and kept when saved unchanged. Enter a credential again when you change
-          the URL or library it is sent to.
+          the URL or library it is sent to. A credential can instead name a secret of the tenant as
+          <code>{{ '{' }} "secretRef": "&lt;id&gt;" {{ '}' }}</code
+          >: it is shown as written, and the secret's fields and origins decide where it may be
+          sent.
+          @if (canOpenSecrets) {
+            The <a routerLink="/secrets">Secrets</a> page lists the IDs.
+          } @else {
+            Ask someone with the secrets:manage role for the ID.
+          }
         </p>
         @if (tenantConfigRefusal) {
           <div class="tenant-config-refused" role="alert">
@@ -204,6 +212,24 @@
                     </li>
                   }
                 </ul>
+
+                @let secrets = namedSecrets(row);
+                @if (secrets.length) {
+                  <h3>Credentials from secrets</h3>
+                  <ul class="named-secrets">
+                    @for (secret of secrets; track secret.path) {
+                      <li>
+                        {{ fieldLabel(secret.field) }} (<code>{{ secret.path }}</code
+                        >){{ ' — ' }}
+                        @if (canOpenSecrets) {
+                          <a [routerLink]="['/secrets', secret.id]">Secret: {{ secret.id }}</a>
+                        } @else {
+                          <span>Secret: {{ secret.id }}</span>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
               </mat-card-content>
 
               <mat-card-actions>
