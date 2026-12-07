@@ -111,6 +111,7 @@ describe("Tenant context (e2e)", () => {
             "CacheController.getStats",
             "ClientController.rotateClientSecret",
             "ConfigPortabilityController.upgrade",
+            "KmsProviderMoveController.move",
             "TenantController.deleteTenant",
             "TenantController.getTenant",
             "TenantController.getTenants",

@@ -1,4 +1,6 @@
-import type { SecretUser } from "../domain/secret-user.js";
+import { parseSecretReference } from "@eudiplo/config-format/config-values.js";
+import { secretIdentity } from "../../domain/secret-identity.js";
+import type { SecretUser, StoredSecretField } from "../domain/secret-user.js";
 
 export const SECRET_USAGE = Symbol("SECRET_USAGE");
 
@@ -7,6 +9,11 @@ export type SecretUsageFinder = (
     tenantId: string,
     secretId: string,
 ) => Promise<SecretUser[]>;
+
+/** Lists the stored secret fields of a tenant that hold a string. */
+export type StoredSecretFieldFinder = (
+    tenantId: string,
+) => Promise<StoredSecretField[]>;
 
 /**
  * Refuses a caller who may not change a secret that a resource of the tenant
@@ -23,9 +30,14 @@ export type SecretChangeGuard = (
  * a secret registers a finder, so that a secret in use is not deleted, and a
  * feature whose resources a secret gives access to registers a guard, so
  * that only a caller who may manage those resources changes the secret.
+ *
+ * Each feature whose stored fields can hold a secret reference also
+ * registers a field finder, so that a secret is not defined over a source
+ * one of those fields names directly: the field would stop being read.
  */
 export class SecretUsage {
     private readonly finders: SecretUsageFinder[] = [];
+    private readonly fieldFinders: StoredSecretFieldFinder[] = [];
     private readonly guards: SecretChangeGuard[] = [];
     private readonly replacedHooks: ((
         tenantId: string,
@@ -66,6 +78,10 @@ export class SecretUsage {
         );
     }
 
+    registerFields(finder: StoredSecretFieldFinder): void {
+        this.fieldFinders.push(finder);
+    }
+
     /** Every resource of the tenant that names the secret. */
     async usedBy(tenantId: string, secretId: string): Promise<SecretUser[]> {
         const found = await Promise.all(
@@ -73,6 +89,30 @@ export class SecretUsage {
         );
         return found
             .flat()
+            .sort((a, b) => a.description.localeCompare(b.description));
+    }
+
+    /**
+     * Every stored field of the tenant that names, as a secret reference, a
+     * source with the identity `identity` (`secretSourceIdentity`; another
+     * Vault version counts).
+     */
+    async namingSource(
+        tenantId: string,
+        identity: string,
+    ): Promise<StoredSecretField[]> {
+        const found = await Promise.all(
+            this.fieldFinders.map((finder) => finder(tenantId)),
+        );
+        return found
+            .flat()
+            .filter((field) => {
+                const parsed = parseSecretReference(field.value);
+                return (
+                    parsed?.ok === true &&
+                    secretIdentity(parsed.reference) === identity
+                );
+            })
             .sort((a, b) => a.description.localeCompare(b.description));
     }
 }

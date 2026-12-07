@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, Inject, ViewChild } from '@angular/core';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, ReactiveFormsModule, type ValidationErrors } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -22,10 +22,17 @@ export interface JsonViewDialogData {
   schema: SchemaValidation;
   /**
    * Saves the applied JSON before the dialog closes, and resolves to whether it was saved. When
-   * it was not, the dialog stays open with the edited JSON; the caller says why. Without it,
-   * Apply Changes closes the dialog with the JSON and the caller saves it.
+   * it was not, the dialog stays open with the edited JSON; the caller says why, or resolves to
+   * the reason, for example the backend's refusal, which the dialog shows under the editor until
+   * the JSON changes. Without it, Apply Changes closes the dialog with the JSON and the caller
+   * saves it.
    */
-  save?: (json: unknown) => Promise<boolean>;
+  save?: (json: unknown) => Promise<boolean | string>;
+  /**
+   * Why the parsed JSON cannot be applied, in words the schema's errors cannot give, or undefined.
+   * Runs before the schema check and is shown under the editor like a refused save.
+   */
+  check?: (json: unknown) => string | undefined;
 }
 
 @Component({
@@ -53,6 +60,10 @@ export class JsonViewDialogComponent {
   formattedJson: string;
   /** True while `data.save` runs; the dialog cannot be closed or applied again meanwhile. */
   saving = false;
+  /** Why the last save was refused, shown under the editor until the JSON changes. */
+  private refusal?: { reason: string; json: unknown };
+  /** The editor's errors, with the refusal of the last save while the JSON is unchanged. */
+  editorErrors: ValidationErrors | null = null;
 
   editorOptions = {
     language: 'json',
@@ -72,6 +83,17 @@ export class JsonViewDialogComponent {
     if (data.readonly) {
       this.jsonControl.disable();
     }
+    // The control belongs to the dialog, so the subscription ends with it. One object per
+    // change keeps the binding stable between change detection passes.
+    this.jsonControl.statusChanges.subscribe(() => this.updateEditorErrors());
+    this.updateEditorErrors();
+  }
+
+  private updateEditorErrors(): void {
+    this.editorErrors =
+      this.refusal && this.refusal.json === this.jsonControl.value
+        ? { ...this.jsonControl.errors, refused: this.refusal.reason }
+        : this.jsonControl.errors;
   }
 
   /** Copies what the editor shows, including the user's edits. */
@@ -92,6 +114,11 @@ export class JsonViewDialogComponent {
 
   async save(): Promise<void> {
     if (this.saving) return;
+    const refusal = this.checkProblem();
+    if (refusal) {
+      this.showRefusal(refusal);
+      return;
+    }
     const problem = this.jsonProblem();
     if (problem) {
       this.jsonControl.markAsTouched();
@@ -108,15 +135,43 @@ export class JsonViewDialogComponent {
       this.snackBar.open('Invalid JSON format', 'OK', { duration: 3000 });
       return;
     }
-    if (this.data.save) {
-      this.saving = true;
-      try {
-        if (!(await this.data.save(json))) return;
-      } finally {
-        this.saving = false;
-      }
-    }
+    if (this.data.save && !(await this.saved(this.data.save, json))) return;
     this.dialogRef.close(json);
+  }
+
+  /** Whether `save` took `json`; shows its refusal under the editor. */
+  private async saved(
+    save: (json: unknown) => Promise<boolean | string>,
+    json: unknown
+  ): Promise<boolean> {
+    this.saving = true;
+    let saved: boolean | string;
+    try {
+      saved = await save(json);
+    } finally {
+      this.saving = false;
+    }
+    if (typeof saved !== 'string') return saved;
+    this.showRefusal(saved);
+    return false;
+  }
+
+  /** Shows why the JSON in the editor cannot be saved under the editor, and moves focus there. */
+  private showRefusal(reason: string): void {
+    this.refusal = { reason, json: this.jsonControl.value };
+    this.updateEditorErrors();
+    if (this.jsonEditor) focusField(this.jsonEditor.nativeElement);
+  }
+
+  /** What `data.check` says about the JSON in the editor, when it parses. */
+  private checkProblem(): string | undefined {
+    const value: unknown = this.jsonControl.value;
+    if (!this.data.check || !value) return undefined;
+    try {
+      return this.data.check(typeof value === 'string' ? JSON.parse(value) : value);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Why the JSON in the editor cannot be applied, as the editor says under it; '' when it can. */

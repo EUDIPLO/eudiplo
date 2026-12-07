@@ -13,7 +13,8 @@ import {
   JsonViewDialogComponent,
   type JsonViewDialogData,
 } from '../../issuance/credential-config/credential-config-create/json-view-dialog/json-view-dialog.component';
-import { kmsConfigSchema } from '../../utils/schemas';
+import { tenantKmsConfigKeepingSchema, tenantKmsConfigSchema } from '../../utils/schemas';
+import { hostBoundProviderIds, hostBoundRefusal } from '../tenant-kms-config.schema';
 import {
   KEY_ADMIN_FORBIDDEN_MESSAGE,
   KEY_ADMIN_ROLE,
@@ -89,6 +90,14 @@ export class KeyManagementProvidersComponent implements OnInit {
   rows: ProviderRow[] = [];
   tenantConfig: KmsConfigDto = { providers: [] };
   hasTenantConfig = false;
+  /**
+   * IDs of the tenant's stored providers that use the backend's host or cloud account (stored
+   * before 11.0): the backend keeps them but they cannot be used until the operator moves them
+   * into the global configuration.
+   */
+  get hostBoundProviders(): string[] {
+    return hostBoundProviderIds(this.tenantConfig);
+  }
   /**
    * Whether `tenantConfig` holds the stored tenant configuration of the last load. Until then it
    * is an empty placeholder, or what an earlier load showed, and applying it in the editor would
@@ -251,6 +260,7 @@ export class KeyManagementProvidersComponent implements OnInit {
     // `disabledInteractive` keeps the button clickable while it cannot be used.
     if (this.tenantConfigUnavailableReason) return;
     // The dialog saves before it closes, so a rejected configuration stays in the editor.
+    const stored = this.tenantConfig;
     this.dialog.open(JsonViewDialogComponent, {
       data: {
         title: this.tenantConfigRefusal
@@ -258,7 +268,11 @@ export class KeyManagementProvidersComponent implements OnInit {
           : 'Tenant KMS Configuration JSON',
         jsonData: this.tenantConfig,
         readonly: false,
-        schema: kmsConfigSchema,
+        // A stored provider from before 11.0 may be sent back unchanged; the backend refuses a
+        // new or changed one with the reason, which the editor shows.
+        schema:
+          this.hostBoundProviders.length > 0 ? tenantKmsConfigKeepingSchema : tenantKmsConfigSchema,
+        check: (json: unknown) => hostBoundRefusal(json, stored),
         save: (json: unknown) => this.saveTenantConfig(json as KmsConfigDto),
       } satisfies JsonViewDialogData,
       disableClose: true,
@@ -269,11 +283,13 @@ export class KeyManagementProvidersComponent implements OnInit {
   }
 
   /**
-   * Saves the tenant configuration and resolves to whether it was saved; on failure it says why.
-   * The providers reload afterwards without being awaited, so the editor closes once the
-   * configuration is stored.
+   * Saves the tenant configuration and resolves to whether it was saved. A configuration the
+   * backend refuses (400), for example a provider only the global kms.json may hold, resolves to
+   * the backend's reason, which the editor shows under the JSON; on other failures a snackbar
+   * says why. The providers reload afterwards without being awaited, so the editor closes once
+   * the configuration is stored.
    */
-  async saveTenantConfig(config: KmsConfigDto): Promise<boolean> {
+  async saveTenantConfig(config: KmsConfigDto): Promise<boolean | string> {
     // The editor could not show the stored providers, so a save replaces providers the user
     // never saw.
     if (
@@ -300,6 +316,13 @@ export class KeyManagementProvidersComponent implements OnInit {
       return true;
     } catch (error) {
       console.error('Failed to save tenant KMS config:', error);
+      if (hasHttpStatus(error, 400)) {
+        // The backend's message names the provider and the setting; its issues repeat it.
+        return (
+          apiErrorDetail(error) ??
+          getApiErrorMessage(error, 'The backend refused the tenant KMS configuration')
+        );
+      }
       openErrorSnackBar(
         this.snackBar,
         isForbidden(error)

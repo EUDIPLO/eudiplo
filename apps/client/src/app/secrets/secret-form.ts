@@ -27,7 +27,6 @@ const fieldLabels: Record<SecretField, string> = {
   'Tenant:statusListPublication.secretAccessKey': 'Status list publication: secret access key',
   'KmsConfig:providers.*.vaultToken': 'KMS provider (Vault): token',
   'KmsConfig:providers.*.secretAccessKey': 'KMS provider (AWS KMS): secret access key',
-  'KmsConfig:providers.*.pin': 'KMS provider (PKCS#11): PIN',
   'KmsConfig:providers.*.auth.token': 'KMS provider (HTTP): bearer token',
   'KmsConfig:providers.*.auth.clientSecret': 'KMS provider (HTTP): client secret',
   'KmsConfig:providers.*.clientSecret': 'KMS provider (CSC): client secret',
@@ -45,8 +44,11 @@ const NAMEABLE_FIELDS: readonly SecretField[] = [
   'IssuanceConfig:authorizationServers.*.upstream.clientSecret',
   CLIENT_SECRET_FIELD as SecretField,
   STATUS_LIST_PUBLICATION_SECRET_FIELD as SecretField,
-  // Every credential of a tenant's own KMS provider.
-  ...KMS_CREDENTIAL_PATHS.map((path) => `${KMS_CONFIG_KIND}:${path}` as SecretField),
+  // Every credential of a tenant's own KMS provider, except the PIN of a pkcs11 provider, which
+  // only the global kms.json holds.
+  ...KMS_CREDENTIAL_PATHS.filter((path) => path !== 'providers.*.pin').map(
+    (path) => `${KMS_CONFIG_KIND}:${path}` as SecretField
+  ),
 ];
 
 /** Whether the field can name a secret today; the backend resolves none for the others yet. */
@@ -55,14 +57,11 @@ export function canNameSecret(field: string): boolean {
 }
 
 /**
- * Fields whose value goes to no address with an origin: a PKCS#11 PIN is passed to a library,
- * and an API client secret is only compared with the one a client signs in with. A secret for
- * one of them must allow any address, or the backend refuses every use.
+ * Fields whose value goes to no address with an origin: an API client secret is only compared
+ * with the one a client signs in with. A secret for one of them must allow any address, or the
+ * backend refuses every use.
  */
-export const FIELDS_WITHOUT_ORIGIN: readonly SecretField[] = [
-  'KmsConfig:providers.*.pin',
-  CLIENT_SECRET_FIELD as SecretField,
-];
+export const FIELDS_WITHOUT_ORIGIN: readonly SecretField[] = [CLIENT_SECRET_FIELD as SecretField];
 
 /** Shown with a field that cannot name a secret yet, wherever the chosen fields are listed. */
 export const CANNOT_NAME_YET = 'Cannot name a secret yet';

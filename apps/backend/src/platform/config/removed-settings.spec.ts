@@ -35,6 +35,40 @@ describe("removed settings", () => {
         expect(removedSettingError({ SECRET_POLICY_FILE: "" })).toBeUndefined();
     });
 
+    it("refuses KMS_TENANT_FILES with a value and names the catalogue", () => {
+        const error = removedSettingError({
+            KMS_TENANT_FILES: "/usr/lib/softhsm/libsofthsm2.so",
+        });
+        expect(error).toContain(
+            "KMS_TENANT_FILES is no setting of EUDIPLO 11.0",
+        );
+        expect(error).toContain(
+            "Move each such provider into the global kms.json with the same id, list the tenants that may use it in its tenants",
+        );
+        expect(removedSettingError({ KMS_TENANT_FILES: "" })).toBeUndefined();
+    });
+
+    it("refuses KMS_TENANT_AWS_DEFAULT_CREDENTIALS=true and names the catalogue", () => {
+        const error = removedSettingError({
+            KMS_TENANT_AWS_DEFAULT_CREDENTIALS: "true",
+        });
+        expect(error).toContain(
+            "KMS_TENANT_AWS_DEFAULT_CREDENTIALS is no setting of EUDIPLO 11.0",
+        );
+        expect(error).toContain("needs accessKeyId and secretAccessKey");
+        expect(error).toContain("global kms.json");
+    });
+
+    it("accepts KMS_TENANT_AWS_DEFAULT_CREDENTIALS empty or false, which granted nothing", () => {
+        for (const value of ["", "false", "FALSE", " false "]) {
+            expect(
+                removedSettingError({
+                    KMS_TENANT_AWS_DEFAULT_CREDENTIALS: value,
+                }),
+            ).toBeUndefined();
+        }
+    });
+
     it("accepts the setting unset or empty", () => {
         expect(removedSettingError({})).toBeUndefined();
         expect(

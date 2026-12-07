@@ -159,7 +159,7 @@ describe('SecretCreateComponent', () => {
     expect(hint()).toBeUndefined();
   });
 
-  it('says that a PKCS#11 PIN and a client secret need Any address while only origins are allowed', async () => {
+  it('says that a client secret needs Any address while only origins are allowed', async () => {
     const { fixture, page, component } = await render(null, {});
     const notice = () =>
       [...page.querySelectorAll('.notice')].find((element) =>
@@ -170,15 +170,9 @@ describe('SecretCreateComponent', () => {
     fixture.detectChanges();
     expect(notice()).toBeUndefined();
 
-    component.form.controls.uses.setValue([webhook, 'KmsConfig:providers.*.pin']);
+    component.form.controls.uses.setValue(['Client:secret']);
     fixture.detectChanges();
-    expect(notice()?.textContent).toContain('KMS provider (PKCS#11): PIN is');
-
-    component.form.controls.uses.setValue(['Client:secret', 'KmsConfig:providers.*.pin']);
-    fixture.detectChanges();
-    expect(notice()?.textContent?.replace(/\s+/g, ' ')).toContain(
-      'API client: client secret, KMS provider (PKCS#11): PIN are sent to no address'
-    );
+    expect(notice()?.textContent).toContain('API client: client secret is');
 
     component.form.controls.destinationMode.setValue('any');
     fixture.detectChanges();
@@ -785,7 +779,7 @@ describe('SecretCreateComponent', () => {
   it('offers every field as one that can name a secret, without an empty group', async () => {
     const { fixture, component } = await render(null, {});
     expect(component.fieldGroups.map((group) => [group.label, group.fields.length])).toEqual([
-      ['Can name a secret', 13],
+      ['Can name a secret', 12],
     ]);
     expect(component.fieldGroups[0].fields.slice(0, 6)).toEqual([
       webhook,
@@ -803,7 +797,7 @@ describe('SecretCreateComponent', () => {
       group.querySelector('.mat-mdc-optgroup-label')?.textContent?.trim(),
       group.querySelectorAll('mat-option').length,
     ]);
-    expect(groups).toEqual([['Can name a secret', 13]]);
+    expect(groups).toEqual([['Can name a secret', 12]]);
     // Every field is selectable.
     expect(document.querySelectorAll('mat-option[aria-disabled="true"]')).toHaveLength(0);
     const client = [...document.querySelectorAll<HTMLElement>('mat-option')].find((option) =>

@@ -49,6 +49,7 @@ import {
     isSecretRef,
     type SecretFieldValue,
 } from "../secrets/domain/secret-field-value.js";
+import type { StoredSecretField } from "../secrets/tenant-secrets/domain/secret-user.js";
 import type { CreateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
 import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { clientSecretValue } from "./client-secret-reference.js";
@@ -81,6 +82,7 @@ import { clientsManagedByIdentityProvider } from "./idp-managed-clients.js";
 import {
     appliedKeyChainType,
     appliedKmsProvider,
+    documentKmsProvider,
     externalKeyIds,
     internalChainProblems,
     isInternalChainWithPrivateKeys,
@@ -88,6 +90,7 @@ import {
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 import { secretDocumentValue, storedSourceValue } from "./secret-document.js";
+import { rewrittenByPlan } from "./secret-source-conflicts.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -369,11 +372,18 @@ export class ConfigBundleApplyService {
             .sort(
                 (left, right) => this.order(left.kind) - this.order(right.kind),
             );
+        // A secret over a source that a stored field names directly is
+        // refused, unless this import rewrites that field: the plan judged
+        // its new content.
+        const upgraded = ordered.map(
+            (input) => this.migrationService.upgradeFile(input).document,
+        );
+        const rewrites = rewrittenByPlan(plan.items, upgraded);
         // Secrets this apply writes after the tenant document (import phase
         // 5 after 0), which its publication target may name: the plan
         // judged the target by them.
         const laterSecrets = new Set(
-            ordered
+            upgraded
                 .filter((document) => {
                     const action = items.get(
                         `Secret/${resourceId(document)}`,
@@ -385,8 +395,7 @@ export class ConfigBundleApplyService {
                 })
                 .map((document) => resourceId(document)),
         );
-        for (const input of ordered) {
-            const { document } = this.migrationService.upgradeFile(input);
+        for (const document of upgraded) {
             // As in the plan: a whole ${NAME} in a secret field is the
             // reference ${env:NAME}, never its text. The plan blocked a
             // default there.
@@ -473,6 +482,7 @@ export class ConfigBundleApplyService {
                             document,
                             appliedAsIs,
                             !isFolderSource(ownershipSource),
+                            rewrites,
                         );
                         if (secret) generatedSecrets.push(secret);
                     },
@@ -661,6 +671,7 @@ export class ConfigBundleApplyService {
         document: ConfigDocument,
         appliedAsIs: boolean,
         fromRequest: boolean,
+        rewrites: (field: StoredSecretField) => boolean = () => false,
     ): Promise<
         | {
               kind: "Client";
@@ -762,7 +773,7 @@ export class ConfigBundleApplyService {
                         tenantId,
                         spec as any,
                         // A folder's kms.json is the operator's: it may hold
-                        // placeholders and files of the backend's host.
+                        // placeholders, but no host-bound setting.
                         { operator: !fromRequest },
                     ),
                 );
@@ -941,12 +952,22 @@ export class ConfigBundleApplyService {
                         ),
                     };
                 if (await this.tenantSecrets.find(tenantId, id))
-                    await this.tenantSecrets.replace(tenantId, id, secret);
-                else
-                    await this.tenantSecrets.create(tenantId, {
-                        ...secret,
+                    await this.tenantSecrets.replace(
+                        tenantId,
                         id,
-                    });
+                        secret,
+                        undefined,
+                        undefined,
+                        { rewrites },
+                    );
+                else
+                    await this.tenantSecrets.create(
+                        tenantId,
+                        { ...secret, id },
+                        undefined,
+                        undefined,
+                        { rewrites },
+                    );
             }
         }
     }
@@ -985,8 +1006,7 @@ export class ConfigBundleApplyService {
                     usageType: spec.usageType,
                     type: appliedKeyChainType(spec) as KeyChainType,
                     description: spec.description,
-                    kmsProvider:
-                        spec.keySource.provider ?? spec.kmsProvider ?? "db",
+                    kmsProvider: documentKmsProvider(spec) as string,
                     rotationPolicy: spec.rotationPolicy,
                     credentialHeaders: spec.credentialHeaders,
                 },

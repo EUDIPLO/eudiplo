@@ -10,6 +10,14 @@ export interface TenantSecretRepository {
     listForTenant(tenantId: string): Promise<TenantSecret[]>;
     findForTenant(tenantId: string, id: string): Promise<TenantSecret | null>;
     /**
+     * The ID of a secret of the tenant whose source has the identity
+     * `identity` (`secretSourceIdentity`), or undefined when none has.
+     */
+    findIdBySourceIdentity(
+        tenantId: string,
+        identity: string,
+    ): Promise<string | undefined>;
+    /**
      * Stores a new secret, with `value` for a stored one; never replaces a
      * stored secret, also not under concurrent creates of the same ID.
      * @throws ResourceIdTaken when the tenant already has one with this ID.

@@ -20,7 +20,9 @@ import {
     stableConfigJson,
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
+import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
 import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
+import { secretSourceRefusal } from "@eudiplo/config-format/secret-policy.js";
 import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
@@ -160,6 +162,7 @@ import {
     appliedKmsProvider,
     appliedRotationPolicy,
     externalKeyIds,
+    keyChainProviderChange,
     keyChainSettingsSpec,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
@@ -172,6 +175,11 @@ import {
     storedSourceValue,
 } from "./secret-document.js";
 import { SecretFieldReferenceError } from "./secret-field-reference.js";
+import {
+    directSourceReferences,
+    rewrittenByPlan,
+    secretSourcesAfter,
+} from "./secret-source-conflicts.js";
 import { newStatusListCapacityIssue } from "./status-list-capacity-issue.js";
 
 const OMITTED_FIELDS = new Set([
@@ -1004,20 +1012,23 @@ export class ConfigBundleService {
                     : await this.readClientSecret(tenantId, result.document);
             // A document the plan skips is not written, so what it would
             // store does not matter. A folder's kms.json is the operator's:
-            // it may hold placeholders and files of the backend's host, but
-            // no provider may take the id of one of the catalogue.
-            const refusedSetting =
-                result.document.kind === "KmsConfig" && !skipped
-                    ? startupFolder
-                        ? await this.kmsTenantConfigService.takenProviderId(
-                              tenantId,
-                              result.document.spec,
-                          )
-                        : await this.kmsTenantConfigService.refusedSetting(
-                              tenantId,
-                              result.document.spec,
-                          )
-                    : undefined;
+            // it may hold placeholders, but no host-bound setting, which only
+            // the global kms.json may hold, and no provider may take the id
+            // of one of the catalogue.
+            let refusedSetting: Awaited<
+                ReturnType<KmsTenantConfigService["refusedSetting"]>
+            >;
+            if (result.document.kind === "KmsConfig" && !skipped) {
+                refusedSetting = startupFolder
+                    ? await this.kmsTenantConfigService.refusedFolderSetting(
+                          tenantId,
+                          result.document.spec,
+                      )
+                    : await this.kmsTenantConfigService.refusedSetting(
+                          tenantId,
+                          result.document.spec,
+                      );
+            }
             if (refusedSetting) {
                 itemIssues.push({
                     severity: "error",
@@ -1235,6 +1246,11 @@ export class ConfigBundleService {
         }
         issues.push(
             ...(await this.blockRefusedNamedSecrets(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
+            ...(await this.blockSecretSourceConflicts(
                 tenantId,
                 upgradedDocuments,
                 items,
@@ -2704,6 +2720,70 @@ export class ConfigBundleService {
                 });
             }
         }
+        issues.push(
+            ...(await this.keyChainProviderChanges(tenantId, documents, items)),
+        );
+        return issues;
+    }
+
+    /**
+     * Issues for key chain documents the plan writes that name another KMS
+     * provider than the stored key chain uses (keyChainProviderChange), for
+     * example after the operator moved the tenant's key chains to a
+     * provider of the global kms.json.
+     */
+    private async keyChainProviderChanges(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const actions = planActions(items);
+        // A new key chain has no provider to compare with.
+        const written = documents.filter(
+            (document) =>
+                document.kind === "KeyChain" &&
+                actions.get(`KeyChain/${resourceId(document)}`)?.action ===
+                    "update",
+        );
+        if (written.length === 0) return [];
+        // The tenant's configuration as the import leaves it, the bundle's
+        // or the folder's kms.json included.
+        const own = (await this.tenantKmsFileAfter(
+            tenantId,
+            documents,
+            items,
+        )) as Pick<KmsConfig, "providers" | "defaultProvider"> | null;
+        const blocked = (id: string) =>
+            (own?.providers ?? []).some(
+                (provider) =>
+                    provider.id === id && !!kmsHostBoundSetting(provider),
+            );
+        const stored = new Map(
+            (
+                await this.keyChains.find({
+                    where: {
+                        tenantId,
+                        id: In(written.map((document) => resourceId(document))),
+                    },
+                    select: { id: true, kmsProvider: true },
+                })
+            ).map((keyChain) => [keyChain.id, keyChain.kmsProvider]),
+        );
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of written) {
+            const change = keyChainProviderChange(
+                resourceId(document),
+                document.spec as Record<string, any>,
+                stored.get(resourceId(document)),
+                blocked,
+                own?.defaultProvider,
+            );
+            if (change)
+                issues.push({
+                    ...change,
+                    resource: { kind: document.kind, id: resourceId(document) },
+                });
+        }
         return issues;
     }
 
@@ -3289,6 +3369,92 @@ export class ConfigBundleService {
                         }),
                     );
             }
+        }
+        return issues;
+    }
+
+    /**
+     * Keeps a secret's source to the secret, judged by the secrets and fields
+     * as they are after the plan, not only by what is stored:
+     *
+     * - A document the plan writes whose secret field names the source of a
+     *   secret of the tenant directly, as a secret reference
+     *   (`SECRET_REFERENCE_REFUSED`): a secret the bundle creates or changes
+     *   counts, one it deletes does not, and a secret document the plan
+     *   skips or blocks leaves the stored secret. Saving the document would
+     *   be refused, or the field would not be read.
+     * - A secret document the plan writes whose new source a stored field
+     *   names directly, unless the plan rewrites that field's resource
+     *   (`SECRET_SOURCE_NAMED`): the field would stop being read. A bundle
+     *   that defines the secret and changes the field to name it passes.
+     *
+     * Every issue blocks the whole apply, so the order of the two checks
+     * only decides which documents a plan reports.
+     */
+    private async blockSecretSourceConflicts(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const itemOf = (document: ConfigDocument) =>
+            items.find(
+                (item) =>
+                    item.kind === document.kind &&
+                    item.id === resourceId(document),
+            );
+        const written = (document: ConfigDocument) => {
+            const item = itemOf(document);
+            return item?.action === "create" || item?.action === "update"
+                ? item
+                : undefined;
+        };
+        const stored = await this.tenantSecrets.getAll(tenantId);
+        const owners = secretSourcesAfter(stored, documents, items);
+        const issues: ConfigMigrationIssue[] = [];
+        for (const document of documents) {
+            const item = written(document);
+            if (!item) continue;
+            for (const named of directSourceReferences(
+                document,
+                tenantId,
+                owners,
+            ))
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_REFERENCE_REFUSED",
+                        path: named.path,
+                        message: `${named.reference} is refused: ${secretSourceRefusal(named.owner)}`,
+                        resource: {
+                            kind: document.kind,
+                            id: resourceId(document),
+                        },
+                    }),
+                );
+        }
+        const rewrites = rewrittenByPlan(items, documents);
+        for (const document of documents) {
+            if (document.kind !== "Secret") continue;
+            const item = written(document);
+            if (!item) continue;
+            const id = resourceId(document);
+            const message = await this.tenantSecrets.sourceNamedRefusal(
+                tenantId,
+                id,
+                (document.spec as { source?: unknown }).source,
+                stored.find((secret) => secret.id === id)?.source,
+                { rewrites },
+            );
+            if (message)
+                issues.push(
+                    this.block(item, {
+                        severity: "error",
+                        code: "SECRET_SOURCE_NAMED",
+                        path: "/spec/source",
+                        message,
+                        resource: { kind: "Secret", id },
+                    }),
+                );
         }
         return issues;
     }

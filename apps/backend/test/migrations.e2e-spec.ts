@@ -52,7 +52,8 @@ import { AddTenantStatusListPublication1788400000001 } from "../src/database/mig
 import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../src/database/migrations/1788500000000-AddSignedMetadataToIssuanceConfig.js";
 import { AddTenantSecret1788600000000 } from "../src/database/migrations/1788600000000-AddTenantSecret.js";
 import { AddTenantKmsProviders1788700000000 } from "../src/database/migrations/1788700000000-AddTenantKmsProviders.js";
-import { AddClientSecretRef1788800000000 } from "../src/database/migrations/1788800000000-AddClientSecretRef.js";
+import { AddClientSecretRef1788900000000 } from "../src/database/migrations/1788900000000-AddClientSecretRef.js";
+import { AddTenantSecretSourceIdentity1788800000000 } from "../src/database/migrations/1788800000000-AddTenantSecretSourceIdentity.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -1705,8 +1706,8 @@ describe("Migration tests", () => {
     );
 
     describeNullableColumn(
-        "AddClientSecretRef1788800000000",
-        new AddClientSecretRef1788800000000(),
+        "AddClientSecretRef1788900000000",
+        new AddClientSecretRef1788900000000(),
         {
             table: "client_entity",
             column: "secretRef",
@@ -3386,6 +3387,10 @@ describe("Migration tests", () => {
 
             await migration.up(queryRunner);
             await migration.up(queryRunner);
+            // The entity also has the column and index a later migration adds.
+            await new AddTenantSecretSourceIdentity1788800000000().up(
+                queryRunner,
+            );
 
             // The table matches the entity, on PostgreSQL and SQLite.
             expect(await drift(dataSource)).toEqual(driftAfterSynchronize);
@@ -3462,6 +3467,147 @@ describe("Migration tests", () => {
 
             test("creates the table idempotently and reversibly", async () => {
                 await expectCreatedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+    });
+
+    describe("AddTenantSecretSourceIdentity1788800000000", () => {
+        const migration = new AddTenantSecretSourceIdentity1788800000000();
+        const table = "tenant_secret_entity";
+
+        const drift = async (dataSource: DataSource) =>
+            (await dataSource.driver.createSchemaBuilder().log()).upQueries
+                .map((query) => query.query)
+                .sort();
+
+        /** Schema from the entities, then the column and index dropped again. */
+        async function schemaBefore(
+            options:
+                | { type: "better-sqlite3"; database: string }
+                | { type: "postgres"; url: string },
+        ): Promise<{
+            dataSource: DataSource;
+            driftAfterSynchronize: string[];
+        }> {
+            const [{ TenantEntity }, { ClientEntity }, { TenantSecretEntity }] =
+                await Promise.all([
+                    import("../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../src/auth/client/entities/client.entity.js"),
+                    import(
+                        "../src/platform/secrets/tenant-secrets/entities/tenant-secret.entity.js"
+                    ),
+                ]);
+            const dataSource = new DataSource({
+                ...options,
+                entities: [TenantEntity, ClientEntity, TenantSecretEntity],
+                synchronize: true,
+                logging: false,
+            });
+            await dataSource.initialize();
+            const driftAfterSynchronize = await drift(dataSource);
+
+            const queryRunner = dataSource.createQueryRunner();
+            await migration.down(queryRunner);
+            await queryRunner.release();
+            await dataSource.query(
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+            );
+            const insert = (id: string, source: object) =>
+                dataSource.query(
+                    `INSERT INTO "${table}" ("id", "tenantId", "source", "uses", "createdAt", "updatedAt") VALUES ('${id}', 't', '${JSON.stringify(source)}', '[]', 1, 1)`,
+                );
+            await insert("env", { type: "env", name: "EUDIPLO_T__TOKEN" });
+            await insert("vault", {
+                type: "vault",
+                mount: "kv",
+                path: "eudiplo/t/crm",
+                key: "token",
+                version: 2,
+            });
+            await insert("stored", { type: "stored" });
+            return { dataSource, driftAfterSynchronize };
+        }
+
+        async function expectAddedAndReversible(
+            dataSource: DataSource,
+            driftAfterSynchronize: string[],
+        ) {
+            const queryRunner = dataSource.createQueryRunner();
+            await migration.up(queryRunner);
+            await migration.up(queryRunner);
+
+            // The column and index match the entity, on PostgreSQL and SQLite.
+            expect(await drift(dataSource)).toEqual(driftAfterSynchronize);
+            expect(
+                await dataSource.query(
+                    `SELECT "id", "sourceIdentity" FROM "${table}" ORDER BY "id"`,
+                ),
+            ).toEqual([
+                { id: "env", sourceIdentity: "env:EUDIPLO_T__TOKEN" },
+                { id: "stored", sourceIdentity: null },
+                { id: "vault", sourceIdentity: "vault:kv/eudiplo/t/crm#token" },
+            ]);
+
+            await migration.down(queryRunner);
+            expect(
+                (await queryRunner.getTable(table))?.findColumnByName(
+                    "sourceIdentity",
+                ),
+            ).toBeUndefined();
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(join(tmpdir(), "eudiplo-migration-test-"));
+                ({ dataSource, driftAfterSynchronize } = await schemaBefore({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                }));
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+            });
+
+            test("adds and fills the column idempotently and reversibly", async () => {
+                await expectAddedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let postgresContainer: StartedPostgreSqlContainer;
+
+            beforeAll(async () => {
+                postgresContainer = await new PostgreSqlContainer(
+                    "postgres:alpine",
+                ).start();
+                ({ dataSource, driftAfterSynchronize } = await schemaBefore({
+                    type: "postgres",
+                    url: postgresContainer.getConnectionUri(),
+                }));
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("adds and fills the column idempotently and reversibly", async () => {
+                await expectAddedAndReversible(
                     dataSource,
                     driftAfterSynchronize,
                 );

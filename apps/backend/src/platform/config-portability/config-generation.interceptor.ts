@@ -53,7 +53,16 @@ export class ConfigGenerationInterceptor implements NestInterceptor {
         const keyImport =
             request.method === "POST" &&
             /^\/(?:api\/)?key-chain\/import\/?$/.test(request.path);
-        if (!match && !assetUpload && !keyImport) return next.handle();
+        // The operator moves a tenant's key chains to another KMS provider:
+        // it must not run while a request of that tenant, in any process,
+        // binds a key or changes the tenant's providers. The path names the
+        // tenant; the operator's token has none.
+        const providerMove =
+            request.method === "POST"
+                ? kmsProviderMoveTenant(request.path)
+                : undefined;
+        if (!match && !assetUpload && !keyImport && !providerMove)
+            return next.handle();
         // A tenant manager reaches a client of any tenant, so the client's own
         // tenant decides whether it is file-managed, not the caller's.
         if (
@@ -74,7 +83,7 @@ export class ConfigGenerationInterceptor implements NestInterceptor {
             );
         }
         return this.track(
-            match?.tenantId ?? request.user?.entity?.id,
+            providerMove ?? match?.tenantId ?? request.user?.entity?.id,
             match,
             assetUpload,
             request.method,
@@ -145,5 +154,23 @@ export class ConfigGenerationInterceptor implements NestInterceptor {
                 return result;
             }),
         );
+    }
+}
+
+/**
+ * The tenant of `POST /api/tenant/{id}/kms-providers/{provider}/move`, or
+ * undefined for another path. Without regard to case, as Express routes it.
+ */
+export function kmsProviderMoveTenant(path: string): string | undefined {
+    const match =
+        /^\/(?:api\/)?tenant\/([^/]+)\/kms-providers\/[^/]+\/move\/?$/i.exec(
+            path,
+        );
+    if (!match) return undefined;
+    try {
+        return decodeURIComponent(match[1]);
+    } catch {
+        // Still under a lock: the handler answers 404 for no such tenant.
+        return match[1];
     }
 }

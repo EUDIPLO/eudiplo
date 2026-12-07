@@ -1,3 +1,4 @@
+import { secretSourceIdentity } from "../../src/platform/secrets/domain/secret-identity.js";
 import {
     type TenantSecret,
     TenantSecretChanged,
@@ -19,6 +20,15 @@ export function memorySecretStore() {
             [...secrets.values()].filter((s) => s.tenantId === tenantId),
         findForTenant: async (tenantId, id) =>
             secrets.get(key(tenantId, id)) ?? null,
+        findIdBySourceIdentity: async (tenantId, identity) =>
+            [...secrets.values()]
+                .filter(
+                    (s) =>
+                        s.tenantId === tenantId &&
+                        secretSourceIdentity(s.source) === identity,
+                )
+                .map((s) => s.id)
+                .sort()[0],
         create: async (secret, value) => {
             const k = key(secret.tenantId, secret.id);
             if (secrets.has(k)) throw new ResourceIdTaken("Secret", secret.id);

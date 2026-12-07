@@ -7,7 +7,6 @@ import {
     ItemsRequest,
     type MobileSecurityObject,
     SessionTranscript,
-    VerificationError,
     Verifier,
 } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
@@ -654,14 +653,6 @@ export class MdocverifierService {
             return "verification_error";
         }
 
-        // A status list or identifier list that says the mDOC is not valid
-        // (revoked or suspended) is a statement about the credential, not a
-        // list that could not be loaded. @owf/mdoc reports it as data; its
-        // message names the status list and would read as unavailable below.
-        if (isRevocationFailure(error)) {
-            return "verification_error";
-        }
-
         const message = String(error?.message ?? error).toLowerCase();
 
         // A certificate of the issuer or status list path outside its
@@ -948,20 +939,4 @@ export class MdocverifierService {
 /** A date as epoch seconds. */
 function epochSeconds(date: Date): number {
     return Math.floor(date.getTime() / 1000);
-}
-
-/**
- * Whether @owf/mdoc refused the mDOC because its status list entry is not
- * Valid or its identifier is in the identifier list, as opposed to a list
- * that could not be fetched or verified.
- */
-function isRevocationFailure(error: unknown): boolean {
-    if (!(error instanceof VerificationError)) {
-        return false;
-    }
-    const type = error.assessment.result?.type;
-    return (
-        type === "statusListEntryNotValid" ||
-        type === "identifierListEntryRevoked"
-    );
 }

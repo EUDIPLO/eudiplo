@@ -47,7 +47,7 @@ describe('JsonViewDialogComponent copy', () => {
 });
 
 describe('JsonViewDialogComponent Apply Changes', () => {
-  async function render(save?: (json: unknown) => Promise<boolean>) {
+  async function render(save?: (json: unknown) => Promise<boolean | string>) {
     const close = vi.fn();
     const snackBar = { open: vi.fn() };
     await TestBed.configureTestingModule({
@@ -137,6 +137,26 @@ describe('JsonViewDialogComponent Apply Changes', () => {
     expect(save).toHaveBeenCalledWith({ id: 'edited' });
     expect(close).not.toHaveBeenCalled();
     expect(fixture.componentInstance.jsonControl.value).toBe(edited);
+  });
+
+  it('shows a refusal of the save under the editor until the JSON changes', async () => {
+    const reason = "providers[0] ('hsm') is a pkcs11 provider";
+    const save = vi.fn().mockResolvedValue(reason);
+    const { fixture, close, snackBar, apply, focusEditor } = await render(save);
+    const edited = '{ "id": "edited" }';
+    fixture.componentInstance.jsonControl.setValue(edited);
+
+    apply.click();
+    await vi.waitFor(() => expect(fixture.componentInstance.saving).toBe(false));
+
+    expect(close).not.toHaveBeenCalled();
+    expect(snackBar.open).not.toHaveBeenCalled();
+    expect(focusEditor).toHaveBeenCalledOnce();
+    expect(fixture.componentInstance.editorErrors).toEqual({ refused: reason });
+    expect(fixture.componentInstance.jsonControl.value).toBe(edited);
+
+    fixture.componentInstance.jsonControl.setValue('{ "id": "fixed" }');
+    expect(fixture.componentInstance.editorErrors).toBeNull();
   });
 
   it('cannot be closed or applied again while the save runs, and closes when it succeeds', async () => {

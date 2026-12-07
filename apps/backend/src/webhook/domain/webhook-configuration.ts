@@ -7,7 +7,10 @@ import {
     type SecretFieldValue,
 } from "../../platform/secrets/domain/secret-field-value.js";
 import type { SecretUse } from "../../platform/secrets/domain/secret-use.js";
-import type { SecretUser } from "../../platform/secrets/tenant-secrets/domain/secret-user.js";
+import type {
+    SecretUser,
+    StoredSecretField,
+} from "../../platform/secrets/tenant-secrets/domain/secret-user.js";
 import type { WebhookEvent } from "./webhook-events.js";
 
 export const WebhookAuthType = {
@@ -192,4 +195,31 @@ export function entriesNaming(
             id: entry.id,
             description: `${STORED_WEBHOOK_NOUN[kind]} '${entry.id}'`,
         }));
+}
+
+/**
+ * The API keys of the stored webhooks of `kind` among `entries` that are
+ * written into the field, a value or a secret reference, not a named secret.
+ */
+export function entriesWithKeys(
+    kind: StoredWebhookKind,
+    entries: ReadonlyArray<{ id: string; auth?: StoredWebhookAuth }>,
+): StoredSecretField[] {
+    return entries.flatMap((entry) => {
+        const auth = entry.auth;
+        if (
+            auth?.type !== WebhookAuthType.API_KEY ||
+            typeof auth.config.value !== "string"
+        )
+            return [];
+        return [
+            {
+                kind,
+                id: entry.id,
+                property: "auth",
+                description: `${STORED_WEBHOOK_NOUN[kind]} '${entry.id}' (auth.config.value)`,
+                value: auth.config.value,
+            },
+        ];
+    });
 }

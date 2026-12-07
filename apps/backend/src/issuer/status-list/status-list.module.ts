@@ -1,4 +1,3 @@
-import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -10,12 +9,14 @@ import { CryptoModule } from "../../crypto/crypto.module.js";
 import { provideKeyChainReferenceSource } from "../../crypto/key/key-chain-reference-source.provider.js";
 import { EventRegisterService } from "../../event-register/event-register.service.js";
 import { SecretsModule } from "../../platform/secrets/secrets.module.js";
+import { TenantSecretModule } from "../../platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { AuditLogStatusChangeSink } from "./adapters/audit-log-status-change-sink.js";
 import { BulkRevocationJob } from "./adapters/bulk-revocation.job.js";
 import { S3StatusListPublisher } from "./adapters/s3-status-list-publisher.js";
 import { StatusListPublicationJob } from "./adapters/status-list-publication.job.js";
+import { StatusListPublicationSecretFields } from "./adapters/status-list-publication-secret-fields.js";
 import { TypeOrmStatusListKeyChainReferences } from "./adapters/typeorm-status-list-key-chain-references.js";
 import { BulkRevocationController } from "./bulk-revocation.controller.js";
 import { BulkRevocationService } from "./bulk-revocation.service.js";
@@ -80,6 +81,7 @@ import { SubjectKeyService } from "./subject-key.service.js";
         StatusListConfigService,
         StatusListPublicationService,
         StatusListPublicationJob,
+        StatusListPublicationSecretFields,
         {
             provide: STATUS_LIST_PUBLISHERS,
             inject: [OutboundUrlPolicyService],

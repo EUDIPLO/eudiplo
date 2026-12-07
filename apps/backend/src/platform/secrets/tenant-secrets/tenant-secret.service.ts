@@ -24,9 +24,11 @@ import {
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
 } from "../domain/secret-errors.js";
+import { secretSourceIdentity } from "../domain/secret-identity.js";
 import { SECRET_USAGE, type SecretUsage } from "./application/secret-usage.js";
-import type { SecretUser } from "./domain/secret-user.js";
+import type { SecretUser, StoredSecretField } from "./domain/secret-user.js";
 import {
+    sourceNamedMessage,
     sourceReference,
     type TenantSecret,
     TenantSecretInUse,
@@ -42,6 +44,16 @@ import type {
     CreateSecret,
     UpdateSecret,
 } from "./schemas/tenant-secret.schema.js";
+
+/** How a create or replace that an import makes is checked. */
+export interface SecretWriteOptions {
+    /**
+     * Whether the import rewrites the resource that holds a stored field:
+     * that field is then judged by its new content, which the import's plan
+     * checked, instead of what is stored.
+     */
+    rewrites?: (field: StoredSecretField) => boolean;
+}
 
 /**
  * The secrets a tenant defines: where each value comes from, which fields
@@ -98,10 +110,18 @@ export class TenantSecretService {
         input: CreateSecret,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        options: SecretWriteOptions = {},
     ): Promise<TenantSecret> {
         const { spec, value } = await this.readSpec(tenantId, input);
         if (spec.source.type === "stored" && value === undefined)
             throw new BadRequestException(NEW_VALUE_REQUIRED);
+        await this.assertSourceNotNamed(
+            tenantId,
+            input.id,
+            spec.source,
+            undefined,
+            options,
+        );
         const now = new Date();
         const saved = await this.repo.create(
             {
@@ -140,11 +160,19 @@ export class TenantSecretService {
         input: UpdateSecret,
         actorToken?: TokenPayload,
         requestMeta?: AuditLogRequestMeta,
+        options: SecretWriteOptions = {},
     ): Promise<TenantSecret> {
         const existing = await this.getById(tenantId, id);
         if (actorToken)
             await this.assertMayChange(tenantId, id, actorToken.roles ?? []);
         const { spec, value } = await this.readSpec(tenantId, input);
+        await this.assertSourceNotNamed(
+            tenantId,
+            id,
+            spec.source,
+            existing,
+            options,
+        );
         const now = new Date();
         let nextValue: string | null | undefined;
         let valueUpdatedAt: Date | null;
@@ -223,6 +251,60 @@ export class TenantSecretService {
             ? keptValueRefusal(existing, read.spec)
             : NEW_VALUE_REQUIRED;
         return message ? { reason: "value-required", message } : undefined;
+    }
+
+    /**
+     * Why the secret `id` may not read `source`, or undefined: a stored field
+     * of the tenant names that source directly and would stop being read,
+     * and the secret does not read it already (`existingSource`). A field
+     * the import rewrites (`options.rewrites`) is left to the import's plan.
+     * For plans, and for every create and replace.
+     */
+    async sourceNamedRefusal(
+        tenantId: string,
+        id: string,
+        source: unknown,
+        existingSource: unknown,
+        options: SecretWriteOptions = {},
+    ): Promise<string | undefined> {
+        const identity = secretSourceIdentity(source);
+        if (
+            identity === undefined ||
+            secretSourceIdentity(existingSource) === identity
+        )
+            return undefined;
+        const fields = (
+            await this.usage.namingSource(tenantId, identity)
+        ).filter((field) => !options.rewrites?.(field));
+        return fields.length > 0
+            ? sourceNamedMessage(
+                  id,
+                  sourceReference(source as TenantSecretSource) ?? identity,
+                  fields.map((field) => field.description),
+              )
+            : undefined;
+    }
+
+    /**
+     * Refuses what {@link sourceNamedRefusal} names.
+     *
+     * @throws BadRequestException naming the fields
+     */
+    private async assertSourceNotNamed(
+        tenantId: string,
+        id: string,
+        source: TenantSecretSource,
+        existing: TenantSecret | undefined,
+        options: SecretWriteOptions,
+    ): Promise<void> {
+        const refusal = await this.sourceNamedRefusal(
+            tenantId,
+            id,
+            source,
+            existing?.source,
+            options,
+        );
+        if (refusal) throw new BadRequestException(refusal);
     }
 
     /**

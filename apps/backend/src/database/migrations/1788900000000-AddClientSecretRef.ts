@@ -10,8 +10,8 @@ import {
  * ID of that secret (null: the client has a hashed secret, or none).
  * Additive.
  */
-export class AddClientSecretRef1788800000000 implements MigrationInterface {
-    name = "AddClientSecretRef1788800000000";
+export class AddClientSecretRef1788900000000 implements MigrationInterface {
+    name = "AddClientSecretRef1788900000000";
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         const client = await queryRunner.getTable("client_entity");

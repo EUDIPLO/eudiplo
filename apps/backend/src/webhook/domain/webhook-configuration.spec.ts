@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     entriesNaming,
+    entriesWithKeys,
     namedSecret,
     redactWebhookAuth,
     storedWebhook,
@@ -72,6 +73,26 @@ describe("entriesNaming", () => {
             { kind, id: "shop", description: `${noun} 'shop'` },
         ]);
         expect(entriesNaming(kind, entries, "nope")).toEqual([]);
+    });
+});
+
+describe("entriesWithKeys", () => {
+    it("lists the API keys written into the field, not the named secrets", () => {
+        const entries = [
+            { id: "shop", auth: entry({ secretRef: "crm" }).auth },
+            { id: "env", auth: entry("${env:EUDIPLO_ACME__SHOP}").auth },
+            { id: "open", auth: { type: "none" as const } },
+        ];
+
+        expect(entriesWithKeys("AttributeProvider", entries)).toEqual([
+            {
+                kind: "AttributeProvider",
+                id: "env",
+                property: "auth",
+                description: "attribute provider 'env' (auth.config.value)",
+                value: "${env:EUDIPLO_ACME__SHOP}",
+            },
+        ]);
     });
 });
 

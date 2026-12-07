@@ -247,11 +247,17 @@ export const Pkcs11KmsConfigSchema = BaseKmsProviderConfigSchema.extend({
             "Slot selection. Either the numeric slot index (as a string for ENV interpolation, or a number) or the token label. Supports ${ENV_VAR} placeholders.",
         examples: ["${PKCS11_SLOT}"],
     }),
+    // Only the global kms.json holds a pkcs11 provider, so its PIN never names
+    // a secret of a tenant, and the description does not offer it. The schema
+    // still accepts `{ "secretRef" }`: development builds between #1809 and
+    // #1808 let a tenant store a pkcs11 provider whose PIN names a secret, and
+    // such a provider must still load (blocked) instead of failing the tenant.
     pin: secretField(
-        credentialField(
-            "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
-            "${PKCS11_PIN}",
-        ),
+        withMeta(z.union([stringOrEnvPlaceholderSchema(), SecretRefSchema]), {
+            description:
+                "User PIN used for C_Login. Supports ${ENV_VAR} placeholders.",
+            examples: ["${PKCS11_PIN}"],
+        }),
     ),
     readOnly: booleanField(
         "Open the PKCS#11 session in read-only mode. Defaults to false.",

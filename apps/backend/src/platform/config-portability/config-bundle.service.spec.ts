@@ -1,8 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
-import { schemaUrl } from "@eudiplo/config-format/config-format.js";
+import { resourceId, schemaUrl } from "@eudiplo/config-format/config-format.js";
 import * as x509 from "@peculiar/x509";
 import { describe, expect, it, vi } from "vitest";
 import { envSource } from "../../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../../test/secrets/tenant-secret-test-store.js";
+import type { AuditLogService } from "../../audit-log/audit-log.service.js";
 import type { AuthSettings } from "../../auth/auth-settings.js";
 import { KEY_CHAIN_PRIVATE_KEY_EXPORT } from "../../crypto/key/domain/private-key-export.js";
 import {
@@ -16,10 +18,14 @@ import {
     DEFAULT_SECRET_RESOLVER_OPTIONS,
     SecretResolver,
 } from "../secrets/application/secret-resolver.js";
+import { SecretUsage } from "../secrets/tenant-secrets/application/secret-usage.js";
+import type { StoredSecretField } from "../secrets/tenant-secrets/domain/secret-user.js";
+import type { TenantSecretSource } from "../secrets/tenant-secrets/domain/tenant-secret.js";
 import {
     TenantSecretRefused,
     TenantSecretUnknown,
 } from "../secrets/tenant-secrets/domain/tenant-secret.js";
+import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigDocumentValidationService } from "./config-document-validation.service.js";
 import { ConfigMigrationService } from "./config-migration.service.js";
@@ -662,6 +668,7 @@ describe("ConfigBundleService plan of secret fields", () => {
                 upgraded.push(...documents);
                 return [];
             },
+            blockSecretSourceConflicts: async () => [],
             blockKmsProviderInUse: async () => [],
             blockTrustListProfileChangesInUse: async () => [],
             trustAnchorEntityIdsAfter: async () => ({ registered: [] }),
@@ -1374,5 +1381,341 @@ describe("ConfigBundleService plan of fields that name a secret", () => {
             ),
         ).toEqual([]);
         expect(assertAllowed).not.toHaveBeenCalled();
+    });
+});
+
+describe("ConfigBundleService plan of a secret's source", () => {
+    const TENANT = "acme";
+    const SHOP = "${env:EUDIPLO_ACME__SHOP_TOKEN}";
+    const WEBHOOK = "WebhookEndpoint:auth.config.value";
+    /**
+     * The service with the tenant's stored secrets and the stored fields
+     * that hold a string.
+     */
+    const createService = (
+        stored: Array<{ id: string; source: TenantSecretSource }> = [],
+        fields: StoredSecretField[] = [],
+    ) => {
+        const store = memorySecretStore();
+        for (const secret of stored)
+            store.put(TENANT, secret.id, {
+                source: secret.source,
+                uses: [WEBHOOK],
+                allowAnyDestination: true,
+            });
+        const usage = new SecretUsage();
+        usage.registerFields(async () => fields);
+        const service = Object.create(
+            ConfigBundleService.prototype,
+        ) as ConfigBundleService;
+        Reflect.set(
+            service,
+            "tenantSecrets",
+            new TenantSecretService(
+                store.repo,
+                {} as AuditLogService,
+                new SecretReferences(),
+                usage,
+            ),
+        );
+        return service;
+    };
+    const doc = (
+        kind: ConfigResourceKind,
+        spec: Record<string, unknown>,
+    ): ConfigDocument => ({
+        $schema: schemaUrl(kind),
+        kind,
+        metadata: { generation: 1 },
+        spec,
+    });
+    const item = (
+        document: ConfigDocument,
+        action: "create" | "update" | "unchanged" | "skip" | "blocked",
+    ) => ({
+        kind: document.kind,
+        id: resourceId(document),
+        action,
+        sourceVersion: "v1",
+        targetVersion: "v1",
+        migrations: [],
+        issues: [] as unknown[],
+    });
+    const conflicts = (
+        service: ConfigBundleService,
+        documents: ConfigDocument[],
+        items: Array<ReturnType<typeof item> | Record<string, unknown>>,
+    ) =>
+        (service as any).blockSecretSourceConflicts(
+            TENANT,
+            documents,
+            items,
+        ) as Promise<{ code: string; path: string; message: string }[]>;
+    const secret = (source: Record<string, unknown>) =>
+        doc("Secret", {
+            id: "shop",
+            uses: [WEBHOOK],
+            allowAnyDestination: true,
+            source,
+        });
+    const envShop = { type: "env" as const, name: "EUDIPLO_ACME__SHOP_TOKEN" };
+    const webhook = (value: unknown) =>
+        doc("WebhookEndpoint", {
+            id: "orders",
+            url: "https://shop.example/hook",
+            auth: {
+                type: "apiKey",
+                config: { headerName: "x-api-key", value },
+            },
+        });
+    const storedWebhook = {
+        kind: "WebhookEndpoint",
+        id: "orders",
+        property: "auth",
+        description: "webhook endpoint 'orders' (auth.config.value)",
+        value: SHOP,
+    };
+
+    it("blocks a field that names the source of a secret the same bundle creates", async () => {
+        const created = secret(envShop);
+        const field = webhook(SHOP);
+        const items = [item(created, "create"), item(field, "create")];
+
+        const issues = await conflicts(
+            createService(),
+            [created, field],
+            items,
+        );
+
+        expect(issues).toEqual([
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/auth/config/value",
+                message: expect.stringContaining(
+                    `it reads the source of the tenant's secret 'shop'`,
+                ),
+            }),
+        ]);
+        expect(items.map((entry) => entry.action)).toEqual([
+            "create",
+            "blocked",
+        ]);
+    });
+
+    it("blocks a field that names the source of a stored secret", async () => {
+        const field = webhook(SHOP);
+
+        expect(
+            await conflicts(
+                createService([{ id: "shop", source: envShop }]),
+                [field],
+                [item(field, "update")],
+            ),
+        ).toEqual([
+            expect.objectContaining({ code: "SECRET_REFERENCE_REFUSED" }),
+        ]);
+    });
+
+    it("judges by the stored secret when the plan skips or blocks the bundle's secret", async () => {
+        const changed = secret({ type: "env", name: "EUDIPLO_ACME__OTHER" });
+        const field = webhook(SHOP);
+        for (const action of ["skip", "blocked"] as const)
+            expect(
+                await conflicts(
+                    createService([{ id: "shop", source: envShop }]),
+                    [changed, field],
+                    [item(changed, action), item(field, "update")],
+                ),
+            ).toEqual([
+                expect.objectContaining({ code: "SECRET_REFERENCE_REFUSED" }),
+            ]);
+        // Written, the bundle's secret reads another source.
+        expect(
+            await conflicts(
+                createService([{ id: "shop", source: envShop }]),
+                [changed, field],
+                [item(changed, "update"), item(field, "update")],
+            ),
+        ).toEqual([]);
+        // A blocked secret of the bundle that the tenant lacks defines nothing.
+        const created = secret(envShop);
+        expect(
+            await conflicts(
+                createService(),
+                [created, field],
+                [item(created, "blocked"), item(field, "create")],
+            ),
+        ).toEqual([]);
+    });
+
+    it("lets a field name the source of a secret replace mode deletes", async () => {
+        const field = webhook(SHOP);
+
+        expect(
+            await conflicts(
+                createService([{ id: "shop", source: envShop }]),
+                [field],
+                [
+                    item(field, "update"),
+                    {
+                        kind: "Secret",
+                        id: "shop",
+                        action: "delete",
+                        sourceVersion: "stored",
+                        targetVersion: "deleted",
+                        migrations: [],
+                        issues: [],
+                    },
+                ],
+            ),
+        ).toEqual([]);
+    });
+
+    it("blocks a new secret over a source a stored field names, unless the bundle rewrites that field", async () => {
+        const created = secret(envShop);
+
+        const items = [item(created, "create")];
+        expect(
+            await conflicts(
+                createService([], [storedWebhook]),
+                [created],
+                items,
+            ),
+        ).toEqual([
+            expect.objectContaining({
+                code: "SECRET_SOURCE_NAMED",
+                path: "/spec/source",
+                message: expect.stringContaining(
+                    `${SHOP} is named directly by webhook endpoint 'orders' (auth.config.value)`,
+                ),
+            }),
+        ]);
+        expect(items[0].action).toBe("blocked");
+
+        // The bundle moves the field to the secret: both pass.
+        const moved = webhook({ secretRef: "shop" });
+        expect(
+            await conflicts(
+                createService([], [storedWebhook]),
+                [created, moved],
+                [item(created, "create"), item(moved, "update")],
+            ),
+        ).toEqual([]);
+        // A field the plan leaves as it is still counts.
+        expect(
+            await conflicts(
+                createService([], [storedWebhook]),
+                [created, moved],
+                [item(created, "create"), item(moved, "skip")],
+            ),
+        ).toEqual([expect.objectContaining({ code: "SECRET_SOURCE_NAMED" })]);
+    });
+
+    it("counts a stored field as rewritten only when the document holds its property", async () => {
+        const created = secret(envShop);
+        const field: StoredSecretField = {
+            kind: "Tenant",
+            id: TENANT,
+            property: "statusListPublication",
+            description: "the tenant's status list publication target",
+            value: SHOP,
+        };
+        const tenant = (spec: Record<string, unknown>) =>
+            doc("Tenant", { id: "tenant-doc", name: "Acme", ...spec });
+
+        // The tenant's singleton matches by kind, whatever its ID.
+        const moved = tenant({
+            statusListPublication: { secretAccessKey: { secretRef: "shop" } },
+        });
+        expect(
+            await conflicts(
+                createService([], [field]),
+                [created, moved],
+                [item(created, "create"), item(moved, "update")],
+            ),
+        ).toEqual([]);
+        // A document without the property keeps the stored key.
+        const renamed = tenant({});
+        expect(
+            await conflicts(
+                createService([], [field]),
+                [created, renamed],
+                [item(created, "create"), item(renamed, "update")],
+            ),
+        ).toEqual([expect.objectContaining({ code: "SECRET_SOURCE_NAMED" })]);
+        // The same for a webhook endpoint without auth.
+        const noAuth = doc("WebhookEndpoint", {
+            id: "orders",
+            url: "https://shop.example/hook",
+        });
+        expect(
+            await conflicts(
+                createService([], [storedWebhook]),
+                [created, noAuth],
+                [item(created, "create"), item(noAuth, "update")],
+            ),
+        ).toEqual([expect.objectContaining({ code: "SECRET_SOURCE_NAMED" })]);
+    });
+
+    it("counts the issuance configuration's servers as rewritten by a document with authorizationServers", async () => {
+        const created = secret(envShop);
+        const upstream: StoredSecretField = {
+            kind: "IssuanceConfig",
+            id: "chained-auth",
+            property: "authorizationServers",
+            description: "authorization server 'chained-auth'",
+            value: SHOP,
+        };
+        const issuance = (spec: Record<string, unknown>) =>
+            doc("IssuanceConfig", spec);
+        const plan = (document: ConfigDocument) =>
+            conflicts(
+                createService([], [upstream]),
+                [created, document],
+                [item(created, "create"), item(document, "update")],
+            );
+
+        expect(await plan(issuance({ authorizationServers: [] }))).toEqual([]);
+        expect(await plan(issuance({ batchSize: 2 }))).toEqual([
+            expect.objectContaining({ code: "SECRET_SOURCE_NAMED" }),
+        ]);
+    });
+
+    it("blocks changing a stored secret to a source a stored field names", async () => {
+        const changed = secret(envShop);
+
+        expect(
+            await conflicts(
+                createService(
+                    [
+                        {
+                            id: "shop",
+                            source: {
+                                type: "env",
+                                name: "EUDIPLO_ACME__OTHER",
+                            },
+                        },
+                    ],
+                    [storedWebhook],
+                ),
+                [changed],
+                [item(changed, "update")],
+            ),
+        ).toEqual([expect.objectContaining({ code: "SECRET_SOURCE_NAMED" })]);
+    });
+
+    it("does not refuse a secret that already reads the source", async () => {
+        const unchanged = secret(envShop);
+
+        expect(
+            await conflicts(
+                createService(
+                    [{ id: "shop", source: envShop }],
+                    [storedWebhook],
+                ),
+                [unchanged],
+                [item(unchanged, "update")],
+            ),
+        ).toEqual([]);
     });
 });

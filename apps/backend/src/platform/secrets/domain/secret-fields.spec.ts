@@ -32,11 +32,15 @@ describe("SECRET_FIELDS", () => {
                 { id: "aws", type: "aws-kms", region: "eu-central-1" } as never,
                 ["secretAccessKey"],
             ).field,
-            ...Object.values(KMS_CREDENTIAL_DESTINATIONS).flatMap((fields) =>
-                Object.keys(fields).map(
-                    (path) => `${KMS_CONFIG_KIND}:providers.*.${path}`,
+            // A tenant has no pkcs11 provider (only the global kms.json holds
+            // one), so no secret of a tenant lists its PIN.
+            ...Object.entries(KMS_CREDENTIAL_DESTINATIONS)
+                .filter(([type]) => type !== "pkcs11")
+                .flatMap(([, fields]) =>
+                    Object.keys(fields).map(
+                        (path) => `${KMS_CONFIG_KIND}:providers.*.${path}`,
+                    ),
                 ),
-            ),
         ];
 
         expect([...new Set(used)].sort()).toEqual([...SECRET_FIELDS].sort());

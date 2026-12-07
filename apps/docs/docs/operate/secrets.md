@@ -62,6 +62,12 @@ The request is answered with `400` and the reason, for example when:
   when `uses` lists only fields of the KMS configuration: the credential
   would stop being read once the secret exists
   ([grants](secret-references.md#grants)).
+- a stored field of the tenant names the same variable or Vault key, in any
+  version, directly as a secret reference: the API key of a webhook endpoint
+  or attribute provider, the upstream client secret of a chained
+  authorization server, or the status list publication key. That field would
+  stop being read once the secret exists. The answer names the fields; a
+  secret that already reads the source can still be changed.
 
 Creating or replacing a secret checks the source and does not read it.
 
@@ -79,8 +85,19 @@ reports the refusal in the log of the startup or reattach import. The
 tenant's secrets are looked up when the field is checked, so every replica
 refuses it as soon as the secret is stored.
 
-A field written before the secret was defined keeps its reference, and its
-value is no longer read: a webhook is not sent ("the API key of the webhook
+To move fields that name a source into a secret without a gap, import the
+`Secret` document together with those fields changed to
+`{ "secretRef": "<id>" }`, in one bundle or tenant folder
+([secrets in files and bundles](#secrets-in-files-and-bundles)). Through the
+API alone, a field can name the secret only once it exists: define the
+secret over another variable or Vault key that holds the same value, then
+change the fields to name it. A credential of the tenant's KMS configuration
+is the exception: change it first, since the stored KMS configuration keeps
+its source from secrets, also in an import that changes both.
+
+A field that names the source anyway, such as one that another request
+stored while the secret was being created, or one stored before this check,
+keeps its reference, and its value is no longer read: a webhook is not sent ("the API key of the webhook
 could not be read"), the upstream login of a chained authorization server
 ends with `server_error`, a status list is not published, and an operation of
 the KMS provider fails with the provider's credential error. The backend's log
@@ -120,7 +137,6 @@ name a secret:
 | KMS configuration of the tenant: `secretAccessKey` (`aws-kms`) | `KmsConfig:providers.*.secretAccessKey` |
 | KMS configuration of the tenant: `auth.token`, `auth.clientSecret` (`http`) | `KmsConfig:providers.*.auth.token`, `KmsConfig:providers.*.auth.clientSecret` |
 | KMS configuration of the tenant: `clientSecret`, `sad`, `authorizeAuthData[].value` (`csc`) | `KmsConfig:providers.*.clientSecret`, `KmsConfig:providers.*.sad`, `KmsConfig:providers.*.authorizeAuthData.*.value` |
-| KMS configuration of the tenant: `pin` (`pkcs11`) | `KmsConfig:providers.*.pin` |
 | API client (`secret`) | `Client:secret` |
 | Status list publication target (`statusListPublication.secretAccessKey` of the tenant) | `Tenant:statusListPublication.secretAccessKey` |
 
@@ -131,10 +147,11 @@ name a secret:
   document names: list both when they differ. For a KMS credential it is the
   origin of the setting the credential is sent to (`vaultUrl`, `baseUrl`,
   `auth.tokenUrl` or `tokenUrl`), and for `aws-kms` the regional endpoint
-  `https://kms.<region>.amazonaws.com`. For the status list publication key
-  it is the origin of `endpoint`. A PKCS#11 `pin` is passed to a library, and
-  a client secret is sent nowhere: EUDIPLO compares it with the secret a
-  client sends to the token endpoint. Neither has an origin, so only a
+  `https://kms.<region>.amazonaws.com`. A tenant cannot add a `pkcs11`
+  provider (only the global `kms.json` holds one), so a PKCS#11 `pin` cannot
+  name a secret. For the status list publication key it is the origin of
+  `endpoint`. A client secret is sent nowhere: EUDIPLO compares it with the
+  secret a client sends to the token endpoint. It has no origin, so only a
   secret with `allowAnyDestination` can be named there.
 - A secret with `"allowAnyDestination": true` instead of `destinations` goes
   to any address the outbound URL policy allows. Whoever may write a field
@@ -237,6 +254,16 @@ and at the first push; a secret the tenant already has is checked at once.
 - A plan blocks a document that would be refused: a reference that cannot be
   read (`SECRET_REFERENCE_REFUSED`), and a source that is not the tenant's
   own or a destination that is no origin (`SECRET_REFUSED`).
+- A plan judges the sources of secrets as they are after the import: the
+  tenant's secrets, with those the bundle creates or changes and without
+  those `replace` mode deletes; a `Secret` document the plan skips or blocks
+  leaves the stored secret. A document whose secret field names the source
+  of such a secret directly, as `${env:…}` or `${vault:…}`, is blocked
+  (`SECRET_REFERENCE_REFUSED`, naming the secret). A `Secret` document whose
+  new source a stored field names directly is blocked
+  (`SECRET_SOURCE_NAMED`, naming the field), unless the import also writes
+  the resource that holds the field: a bundle that defines the secret and
+  changes the field to `{ "secretRef": "<id>" }` passes.
 - In `replace` mode, a secret that this folder or bundle imported earlier
   and no longer contains is deleted, unless an entry still names it after
   the import (`SECRET_IN_USE`). A secret created through the API stays.
