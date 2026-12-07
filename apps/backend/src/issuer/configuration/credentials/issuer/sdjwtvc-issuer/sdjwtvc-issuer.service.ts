@@ -23,9 +23,13 @@ import {
 } from "../../credential-settings.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
 import type { AppliedIssuancePolicy } from "../../domain/credential-issuer-format.js";
-import { signingServiceCall } from "../../domain/credential-signing-failed.js";
 import { effectiveCredentialLifetime } from "../../domain/credential-lifetime.js";
-import { hostedVctUrl } from "../../domain/hosted-vct.js";
+import { signingServiceCall } from "../../domain/credential-signing-failed.js";
+import {
+    hostedVctDocument,
+    hostedVctUrl,
+    subresourceIntegrity,
+} from "../../domain/hosted-vct.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -168,14 +172,28 @@ export class SdjwtvcIssuerService {
                 claims,
             ) ?? {};
 
-        const vct =
-            typeof credentialConfiguration.vct === "string"
-                ? credentialConfiguration.vct
-                : hostedVctUrl(
-                      host,
-                      session.tenantId,
-                      credentialConfiguration.id,
-                  );
+        // A `vct` URI is used as configured. Type metadata EUDIPLO hosts is
+        // pinned with `vct#integrity` (SD-JWT VC Section 3.2.2.2, ETSI TS
+        // 119 472-1 EAA-5.2.1.2), the digest of the exact document the
+        // endpoint serves, so a wallet notices a later change to it.
+        const configuredVct = credentialConfiguration.vct;
+        let vct: string;
+        let vctIntegrity: string | undefined;
+        if (typeof configuredVct === "string") {
+            vct = configuredVct;
+        } else {
+            vct = hostedVctUrl(
+                host,
+                session.tenantId,
+                credentialConfiguration.id,
+            );
+            // Without type metadata the endpoint serves nothing to pin.
+            if (configuredVct) {
+                vctIntegrity = subresourceIntegrity(
+                    hostedVctDocument(configuredVct, vct),
+                );
+            }
+        }
 
         // Federation is opt-in only; without a trust format, x5c is used.
         const trustFormat =
@@ -228,13 +246,28 @@ export class SdjwtvcIssuerService {
             );
         }
 
-        const payload = {
+        // A claim cannot supply `vct#integrity`: EUDIPLO only pins what it
+        // hosts.
+        const { "vct#integrity": _ignored, ...issuedClaims } = claims;
+        const claimed = {
             iss: issuer,
             iat,
             exp,
             vct,
             cnf,
-            ...claims,
+            ...issuedClaims,
+        };
+        // The validity period is expressed with `nbf` and `exp` (ETSI TS
+        // 119 472-1 EAA-5.2.7.1); it starts at the issuance time, rounded
+        // like `iat` so batch credentials stay unlinkable. Set after the
+        // claims, so a claim cannot move it; `vct#integrity` only while the
+        // claims left `vct` at the document it pins.
+        const payload = {
+            ...claimed,
+            nbf: iat,
+            ...(vctIntegrity && claimed.vct === vct
+                ? { "vct#integrity": vctIntegrity }
+                : {}),
             ...status,
         };
         const statusList = status?.status.status_list;

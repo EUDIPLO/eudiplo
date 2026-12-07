@@ -16,6 +16,8 @@ const credentials = [
         values: [
             {
                 vct: "urn:eudi:pid:1",
+                "vct#integrity":
+                    "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
                 iss: "https://issuer.example",
                 given_name: "Ada",
                 personal_administrative_number: "AB-123",
