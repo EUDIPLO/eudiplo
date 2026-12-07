@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    attestationIdentifierListReferences,
     attestationMaintenanceEnd,
     attestationStatusReferences,
 } from "./attestation-status-claims.js";
@@ -180,5 +181,77 @@ describe("attestationStatusReferences", () => {
                 { skipMalformed: true },
             ),
         ).toEqual([TOP]);
+    });
+});
+
+describe("attestationIdentifierListReferences", () => {
+    const TS3 = { uri: "https://wp.example/wia-ids", id: "AQI" };
+    const TOP = { uri: "https://wp.example/ids", id: "AwQ" };
+    const ref = ({ uri, id }: { uri: string; id: string }) => ({
+        uri,
+        id: new Uint8Array(Buffer.from(id, "base64url")),
+    });
+
+    it("reads the TS3 claim first, then the top-level status claim", () => {
+        expect(
+            attestationIdentifierListReferences(
+                {
+                    status: { identifier_list: TOP },
+                    key_storage_status: { status: { identifier_list: TS3 } },
+                },
+                "key",
+            ),
+        ).toEqual([ref(TS3), ref(TOP)]);
+    });
+
+    it("gives an entry both claims name once", () => {
+        expect(
+            attestationIdentifierListReferences(
+                {
+                    status: { identifier_list: TS3 },
+                    client_status: { status: { identifier_list: TS3 } },
+                },
+                "wallet",
+            ),
+        ).toEqual([ref(TS3)]);
+    });
+
+    it("reads an identifier_list next to a status_list in one claim", () => {
+        const payload = {
+            client_status: {
+                status: {
+                    status_list: { uri: "https://wp.example/s", idx: 1 },
+                    identifier_list: TS3,
+                },
+            },
+        };
+        expect(attestationIdentifierListReferences(payload, "wallet")).toEqual([
+            ref(TS3),
+        ]);
+        expect(attestationStatusReferences(payload, "wallet")).toEqual([
+            { uri: "https://wp.example/s", idx: 1 },
+        ]);
+    });
+
+    it("returns nothing for an attestation with status lists only", () => {
+        expect(
+            attestationIdentifierListReferences(
+                { status: { status_list: { uri: TOP.uri, idx: 1 } } },
+                "wallet",
+            ),
+        ).toEqual([]);
+    });
+
+    it("names the TS3 claim in the error for a malformed identifier_list", () => {
+        expect(() =>
+            attestationIdentifierListReferences(
+                {
+                    client_status: {
+                        status: { identifier_list: { uri: TS3.uri } },
+                    },
+                },
+                "wallet",
+            ),
+        ).toThrow(/^client_status\.status: .*no id/);
     });
 });

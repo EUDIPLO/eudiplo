@@ -13,12 +13,14 @@ import { Span } from "nestjs-otel";
 import { CryptoService } from "../crypto/crypto.service.js";
 import { CryptoImplementationService } from "../crypto/key/crypto-implementation/crypto-implementation.service.js";
 import { TrustListRef } from "../verifier/presentations/entities/presentation-config.entity.js";
+import { mdocContext } from "../verifier/presentations/mdoc-context.js";
 import { isAttestationChainRejection } from "./domain/attestation-certificate-validity.js";
 import {
     type AttestationKind,
     attestationMaintenanceEnd,
 } from "./domain/attestation-status-claims.js";
 import { AttestationStatusRejected } from "./domain/attestation-status-rejected.js";
+import type { IdentifierListReference } from "./domain/status-list-reference.js";
 import {
     discardedTrustListsNote,
     walletSafeTrustFailure,
@@ -28,6 +30,7 @@ import {
     revocationModeToPolicy,
 } from "./revocation-policy.util.js";
 import {
+    type FetchedIdentifierList,
     StatusCheckResult,
     StatusListIndexOutOfRange,
     StatusListVerifierService,
@@ -95,6 +98,22 @@ const WALLET_PROVIDER_TRUST_LISTS_UNAVAILABLE =
 /** Start of every answer that rejects a status list's signature. */
 const STATUS_LIST_SIGNATURE_FAILED =
     "Status list JWT signature verification failed";
+
+/** Start of every answer that rejects an identifier list's signature. */
+const IDENTIFIER_LIST_SIGNATURE_FAILED =
+    "Identifier list signature verification failed";
+
+/**
+ * A revocation list of a wallet provider whose signature is checked: a
+ * status list JWT, or an identifier list CWT (COSE_Sign1).
+ */
+type ProviderRevocationList =
+    | { type: "statusList"; jwt: string }
+    | { type: "identifierList"; list: FetchedIdentifierList };
+
+/** How log messages name a revocation list. */
+const revocationListName = (list: ProviderRevocationList) =>
+    list.type === "statusList" ? "Status list" : "Identifier list";
 
 /**
  * Service for verifying wallet attestations.
@@ -444,8 +463,8 @@ export class WalletAttestationService {
         // list is signed anew, and one signed under an expired or not yet
         // valid key must not revoke wallet units. The credentials then stay
         // as they are until the provider signs it under a valid certificate.
-        const signatureFailure = await this.statusListSignatureFailure(
-            statusListJwt,
+        const signatureFailure = await this.revocationListSignatureFailure(
+            { type: "statusList", jwt: statusListJwt },
             matchedEntity,
             trustStore,
         );
@@ -477,14 +496,15 @@ export class WalletAttestationService {
 
     /**
      * Validate the status of an attestation JWT if it names a status list
-     * entry: in its TS3 1.5 claim (`client_status.status` for a wallet
-     * attestation, `key_storage_status.status` for a key attestation), in
-     * its top-level `status` claim (OpenID4VCI 1.0 Appendix D.1 and E), or
-     * in both, in which case both entries are checked. Both claims are
-     * optional, so without either, validation passes.
-     * Also verifies that the status list JWT is signed by a revocation certificate
-     * from the same trusted entity that issued the attestation, or by
-     * its wallet attestation certificate if it has no revocation certificate.
+     * or identifier list entry: in its TS3 1.5 claim (`client_status.status`
+     * for a wallet attestation, `key_storage_status.status` for a key
+     * attestation), in its top-level `status` claim (OpenID4VCI 1.0 Appendix
+     * D.1 and E), or in both, in which case every entry is checked. Both
+     * claims are optional, so without either, validation passes.
+     * Also verifies that the status list JWT or identifier list CWT is
+     * signed by a revocation certificate from the same trusted entity that
+     * issued the attestation, or by its wallet attestation certificate if it
+     * has no revocation certificate.
      * @param tenantId The tenant the attestation was presented to
      * @param attestationJwt The wallet or key attestation JWT
      * @param matchedEntity The matched trusted entity from certificate validation
@@ -495,7 +515,8 @@ export class WalletAttestationService {
      * @returns The `status_list` reference to follow for the attestation:
      * that of its TS3 claim if it has one, else that of its `status` claim,
      * with the end of its status maintenance period (`client_status.exp` or
-     * `key_storage_status.exp`) when the attestation has one
+     * `key_storage_status.exp`) when the attestation has one. Identifier
+     * list entries are checked here but not followed after issuance.
      * @throws UnauthorizedException if the attestation has been revoked or
      * suspended, or if the status check failed and the mode does not
      * tolerate it, including a TS3 `exp` that is not a NumericDate
@@ -540,12 +561,18 @@ export class WalletAttestationService {
         }
 
         let statusEntries: StatusListReference[];
+        let identifierListEntries: IdentifierListReference[];
         let maintainedUntil: number | undefined;
         try {
             // A malformed status claim throws and rejects in both strict and
             // best_effort.
             statusEntries =
                 this.statusListVerifierService.getAttestationStatusEntries(
+                    attestationJwt,
+                    kind,
+                );
+            identifierListEntries =
+                this.statusListVerifierService.getAttestationIdentifierListEntries(
                     attestationJwt,
                     kind,
                 );
@@ -559,7 +586,7 @@ export class WalletAttestationService {
         }
 
         // No status claim in JWT - this is allowed per spec
-        if (statusEntries.length === 0) {
+        if (statusEntries.length === 0 && identifierListEntries.length === 0) {
             this.logger.debug(
                 `${label} does not contain status claim - skipping status check`,
             );
@@ -578,7 +605,20 @@ export class WalletAttestationService {
                 label,
             );
         }
-        return withMaintenanceEnd(statusEntries[0], maintainedUntil);
+        for (const identifierListEntry of identifierListEntries) {
+            await this.checkIdentifierListEntry(
+                tenantId,
+                identifierListEntry,
+                matchedEntity,
+                trustStore,
+                policy.failClosed,
+                label,
+            );
+        }
+        return (
+            statusEntries[0] &&
+            withMaintenanceEnd(statusEntries[0], maintainedUntil)
+        );
     }
 
     /**
@@ -604,8 +644,8 @@ export class WalletAttestationService {
                 );
 
             // Verify the status list JWT signature against the revocation cert
-            const signatureFailure = await this.statusListSignatureFailure(
-                statusListJwt,
+            const signatureFailure = await this.revocationListSignatureFailure(
+                { type: "statusList", jwt: statusListJwt },
                 matchedEntity,
                 trustStore,
             );
@@ -653,6 +693,71 @@ export class WalletAttestationService {
     }
 
     /**
+     * Check one identifier list entry of an attestation, see
+     * {@link validateAttestationStatus}: the identifier list must be signed
+     * as a status list is, and the attestation is revoked when its
+     * identifier is listed. Best effort accepts a list that cannot be
+     * fetched, as for status lists.
+     * @throws UnauthorizedException if the entry is revoked, or if the
+     * check failed and the mode does not tolerate it
+     */
+    private async checkIdentifierListEntry(
+        tenantId: string,
+        entry: IdentifierListReference,
+        matchedEntity: MatchedTrustedEntity | null,
+        trustStore: BuiltTrustStore | null,
+        failClosed: boolean | undefined,
+        label: AttestationLabel,
+    ): Promise<void> {
+        try {
+            const list = await this.statusListVerifierService.getIdentifierList(
+                entry.uri,
+                tenantId,
+            );
+
+            const signatureFailure = await this.revocationListSignatureFailure(
+                { type: "identifierList", list },
+                matchedEntity,
+                trustStore,
+            );
+            if (signatureFailure) {
+                throw new UnauthorizedException(signatureFailure);
+            }
+
+            // Read from the token whose signature was just verified.
+            let statusResult: StatusCheckResult;
+            try {
+                statusResult =
+                    this.statusListVerifierService.getStatusFromIdentifierList(
+                        list,
+                        entry,
+                        this.settings.cryptoToleranceSeconds,
+                    );
+            } catch (err) {
+                // Signed by the provider, so it rejects rather than skips.
+                throw new UnauthorizedException(
+                    `${label} identifier list rejected: ${err instanceof Error ? err.message : "Unknown error"}`,
+                );
+            }
+
+            if (!statusResult.isValid) {
+                this.logger.warn(
+                    `${label} identifier list check failed: ${statusResult.description}`,
+                );
+                throw new UnauthorizedException(
+                    `${label} is not valid: ${statusResult.description}`,
+                );
+            }
+
+            this.logger.debug(
+                `${label} identifier list verified: ${statusResult.description}`,
+            );
+        } catch (err) {
+            this.handleStatusCheckError(err, failClosed, label);
+        }
+    }
+
+    /**
      * Decide on a status check that threw. Rejections keep their message;
      * best_effort (not fail-closed) only tolerates a list that could not be
      * fetched, and an unreadable list or a bad index still rejects.
@@ -668,7 +773,7 @@ export class WalletAttestationService {
         const reason = err instanceof Error ? err.message : "Unknown error";
         if (!failClosed && err instanceof RevocationListUnavailableError) {
             this.logger.warn(
-                `${label} status list unavailable, accepting (best_effort): ${reason}`,
+                `${label} status list or identifier list unavailable, accepting (best_effort): ${reason}`,
             );
             return;
         }
@@ -683,42 +788,102 @@ export class WalletAttestationService {
     /**
      * Why a status list's signature is not accepted, as the rejection
      * answers it, or undefined if it is accepted
-     * ({@link verifyStatusListSignature}). The reason for a certificate
+     * ({@link verifyRevocationListSignature}). The reason for a certificate
      * outside its validity period names its place in the path and its
      * period, not its subject, the one for an `x5c` with too many
      * certificates names their number, and the one for a path past the path
      * limits names the limit: it reaches the wallet.
      */
-    private async statusListSignatureFailure(
-        statusListJwt: string,
+    private async revocationListSignatureFailure(
+        revocationList: ProviderRevocationList,
         matchedEntity: MatchedTrustedEntity | null,
         trustStore: BuiltTrustStore | null,
     ): Promise<string | undefined> {
+        const failed =
+            revocationList.type === "statusList"
+                ? STATUS_LIST_SIGNATURE_FAILED
+                : IDENTIFIER_LIST_SIGNATURE_FAILED;
         try {
             if (
-                await this.verifyStatusListSignature(
-                    statusListJwt,
+                await this.verifyRevocationListSignature(
+                    revocationList,
                     matchedEntity,
                     trustStore,
                 )
             ) {
                 return undefined;
             }
-            return `${STATUS_LIST_SIGNATURE_FAILED} - not signed by the wallet provider's trusted revocation or wallet attestation certificate`;
+            return `${failed} - not signed by the wallet provider's trusted revocation or wallet attestation certificate`;
         } catch (err) {
             if (isAttestationChainRejection(err)) {
-                return `${STATUS_LIST_SIGNATURE_FAILED} - certificate chain is not valid: ${err.message}`;
+                return `${failed} - certificate chain is not valid: ${err.message}`;
             }
             throw err;
         }
     }
 
     /**
-     * Verify the signature of a status list JWT against the revocation
-     * certificates of the matched trusted entity, any of which may sign it,
-     * or its wallet attestation (issuance) certificate if it has no
-     * revocation certificate.
-     * @param statusListJwt The status list JWT to verify
+     * The certificate chain a revocation list is signed under, leaf first,
+     * base64 DER as in `x5c`: the JWT's `x5c` header, or the CWT's protected
+     * `x5chain` header (EAA-6.2.10.1-08).
+     */
+    private revocationListChain(
+        revocationList: ProviderRevocationList,
+    ): string[] | undefined {
+        if (revocationList.type === "statusList") {
+            return decodeProtectedHeader(revocationList.jwt).x5c;
+        }
+        return revocationList.list.cwt.x5chain?.map((der) =>
+            Buffer.from(der).toString("base64"),
+        );
+    }
+
+    /**
+     * Whether the revocation list's signature verifies with the public key
+     * of `leaf`. The verifiers resolve to false on a bad signature; one that
+     * cannot be checked at all is logged and counts as bad. A certificate or
+     * key that cannot be read throws to the caller, which logs it as an
+     * error.
+     */
+    private async revocationListSignatureValid(
+        revocationList: ProviderRevocationList,
+        leaf: string,
+    ): Promise<boolean> {
+        const der = Buffer.from(leaf, "base64");
+        const failed = (e: any) => {
+            this.logger.debug(
+                `${revocationListName(revocationList)} signature check failed: ${e?.message ?? e}`,
+            );
+            return false;
+        };
+        if (revocationList.type === "identifierList") {
+            // The COSE_Sign1 alg is bound to the key's curve, as for mDOCs
+            // and their status lists.
+            const key = await mdocContext.x509.getPublicKey({
+                certificate: new Uint8Array(der),
+            });
+            return revocationList.list.cwt
+                .verifySignature({ key }, mdocContext.cose.sign1)
+                .catch(failed);
+        }
+        const cert = new X509Certificate(der);
+        const publicKey = cert.publicKey.export({ format: "jwk" }) as JWK;
+        const crypto =
+            this.cryptoImplementationService.getCryptoFromJwk(publicKey);
+        const verifier = await crypto.getVerifier(publicKey);
+        const [headerB64, payloadB64, signatureB64] =
+            revocationList.jwt.split(".");
+        return verifier(`${headerB64}.${payloadB64}`, signatureB64).catch(
+            failed,
+        );
+    }
+
+    /**
+     * Verify the signature of a status list JWT or identifier list CWT
+     * against the revocation certificates of the matched trusted entity, any
+     * of which may sign it, or its wallet attestation (issuance) certificate
+     * if it has no revocation certificate.
+     * @param revocationList The status list JWT or identifier list to verify
      * @param matchedEntity The matched trusted entity
      * @param trustStore The trust store
      * @returns true if the signature is valid and from the trusted signer cert
@@ -731,51 +896,26 @@ export class WalletAttestationService {
      * `MAX_CERTIFICATE_PATH_LENGTH` or not found within
      * `MAX_PATH_SIGNATURE_CHECKS` signature checks
      */
-    private async verifyStatusListSignature(
-        statusListJwt: string,
+    private async verifyRevocationListSignature(
+        revocationList: ProviderRevocationList,
         matchedEntity: MatchedTrustedEntity | null,
         trustStore: BuiltTrustStore | null,
     ): Promise<boolean> {
         try {
-            // Parse the status list JWT header
-            const header = decodeProtectedHeader(statusListJwt);
-            const x5c = header.x5c;
+            const x5c = this.revocationListChain(revocationList);
 
-            // Extract public key from x5c and verify signature
             if (!x5c || x5c.length === 0) {
-                // If no x5c in status list, we can't verify against trust chain
-                // Accept if no trust validation is configured
-                if (!matchedEntity) {
-                    return true;
-                }
-                this.logger.warn(
-                    "Status list JWT missing x5c header - cannot verify against trust chain",
-                );
-                return false;
+                return this.acceptWithoutChain(revocationList, matchedEntity);
             }
 
-            // Verify the JWT signature
-            const cert = new X509Certificate(Buffer.from(x5c[0], "base64"));
-            const publicKey = cert.publicKey.export({ format: "jwk" }) as JWK;
-            const crypto =
-                this.cryptoImplementationService.getCryptoFromJwk(publicKey);
-            const verifier = await crypto.getVerifier(publicKey);
-
-            // Split JWT and verify
-            const [headerB64, payloadB64, signatureB64] =
-                statusListJwt.split(".");
-            const data = `${headerB64}.${payloadB64}`;
-
-            // The verifier resolves to false on a bad signature; it only
-            // rejects when the signature cannot be checked at all.
-            const sigOk = await verifier(data, signatureB64).catch((e) => {
-                this.logger.debug(
-                    `Status list JWT signature check failed: ${e?.message ?? e}`,
-                );
-                return false;
-            });
+            const sigOk = await this.revocationListSignatureValid(
+                revocationList,
+                x5c[0],
+            );
             if (!sigOk) {
-                this.logger.debug("Status list JWT signature invalid");
+                this.logger.debug(
+                    `${revocationListName(revocationList)} signature invalid`,
+                );
                 return false;
             }
 
@@ -805,7 +945,7 @@ export class WalletAttestationService {
             } catch (e: any) {
                 if (isAttestationChainRejection(e)) throw e;
                 this.logger.debug(
-                    `Status list chain build failed: ${e?.message ?? e}`,
+                    `${revocationListName(revocationList)} chain build failed: ${e?.message ?? e}`,
                 );
                 return false;
             }
@@ -820,26 +960,46 @@ export class WalletAttestationService {
                 // Thumbprints of the path's ends, for the log only.
                 const statusLeafThumb = await this.getThumbprint(path[0]);
                 const statusEndThumb = await this.getThumbprint(path.at(-1)!);
+                const name = revocationListName(revocationList);
                 this.logger.warn(
-                    `Status list is NOT signed by ${kind} from the same TrustedEntity. ` +
+                    `${name} is NOT signed by ${kind} from the same TrustedEntity. ` +
                         `Entity: ${entityId}, ` +
-                        `Status list leaf cert: ${statusLeafThumb}, ` +
-                        `Status list end cert: ${statusEndThumb}`,
+                        `${name} leaf cert: ${statusLeafThumb}, ` +
+                        `${name} end cert: ${statusEndThumb}`,
                 );
                 return false;
             }
 
             this.logger.debug(
-                `Status list verified against ${kind} from entity: ${entityId}`,
+                `${revocationListName(revocationList)} verified against ${kind} from entity: ${entityId}`,
             );
             return true;
         } catch (e: any) {
             if (isAttestationChainRejection(e)) throw e;
             this.logger.error(
-                `Error verifying status list signature: ${e?.message ?? e}`,
+                `Error verifying ${revocationListName(revocationList).toLowerCase()} signature: ${e?.message ?? e}`,
             );
             return false;
         }
+    }
+
+    /**
+     * Whether a revocation list without certificate chain is accepted: a
+     * status list JWT without `x5c` only when no trust validation is
+     * configured (no matched entity); an identifier list never, as it must
+     * carry `x5chain` (EAA-6.2.10.1-08).
+     */
+    private acceptWithoutChain(
+        revocationList: ProviderRevocationList,
+        matchedEntity: MatchedTrustedEntity | null,
+    ): boolean {
+        if (!matchedEntity && revocationList.type === "statusList") {
+            return true;
+        }
+        this.logger.warn(
+            `${revocationList.type === "statusList" ? "Status list JWT missing x5c header" : "Identifier list missing protected x5chain header"} - cannot verify against trust chain`,
+        );
+        return false;
     }
 
     /**

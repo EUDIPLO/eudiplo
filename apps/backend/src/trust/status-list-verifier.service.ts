@@ -1,5 +1,6 @@
 import { inflateSync } from "node:zlib";
 import { Injectable, Logger } from "@nestjs/common";
+import { IdentifierListCwt, MdocMediaTypes } from "@owf/mdoc";
 import {
     StatusListCwt,
     StatusListCwtClaimKey,
@@ -11,9 +12,11 @@ import { BoundedTtlCache } from "../shared/utils/bounded-ttl-cache.js";
 import { toBuffer } from "../shared/utils/buffer.util.js";
 import {
     type AttestationKind,
+    attestationIdentifierListReferences,
     attestationStatusReferences,
 } from "./domain/attestation-status-claims.js";
 import {
+    type IdentifierListReference,
     isAbsoluteUri,
     MalformedStatusReferenceError,
 } from "./domain/status-list-reference.js";
@@ -46,9 +49,24 @@ const CACHE_MAX_ENTRIES = 1000;
 
 /**
  * URIs kept in {@link StatusListVerifierService.tenantsByUri} before those no
- * longer cached are dropped: the three caches together hold at most this many.
+ * longer cached are dropped: the four caches together hold at most this many.
  */
-const TENANT_USES_MAX_ENTRIES = 3 * CACHE_MAX_ENTRIES;
+const TENANT_USES_MAX_ENTRIES = 4 * CACHE_MAX_ENTRIES;
+
+/**
+ * Memory one identifier of a parsed identifier list takes in its lookup set,
+ * besides its hex characters: a generous estimate of V8's string and set
+ * entry overhead.
+ */
+const IDENTIFIER_OVERHEAD_BYTES = 160;
+
+/**
+ * Most identifiers an identifier list may hold. The list is decoded before
+ * its signature is checked, and a list of one-byte identifiers within the
+ * 10 MiB size limit would hold millions. A provider revokes wallet units
+ * one by one, so a million revoked units at the same time is ample.
+ */
+const IDENTIFIER_LIST_MAX_ENTRIES = 1_000_000;
 
 /** Byte budget of each raw token cache, counted by {@link tokenBytes}. */
 const TOKEN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
@@ -138,6 +156,20 @@ function readStatus(bytes: Uint8Array, bits: number, index: number): number {
 }
 
 /**
+ * An identifier list token (ISO/IEC 18013-5 second edition section 12.3.6.4,
+ * ETSI TS 119 472-1 EAA-6.2.10.1-09) as fetched for a URI, with its
+ * identifiers as hex strings for lookup. Its signature is not verified yet.
+ */
+export interface FetchedIdentifierList {
+    /** The token as fetched. */
+    token: Uint8Array;
+    /** The decoded token. */
+    cwt: IdentifierListCwt;
+    /** The listed (revoked) identifiers, hex-encoded. */
+    identifiers: ReadonlySet<string>;
+}
+
+/**
  * Result of a status check.
  */
 export interface StatusCheckResult {
@@ -190,6 +222,23 @@ export class StatusListVerifierService {
     });
 
     /**
+     * Identifier lists keyed by URI, for wallet and key attestations, see
+     * {@link getIdentifierList}. The mDOC verifier fetches its identifier
+     * lists through {@link mdocFetch} instead.
+     */
+    private readonly identifierLists =
+        new BoundedTtlCache<FetchedIdentifierList>({
+            maxEntries: CACHE_MAX_ENTRIES,
+            maxBytes: PARSED_CACHE_MAX_BYTES,
+        });
+
+    /** Identifier list fetches in progress, keyed by URI, shared by callers. */
+    private readonly identifierListFetches = new Map<
+        string,
+        Promise<FetchedIdentifierList>
+    >();
+
+    /**
      * The tenants that used each status list URI since its entries were last
      * cleared. The caches are shared, so a tenant sees and clears only the
      * lists it used itself ({@link getCacheStats}, {@link clearTenantCache}).
@@ -219,6 +268,72 @@ export class StatusListVerifierService {
         options: { skipMalformed?: boolean } = {},
     ): StatusListReference[] {
         return attestationStatusReferences(decodeJwt(jwt), kind, options);
+    }
+
+    /**
+     * Get the `identifier_list` references (uri and id) of a wallet or key
+     * attestation, from the same claims as {@link getAttestationStatusEntries},
+     * see {@link attestationIdentifierListReferences}.
+     *
+     * @returns The references, the TS3 one first; empty if the attestation
+     * has no `identifier_list` reference
+     * @throws Error if the JWT cannot be decoded, and
+     * MalformedStatusReferenceError if a status claim or `identifier_list`
+     * reference is malformed
+     */
+    getAttestationIdentifierListEntries(
+        jwt: string,
+        kind: AttestationKind,
+    ): IdentifierListReference[] {
+        return attestationIdentifierListReferences(decodeJwt(jwt), kind);
+    }
+
+    /**
+     * Read the status of a referenced token from an identifier list the
+     * caller already holds and whose signature it verified. Unlike
+     * `IdentifierListCwt.verify` of @owf/mdoc, the signature is not checked
+     * here: the caller matches the signer to the wallet provider's trust
+     * list entry, which the library cannot do. The status is: revoked when
+     * its identifier is listed (EAA-6.2.10.1-10.1), valid otherwise. An
+     * identifier list has no suspended state (EAA-6.2.10.1-03.2).
+     *
+     * The claims are checked as for a status list token
+     * (draft-ietf-oauth-status-list Section 8.3, made binding on identifier
+     * lists by ISO/IEC 18013-5 section 12.3.6.1): `sub` is the URI the
+     * referenced token names, `iat` and `exp` (EAA-6.2.10.1-08) are present,
+     * and the token is within its validity period.
+     *
+     * @param list The identifier list
+     * @param entry The `identifier_list` claim of the referenced token
+     * @param clockToleranceSeconds Clock skew allowed for `exp`, `nbf` and
+     * `iat`
+     * @throws InvalidStatusListTokenError if the token must not be used
+     */
+    getStatusFromIdentifierList(
+        list: FetchedIdentifierList,
+        entry: IdentifierListReference,
+        clockToleranceSeconds = 0,
+    ): StatusCheckResult {
+        try {
+            list.cwt.verifyClaims({
+                uri: entry.uri,
+                skewSeconds: clockToleranceSeconds,
+            });
+        } catch (error: any) {
+            throw new InvalidStatusListTokenError(
+                `Identifier list token rejected: ${error?.message ?? error}`,
+            );
+        }
+        const status = list.identifiers.has(
+            Buffer.from(entry.id).toString("hex"),
+        )
+            ? StatusType.Invalid
+            : StatusType.Valid;
+        return {
+            status,
+            isValid: status === StatusType.Valid,
+            description: this.getStatusDescription(status),
+        };
     }
 
     /**
@@ -422,11 +537,13 @@ export class StatusListVerifierService {
             this.cachedJwts.delete(uri);
             this.cachedCwts.delete(uri);
             this.inflatedLists.delete(uri);
+            this.identifierLists.delete(uri);
             this.tenantsByUri.delete(uri);
         } else {
             this.cachedJwts.clear();
             this.cachedCwts.clear();
             this.inflatedLists.clear();
+            this.identifierLists.clear();
             this.tenantsByUri.clear();
         }
     }
@@ -472,10 +589,12 @@ export class StatusListVerifierService {
         this.cachedJwts.deleteExpired();
         this.cachedCwts.deleteExpired();
         this.inflatedLists.deleteExpired();
+        this.identifierLists.deleteExpired();
         return new Set([
             ...this.cachedJwts.keys(),
             ...this.cachedCwts.keys(),
             ...this.inflatedLists.keys(),
+            ...this.identifierLists.keys(),
         ]);
     }
 
@@ -613,6 +732,111 @@ export class StatusListVerifierService {
         this.recordUse(uri, tenantId);
 
         return token;
+    }
+
+    /**
+     * Get an identifier list token (`application/identifierlist+cwt`,
+     * ETSI TS 119 472-1 EAA-6.2.10.1-10.3) from cache or fetch it, for a
+     * wallet or key attestation. It is fetched with the outbound URL policy,
+     * size limit and timeout of status lists, and cached by its ttl and exp
+     * like them. The caller verifies its signature.
+     *
+     * @param uri The `identifier_list.uri` of the attestation
+     * @param tenantId The tenant whose check needs the list, see
+     * {@link getStatusListJwt}
+     * @throws RevocationListUnavailableError if the list cannot be fetched
+     * @throws InvalidStatusListTokenError if the response is not an
+     * identifier list token or holds more than
+     * {@link IDENTIFIER_LIST_MAX_ENTRIES} identifiers
+     */
+    async getIdentifierList(
+        uri: string,
+        tenantId: string | undefined,
+    ): Promise<FetchedIdentifierList> {
+        const cached = this.identifierLists.get(uri);
+        if (cached) {
+            this.logger.debug(`Using cached identifier list for ${uri}`);
+            this.recordUse(uri, tenantId);
+            return cached;
+        }
+
+        // Concurrent token requests for one list fetch and decode it once.
+        let fetching = this.identifierListFetches.get(uri);
+        if (!fetching) {
+            fetching = this.fetchIdentifierList(uri).finally(() =>
+                this.identifierListFetches.delete(uri),
+            );
+            this.identifierListFetches.set(uri, fetching);
+        }
+        const list = await fetching;
+        this.recordUse(uri, tenantId);
+        return list;
+    }
+
+    /** Fetch, decode and cache an identifier list, see {@link getIdentifierList}. */
+    private async fetchIdentifierList(
+        uri: string,
+    ): Promise<FetchedIdentifierList> {
+        this.logger.debug(`Fetching identifier list from ${uri}`);
+        const response = await this.trustFetch
+            .get(uri, {
+                timeoutMs: STATUS_LIST_TIMEOUT_MS,
+                maxBytes: STATUS_LIST_MAX_BYTES,
+                accept: MdocMediaTypes.IdentifierListCwt,
+            })
+            .catch((error: any) => {
+                throw new RevocationListUnavailableError(
+                    `Failed to fetch identifier list from ${uri}: ${error?.message || error}`,
+                );
+            });
+        // As @owf/mdoc does for mDOCs: a response without a content type is
+        // read, one with another content type is not.
+        const contentType = response.contentType?.toLowerCase();
+        if (
+            contentType &&
+            !contentType.includes(MdocMediaTypes.IdentifierListCwt)
+        ) {
+            throw new InvalidStatusListTokenError(
+                `Identifier list at ${uri} was not served as ${MdocMediaTypes.IdentifierListCwt}`,
+            );
+        }
+        const token = new Uint8Array(response.bytes);
+
+        let cwt: IdentifierListCwt;
+        try {
+            cwt = IdentifierListCwt.fromToken(token);
+        } catch (error: any) {
+            throw new InvalidStatusListTokenError(
+                `Identifier list token cannot be decoded: ${error?.message ?? error}`,
+            );
+        }
+        const listed = cwt.payload.identifierList.identifiers;
+        if (listed.size > IDENTIFIER_LIST_MAX_ENTRIES) {
+            throw new InvalidStatusListTokenError(
+                `Identifier list at ${uri} holds ${listed.size} identifiers, more than ${IDENTIFIER_LIST_MAX_ENTRIES}`,
+            );
+        }
+        const identifiers = new Set<string>();
+        let bytes = tokenBytes(token);
+        for (const id of listed.keys()) {
+            const key = Buffer.from(id).toString("hex");
+            identifiers.add(key);
+            bytes += key.length * 2 + IDENTIFIER_OVERHEAD_BYTES;
+        }
+        const list: FetchedIdentifierList = { token, cwt, identifiers };
+
+        const ttl = cwt.payload.getClaim(StatusListCwtClaimKey.TimeToLive);
+        const exp = cwt.payload.expirationTime;
+        this.identifierLists.set(
+            uri,
+            list,
+            bytes,
+            this.cacheExpiresAt(
+                typeof ttl === "number" ? ttl : undefined,
+                exp ? Math.floor(exp.getTime() / 1000) : undefined,
+            ),
+        );
+        return list;
     }
 
     /**

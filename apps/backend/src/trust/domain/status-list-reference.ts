@@ -77,3 +77,82 @@ export function parseStatusListReference(
     }
     return { uri: entry.uri, idx: entry.idx };
 }
+
+/**
+ * The `identifier_list` reference of a `status` claim: the identifier list
+ * mechanism of ISO/IEC 18013-5 second edition section 12.3.6, adopted for
+ * wallet and key attestations by ETSI TS 119 472-1 EAA-6.2.10.1-02.3, -11
+ * and -16 (as adapted by Implementing Regulation (EU) 2026/1731).
+ */
+export interface IdentifierListReference {
+    /** The URI of the identifier list token. */
+    uri: string;
+    /** The identifier the attestation is listed under once revoked. */
+    id: Uint8Array;
+}
+
+/**
+ * Base64url (RFC 4648 Section 5), or base64 (Section 4), with or without
+ * padding. Both alphabets decode to the same bytes, so neither is mistaken
+ * for the other.
+ */
+const BASE64 = /^[A-Za-z0-9_+/-]+={0,2}$/;
+
+/**
+ * The `identifier_list` reference (uri and id) of a `status` claim.
+ *
+ * EAA-6.2.10.1-11.1 defines the reference in CBOR, `id` being a byte string.
+ * A JSON `status` claim carries it as a base64url string, the way JOSE
+ * encodes bytes (RFC 7515 Section 2) and the Token Status List its `lst`;
+ * no specification fixes the JSON form, so padding and the base64 alphabet
+ * are accepted too. The optional `certificate` is not read: the signer of the list is
+ * checked against the attestation provider's trust list entry instead.
+ *
+ * @param status The `status` claim, `undefined` when the token has none
+ * @returns The reference, or `undefined` if the claim has no
+ * `identifier_list`
+ * @throws MalformedStatusReferenceError if the claim or reference is malformed
+ */
+export function parseIdentifierListReference(
+    status: unknown,
+): IdentifierListReference | undefined {
+    if (status === undefined) {
+        return undefined;
+    }
+    if (!isJsonObject(status) || Object.keys(status).length === 0) {
+        throw new MalformedStatusReferenceError(
+            "The status claim is not a JSON object with a status mechanism",
+        );
+    }
+    const entry = status.identifier_list;
+    if (entry === undefined) {
+        return undefined;
+    }
+    if (!isJsonObject(entry)) {
+        throw new MalformedStatusReferenceError(
+            "The identifier_list claim is not a JSON object",
+        );
+    }
+    if (typeof entry.uri !== "string" || !isAbsoluteUri(entry.uri)) {
+        throw new MalformedStatusReferenceError(
+            "The identifier_list claim has no uri that is an absolute URI",
+        );
+    }
+    let unpadded =
+        typeof entry.id === "string" && BASE64.test(entry.id)
+            ? entry.id
+            : undefined;
+    while (unpadded?.endsWith("=")) {
+        unpadded = unpadded.slice(0, -1);
+    }
+    if (!unpadded || unpadded.length % 4 === 1) {
+        throw new MalformedStatusReferenceError(
+            "The identifier_list claim has no id that is a base64url string",
+        );
+    }
+    // Node decodes both alphabets.
+    return {
+        uri: entry.uri,
+        id: new Uint8Array(Buffer.from(unpadded, "base64url")),
+    };
+}

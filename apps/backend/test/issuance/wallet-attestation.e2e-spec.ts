@@ -6,6 +6,12 @@ import {
 } from "@openid4vc/oauth2";
 import { Openid4vciClient } from "@openid4vc/openid4vci";
 import { Jwk } from "@owf/jose";
+import {
+    CoseKey,
+    IdentifierList,
+    IdentifierListCwt,
+    SignatureAlgorithm,
+} from "@owf/mdoc";
 import { BitsPerStatus, StatusList } from "@owf/token-status-list";
 import { X509Certificate } from "@peculiar/x509";
 import {
@@ -33,6 +39,7 @@ import {
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
 import { StatusListVerifierService } from "../../src/trust/status-list-verifier.service.js";
 import { TrustStoreService } from "../../src/trust/trust-store.service.js";
+import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
 import {
     certificateFailure,
     outsideStates,
@@ -241,6 +248,46 @@ async function createStatusListJwt(
         .sign(signingKey);
 
     return jwt;
+}
+
+/**
+ * Creates an identifier list CWT (ETSI TS 119 472-1 EAA-6.2.10.1-09) for
+ * `uri` that lists `revokedIds`, signed with the certificate's key and with
+ * the certificate in its protected x5chain header.
+ */
+async function createIdentifierListCwt(
+    signingCert: {
+        certificate: X509Certificate;
+        privateKey: CryptoKey;
+    },
+    uri: string,
+    revokedIds: Uint8Array[],
+): Promise<Buffer> {
+    const now = Math.floor(Date.now() / 1000);
+    const token = await new IdentifierListCwt({
+        payload: {
+            uri,
+            issuedAt: new Date(now * 1000),
+            expirationTime: new Date((now + 3600) * 1000),
+            identifierList: IdentifierList.create({ identifiers: revokedIds }),
+        },
+        protectedHeaders: new Map<number, unknown>([
+            [1, SignatureAlgorithm.ES256],
+            [33, [new Uint8Array(signingCert.certificate.rawData)]],
+        ]),
+    }).signAndEncode(
+        {
+            signingKey: CoseKey.fromJwk(
+                (await exportJWK(signingCert.privateKey)) as Record<
+                    string,
+                    unknown
+                >,
+            ),
+            algorithm: SignatureAlgorithm.ES256,
+        },
+        { sign: mdocContext.cose.sign1.sign },
+    );
+    return Buffer.from(token);
 }
 
 /**
@@ -3095,6 +3142,242 @@ describe("Issuance - Wallet Attestation", () => {
             } finally {
                 // Later tests copy the current config; leave no mode behind.
                 await saveConfig(undefined, undefined);
+            }
+        },
+        30000,
+    );
+
+    /**
+     * The identifier list mechanism (ETSI TS 119 472-1 EAA-6.2.10.1-02.3 and
+     * -16): a wallet attestation whose TS3 `client_status` names an
+     * identifier list is revoked when its id is listed. Unavailable lists
+     * follow the status check mode as status lists do.
+     */
+    test.each<{
+        name: string;
+        mode: "strict" | "best_effort";
+        list: "valid" | "revoked" | "unavailable";
+        accepted: boolean;
+    }>([
+        {
+            name: "accepts an attestation whose id is not listed in strict mode",
+            mode: "strict",
+            list: "valid",
+            accepted: true,
+        },
+        {
+            name: "rejects an attestation whose id is listed in strict mode",
+            mode: "strict",
+            list: "revoked",
+            accepted: false,
+        },
+        {
+            name: "rejects when the identifier list cannot be fetched in strict mode",
+            mode: "strict",
+            list: "unavailable",
+            accepted: false,
+        },
+        {
+            name: "accepts when the identifier list cannot be fetched in best_effort mode",
+            mode: "best_effort",
+            list: "unavailable",
+            accepted: true,
+        },
+    ])(
+        "identifier list: $name",
+        async ({ mode, list, accepted }) => {
+            const trustListPath = "/wallet-providers-identifier-list";
+            const identifierListUrl = "http://localhost:8787/identifier-list";
+            const revokedId = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+            const otherId = new Uint8Array([1, 2, 3, 4]);
+            const trustListRef = {
+                url: `http://localhost:8787${trustListPath}`,
+                verifierX509Der:
+                    trustListSigningCert.certificate.toString("base64"),
+            };
+
+            const currentConfig = await request(app.getHttpServer())
+                .get("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            const saveConfig = (statusCheckMode: string | null) =>
+                request(app.getHttpServer())
+                    .post("/issuer/config")
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send({
+                        ...currentConfig.body,
+                        walletAttestationRequired: true,
+                        walletProviderTrustLists: [trustListRef],
+                        walletAttestationStatusCheckMode: statusCheckMode,
+                        authorizationServers:
+                            currentConfig.body.authorizationServers.map(
+                                ({
+                                    walletAttestationStatusCheckMode: _mode,
+                                    ...rest
+                                }: {
+                                    type: string;
+                                    walletAttestationStatusCheckMode?: string;
+                                }) => ({
+                                    ...rest,
+                                    ...(rest.type === "built-in"
+                                        ? {
+                                              walletAttestationRequired: true,
+                                              walletProviderTrustLists: [
+                                                  trustListRef,
+                                              ],
+                                          }
+                                        : {}),
+                                }),
+                            ),
+                    } as IssuanceDto)
+                    .expect(201);
+
+            await saveConfig(mode);
+            try {
+                nock("http://localhost:8787")
+                    .get(trustListPath)
+                    .reply(
+                        200,
+                        await createMockTrustListJwt(
+                            trustListSigningCert,
+                            walletProviderCert.certificate,
+                            "http://uri.etsi.org/19602/SvcType/WalletSolution",
+                            revocationCert.certificate,
+                        ),
+                        { "Content-Type": "application/jwt" },
+                    );
+                const identifierListNock =
+                    list === "unavailable"
+                        ? nock("http://localhost:8787")
+                              .get("/identifier-list")
+                              .reply(500, "Service Unavailable")
+                        : nock("http://localhost:8787")
+                              .get("/identifier-list")
+                              .matchHeader(
+                                  "accept",
+                                  "application/identifierlist+cwt",
+                              )
+                              .reply(
+                                  200,
+                                  await createIdentifierListCwt(
+                                      revocationCert,
+                                      identifierListUrl,
+                                      [revokedId],
+                                  ),
+                                  {
+                                      "Content-Type":
+                                          "application/identifierlist+cwt",
+                                  },
+                              );
+
+                const offerResponse = await request(app.getHttpServer())
+                    .post("/issuer/offer")
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send({
+                        response_type: "uri",
+                        credentialConfigurationIds: ["pid-no-key"],
+                        flow: "pre_authorized_code",
+                    })
+                    .expect(201);
+
+                const holderKeyPair = await generateKeyPair("ES256", {
+                    extractable: true,
+                });
+                const holderPrivateKeyJwk = await exportJWK(
+                    holderKeyPair.privateKey,
+                );
+                const holderPublicKeyJwk = await exportJWK(
+                    holderKeyPair.publicKey,
+                );
+                holderPublicKeyJwk.alg = "ES256";
+                holderPublicKeyJwk.use = "sig";
+
+                const client = new Openid4vciClient({
+                    callbacks: {
+                        ...callbacks,
+                        clientAuthentication: clientAuthenticationAnonymous(),
+                        signJws: getSignJwsCallback([
+                            holderPrivateKeyJwk as Jwk,
+                        ]),
+                    },
+                });
+                const credentialOffer = await client.resolveCredentialOffer(
+                    offerResponse.body.uri,
+                );
+                const issuerMetadata = await client.resolveIssuerMetadata(
+                    credentialOffer.credential_issuer,
+                );
+                const authServerUrl =
+                    issuerMetadata.authorizationServers?.[0]?.issuer ||
+                    credentialOffer.credential_issuer;
+
+                const clientAttestationJwt = await createWalletAttestationJwt({
+                    walletProviderCert: walletProviderCert.certificate,
+                    walletProviderKey: walletProviderCert.privateKey,
+                    holderPublicKey: holderPublicKeyJwk as Jwk,
+                    authorizationServer: authServerUrl,
+                    claims: {
+                        client_status: {
+                            status: {
+                                identifier_list: {
+                                    uri: identifierListUrl,
+                                    id: Buffer.from(
+                                        list === "revoked"
+                                            ? revokedId
+                                            : otherId,
+                                    ).toString("base64url"),
+                                },
+                            },
+                        },
+                    },
+                });
+
+                const clientWithAttestation = new Openid4vciClient({
+                    callbacks: {
+                        ...callbacks,
+                        clientAuthentication:
+                            clientAuthenticationClientAttestationJwt({
+                                clientAttestationJwt,
+                                callbacks: {
+                                    signJws: getSignJwsCallback([
+                                        holderPrivateKeyJwk as Jwk,
+                                    ]),
+                                    generateRandom: callbacks.generateRandom,
+                                },
+                            }),
+                        signJws: getSignJwsCallback([
+                            holderPrivateKeyJwk as Jwk,
+                        ]),
+                    },
+                });
+
+                const tokenRequest =
+                    clientWithAttestation.retrievePreAuthorizedCodeAccessTokenFromOffer(
+                        { credentialOffer, issuerMetadata },
+                    );
+                if (accepted) {
+                    const tokenResult = await tokenRequest;
+                    expect(
+                        tokenResult.accessTokenResponse.access_token,
+                    ).toBeDefined();
+                } else {
+                    await expect(tokenRequest).rejects.toMatchObject({
+                        response: { status: 401 },
+                        errorResponse: {
+                            error: "invalid_client",
+                            error_description:
+                                list === "revoked"
+                                    ? "Wallet attestation is not valid: Invalid/Revoked"
+                                    : "Wallet attestation status check failed",
+                        },
+                    });
+                }
+                expect(identifierListNock.isDone()).toBe(true);
+            } finally {
+                await saveConfig(null);
             }
         },
         30000,
