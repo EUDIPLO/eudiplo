@@ -41,7 +41,7 @@
     @if (readOnly) {
       <app-read-only-notice subject="the publication target" [roles]="writeRoles" />
     }
-    <p class="target-state" role="status">
+    <output class="target-state">
       <mat-icon aria-hidden="true">{{ stored ? 'cloud_done' : 'cloud_off' }}</mat-icon>
       @if (stored) {
         <span>
@@ -59,7 +59,7 @@
           }
         </span>
       }
-    </p>
+    </output>
     @if (stored && failedPushes.count) {
       <p class="target-state warning" role="alert">
         <mat-icon aria-hidden="true">error</mat-icon>
@@ -146,9 +146,10 @@
         <div class="section-intro">
           <h2 id="credentials-heading">Credentials</h2>
           <p>
-            An access key that may write the objects. The secret is never shown again once stored.
-            It may also be a secret reference such as <code>{{ referenceExample }}</code> while the
-            instance has a secret policy.
+            An access key that may write the objects. Enter its secret here, or choose
+            <strong>Use a secret</strong> to take it from a secret of this tenant. An entered value
+            may also name a secret of the instance's secret policy, such as
+            <code>{{ referenceExample }}</code>.
           </p>
         </div>
         <mat-card appearance="outlined">
@@ -158,22 +159,32 @@
               <input matInput formControlName="accessKeyId" autocomplete="off" />
               <mat-error>{{ error('accessKeyId') }}</mat-error>
             </mat-form-field>
-            <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>Secret access key</mat-label>
-              <input
-                matInput
-                formControlName="secretAccessKey"
-                [type]="secretIsReference ? 'text' : 'password'"
-                autocomplete="new-password"
-              />
-              <mat-icon matSuffix aria-hidden="true">lock</mat-icon>
-              @if (storedSecretKept) {
-                <mat-hint>Stored. Leave empty to keep it, or enter a new one.</mat-hint>
-              } @else if (secretIsReference) {
-                <mat-hint>A secret reference, resolved when tokens are pushed.</mat-hint>
-              }
-              <mat-error>{{ error('secretAccessKey') }}</mat-error>
-            </mat-form-field>
+            <app-api-key-value-fields
+              [valueSource]="secretSourceControl"
+              [headerValue]="form.controls.secretAccessKey"
+              [valueType]="secretIsReference ? 'text' : 'password'"
+              [secretRef]="secretRefControl"
+              [loadedStoredValue]="storedSecretKept"
+              [valueRequired]="!storedSecretKept"
+              [secrets]="secretPicker.secrets"
+              [secretsLoading]="secretPicker.loading"
+              [secretsError]="secretPicker.error"
+              [options]="secretPicker.options"
+              [unlisted]="secretPicker.unlisted(secretRefControl.value)"
+              [chosen]="secretPicker.chosen(secretRefControl.value)"
+              [headerValueError]="error('secretAccessKey')"
+              [secretRefError]="secretRefError"
+              [fieldLabel]="secretPicker.fieldLabel"
+              [field]="secretPicker.fieldName"
+              valueLabel="Secret access key"
+              valueHint="Stored encrypted and never shown again; a secret reference is shown as written."
+              keptHint="Stored. Leave empty to keep it; enter it again for another endpoint or bucket."
+              sourceLabel="How the secret access key is given"
+              [secretHint]="secretHint"
+              idPlaceholder="status-bucket-secret"
+              (retry)="secretPicker.load()"
+              (createOpened)="secretPicker.creating = true"
+            />
           </mat-card-content>
         </mat-card>
       </section>

@@ -3,6 +3,7 @@ import {
   ChangeDetectorRef,
   Component,
   ElementRef,
+  HostListener,
   inject,
   Injector,
   OnInit,
@@ -11,6 +12,7 @@ import {
 import {
   type AbstractControl,
   FormBuilder,
+  type FormControl,
   ReactiveFormsModule,
   type ValidationErrors,
   Validators,
@@ -29,6 +31,7 @@ import { parseSecretReference } from '@eudiplo/config-format/config-values.js';
 import type { StatusListPublicationTargetDto, StatusListResponseDto } from '@eudiplo/sdk-core';
 import importTenantSchema from '../../../../../../schemas/ImportTenantDto.schema.json';
 
+import { ApiKeyValueFieldsComponent } from '../../common/api-key-value-fields.component';
 import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
@@ -41,6 +44,8 @@ import { JwtService } from '../../services/jwt.service';
 import { ISSUANCE_WRITE_ROLES } from '../../services/resource-roles';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { StatusListManagementService } from '../../status-list-management/status-list-management.service';
+import { urlOrigin } from '../../secrets/secret-form';
+import { SecretPicker } from '../../secrets/secret-picker';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
@@ -100,11 +105,6 @@ function keyPrefix(control: AbstractControl): ValidationErrors | null {
   return value.split('/').some((part) => /^\.+$/.test(part)) ? { prefix: true } : null;
 }
 
-/** A secret reference such as `${vault:kv/…#secret}`, which the backend shows as written. */
-function isSecretReference(value: string | null | undefined): boolean {
-  return !!value && parseSecretReference(value)?.ok === true;
-}
-
 /**
  * The tenant's status list publication target: the S3-compatible bucket EUDIPLO pushes every
  * signed status list token to, so verifiers can fetch them without this instance. One page
@@ -129,6 +129,7 @@ function isSecretReference(value: string | null | undefined): boolean {
     LoadErrorComponent,
     ReadOnlyNoticeComponent,
     RoleLockDirective,
+    ApiKeyValueFieldsComponent,
   ],
   templateUrl: './status-list-publication.component.html',
   styleUrl: './status-list-publication.component.scss',
@@ -163,9 +164,18 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
     forcePathStyle: [false],
     accessKeyId: ['', [Validators.required, Validators.pattern(/\S/)]],
     secretAccessKey: ['', [(control: AbstractControl) => this.secretRequired(control)]],
+    /** Whether the secret access key is entered here or names a secret of the tenant. */
+    secretSource: ['value' as 'value' | 'secret'],
+    secretRef: ['', [(control: AbstractControl) => this.secretRefErrors(control)]],
     publicBaseUrl: ['', [publicBaseUrl]],
   });
 
+  /** The tenant's secrets the secret access key may name. */
+  readonly secretPicker = new SecretPicker(
+    () => 'Tenant:statusListPublication.secretAccessKey',
+    () => this.revalidateSecretRef(),
+    () => this.cdr.markForCheck()
+  );
   isLoading = true;
   isSaving = false;
   loadError = '';
@@ -211,8 +221,33 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
     return this.stored?.secretAccessKey === REDACTED && !this.storedSecretKept;
   }
 
+  /** A secret reference holds no secret, so the field shows it as written. */
   get secretIsReference(): boolean {
-    return isSecretReference(this.form.controls.secretAccessKey.value);
+    const value = this.form.controls.secretAccessKey.value;
+    return !!value && parseSecretReference(value)?.ok === true;
+  }
+
+  get secretSourceControl(): FormControl<'value' | 'secret'> {
+    return this.form.controls.secretSource;
+  }
+
+  get secretRefControl(): FormControl<string> {
+    return this.form.controls.secretRef;
+  }
+
+  get secretRefError(): string {
+    return fieldErrorMessage(
+      this.secretRefControl,
+      SecretPicker.errorMessage(this.secretRefControl)
+    );
+  }
+
+  /** The secret is sent to the origin of the endpoint. */
+  get secretHint(): string {
+    const origin = urlOrigin(this.form.controls.endpoint.value);
+    return origin
+      ? `Sent to ${origin}, the origin of the endpoint: the secret must allow it.`
+      : 'Sent to the origin of the endpoint: the secret must allow it.';
   }
 
   readonly publicBaseUrlLockReason = `${missingRoleReason(TENANT_ADMIN)}: the URL decides which server answers for the status of new credentials.`;
@@ -244,13 +279,26 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
   }
 
   ngOnInit(): void {
-    this.form.controls.endpoint.valueChanges.subscribe(() =>
-      this.form.controls.secretAccessKey.updateValueAndValidity({ emitEvent: false })
+    const { endpoint, bucket, secretAccessKey, secretSource } = this.form.controls;
+    endpoint.valueChanges.subscribe(() => {
+      secretAccessKey.updateValueAndValidity({ emitEvent: false });
+      this.revalidateSecretRef();
+    });
+    bucket.valueChanges.subscribe(() =>
+      secretAccessKey.updateValueAndValidity({ emitEvent: false })
     );
-    this.form.controls.bucket.valueChanges.subscribe(() =>
-      this.form.controls.secretAccessKey.updateValueAndValidity({ emitEvent: false })
-    );
+    secretSource.valueChanges.subscribe(() => {
+      secretAccessKey.updateValueAndValidity({ emitEvent: false });
+      this.revalidateSecretRef();
+    });
+    if (!this.readOnly) this.secretPicker.init();
     void this.load();
+  }
+
+  /** Back from creating a secret in another tab, the list loads again. */
+  @HostListener('window:focus')
+  onWindowFocus(): void {
+    this.secretPicker.returned();
   }
 
   hasUnsavedChanges(): boolean {
@@ -300,7 +348,10 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
             name: 'Storage',
             controls: [controls.endpoint, controls.region, controls.bucket, controls.prefix],
           },
-          { name: 'Credentials', controls: [controls.accessKeyId, controls.secretAccessKey] },
+          {
+            name: 'Credentials',
+            controls: [controls.accessKeyId, controls.secretAccessKey, controls.secretRef],
+          },
           { name: 'Public URL', controls: [controls.publicBaseUrl] },
         ],
       });
@@ -315,7 +366,12 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
     } catch (error) {
       openErrorSnackBar(
         this.snackBar,
-        showIssuesAtFields(this.form, error, 'Failed to save the publication target')
+        showIssuesAtFields(this.form, error, 'Failed to save the publication target', (path) =>
+          // With a secret, an issue of the secret access key belongs under the secret's field.
+          path.startsWith('secretAccessKey') && this.secretSourceControl.value === 'secret'
+            ? 'secretRef'
+            : path
+        )
       );
       return;
     } finally {
@@ -392,9 +448,26 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
   /** Empty keeps the stored secret while it can be kept; otherwise one is needed. */
   private secretRequired(control: AbstractControl): ValidationErrors | null {
     const value = (control.value as string | null) ?? '';
-    if (value) return null;
+    if (value || control.parent?.get('secretSource')?.value === 'secret') return null;
     // The form is built before `stored` is set; the first patch validates again.
     return this.stored && this.storedSecretKept ? null : { required: true };
+  }
+
+  /** A named secret must exist, be meant for this field and allow the endpoint's origin. */
+  private secretRefErrors(control: AbstractControl): ValidationErrors | null {
+    const form = control.parent;
+    if (form?.get('secretSource')?.value !== 'secret') return null;
+    return this.secretPicker.errors(
+      `${control.value ?? ''}`,
+      `${form.get('endpoint')?.value ?? ''}`
+    );
+  }
+
+  private revalidateSecretRef(): void {
+    const ref = this.form.controls.secretRef;
+    ref.updateValueAndValidity({ emitEvent: false });
+    if (ref.hasError('refused') && ref.value) ref.markAsTouched();
+    this.cdr.markForCheck();
   }
 
   /** The request body: what the form holds, the stored secret kept by `<redacted>`. */
@@ -406,7 +479,10 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
       region: value.region.trim(),
       bucket: value.bucket.trim(),
       accessKeyId: value.accessKeyId.trim(),
-      secretAccessKey: value.secretAccessKey || REDACTED,
+      secretAccessKey:
+        value.secretSource === 'secret'
+          ? { secretRef: value.secretRef.trim() }
+          : value.secretAccessKey || REDACTED,
     };
     if (value.prefix) target.prefix = value.prefix;
     if (value.forcePathStyle) target.forcePathStyle = true;
@@ -427,12 +503,15 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
       forcePathStyle: stored?.forcePathStyle ?? false,
       accessKeyId: stored?.accessKeyId ?? '',
       // A redacted secret stays empty, which keeps it; a reference is shown as written.
-      secretAccessKey: secret && secret !== REDACTED ? secret : '',
+      secretAccessKey: typeof secret === 'string' && secret !== REDACTED ? secret : '',
+      secretSource: typeof secret === 'object' ? 'secret' : 'value',
+      secretRef: typeof secret === 'object' ? secret.secretRef : '',
       publicBaseUrl: stored?.publicBaseUrl ?? '',
     });
     this.applyLocks();
     this.form.controls.secretAccessKey.updateValueAndValidity({ emitEvent: false });
-    this.cdr.markForCheck();
+    // Shows on load when the secrets, loaded first, refuse the stored one.
+    this.revalidateSecretRef();
   }
 
   /** Disables the fields the caller may not change; their stored values are still sent. */

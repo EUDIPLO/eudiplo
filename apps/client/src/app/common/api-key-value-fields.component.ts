@@ -59,7 +59,7 @@ import { fromFormQueryParams } from './return-to-form';
         <input
           matInput
           [formControl]="headerValue"
-          type="password"
+          [type]="valueType"
           autocomplete="new-password"
           placeholder="secret-value"
         />
@@ -172,6 +172,8 @@ export class ApiKeyValueFieldsComponent {
   @Input({ required: true }) valueSource!: FormControl<AuthFormValue['authValueSource']>;
   /** The value field; without it, the value choice has no field, only {@link valueHint}. */
   @Input() headerValue: FormControl<string | null> | undefined;
+  /** `text` shows the value, such as a secret reference, which holds no secret itself. */
+  @Input() valueType: 'password' | 'text' = 'password';
   @Input({ required: true }) secretRef!: FormControl<string>;
   /** Whether the loaded endpoint has a stored value, which the empty field keeps. */
   @Input() loadedStoredValue = false;

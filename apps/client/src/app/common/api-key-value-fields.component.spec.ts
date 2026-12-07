@@ -25,6 +25,7 @@ const crm = {
     <app-api-key-value-fields
       [valueSource]="valueSource"
       [headerValue]="headerValue"
+      [valueType]="valueType"
       [secretRef]="secretRef"
       [secrets]="secrets"
       [secretsLoading]="secretsLoading"
@@ -54,6 +55,7 @@ class HostComponent {
   secretsError = '';
   options: Secret[] = [];
   unlisted: { id: string; reason: string } | undefined;
+  valueType: 'password' | 'text' = 'password';
   valueLabel = 'Header value';
   valueRequired = false;
   valueHint = 'Stored encrypted. It is never shown again.';
@@ -140,6 +142,20 @@ describe('ApiKeyValueFieldsComponent', () => {
 
     expect(page.querySelector('mat-label')?.textContent?.trim()).toBe('Header Value');
     expect(page.querySelector('input[type="password"]')).not.toBeNull();
+  });
+
+  it('shows the value as text when the form asks, such as for a secret reference', () => {
+    const { page } = render({
+      valueSource: new FormControl<AuthFormValue['authValueSource']>('value', {
+        nonNullable: true,
+      }),
+      valueType: 'text',
+    });
+
+    expect(page.querySelector('input[type="password"]')).toBeNull();
+    expect(page.querySelector('input[autocomplete="new-password"]')?.getAttribute('type')).toBe(
+      'text'
+    );
   });
 
   it('marks the value as required only when the form says so', () => {

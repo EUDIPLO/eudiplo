@@ -26,6 +26,17 @@ const stored: StatusListPublicationTargetDto = {
   secretAccessKey: '<redacted>',
 };
 
+/** Secrets of the tenant: one for the bucket's origin, one for another origin. */
+const bucketSecret = {
+  id: 'bucket-key',
+  source: { type: 'stored' },
+  uses: ['Tenant:statusListPublication.secretAccessKey'],
+  destinations: ['https://s3.example.com'],
+  allowAnyDestination: false,
+};
+const otherSecret = { ...bucketSecret, id: 'other-key', destinations: ['https://other.example'] };
+const secrets = [bucketSecret, otherSecret];
+
 /** A list served by this instance: one URI for both formats. */
 const pushed = { pending: false, attempts: 0 };
 const ownList = {
@@ -58,7 +69,12 @@ describe('StatusListPublicationComponent', () => {
   }
 
   function input(element: HTMLElement, name: string): HTMLInputElement {
-    return element.querySelector<HTMLInputElement>(`input[formcontrolname="${name}"]`)!;
+    // The shared secret fields bind the value with [formControl].
+    const selector =
+      name === 'secretAccessKey'
+        ? 'app-api-key-value-fields input[autocomplete="new-password"]'
+        : `input[formcontrolname="${name}"]`;
+    return element.querySelector<HTMLInputElement>(selector)!;
   }
 
   function type(element: HTMLElement, name: string, value: string): void {
@@ -80,6 +96,7 @@ describe('StatusListPublicationComponent', () => {
     responses = {
       'GET /api/status-list-config/publication': 'empty',
       'GET /api/status-lists': { status: 200, body: [ownList] },
+      'GET /api/secrets': { status: 200, body: secrets },
     };
     requests = [];
     bodies = {};
@@ -198,8 +215,11 @@ describe('StatusListPublicationComponent', () => {
       body: { ...stored, secretAccessKey: reference },
     };
     const element = await render();
-    expect(input(element, 'secretAccessKey').value).toBe(reference);
-    expect(input(element, 'secretAccessKey').type).toBe('text');
+    const field = element.querySelector<HTMLInputElement>(
+      'app-api-key-value-fields input[autocomplete="new-password"]'
+    )!;
+    expect(field.value).toBe(reference);
+    expect(field.type).toBe('text');
 
     type(element, 'endpoint', 'https://minio.example.com');
     responses['PUT /api/status-list-config/publication'] = { status: 200, body: stored };
@@ -524,5 +544,216 @@ describe('StatusListPublicationComponent', () => {
 
     expect(element.textContent).toContain('No publication target.');
     expect(element.textContent).not.toContain('Fill in the form');
+  });
+
+  /** Chooses "Use a secret" and picks the secret with this ID from the select. */
+  async function useSecret(element: HTMLElement, id: string): Promise<void> {
+    const radio = [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(
+      (r) => r.value === 'secret'
+    )!;
+    radio.click();
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.secrets).toBeDefined());
+    fixture.componentInstance.secretRefControl.setValue(id);
+    fixture.componentInstance.secretRefControl.markAsDirty();
+    fixture.detectChanges();
+  }
+
+  it('names a secret of the tenant instead of a value', async () => {
+    responses['GET /api/status-list-config/publication'] = { status: 200, body: stored };
+    const element = await render();
+
+    await useSecret(element, 'bucket-key');
+    responses['PUT /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'bucket-key' } },
+    };
+    await submit(element);
+
+    expect(bodies['PUT /api/status-list-config/publication']).toMatchObject({
+      secretAccessKey: { secretRef: 'bucket-key' },
+    });
+    expect(fixture.componentInstance.secretSourceControl.value).toBe('secret');
+    expect(fixture.componentInstance.hasUnsavedChanges()).toBe(false);
+  });
+
+  it('refuses a secret that may not be sent to the endpoint', async () => {
+    responses['GET /api/status-list-config/publication'] = { status: 200, body: stored };
+    const element = await render();
+
+    await useSecret(element, 'other-key');
+
+    expect(await submit(element)).toBe('Check the highlighted fields in Credentials.');
+    expect(element.textContent).toContain(
+      'Secret "other-key" may be sent only to https://other.example, not to https://s3.example.com.'
+    );
+    expect(requests).not.toContain('PUT /api/status-list-config/publication');
+  });
+
+  it('shows a stored secret of the tenant as the chosen secret', async () => {
+    responses['GET /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'bucket-key' } },
+    };
+    const element = await render();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.secrets).toBeDefined());
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.secretSourceControl.value).toBe('secret');
+    expect(fixture.componentInstance.secretRefControl.value).toBe('bucket-key');
+    expect(element.textContent).toContain('Sent to https://s3.example.com');
+    expect(fixture.componentInstance.hasUnsavedChanges()).toBe(false);
+  });
+
+  /** The free-text Secret ID input, shown when the secrets are not listed. */
+  function secretIdInput(element: HTMLElement): HTMLInputElement {
+    return element.querySelector<HTMLInputElement>(
+      'app-api-key-value-fields input[placeholder="status-bucket-secret"]'
+    )!;
+  }
+
+  function chooseSource(element: HTMLElement, source: 'value' | 'secret'): void {
+    [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+      .find((radio) => radio.value === source)!
+      .click();
+    fixture.detectChanges();
+  }
+
+  it('asks for a value after switching from a stored secret to Enter a value', async () => {
+    responses['GET /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'bucket-key' } },
+    };
+    const element = await render();
+
+    chooseSource(element, 'value');
+    expect(await submit(element)).toBe('Check the highlighted fields in Credentials.');
+    expect(requests).not.toContain('PUT /api/status-list-config/publication');
+
+    type(element, 'secretAccessKey', 'n3w-s3cret');
+    responses['PUT /api/status-list-config/publication'] = { status: 200, body: stored };
+    await submit(element);
+    expect(bodies['PUT /api/status-list-config/publication']).toMatchObject({
+      secretAccessKey: 'n3w-s3cret',
+    });
+  });
+
+  it('shows a reader the named secret in a disabled field without listing secrets', async () => {
+    grantRoles(['issuance:read']);
+    responses['GET /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'bucket-key' } },
+    };
+    const element = await render();
+
+    expect(secretIdInput(element).value).toBe('bucket-key');
+    expect(secretIdInput(element).disabled).toBe(true);
+    expect(requests).not.toContain('GET /api/secrets');
+  });
+
+  it('takes the secret ID as text from a caller who may not list secrets', async () => {
+    grantRoles(['issuance:manage']);
+    responses['GET /api/status-list-config/publication'] = { status: 200, body: stored };
+    const element = await render();
+
+    chooseSource(element, 'secret');
+    const field = secretIdInput(element);
+    field.value = 'bucket-key';
+    field.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    responses['PUT /api/status-list-config/publication'] = { status: 200, body: stored };
+    await submit(element);
+
+    expect(bodies['PUT /api/status-list-config/publication']).toMatchObject({
+      secretAccessKey: { secretRef: 'bucket-key' },
+    });
+    expect(requests).not.toContain('GET /api/secrets');
+  });
+
+  it('says when the secrets cannot be listed and offers Retry', async () => {
+    responses['GET /api/secrets'] = {
+      status: 500,
+      body: { statusCode: 500, message: 'Secret store unavailable' },
+    };
+    responses['GET /api/status-list-config/publication'] = { status: 200, body: stored };
+    const element = await render();
+    await vi.waitFor(() =>
+      expect(fixture.componentInstance.secretPicker.error).toContain('Secret store unavailable')
+    );
+
+    chooseSource(element, 'secret');
+
+    expect(element.textContent).toContain('Secret store unavailable');
+    expect(button(element, 'Retry')).toBeTruthy();
+  });
+
+  it('puts a refusal of the named secret under the secret field', async () => {
+    responses['GET /api/status-list-config/publication'] = { status: 200, body: stored };
+    const element = await render();
+    await useSecret(element, 'bucket-key');
+    responses['PUT /api/status-list-config/publication'] = {
+      status: 400,
+      body: {
+        statusCode: 400,
+        message: 'Validation failed',
+        errors: [{ path: ['secretAccessKey'], message: 'the secret was deleted meanwhile' }],
+      },
+    };
+
+    expect(await submit(element)).toContain('Check the highlighted fields.');
+    expect(fixture.componentInstance.secretRefError).toBe('the secret was deleted meanwhile');
+    expect(element.textContent).toContain('the secret was deleted meanwhile');
+  });
+
+  it('shows a failed list of secrets without any interaction', async () => {
+    responses['GET /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'bucket-key' } },
+    };
+    responses['GET /api/secrets'] = {
+      status: 500,
+      body: { statusCode: 500, message: 'Secret store unavailable' },
+    };
+    const element = await render();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.error).not.toBe(''));
+    fixture.detectChanges();
+
+    expect(element.textContent).toContain('Secret store unavailable');
+
+    // Retry loads them again.
+    responses['GET /api/secrets'] = { status: 200, body: secrets };
+    button(element, 'Retry').click();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.secrets).toBeDefined());
+    fixture.detectChanges();
+    expect(element.textContent).not.toContain('Secret store unavailable');
+  });
+
+  it('loads the secrets again when the user returns from creating one', async () => {
+    const element = await render();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.secrets).toBeDefined());
+    const listed = () => requests.filter((r) => r === 'GET /api/secrets').length;
+    expect(listed()).toBe(1);
+
+    window.dispatchEvent(new Event('focus'));
+    expect(listed()).toBe(1);
+
+    fixture.componentInstance.secretPicker.creating = true;
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(listed()).toBe(2));
+    expect(element).toBeTruthy();
+  });
+
+  it('says on load when a stored secret does not allow the endpoint', async () => {
+    responses['GET /api/status-list-config/publication'] = {
+      status: 200,
+      body: { ...stored, secretAccessKey: { secretRef: 'other-key' } },
+    };
+    const element = await render();
+    await vi.waitFor(() => expect(fixture.componentInstance.secretPicker.secrets).toBeDefined());
+    fixture.detectChanges();
+
+    expect(element.textContent).toContain(
+      'Secret "other-key" may be sent only to https://other.example, not to https://s3.example.com.'
+    );
   });
 });
