@@ -87,6 +87,16 @@
     },
     {
         "kind": "directory",
+        "subfolder": "secrets",
+        "resourceType": "secret",
+        "schemaFile": "SecretConfigFile.schema.json",
+        "fileMatch": [
+            "/assets/config/*/secrets/*.json",
+            "/apps/backend/test/fixtures/*/secrets/*.json"
+        ]
+    },
+    {
+        "kind": "directory",
         "subfolder": "webhook-endpoints",
         "resourceType": "webhook endpoint",
         "schemaFile": "WebhookEndpointConfigFile.schema.json",

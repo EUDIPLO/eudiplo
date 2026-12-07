@@ -37,6 +37,7 @@ const OWNERSHIP_READ_ROLES: Record<ConfigResourceKind, Role[]> = {
   FederationTrustAnchor: ['tenant:admin', 'issuance:manage', 'presentation:manage'],
   IssuancePolicy: ['tenant:admin', 'issuance:manage'],
   StatusList: ['tenant:admin', 'issuance:manage'],
+  Secret: ['tenant:admin', 'secrets:manage'],
 };
 
 export interface ConfigResourceMetadata extends ConfigResourceOwnership {

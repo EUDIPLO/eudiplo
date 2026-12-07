@@ -1,5 +1,19 @@
-import { Directive, ElementRef, inject, Injector, type OnInit, ViewChild } from '@angular/core';
-import { FormControl, FormGroup, Validators } from '@angular/forms';
+import {
+  Directive,
+  ElementRef,
+  HostListener,
+  inject,
+  Injector,
+  type OnInit,
+  ViewChild,
+} from '@angular/core';
+import {
+  type AbstractControl,
+  FormControl,
+  FormGroup,
+  type ValidationErrors,
+  Validators,
+} from '@angular/forms';
 import type { WebhookEndpointEntity } from '@eudiplo/sdk-core';
 import type { MatDialog } from '@angular/material/dialog';
 import type { MatSnackBar } from '@angular/material/snack-bar';
@@ -17,8 +31,11 @@ import {
   authControlPath,
   buildAuthConfig,
   clearAuthFieldIssuesOnTypeChange,
+  type LooseAuth,
   toAuthFormValue,
 } from './auth-display.util';
+import type { Secret, SecretField } from '../secrets/secret-form';
+import { SecretPicker } from '../secrets/secret-picker';
 import type { PageWithUnsavedChanges } from '../services/unsaved-changes.service';
 import { focusAfterRenderIfLost } from './focus-if-lost.util';
 import { jsonViewUnavailableReason } from './json-view';
@@ -63,7 +80,17 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
     url: new FormControl('', [Validators.required, httpUrlValidator]),
     authType: new FormControl<AuthFormValue['authType']>('none', [Validators.required]),
     authHeaderName: new FormControl(''),
-    authHeaderValue: new FormControl(''),
+    authHeaderValue: new FormControl('', [
+      (control: AbstractControl): ValidationErrors | null =>
+        this.form && this.usesApiKey('value') && !control.value ? { required: true } : null,
+    ]),
+    authValueSource: new FormControl<AuthFormValue['authValueSource']>('value', {
+      nonNullable: true,
+    }),
+    authSecretRef: new FormControl('', {
+      nonNullable: true,
+      validators: [(control: AbstractControl) => this.secretRefErrors(control.value as string)],
+    }),
     /** Only shown for webhook endpoints; empty means the default events. */
     events: new FormControl<NonNullable<WebhookEvents>>([], { nonNullable: true }),
   });
@@ -87,6 +114,44 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   protected abstract readonly jsonSchema: SchemaValidation;
   /** Whether the endpoint chooses the events it receives (webhook endpoints). */
   protected readonly choosesEvents: boolean = false;
+  /** The field whose secrets this endpoint may name as its API key. */
+  abstract readonly secretField: SecretField;
+
+  /** The tenant's secrets the API key may name. */
+  readonly secretPicker = new SecretPicker(
+    () => this.secretField,
+    () => {
+      const control = this.form.controls.authSecretRef;
+      control.updateValueAndValidity({ emitEvent: false });
+      // A loaded endpoint whose secret is refused says so before Save.
+      if (control.hasError('refused')) control.markAsTouched();
+    }
+  );
+  /** Whether the loaded endpoint has a stored API key value, which an empty field keeps. */
+  loadedStoredValue = false;
+  /** Whether the caller may list the tenant's secrets; without it, the form takes an ID. */
+  get canListSecrets(): boolean {
+    return this.secretPicker.canList;
+  }
+  /** The tenant's secrets, once loaded; undefined while they load or could not be loaded. */
+  get secrets(): Secret[] | undefined {
+    return this.secretPicker.secrets;
+  }
+  /** While the secrets load. */
+  get secretsLoading(): boolean {
+    return this.secretPicker.loading;
+  }
+  /** Set when the secrets could not be loaded; the form then takes the ID as text. */
+  get secretsError(): string {
+    return this.secretPicker.error;
+  }
+  /** Set when the user opened the secret create page in a new tab; returning reloads the list. */
+  get creatingSecret(): boolean {
+    return this.secretPicker.creating;
+  }
+  set creatingSecret(creating: boolean) {
+    this.secretPicker.creating = creating;
+  }
 
   /** Holds the fields; Save focuses the first invalid one. */
   @ViewChild('formElement', { read: ElementRef })
@@ -104,9 +169,19 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
     private readonly dialog: MatDialog
   ) {
     clearAuthFieldIssuesOnTypeChange(this.form);
+    // Whether a secret may be sent to the URL depends on the URL; say so as soon as it is not.
+    const secretRef = this.form.controls.authSecretRef;
+    this.form.controls.url.valueChanges.subscribe(() => {
+      secretRef.updateValueAndValidity({ emitEvent: false });
+      if (secretRef.hasError('refused')) secretRef.markAsTouched();
+    });
+    secretRef.valueChanges.subscribe(() => {
+      if (secretRef.hasError('refused')) secretRef.markAsTouched();
+    });
   }
 
   ngOnInit(): void {
+    this.secretPicker.init();
     const id = this.route.snapshot.paramMap.get('id');
     if (id) {
       this.create = false;
@@ -127,12 +202,14 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
       .then(
         (endpoint) => {
           this.loadedTitle = endpoint.name || endpoint.id;
+          const auth = toAuthFormValue(endpoint.auth as LooseAuth);
+          this.loadedStoredValue = auth.authType === 'apiKey' && auth.authValueSource === 'value';
           this.form.patchValue({
             id: endpoint.id,
             name: endpoint.name,
             description: endpoint.description || '',
             url: endpoint.url,
-            ...toAuthFormValue(endpoint.auth as Parameters<typeof toAuthFormValue>[0]),
+            ...auth,
             events: endpoint.events ?? [],
           });
           this.form.controls.id.disable();
@@ -149,6 +226,70 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
       .finally(() => (this.loading = false));
   }
 
+  /** After creating a secret in another tab, the user comes back to this one. */
+  @HostListener('window:focus')
+  onWindowFocus(): void {
+    this.secretPicker.returned();
+  }
+
+  /** Loads the tenant's secrets for the select; after a failure the form takes an ID. */
+  loadSecrets(): void {
+    this.secretPicker.load();
+  }
+
+  /** Whether the endpoint sends an API key, given as a value or as a secret. */
+  usesApiKey(source: AuthFormValue['authValueSource']): boolean {
+    const { authType, authValueSource } = this.form.controls;
+    return authType.value === 'apiKey' && authValueSource.value === source;
+  }
+
+  /** The name of the field, such as "Webhook endpoint: API key". */
+  get secretFieldLabel(): string {
+    return this.secretPicker.fieldLabel;
+  }
+
+  /** Whether the form offers the secrets in a select: they could be listed. */
+  get selectsSecret(): boolean {
+    return this.secrets !== undefined;
+  }
+
+  /** The secrets this form's field may use, the choices of the select. */
+  get secretOptions(): Secret[] {
+    return this.secretPicker.options;
+  }
+
+  /** The chosen secret when it is listed, whether the field may use it or not. */
+  get chosenSecret(): Secret | undefined {
+    return this.secretPicker.chosen(this.form.controls.authSecretRef.value);
+  }
+
+  /** The chosen ID when the select has no option for it, with the reason. */
+  get unlistedSecretRef(): { id: string; reason: string } | undefined {
+    return this.secretPicker.unlisted(this.form.controls.authSecretRef.value);
+  }
+
+  /** Why the backend would refuse the chosen secret, as far as the loaded list tells. */
+  private secretRefErrors(value: string): ValidationErrors | null {
+    if (!this.form || !this.usesApiKey('secret')) return null;
+    return this.secretPicker.errors(value, this.form.controls.url.value ?? '');
+  }
+
+  /** Message under the secret field: what is wrong with the ID or the chosen secret. */
+  get secretRefError(): string {
+    return this.fieldError(
+      'authSecretRef',
+      SecretPicker.errorMessage(this.form.controls.authSecretRef)
+    );
+  }
+
+  /** Message under the API key value: required unless a stored value is kept. */
+  get headerValueError(): string {
+    const local = this.form.controls.authHeaderValue.hasError('required')
+      ? 'Enter the API key'
+      : '';
+    return this.fieldError('authHeaderValue', local);
+  }
+
   /** Save stays focusable while a save runs, so its tooltip says why it waits. */
   get saveTooltip(): string {
     return this.saving ? `Saving the ${this.noun}…` : '';
@@ -161,16 +302,37 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
   onSubmit(): void {
     // `disabledInteractive` keeps Save clickable while it looks disabled.
     if (this.saving || this.loading || this.loadError) return;
+    // The chosen secret is checked against the list, which is still on its way.
+    if (this.usesApiKey('secret') && this.secretsLoading) {
+      openErrorSnackBar(
+        this.snackBar,
+        'The secrets are still loading. Save again once they are there.'
+      );
+      return;
+    }
     if (this.form.invalid) {
-      const { id, name, description, url, authType, authHeaderName, authHeaderValue, events } =
-        this.form.controls;
+      const {
+        id,
+        name,
+        description,
+        url,
+        authType,
+        authHeaderName,
+        authHeaderValue,
+        authValueSource,
+        authSecretRef,
+        events,
+      } = this.form.controls;
       showFieldsToFix(this.form, {
         snackBar: this.snackBar,
         injector: this.injector,
         container: () => this.formElement?.nativeElement,
         sections: [
           { name: this.detailsTitle, controls: [id, name, description, url] },
-          { name: 'Authentication', controls: [authType, authHeaderName, authHeaderValue] },
+          {
+            name: 'Authentication',
+            controls: [authType, authHeaderName, authHeaderValue, authValueSource, authSecretRef],
+          },
           // No local validator: the section lists issues the backend set on the field.
           ...(this.choosesEvents ? [{ name: 'Events', controls: [events] }] : []),
         ],
@@ -197,7 +359,12 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
       .catch((error) => {
         openErrorSnackBar(
           this.snackBar,
-          showIssuesAtFields(this.form, error, `Failed to ${verb} ${this.noun}`, authControlPath)
+          showIssuesAtFields(this.form, error, `Failed to ${verb} ${this.noun}`, (path) =>
+            // With a secret, an issue of the API key belongs under the secret's field.
+            path === 'auth.config.value' && this.usesApiKey('secret')
+              ? 'authSecretRef'
+              : authControlPath(path)
+          )
         );
         console.error(`${label} ${verb} error:`, error);
       })
@@ -259,6 +426,8 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
         authType: value.authType ?? 'none',
         authHeaderName: value.authHeaderName ?? '',
         authHeaderValue: value.authHeaderValue ?? '',
+        authValueSource: value.authValueSource,
+        authSecretRef: value.authSecretRef,
       }),
       // Empty goes back to the default events, also on an update.
       ...(this.choosesEvents ? { events: value.events.length ? value.events : null } : {}),
@@ -271,7 +440,7 @@ export abstract class ApiKeyEndpointFormComponent implements OnInit, PageWithUns
       name: json.name || '',
       description: json.description || '',
       url: json.url || '',
-      ...toAuthFormValue(json.auth as Parameters<typeof toAuthFormValue>[0]),
+      ...toAuthFormValue(json.auth as LooseAuth),
       events: json.events ?? [],
     });
     // The fields changed without being typed in; the page says there are unsaved changes.

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ApiKeyValueFieldsComponent } from '../../common/api-key-value-fields.component';
 import { ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
@@ -41,12 +42,14 @@ import {
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    ApiKeyValueFieldsComponent,
   ],
   templateUrl: './webhook-endpoint-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './webhook-endpoint-create.component.scss',
 })
 export class WebhookEndpointCreateComponent extends ApiKeyEndpointFormComponent {
+  readonly secretField = 'WebhookEndpoint:auth.config.value' as const;
   protected readonly noun = 'webhook endpoint';
   protected readonly detailsTitle = 'Endpoint';
   protected readonly jsonTitle = 'Webhook Endpoint JSON';

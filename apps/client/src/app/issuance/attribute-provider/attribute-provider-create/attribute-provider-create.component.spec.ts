@@ -1,9 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, provideRouter } from '@angular/router';
+import { By } from '@angular/platform-browser';
 import { EMPTY, of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiKeyValueFieldsComponent } from '../../../common/api-key-value-fields.component';
 import { expectHeadingFocusOnlyAfterRetry } from '../../../common/retry-focus.testing';
 import { ConfigOwnershipService } from '../../../config-portability/config-ownership.service';
 import { AttributeProviderService } from '../attribute-provider.service';
@@ -355,5 +357,40 @@ describe('AttributeProviderCreateComponent JSON View schema', () => {
 
     const config = (open.mock.calls[0] as unknown[])[1] as { data: { schema: unknown } };
     expect(config.data.schema).toBe(attributeProviderSchema);
+  });
+});
+
+describe('AttributeProviderCreateComponent API key value marker', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('marks the value as required while "Enter a value" is chosen, not for "Use a secret"', async () => {
+    TestBed.configureTestingModule({
+      imports: [AttributeProviderCreateComponent],
+      providers: [
+        provideRouter([]),
+        { provide: AttributeProviderService, useValue: {} },
+        { provide: ConfigOwnershipService, useValue: { get: async () => undefined } },
+      ],
+    });
+    const fixture = TestBed.createComponent(AttributeProviderCreateComponent);
+    const { form } = fixture.componentInstance;
+    form.controls.authType.setValue('apiKey');
+    fixture.detectChanges();
+    const fields = () =>
+      fixture.debugElement.query(By.directive(ApiKeyValueFieldsComponent))
+        .componentInstance as ApiKeyValueFieldsComponent;
+    const valueLabel = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('input[type="password"]')
+        ?.closest('mat-form-field')
+        ?.querySelector('mat-label');
+
+    expect(fields().valueRequired).toBe(true);
+    expect(valueLabel()?.querySelector('.required-marker')?.textContent).toContain('(required)');
+
+    form.controls.authValueSource.setValue('secret');
+    fixture.detectChanges();
+    expect(fields().valueRequired).toBe(false);
+    expect(valueLabel()).toBeUndefined();
   });
 });

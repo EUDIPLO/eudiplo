@@ -81,6 +81,13 @@ export const KEY_CHAIN_PRIVATE_KEY_FIELDS = {
 export const UPSTREAM_CLIENT_SECRET_FIELD =
     "IssuanceConfig:authorizationServers.*.upstream.clientSecret";
 
+/**
+ * The field of the value of a stored secret of a tenant. A reference in it
+ * is read once, when the document is applied; the value is then stored
+ * encrypted. It is never sent anywhere.
+ */
+export const SECRET_VALUE_FIELD = "Secret:source.value";
+
 /** The kinds whose stored webhook may send a referenced API key. */
 export type StoredWebhookKind = "WebhookEndpoint" | "AttributeProvider";
 
@@ -215,6 +222,8 @@ const pathText = (path: (string | number)[]) =>
  *   server, sent to its `issuer`.
  * - `WebhookEndpoint`, `AttributeProvider`: the API key, sent to `url`.
  * - `Client`: the client secret, which is never sent.
+ * - `Secret`: the value of a stored secret of the tenant, read once when the
+ *   document is applied and never sent.
  * - `Tenant`: the secret access key of the status list publication target,
  *   sent to its `endpoint`.
  * - `KeyChain`: the private key `d` of `keySource.jwk` and, for an internal
@@ -337,6 +346,23 @@ export function secretFieldValues(
                     },
                 ];
             });
+        }
+        case "Secret": {
+            const source = spec.source;
+            if (
+                !isObject(source) ||
+                source.type !== "stored" ||
+                typeof source.value !== "string"
+            )
+                return [];
+            return [
+                {
+                    path: "source.value",
+                    at: ["source", "value"],
+                    value: source.value,
+                    use: { scope, field: SECRET_VALUE_FIELD },
+                },
+            ];
         }
         case "Client":
             return typeof spec.secret === "string"

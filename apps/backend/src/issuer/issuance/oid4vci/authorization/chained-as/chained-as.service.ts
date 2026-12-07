@@ -18,9 +18,9 @@ import {
     NO_EVENTS,
 } from "../../../../../event-register/ports/event-recorder.js";
 import {
-    SECRET_REFERENCES,
-    type SecretReferences,
-} from "../../../../../platform/secrets/application/secret-references.js";
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../../../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import { SessionStore } from "../../../../../session/application/session-store.js";
 import { FederationTrustService } from "../../../../../trust/federation-trust.service.js";
@@ -155,8 +155,8 @@ export class ChainedAsService {
         private readonly cryptoService: CryptoService,
         @Inject(DPOP_PROOF_REPLAY_REGISTRY)
         private readonly dpopProofs: DpopProofReplayRegistry,
-        @Inject(SECRET_REFERENCES)
-        private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secrets: SecretFieldValues,
         @Optional() private readonly metricService?: MetricService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
@@ -646,11 +646,11 @@ export class ChainedAsService {
             upstreamClientSecretUse(session.tenantId, destination);
         let clientSecret: string | undefined;
         if (upstream.clientSecret) {
-            // The client secret may be a secret reference. It goes to the
-            // token endpoint the discovery document names, which may lie on
-            // another origin than the issuer: a reference bound to origins
-            // must allow both.
-            this.secrets.assertAllowed(
+            // The client secret may name a secret of the tenant or be a
+            // secret reference. It goes to the token endpoint the discovery
+            // document names, which may lie on another origin than the
+            // issuer: a secret limited to origins must allow both.
+            await this.secrets.assertAllowed(
                 upstream.clientSecret,
                 use(discovery.token_endpoint),
             );

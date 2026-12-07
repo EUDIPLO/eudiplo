@@ -366,6 +366,20 @@ describe('ConfigOwnershipDirective', () => {
     expect(edit.classList).not.toContain('mat-mdc-button-disabled');
   });
 
+  it('joins a tooltip that ends in a period to the reason with one period', async () => {
+    const { fixture, tooltip } = render();
+    fixture.componentInstance.editTooltip.set('In use. Change the entries under Used By first.');
+    await answer(fixture, fileManaged);
+
+    expect(tooltip.message).toBe(
+      'In use. Change the entries under Used By first. Managed by folder:/config/demo, read-only'
+    );
+
+    fixture.componentInstance.editTooltip.set('Edit now?');
+    rerender(fixture);
+    expect(tooltip.message).toBe('Edit now? Managed by folder:/config/demo, read-only');
+  });
+
   it('gives only the reason when the tooltip of a locked action is empty', async () => {
     const { fixture, tooltip } = render();
     fixture.componentInstance.editTooltip.set('  ');

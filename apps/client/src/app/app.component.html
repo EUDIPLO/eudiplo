@@ -195,6 +195,19 @@
               </a>
             }
 
+            @if (hasRole('secrets:manage')) {
+              <a
+                mat-list-item
+                [routerLink]="['/secrets']"
+                routerLinkActive="active-link"
+                ariaCurrentWhenActive="page"
+                (click)="closeSidenavOnMobile()"
+              >
+                <mat-icon matListItemIcon>password</mat-icon>
+                <span matListItemTitle>Secrets</span>
+              </a>
+            }
+
             @if (hasRole('audit:read')) {
               <a
                 mat-list-item

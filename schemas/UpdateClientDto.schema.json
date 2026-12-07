@@ -30,7 +30,8 @@
           "sessions:read",
           "credentials:status",
           "keys:manage",
-          "keys:export"
+          "keys:export",
+          "secrets:manage"
         ]
       }
     },

@@ -17,7 +17,14 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { DatePipe } from '@angular/common';
 import type { WebhookEndpointDeliveryDto, WebhookEndpointEntity } from '@eudiplo/sdk-core';
-import { getApiKeyAuthType, getApiKeyHeaderName } from '../../common/auth-display.util';
+import {
+  getApiKeyAuthType,
+  getApiKeyHeaderName,
+  getApiKeySecretRef,
+  type LooseAuth,
+} from '../../common/auth-display.util';
+import { JwtService } from '../../services/jwt.service';
+import { SECRET_ROLES } from '../../secrets/secret.service';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ConfigDocumentService } from '../../config-portability/config-document.service';
@@ -91,6 +98,8 @@ export class WebhookEndpointShowComponent implements OnInit {
   @ViewChild('deliveryHeading') private readonly deliveryHeading?: ElementRef<HTMLElement>;
   private readonly injector = inject(Injector);
   private readonly dialog = inject(MatDialog);
+  /** Whether the caller can open the secret the API key names. */
+  readonly canOpenSecrets = inject(JwtService).hasRole(SECRET_ROLES);
 
   constructor(
     private readonly webhookEndpointService: WebhookEndpointService,
@@ -253,6 +262,11 @@ export class WebhookEndpointShowComponent implements OnInit {
   /** Its events leave out the presentation result, and with it the redirect override. */
   get withoutPresentationResult(): boolean {
     return leavesOutWebhookEvent(this.endpoint, 'presentation.result');
+  }
+
+  /** The secret the API key names, or null for a stored value or no API key. */
+  get secretRef(): string | null {
+    return getApiKeySecretRef(this.endpoint?.auth as LooseAuth | undefined);
   }
 
   getAuthHeaderName(): string | null {

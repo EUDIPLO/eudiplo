@@ -35,6 +35,7 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Tenant (`info.json`, `PUT /api/status-list-config/publication`) | `statusListPublication.secretAccessKey` ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | Each time status list tokens are pushed; the destination is the target's `endpoint` |
 | Tenant and global `kms.json` | The credentials of a provider ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)) | When the provider is used; a changed value rebuilds the provider. An unset variable fails the key operation, not the loading of the file |
 | Client (tenant folder or bundle) | `secret` | When the client's document is applied; only the hash is stored. A restart does not apply an unchanged client file again, so a rotated value reaches the client only with **Apply from file** or a reattach |
+| Secret (tenant folder or bundle) | `source.value` of a `stored` [secret of the tenant](secrets.md#secrets-in-files-and-bundles) | Once, when the secret's document is applied; the value is stored encrypted, and the reference is not kept. Only one of the tenant's own references is accepted |
 | Key chain (tenant folder or bundle) | `d` of `keySource.jwk` and `keySource.activeJwk` (`private-jwk` key source) | Once, when the document is imported; the key is then stored as a key written into the document is, and the reference is not kept. Only a reference to the tenant's [keys](#a-tenants-keys) is accepted |
 
 The reference must be the whole value. A webhook defined in a session request
@@ -223,7 +224,8 @@ Inside a tenant, every client that may write a secret field can name any
 reference of the namespace there, whatever role guards the field that names
 it now. A client with `presentation:manage` can set a webhook endpoint's API
 key to the reference of an upstream client secret and send its value to its
-own server. Two exceptions are built in. The tenant's
+own server. Three exceptions are built in, and they hold for every secret
+field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's `kms.json`
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
@@ -234,9 +236,14 @@ stored before the `kms.json` named it fails when it is sent and sends
 nothing. While the tenant's `kms.json` cannot be read or is no valid KMS
 configuration, no field
 outside the KMS configuration may name a reference of the tenant's own
-namespace, because EUDIPLO cannot tell which secrets the file names. For any
-other secret that only some clients of a tenant may use, use a `bound` grant
-instead of the namespace.
+namespace, because EUDIPLO cannot tell which secrets the file names. A
+reference that one of the tenant's [secrets](secrets.md#sources) reads is
+kept to that secret: no secret field of the tenant may name it, and a field
+written before the secret existed fails when its value is used and sends
+nothing. The fields that can name a secret do so with
+`{ "secretRef": "<id>" }`. For any other secret that only some clients of a tenant may use,
+define a [secret of the tenant](secrets.md) with a stored value, or use a
+`bound` grant instead of the namespace.
 
 - `tenants.<id>` names one tenant; there is no entry for every tenant.
 - Exports name a tenant's secrets `${env:EUDIPLO_<TENANT>__…}`, its own
@@ -244,7 +251,12 @@ instead of the namespace.
   ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
-  of the listed origins. Fields are written `<Kind>:<path>`:
+  of the listed origins. An origin is scheme (`http` or `https`), host and
+  port only, as in a
+  [secret's](secrets.md) `destinations`, and is compared as a URL writes it:
+  `https://CRM.example:443` and `https://crm.example` are one origin, and an
+  entry with a path, query, fragment or credentials is refused. Fields are
+  written `<Kind>:<path>`:
   `WebhookEndpoint:auth.config.value`,
   `AttributeProvider:auth.config.value`,
   `IssuanceConfig:authorizationServers.*.upstream.clientSecret`,
@@ -292,7 +304,10 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
 secret references of every tenant folder against the tenant's own variables
 and Vault secrets and, with a `secret-policy.json` in the folder (or
 `--secret-policy <file>`), against its bound grants
-([validate in CI](configuration-as-code.md#validate-in-ci)). It takes the
+([validate in CI](configuration-as-code.md#validate-in-ci)). It also refuses
+a reference to the source of a secret document in the same tenant folder
+(`secrets/*.json`); secrets that exist only on the backend are checked when
+the folder is imported. It takes the
 Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment; without it,
 every Vault reference is refused, as on a backend without Vault.
 `eudiplo config secret-policy suggest ./config` prints the variables to
@@ -331,7 +346,9 @@ eudiplo config secret-policy suggest ./config
 - The command changes no file, no environment and no Vault secret. It exits
   `1` while anything is left to rename, move or fix.
 - `--format json` prints `policy` (the path of the policy file), `exists`,
-  `renames`, `moves` and `problems`.
+  `renames`, `moves` and `problems`. A problem names its `file` and, when it
+  is about one value, its `path`: the JSON pointer of the value from the
+  root of the file.
 
 ## When a value is read
 
@@ -340,8 +357,9 @@ eudiplo config secret-policy suggest ./config
   `kms.json`, through the API, a bundle or a configuration folder, checks the
   reference against the policy without reading it. A bundle plan already
   reports a refused reference of a `kms.json` (`KMS_SETTING_REFUSED`), a
-  client secret or private key of a key chain whose reference is refused or
-  has no value (`SECRET_REFERENCE_REFUSED`, the references a plan reads), and
+  client secret, private key of a key chain or value of a stored secret
+  whose reference is refused or has no value (`SECRET_REFERENCE_REFUSED`,
+  the references a plan reads), and
   a default in a secret field (`SECRET_FIELD_DEFAULT`). Through the API, a
   refused or malformed reference is answered with `400`; a bundle with one is
   refused when it is imported, not yet when it is planned; a configuration
@@ -369,6 +387,9 @@ eudiplo config secret-policy suggest ./config
   key operation of a KMS provider fails, with `409` or `503` through the key
   chain API ([KMS](kms.md#secret-references-in-a-tenant-kmsjson)). The log
   names the reference and the reason, never the value.
+
+A tenant can also define secrets as resources of their own:
+[Secrets of a tenant](secrets.md).
 
 ## What EUDIPLO shows
 

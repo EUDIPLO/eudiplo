@@ -1,0 +1,40 @@
+:host {
+  display: contents;
+}
+
+.key-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.secret-description {
+  margin-left: 8px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.hint {
+  margin: 0;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.warning {
+  color: var(--eudiplo-danger);
+}
+
+// The select with its reload button beside it
+.secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+
+  .grow {
+    flex: 1 1 240px;
+  }
+
+  .reload {
+    margin-top: 8px;
+  }
+}

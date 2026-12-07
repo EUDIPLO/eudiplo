@@ -18,6 +18,8 @@ import { KeyChainService } from '../../../key-management/key-chain.service';
 import { PresentationManagementService } from '../../../presentation/presentation-config/presentation-management.service';
 import { FrontendConfigService } from '../../../services/frontend-config.service';
 import { JwtService } from '../../../services/jwt.service';
+import { grantRoles } from '../../../common/role-lock.testing';
+import { SecretService } from '../../../secrets/secret.service';
 import {
   pemToBase64Der,
   TEST_ROOT_CERTIFICATE_PEM,
@@ -58,20 +60,24 @@ describe('issuer settings guided setup', () => {
       getConfig: vi.fn().mockResolvedValue(config),
       saveConfiguration: vi.fn().mockResolvedValue({}),
     };
-    component = new IssuanceConfigCreateComponent(
-      service as any,
-      { navigate: vi.fn() } as any,
-      { snapshot: { queryParamMap: { get: () => setup } } } as any,
-      snackBar as any,
-      {} as any,
-      new FormBuilder(),
-      {} as any,
-      keyChains as any,
-      frontendConfig as any,
-      { getTenantId: () => tenantId } as any,
-      { getBaseUrl: () => 'http://localhost:3000' } as any,
-      { get: () => ({ destroyed: true }) } as any,
-      trustAnchors as any
+    // The secret picker of the chained authorization servers injects its services.
+    component = TestBed.runInInjectionContext(
+      () =>
+        new IssuanceConfigCreateComponent(
+          service as any,
+          { navigate: vi.fn() } as any,
+          { snapshot: { queryParamMap: { get: () => setup } } } as any,
+          snackBar as any,
+          {} as any,
+          new FormBuilder(),
+          {} as any,
+          keyChains as any,
+          frontendConfig as any,
+          { getTenantId: () => tenantId } as any,
+          { getBaseUrl: () => 'http://localhost:3000' } as any,
+          { get: () => ({ destroyed: true }) } as any,
+          trustAnchors as any
+        )
     );
   });
 
@@ -829,7 +835,11 @@ describe('issuer settings Save', () => {
         },
         {
           provide: JwtService,
-          useValue: { getTenantId: () => 'acme', canUseConfigPortability: () => false },
+          useValue: {
+            getTenantId: () => 'acme',
+            canUseConfigPortability: () => false,
+            hasRole: () => false,
+          },
         },
         { provide: ApiService, useValue: { getBaseUrl: () => 'http://localhost:3000' } },
         {
@@ -917,5 +927,398 @@ describe('issuer settings Save', () => {
     expect(save).toHaveBeenCalledOnce();
     expect(component.activeStep).toBe(3);
     expectUnavailable(fixture, back, 'Saving the issuer settings…');
+  });
+});
+
+describe('issuer settings upstream client secret', () => {
+  const field = 'IssuanceConfig:authorizationServers.*.upstream.clientSecret';
+  const idp = {
+    id: 'idp-secret',
+    description: 'IdP client secret',
+    source: { type: 'stored' },
+    uses: [field],
+    destinations: ['https://idp.example'],
+    allowAnyDestination: false,
+  };
+  const webhookOnly = { ...idp, id: 'hook-key', uses: ['WebhookEndpoint:auth.config.value'] };
+  const chained = (clientSecret?: unknown) => ({
+    ...config,
+    authorizationServers: [
+      {
+        type: 'chained',
+        id: 'idp',
+        label: 'IdP',
+        enabled: true,
+        upstream: { issuer: 'https://idp.example/realms/a', clientId: 'eudiplo', clientSecret },
+      },
+    ],
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  async function setup(
+    stored: unknown,
+    options: { roles?: string[]; getAll?: () => Promise<unknown>; keepLoading?: boolean } = {}
+  ) {
+    grantRoles(options.roles ?? ['issuance:manage', 'secrets:manage']);
+    const getAll = vi.fn(options.getAll ?? (async () => [idp, webhookOnly]));
+    TestBed.configureTestingModule({
+      providers: [{ provide: SecretService, useValue: { getAll } }],
+    });
+    const service = {
+      getConfig: vi.fn().mockResolvedValue(stored),
+      saveConfiguration: vi.fn().mockResolvedValue({}),
+    };
+    const snackBar = { open: vi.fn() };
+    const component = TestBed.runInInjectionContext(
+      () =>
+        new IssuanceConfigCreateComponent(
+          service as any,
+          { navigate: vi.fn() } as any,
+          { snapshot: { queryParamMap: { get: () => null } } } as any,
+          snackBar as any,
+          {} as any,
+          new FormBuilder(),
+          {} as any,
+          { getAll: vi.fn().mockResolvedValue([]) } as any,
+          { getConfig: vi.fn().mockResolvedValue(null) } as any,
+          { getTenantId: () => 'acme', hasRole: () => true } as any,
+          { getBaseUrl: () => 'http://localhost:3000' } as any,
+          { get: () => ({ destroyed: true }) } as any,
+          {
+            registeredEntityIds: vi.fn().mockReturnValue(undefined),
+            registeredAnchors: vi.fn().mockResolvedValue([]),
+          } as any
+        )
+    );
+    component.secretPicker.init();
+    await component.loadConfigForEdit();
+    if (!options.keepLoading) {
+      await vi.waitFor(() => expect(component.secretPicker.loading).toBe(false));
+    }
+    const group = component.chainedGroup(component.authorizationServers.at(0));
+    return { component, service, group, getAll, snackBar };
+  }
+
+  const saved = (service: { saveConfiguration: ReturnType<typeof vi.fn> }) =>
+    service.saveConfiguration.mock.calls.at(-1)?.[0].authorizationServers[0].upstream.clientSecret;
+
+  it('offers the secrets the field may use and saves the chosen one by its ID', async () => {
+    const { component, service, group } = await setup(chained('<redacted>'));
+    expect(component.keepsStoredClientSecret(component.authorizationServers.at(0))).toBe(true);
+    expect(component.secretPicker.options.map((secret) => secret.id)).toEqual(['idp-secret']);
+
+    group.get('clientSecretSource')!.setValue('secret');
+    expect(group.get('clientSecretRef')!.hasError('required')).toBe(true);
+    group.get('clientSecretRef')!.setValue('idp-secret');
+    component.onSubmit();
+
+    await vi.waitFor(() => expect(service.saveConfiguration).toHaveBeenCalled());
+    expect(saved(service)).toEqual({ secretRef: 'idp-secret' });
+  });
+
+  it('refuses a secret whose origins leave out the upstream issuer, or another field', async () => {
+    const { component, service, group } = await setup(chained('<redacted>'));
+    const ref = group.get('clientSecretRef')!;
+    group.get('clientSecretSource')!.setValue('secret');
+    ref.setValue('idp-secret');
+    group.get('issuer')!.setValue('https://other.example/realms/a');
+
+    expect(ref.touched).toBe(true);
+    expect(component.clientSecretRefError(component.authorizationServers.at(0))).toBe(
+      'Secret "idp-secret" may be sent only to https://idp.example, not to https://other.example.'
+    );
+    component.onSubmit();
+    expect(service.saveConfiguration).not.toHaveBeenCalled();
+
+    group.get('issuer')!.setValue('https://idp.example/realms/a');
+    ref.setValue('hook-key');
+    expect(component.clientSecretRefError(component.authorizationServers.at(0))).toBe(
+      'Secret "hook-key" may not be used by this field: its uses do not list it. Edit the secret first.'
+    );
+    ref.setValue('gone');
+    expect(component.clientSecretRefError(component.authorizationServers.at(0))).toBe(
+      'Secret "gone" does not exist in this tenant'
+    );
+  });
+
+  it('opens a server that names a secret with it chosen, even when the list fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { component, service, group } = await setup(chained({ secretRef: 'idp-secret' }), {
+      getAll: () => Promise.reject({ statusCode: 500, message: 'down' }),
+    });
+
+    expect(component.secretPicker.error).toBe('Failed to load the secrets: down');
+    expect(group.get('clientSecretSource')!.value).toBe('secret');
+    expect(group.get('clientSecretRef')!.value).toBe('idp-secret');
+    expect(component.keepsStoredClientSecret(component.authorizationServers.at(0))).toBe(false);
+
+    component.onSubmit();
+    await vi.waitFor(() => expect(service.saveConfiguration).toHaveBeenCalled());
+    expect(saved(service)).toEqual({ secretRef: 'idp-secret' });
+  });
+
+  it('takes the ID as text without secrets:manage', async () => {
+    const { component, service, group, getAll } = await setup(chained(undefined), {
+      roles: ['issuance:manage'],
+    });
+    expect(getAll).not.toHaveBeenCalled();
+    group.get('clientSecretSource')!.setValue('secret');
+    group.get('clientSecretRef')!.setValue('Not An ID');
+    expect(component.clientSecretRefError(component.authorizationServers.at(0))).toBe(
+      'Use lowercase letters, digits, _ and -, starting with a letter or digit'
+    );
+    group.get('clientSecretRef')!.setValue('idp-secret');
+    component.onSubmit();
+    await vi.waitFor(() => expect(service.saveConfiguration).toHaveBeenCalled());
+    expect(saved(service)).toEqual({ secretRef: 'idp-secret' });
+  });
+
+  it('switches a named secret back to a value, or to a public client', async () => {
+    const { component, service, group } = await setup(chained({ secretRef: 'idp-secret' }));
+
+    group.get('clientSecretSource')!.setValue('value');
+    component.onSubmit();
+    await vi.waitFor(() => expect(service.saveConfiguration).toHaveBeenCalledTimes(1));
+    // Empty is a public client.
+    expect(saved(service)).toBeUndefined();
+    await vi.waitFor(() => expect(component.loading).toBe(false));
+
+    group.get('clientSecret')!.setValue('n3w');
+    component.onSubmit();
+    await vi.waitFor(() => expect(service.saveConfiguration).toHaveBeenCalledTimes(2));
+    expect(saved(service)).toBe('n3w');
+  });
+
+  it('says the secrets are still loading when saved meanwhile', async () => {
+    const { component, service } = await setup(chained({ secretRef: 'idp-secret' }), {
+      getAll: () => new Promise(() => undefined),
+      keepLoading: true,
+    });
+
+    component.onSubmit();
+
+    expect(service.saveConfiguration).not.toHaveBeenCalled();
+    expect(component.stepError).toBe(
+      'The secrets are still loading. Try again once they are there.'
+    );
+  });
+
+  it('loads the secrets again when the user returns from creating one', async () => {
+    let secrets: unknown[] = [webhookOnly];
+    const { component, getAll } = await setup(chained(undefined), {
+      getAll: async () => secrets,
+    });
+    expect(component.secretPicker.options).toEqual([]);
+    component.onWindowFocus();
+    expect(getAll).toHaveBeenCalledTimes(1);
+
+    component.secretPicker.creating = true;
+    secrets = [webhookOnly, idp];
+    component.onWindowFocus();
+    await vi.waitFor(() =>
+      expect(component.secretPicker.options.map((secret) => secret.id)).toEqual(['idp-secret'])
+    );
+  });
+  const far = { ...idp, id: 'far-secret', destinations: ['https://other.example'] };
+
+  describe.each([
+    ['the secrets load first', false],
+    ['the settings load first', true],
+  ])('a stored reference the list refuses, when %s', (_, configFirst) => {
+    it.each([
+      ['gone', 'Secret "gone" does not exist in this tenant'],
+      [
+        'hook-key',
+        'Secret "hook-key" may not be used by this field: its uses do not list it. Edit the secret first.',
+      ],
+      [
+        'far-secret',
+        'Secret "far-secret" may be sent only to https://other.example, not to https://idp.example.',
+      ],
+    ])('shows the error of %s on opening and blocks Save', async (id, message) => {
+      let release!: (secrets: unknown[]) => void;
+      const list = new Promise<unknown[]>((resolve) => (release = resolve));
+      if (!configFirst) release([idp, webhookOnly, far]);
+      const pending = setup(chained({ secretRef: id }), {
+        getAll: () => list,
+        keepLoading: configFirst,
+      });
+      const { component, service } = await pending;
+      if (configFirst) {
+        release([idp, webhookOnly, far]);
+        await vi.waitFor(() => expect(component.secretPicker.loading).toBe(false));
+      }
+      const server = component.authorizationServers.at(0);
+      const ref = component.chainedGroup(server).get('clientSecretRef')!;
+
+      expect(ref.hasError('refused')).toBe(true);
+      expect(ref.touched).toBe(true);
+      expect(component.expandedServers.has(server)).toBe(true);
+      expect(component.clientSecretRefError(server)).toBe(message);
+      component.onSubmit();
+      expect(service.saveConfiguration).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps the secret choice and its check when the type changes away and back', async () => {
+    const { component } = await setup(chained({ secretRef: 'gone' }));
+    component.authorizationServers.at(0).get('type')!.setValue('oid4vp');
+    component.onAuthorizationServerTypeChange(0, 'oid4vp');
+    // Another type sends no client secret, so nothing is refused.
+    expect(component.authorizationServers.at(0).valid).toBe(true);
+
+    component.authorizationServers.at(0).get('type')!.setValue('chained');
+    component.onAuthorizationServerTypeChange(0, 'chained');
+    const server = component.authorizationServers.at(0);
+    const group = component.chainedGroup(server);
+    expect(group.get('clientSecretSource')!.value).toBe('secret');
+    expect(group.get('clientSecretRef')!.value).toBe('gone');
+    expect(group.get('clientSecretRef')!.hasError('refused')).toBe(true);
+    expect(component.clientSecretRefError(server)).toBe(
+      'Secret "gone" does not exist in this tenant'
+    );
+  });
+});
+
+describe('issuer settings chained server panel', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+  });
+
+  /** Renders the Wallet access tab with one chained server that names `secretRef`. */
+  async function render(roles: string[]) {
+    vi.spyOn(client, 'get').mockResolvedValue({ data: [] } as any);
+    const stored = {
+      ...config,
+      authorizationServers: [
+        {
+          type: 'chained',
+          id: 'idp',
+          label: 'IdP',
+          upstream: {
+            issuer: 'https://idp.example/realms/a',
+            clientId: 'eudiplo',
+            clientSecret: { secretRef: 'gone' },
+          },
+        },
+      ],
+    };
+    await TestBed.configureTestingModule({
+      imports: [IssuanceConfigCreateComponent],
+      providers: [
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
+        {
+          provide: IssuanceConfigService,
+          useValue: { getConfig: vi.fn().mockResolvedValue(stored), saveConfiguration: vi.fn() },
+        },
+        { provide: MatSnackBar, useValue: { open: vi.fn() } },
+        { provide: MatDialog, useValue: { open: vi.fn() } },
+        {
+          provide: PresentationManagementService,
+          useValue: { loadConfigurations: vi.fn().mockResolvedValue([]) },
+        },
+        { provide: KeyChainService, useValue: { getAll: vi.fn().mockResolvedValue([]) } },
+        {
+          provide: FrontendConfigService,
+          useValue: { getConfig: vi.fn().mockResolvedValue(null) },
+        },
+        {
+          provide: JwtService,
+          useValue: {
+            getTenantId: () => 'acme',
+            canUseConfigPortability: () => false,
+            hasRole: (role: string | string[]) => [role].flat().some((r) => roles.includes(r)),
+          },
+        },
+        { provide: ApiService, useValue: { getBaseUrl: () => 'http://localhost:3000' } },
+        {
+          provide: FederationTrustAnchorService,
+          useValue: {
+            registeredEntityIds: vi.fn().mockReturnValue(undefined),
+            registeredAnchors: vi.fn().mockResolvedValue([]),
+          },
+        },
+        {
+          provide: ConfigOwnershipService,
+          useValue: { get: vi.fn().mockResolvedValue(undefined) },
+        },
+        {
+          provide: SecretService,
+          useValue: {
+            getAll: vi.fn().mockResolvedValue([
+              {
+                id: 'idp-secret',
+                source: { type: 'stored' },
+                uses: ['IssuanceConfig:authorizationServers.*.upstream.clientSecret'],
+                destinations: ['https://idp.example'],
+                allowAnyDestination: false,
+              },
+            ]),
+          },
+        },
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(IssuanceConfigCreateComponent);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(component.loadingConfig).toBe(false));
+    await vi.waitFor(() => expect(component.secretPicker.loading).toBe(false));
+    component.activeStep = 1;
+    component.expandedServers.add(component.authorizationServers.at(0));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const fields = (fixture.nativeElement as HTMLElement).querySelector(
+      'app-api-key-value-fields'
+    ) as HTMLElement;
+    return { fixture, fields };
+  }
+
+  it('offers the secrets in a select with a stored ID that is not found', async () => {
+    const { fixture, fields } = await render(['issuance:manage', 'secrets:manage']);
+
+    const group = fields.querySelector('mat-radio-group')!;
+    expect(group.getAttribute('aria-label')).toBe('How the client secret is given');
+    expect(group.querySelector<HTMLInputElement>('input[value="secret"]')?.checked).toBe(true);
+    expect(fields.querySelector('mat-error')?.textContent?.trim()).toBe(
+      'Secret "gone" does not exist in this tenant'
+    );
+    fields.querySelector<HTMLElement>('mat-select .mat-mdc-select-trigger')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const options = [...document.querySelectorAll('mat-option')].map((option) =>
+      option.textContent?.replace(/\s+/g, ' ').trim()
+    );
+    expect(options).toEqual(['idp-secret', 'gone (not found)']);
+    expect(fields.textContent).not.toContain('API key');
+  });
+
+  it('takes the ID as text without secrets:manage', async () => {
+    const { fields } = await render(['issuance:manage']);
+
+    expect(fields.querySelector('mat-select')).toBeNull();
+    const input = fields.querySelector<HTMLInputElement>('input[placeholder="idp-client-secret"]');
+    expect(input?.value).toBe('gone');
+    expect(fields.textContent).toContain('Someone with the secrets:manage role defines secrets.');
+  });
+
+  it('does not mark the optional upstream client secret as required when entered as a value', async () => {
+    const { fixture, fields } = await render(['issuance:manage', 'secrets:manage']);
+    const component = fixture.componentInstance;
+    component
+      .chainedGroup(component.authorizationServers.at(0))
+      .get('clientSecretSource')!
+      .setValue('value');
+    fixture.detectChanges();
+
+    const value = fields.querySelector('input[type="password"]');
+    expect(value).not.toBeNull();
+    expect(value?.closest('mat-form-field')?.querySelector('.required-marker')).toBeNull();
   });
 });

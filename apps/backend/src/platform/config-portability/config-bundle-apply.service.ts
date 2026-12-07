@@ -45,6 +45,8 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import type { CreateSecret } from "../secrets/tenant-secrets/schemas/tenant-secret.schema.js";
+import { TenantSecretService } from "../secrets/tenant-secrets/tenant-secret.service.js";
 import { clientSecretValue } from "./client-secret-reference.js";
 import { ConfigBundleService } from "./config-bundle.service.js";
 import { ConfigBundleRepositories } from "./config-bundle-repositories.service.js";
@@ -81,6 +83,7 @@ import {
     keyChainSettingsColumns,
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
+import { secretDocumentValue, storedSourceValue } from "./secret-document.js";
 
 function redactDiagnosticMessage(message: string): string {
     return message
@@ -123,6 +126,7 @@ export class ConfigBundleApplyService {
         private readonly statusListService: StatusListService,
         private readonly statusListPublicationService: StatusListPublicationService,
         private readonly issuancePolicyService: IssuancePolicyService,
+        private readonly tenantSecrets: TenantSecretService,
         @Inject(CLIENTS_PROVIDER)
         private readonly clientsProvider: ClientsProvider,
         private readonly repos: ConfigBundleRepositories,
@@ -616,6 +620,11 @@ export class ConfigBundleApplyService {
                 return;
             case "StatusList":
                 await this.statusListService.deleteList(tenantId, id);
+                return;
+            case "Secret":
+                // Refused while a resource names the secret; those the plan
+                // deletes are gone by now (they have a later import phase).
+                await this.tenantSecrets.delete(tenantId, id);
         }
     }
 
@@ -882,6 +891,30 @@ export class ConfigBundleApplyService {
                     ...spec,
                     id: resourceId(document),
                 } as any);
+                return;
+            case "Secret": {
+                const id = resourceId(document);
+                const { id: _id, ...secret } = spec as unknown as CreateSecret;
+                const value = storedSourceValue(secret);
+                if (value !== undefined)
+                    // A reference is read once; the secret stores its value.
+                    secret.source = {
+                        type: "stored",
+                        value: await secretDocumentValue(
+                            this.secrets,
+                            tenantId,
+                            id,
+                            value,
+                        ),
+                    };
+                if (await this.tenantSecrets.find(tenantId, id))
+                    await this.tenantSecrets.replace(tenantId, id, secret);
+                else
+                    await this.tenantSecrets.create(tenantId, {
+                        ...secret,
+                        id,
+                    });
+            }
         }
     }
 
@@ -1045,7 +1078,7 @@ export class ConfigBundleApplyService {
         write: () => unknown,
     ): Promise<void> {
         if (!fromRequest) {
-            write();
+            await write();
             return;
         }
         await this.kmsKeyOwnershipService.replaceTenantFile(

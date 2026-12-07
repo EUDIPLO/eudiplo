@@ -40,8 +40,10 @@ export enum Role {
     CredentialStatus = "credentials:status",
     // to create, import, rotate, change and delete key chains, request certificate signing requests, set the default access key chain and read key chains and the KMS providers
     Keys = "keys:manage",
-    // to export key chains with their private keys and to manage the tenant's KMS provider settings
+    // to export key chains, with their private keys where the instance allows it (KEY_CHAIN_PRIVATE_KEY_EXPORT), and to manage the tenant's KMS provider settings
     KeysExport = "keys:export",
+    // to define the tenant's secrets: store a value or name where it is read, and decide which fields may use it and which origins it may be sent to; a value is never returned
+    Secrets = "secrets:manage",
 }
 
 /**
@@ -65,6 +67,7 @@ export const allRoles = [
     Role.CredentialStatus,
     Role.Keys,
     Role.KeysExport,
+    Role.Secrets,
 ];
 
 /**

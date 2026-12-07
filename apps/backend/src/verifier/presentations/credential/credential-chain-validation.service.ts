@@ -114,6 +114,16 @@ export interface MdocTrustedCertificates {
 }
 
 /**
+ * Result of a status list signer check: `error` is a
+ * {@link ChainValidationResult.error} code.
+ */
+export interface StatusListSignatureResult {
+    verified: boolean;
+    error?: string;
+    errorDetails?: string;
+}
+
+/**
  * Result of certificate chain validation.
  */
 export interface ChainValidationResult {
@@ -452,28 +462,26 @@ export class CredentialChainValidationService {
      * certificate if the entity lists no such revocation service
      * (`getStatusListSigners` in `trust/domain/status-list-signers.ts`).
      *
-     * @param statusListJwt The status list JWT
-     * @param matchedEntity The matched trusted entity (may be null)
-     * @param trustListSource Trust list source for chain building
-     * @param policy Validation policy
-     * @returns true if status list is valid
+     * A refused status list comes with `error`, a
+     * {@link ChainValidationResult.error} code (absent for a status list
+     * without `x5c`), and `errorDetails`, the reason the caller logs.
      */
-    async verifyStatusListSignature(
+    async checkStatusListSignature(
         x5c: string[] | undefined,
         matchedEntity: MatchedTrustedEntity | null,
         trustListSource: TrustListSource | undefined,
         policy: ChainValidationPolicy = {},
-    ): Promise<boolean> {
+    ): Promise<StatusListSignatureResult> {
         // If no entity was matched (no x5c in original credential), accept
         if (!matchedEntity) {
-            return true;
+            return { verified: true };
         }
 
         if (!x5c?.length) {
-            this.logger.warn(
-                "Status list JWT missing x5c, but credential had x5c trust chain",
-            );
-            return false;
+            const errorDetails =
+                "Status list JWT missing x5c, but credential had x5c trust chain";
+            this.logger.debug(errorDetails);
+            return { verified: false, errorDetails };
         }
 
         // The status list must be signed under a revocation certificate of
@@ -497,10 +505,13 @@ export class CredentialChainValidationService {
             signers.map((s) => ({ certValue: s.certValue })),
         );
         if (!result.verified || !result.path) {
-            this.logger.warn(
-                `Status list chain validation failed for TrustedEntity ${entityId}: ${result.errorDetails ?? "no trusted entity matched"}`,
-            );
-            return false;
+            const errorDetails = `Status list chain validation failed for TrustedEntity ${entityId}: ${result.errorDetails ?? "no trusted entity matched"}`;
+            this.logger.debug(errorDetails);
+            return {
+                verified: false,
+                error: result.error ?? "no_trusted_entity_match",
+                errorDetails,
+            };
         }
 
         // Same rule as for credentials: a CA certificate must be the path
@@ -519,20 +530,26 @@ export class CredentialChainValidationService {
                 signerMatchMode,
             );
             if (violation) {
-                this.logger.warn(
-                    `Status list chain validation failed for TrustedEntity ${entityId}: ${violation.message}`,
-                );
-                return false;
+                const errorDetails = `Status list chain validation failed for TrustedEntity ${entityId}: ${violation.message}`;
+                this.logger.debug(errorDetails);
+                return {
+                    verified: false,
+                    error: "certificate_path_invalid",
+                    errorDetails,
+                };
             }
-            return true;
+            return { verified: true };
         }
 
         const leafThumb = await this.getThumbprint(result.path[0]);
         const endThumb = await this.getThumbprint(result.path.at(-1)!);
-        this.logger.warn(
-            `Status list is not signed under a ${signerTypes.join(" or ")} certificate of TrustedEntity ${entityId} matched with ${matchedEntity.issuanceServiceType}. Status list leaf: ${leafThumb}, path end: ${endThumb}`,
-        );
-        return false;
+        const errorDetails = `Status list is not signed under a ${signerTypes.join(" or ")} certificate of TrustedEntity ${entityId} matched with ${matchedEntity.issuanceServiceType}. Status list leaf: ${leafThumb}, path end: ${endThumb}`;
+        this.logger.debug(errorDetails);
+        return {
+            verified: false,
+            error: "no_trusted_entity_match",
+            errorDetails,
+        };
     }
 
     /**

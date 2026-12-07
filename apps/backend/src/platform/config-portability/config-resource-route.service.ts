@@ -89,6 +89,9 @@ export class ConfigResourceRouteService {
             [/\/trust-list\/([^/]+)\/?$/, "TrustList"],
             [/\/federation-trust-anchor\/([^/]+)\/?$/, "FederationTrustAnchor"],
             [/\/status-lists\/([^/]+)\/?$/, "StatusList"],
+            // Only /secrets itself: the secrets of an OIDC client are below
+            // another path.
+            [/(?:^|\/api)\/secrets\/([^/]+)\/?$/, "Secret"],
         ];
         for (const [pattern, kind] of itemRoutes) {
             const result = pattern.exec(path);
@@ -108,6 +111,7 @@ export class ConfigResourceRouteService {
             [/\/trust-list\/?$/, "TrustList", "id"],
             [/\/federation-trust-anchor\/?$/, "FederationTrustAnchor", "id"],
             [/\/status-lists\/?$/, "StatusList", "id"],
+            [/(?:^|\/api)\/secrets\/?$/, "Secret", "id"],
         ];
         for (const [pattern, kind, idField] of collectionRoutes) {
             const id = body?.[idField];

@@ -245,7 +245,7 @@ export class StatusListPublicationService {
         target: StatusListPublication,
         path?: string,
     ): Promise<void> {
-        assertStatusListPublicationTarget(
+        await assertStatusListPublicationTarget(
             this.secrets,
             this.outbound,
             tenantId,

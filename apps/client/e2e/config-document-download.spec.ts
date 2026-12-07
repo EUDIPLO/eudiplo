@@ -24,6 +24,11 @@ interface ConfigDocument {
 
 /** A JSON bundle with one webhook endpoint document. */
 function webhookBundle(tenantId: string, document: ConfigDocument) {
+  return documentBundle(tenantId, 'WebhookEndpoint', 'webhook-endpoints', document);
+}
+
+/** A bundle with the one document of `kind`, stored in `folder` of the bundle. */
+function documentBundle(tenantId: string, kind: string, folder: string, document: ConfigDocument) {
   const id = String(document.spec['id']);
   return {
     manifest: {
@@ -34,10 +39,10 @@ function webhookBundle(tenantId: string, document: ConfigDocument) {
       tenant: tenantId,
       resources: [
         {
-          kind: 'WebhookEndpoint',
+          kind,
           id,
           $schema: document.$schema,
-          path: `webhook-endpoints/${id}.json`,
+          path: `${folder}/${id}.json`,
           sha256: createHash('sha256').update(JSON.stringify(document)).digest('hex'),
           ownership: 'unmanaged',
           generation: document.metadata?.generation ?? 1,
@@ -119,9 +124,7 @@ test('downloads a webhook endpoint as a document that imports unchanged', async 
   ]);
 });
 
-test('downloads a key chain with its private key as a document that imports unchanged', async ({
-  page,
-}) => {
+test('downloads a key chain without its private key and says why', async ({ page }) => {
   const tenant = await createTenant('key-download-e2e', 'Key Download E2E', [
     'tenant:admin',
     'issuance:manage',
@@ -131,18 +134,32 @@ test('downloads a key chain with its private key as a document that imports unch
   await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
   await page.goto(`/keys/${keyChainId}`);
   const downloading = page.waitForEvent('download');
-  await page
-    .getByRole('button', { name: 'Download configuration (includes the private key)' })
-    .click();
+  await page.getByRole('button', { name: 'Download configuration' }).click();
   const download = await downloading;
 
   expect(download.suggestedFilename()).toBe(`${keyChainId}.json`);
   const document = JSON.parse(await readFile(await download.path(), 'utf8')) as ConfigDocument;
   expect(document.$schema).toMatch(/\/KeyChainConfigFile\.schema\.json$/);
-  expect(document.spec).toMatchObject({ id: keyChainId, keySource: { type: 'private-jwk' } });
-  await expect(page.getByText('Configuration downloaded')).toBeVisible();
+  // The backend runs with the default: KEY_CHAIN_PRIVATE_KEY_EXPORT is off.
+  expect(document.spec).toMatchObject({ id: keyChainId, keySource: { type: 'required' } });
+  await expect(page.getByText('The file has no private key')).toBeVisible();
+  await expect(page.getByText('KEY_CHAIN_PRIVATE_KEY_EXPORT is off')).toBeVisible();
 
-  await expectImportsUnchanged(page, await download.path());
+  // An import of the file asks for the key, as the snackbar says.
+  const plan = await fetch(`${api}/api/config-bundles/plan?mode=upsert`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tenant.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(documentBundle(tenant.id, 'KeyChain', 'key-chains', document)),
+  });
+  expect(plan.status, await plan.clone().text()).toBe(201);
+  const body = (await plan.json()) as {
+    issues: { code: string }[];
+    items: { issues: { code: string }[] }[];
+  };
+  const codes = [...body.issues, ...body.items.flatMap((item) => item.issues)].map(
+    (issue) => issue.code
+  );
+  expect(codes).toContain('PRIVATE_KEY_REQUIRED');
 });
 
 test('downloads a trust list from the list as a document that imports unchanged', async ({

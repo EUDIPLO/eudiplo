@@ -317,7 +317,13 @@ export class ConfigPortabilityController {
     @Get("resources/:kind")
     // A literal list for the roles reference; config-resource-access.spec.ts
     // keeps it equal to the roles mayReadConfigOwnership admits.
-    @Secured([Role.Issuances, Role.Presentations, Role.Clients, Role.Keys])
+    @Secured([
+        Role.Issuances,
+        Role.Presentations,
+        Role.Clients,
+        Role.Keys,
+        Role.Secrets,
+    ])
     @ApiOperation({
         summary: "List the configuration ownership of one resource kind",
         description:
@@ -348,11 +354,17 @@ export class ConfigPortabilityController {
     @Get("resources/:kind/:id/document")
     // A literal list for the roles reference; config-resource-access.spec.ts
     // keeps it equal to the roles mayExportConfigDocument admits.
-    @Secured([Role.Issuances, Role.Presentations, Role.Clients, Role.Keys])
+    @Secured([
+        Role.Issuances,
+        Role.Presentations,
+        Role.Clients,
+        Role.Keys,
+        Role.Secrets,
+    ])
     @ApiOperation({
         summary: "Export one resource as a configuration document",
         description:
-            "Returns the resource as a `$schema` and `spec` document in the current format version, the format of the files in the config folder and of the documents in a configuration bundle. Secrets are `${PLACEHOLDER}` references, as in the bundle export, and image references name the file. A key chain held in the database keeps its private keys, for a CA chain also the signing key, which `GET /key-chain/{id}/export` leaves out, so a `KeyChain` document needs `keys:export`, like `KmsConfig`. Other kinds accept the roles that change them through the management API, for example `issuance:manage` for `CredentialConfig` and `keys:manage` for `KeyChainDefaults`. Singleton kinds use their fixed ID: `tenant`, `kms`, `issuance` and `defaults`.",
+            "Returns the resource as a `$schema` and `spec` document in the current format version, the format of the files in the config folder and of the documents in a configuration bundle. Secrets are `${PLACEHOLDER}` references, as in the bundle export, and image references name the file. With `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`, a key chain held in the database keeps its private keys, for a CA chain also the signing key, which `GET /key-chain/{id}/export` leaves out; without it, which is the default, its `keySource` is `required` with the public key, as in the bundle export. A `KeyChain` document needs `keys:export`, like `KmsConfig`. Other kinds accept the roles that change them through the management API, for example `issuance:manage` for `CredentialConfig` and `keys:manage` for `KeyChainDefaults`. Singleton kinds use their fixed ID: `tenant`, `kms`, `issuance` and `defaults`.",
     })
     @ApiParam({ name: "kind", enum: CONFIG_RESOURCE_KINDS })
     @ApiParam({ name: "id", description: "Resource ID" })

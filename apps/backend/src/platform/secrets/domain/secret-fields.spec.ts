@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import {
+    KMS_CONFIG_KIND,
+    KMS_CREDENTIAL_DESTINATIONS,
+    kmsCredentialUse,
+} from "../../../crypto/key/kms/kms-credential-references.js";
+import { upstreamClientSecretUse } from "../../../issuer/configuration/issuance/domain/upstream-client-secret.js";
+import { storedWebhookSecretUse } from "../../../webhook/domain/webhook-configuration.js";
+import { CLIENT_SECRET_FIELD } from "../../config-portability/client-secret-reference.js";
+import { SECRET_FIELDS } from "./secret-fields.js";
+
+describe("SECRET_FIELDS", () => {
+    it("names the fields as the code that reads them does", () => {
+        const scope = { type: "tenant", tenantId: "acme" } as const;
+        const used = [
+            CLIENT_SECRET_FIELD,
+            upstreamClientSecretUse("acme", "https://idp.example").field,
+            storedWebhookSecretUse(
+                { kind: "WebhookEndpoint", tenantId: "acme" },
+                "https://hooks.example",
+            ).field,
+            storedWebhookSecretUse(
+                { kind: "AttributeProvider", tenantId: "acme" },
+                "https://crm.example",
+            ).field,
+            kmsCredentialUse(
+                scope,
+                { id: "aws", type: "aws-kms", region: "eu-central-1" } as never,
+                ["secretAccessKey"],
+            ).field,
+            ...Object.values(KMS_CREDENTIAL_DESTINATIONS).flatMap((fields) =>
+                Object.keys(fields).map(
+                    (path) => `${KMS_CONFIG_KIND}:providers.*.${path}`,
+                ),
+            ),
+        ];
+
+        expect([...new Set(used)].sort()).toEqual([...SECRET_FIELDS].sort());
+    });
+});

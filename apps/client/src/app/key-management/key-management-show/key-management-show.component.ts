@@ -514,8 +514,9 @@ export class KeyManagementShowComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * The document carries the private keys of keys held in the database, which
-   * the backend only hands to tenant administrators.
+   * The document can carry the private keys of keys held in the database
+   * (when the instance sets `KEY_CHAIN_PRIVATE_KEY_EXPORT`), so it needs
+   * `keys:export`.
    */
   get canDownloadConfig(): boolean {
     return this.configDocuments.canDownload('KeyChain');

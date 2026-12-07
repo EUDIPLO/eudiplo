@@ -242,7 +242,23 @@
 
                   <ng-container matColumnDef="details">
                     <th mat-header-cell *matHeaderCellDef>Details</th>
-                    <td mat-cell *matCellDef="let row">{{ row.details }}</td>
+                    <td mat-cell *matCellDef="let row">
+                      {{ row.details }}
+                      @if (row.clientSecret) {
+                        <span class="client-secret-ref"
+                          >Client secret:
+                          @if (row.clientSecret === 'stored') {
+                            stored value
+                          } @else if (canOpenSecrets) {
+                            <a [routerLink]="['/secrets', row.clientSecret.secretRef]"
+                              ><code>{{ row.clientSecret.secretRef }}</code></a
+                            >
+                          } @else {
+                            <code>{{ row.clientSecret.secretRef }}</code>
+                          }
+                        </span>
+                      }
+                    </td>
                   </ng-container>
 
                   <tr mat-header-row *matHeaderRowDef="authServerDisplayedColumns"></tr>

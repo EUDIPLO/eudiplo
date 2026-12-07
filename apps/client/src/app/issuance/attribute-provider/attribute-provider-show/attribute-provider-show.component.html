@@ -116,6 +116,23 @@
                   <code>{{ getAuthHeaderName() }}</code>
                 </dd>
               </div>
+              <div>
+                <dt>Header Value</dt>
+                @if (secretRef) {
+                  <dd>
+                    Secret:
+                    @if (canOpenSecrets) {
+                      <a [routerLink]="['/secrets', secretRef]"
+                        ><code>{{ secretRef }}</code></a
+                      >
+                    } @else {
+                      <code>{{ secretRef }}</code>
+                    }
+                  </dd>
+                } @else {
+                  <dd class="muted">Stored encrypted and never shown</dd>
+                }
+              </div>
             }
           </dl>
         </mat-card-content>

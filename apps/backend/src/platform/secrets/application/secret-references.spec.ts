@@ -1,3 +1,7 @@
+import {
+    parseSecretReference,
+    type SecretReference,
+} from "@eudiplo/config-format/config-values.js";
 import { describe, expect, it } from "vitest";
 import { stubSecretReferences } from "../../../../test/secrets/secret-test-sources.js";
 import {
@@ -5,7 +9,9 @@ import {
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
 } from "../domain/secret-errors.js";
+import { secretIdentity } from "../domain/secret-identity.js";
 import type { SecretUse } from "../domain/secret-use.js";
+import type { SecretSourceOwners } from "../ports/secret-source-owners.js";
 import { SecretReferences } from "./secret-references.js";
 
 const use: SecretUse = {
@@ -21,9 +27,9 @@ describe("SecretReferences", () => {
 
         expect(secrets.enabled).toBe(false);
         expect(secrets.isReference(own)).toBe(false);
-        expect(() =>
+        await expect(
             secrets.assertAllowed("${vault:kv/other#x}", use),
-        ).not.toThrow();
+        ).resolves.toBeUndefined();
         expect((await secrets.valueOf(own, use)).reveal()).toBe(own);
     });
 
@@ -49,19 +55,21 @@ describe("SecretReferences", () => {
         expect(secrets.isShown("plain-key")).toBe(false);
     });
 
-    it("checks references before they are stored, without reading them", () => {
+    it("checks references before they are stored, without reading them", async () => {
         const { secrets, vault } = stubSecretReferences();
 
-        expect(() => secrets.assertAllowed(own, use)).not.toThrow();
-        expect(() => secrets.assertAllowed("plain-key", use)).not.toThrow();
-        expect(() =>
+        await expect(secrets.assertAllowed(own, use)).resolves.toBeUndefined();
+        await expect(
+            secrets.assertAllowed("plain-key", use),
+        ).resolves.toBeUndefined();
+        await expect(
             secrets.assertAllowed("${vault:kv/eudiplo/bob/shop#token}", use),
-        ).toThrow(SecretReferenceRefusedError);
+        ).rejects.toThrow(SecretReferenceRefusedError);
         // A malformed reference is refused rather than kept as text.
-        expect(() => secrets.assertAllowed("${vault:kv}", use)).toThrow(
+        await expect(secrets.assertAllowed("${vault:kv}", use)).rejects.toThrow(
             SecretReferenceInvalidError,
         );
-        expect(() => secrets.assertAllowed("${foo:bar}", use)).toThrow(
+        await expect(secrets.assertAllowed("${foo:bar}", use)).rejects.toThrow(
             SecretReferenceInvalidError,
         );
         expect(vault.reads).toBe(0);
@@ -73,5 +81,182 @@ describe("SecretReferences", () => {
         await expect(secrets.valueOf(own, use)).rejects.toBeInstanceOf(
             SecretMissingError,
         );
+    });
+
+    describe("assertOwn", () => {
+        const scope = "acme";
+        const fields = ["WebhookEndpoint:auth.config.value"];
+
+        it("accepts a reference of the tenant's namespace without reading it", () => {
+            const { secrets, vault } = stubSecretReferences();
+
+            secrets.assertOwn(own, scope, fields);
+
+            expect(vault.reads).toBe(0);
+        });
+
+        it("refuses a reference outside it, a malformed one, and every one without a policy", () => {
+            const { secrets } = stubSecretReferences();
+
+            expect(() =>
+                secrets.assertOwn(
+                    "${vault:kv/eudiplo/other/x#y}",
+                    scope,
+                    fields,
+                ),
+            ).toThrow(SecretReferenceRefusedError);
+            expect(() =>
+                secrets.assertOwn("${vault:kv}", scope, fields),
+            ).toThrow(SecretReferenceInvalidError);
+            expect(() =>
+                new SecretReferences().assertOwn(own, scope, fields),
+            ).toThrow(/secret sources are not read here/);
+        });
+    });
+
+    describe("the sources of the tenant's secrets", () => {
+        const source = "${vault:kv/eudiplo/acme/crm#token}";
+
+        /** Owners that know one secret `crm` of `acme` reading `read`. */
+        const owners = (read = source) => {
+            const asked: string[] = [];
+            const parsed = parseSecretReference(read);
+            const owners: SecretSourceOwners & { failing?: boolean } = {
+                ownerOf: async (
+                    tenantId: string,
+                    reference: SecretReference,
+                ) => {
+                    asked.push(tenantId);
+                    if (owners.failing) throw new Error("database down");
+                    return parsed?.ok &&
+                        tenantId === "acme" &&
+                        secretIdentity(parsed.reference) ===
+                            secretIdentity(reference)
+                        ? "crm"
+                        : undefined;
+                },
+            };
+            return { owners, asked };
+        };
+        const create = (read?: string) => {
+            const stub = stubSecretReferences();
+            stub.vault.values.set("kv/eudiplo/acme/crm#token", "crm-token");
+            const tracked = owners(read);
+            stub.secrets.trackSources(tracked.owners);
+            return { ...stub, ...tracked };
+        };
+        // Every secret field, the three that also name secrets by ID and
+        // those that take only a string.
+        const fields = [
+            "WebhookEndpoint:auth.config.value",
+            "Client:secret",
+            "KmsConfig:providers.*.vaultToken",
+            "Tenant:statusListPublication.secretAccessKey",
+            "Secret:source.value",
+        ];
+
+        it.each(fields)(
+            "refuses a reference to a secret's source the same way whatever the field (%s), naming the secret",
+            async (field) => {
+                const { secrets, vault: stub } = create();
+                const at: SecretUse = { ...use, field };
+
+                await expect(secrets.assertAllowed(source, at)).rejects.toThrow(
+                    /reads the source of the tenant's secret 'crm'.*\{ "secretRef": "crm" \}/,
+                );
+                await expect(secrets.valueOf(source, at)).rejects.toThrow(
+                    SecretReferenceRefusedError,
+                );
+                expect(stub.reads).toBe(0);
+            },
+        );
+
+        it("counts another version of the same Vault secret", async () => {
+            const { secrets } = create();
+
+            await expect(
+                secrets.assertAllowed(
+                    "${vault:kv/eudiplo/acme/crm#token@3}",
+                    use,
+                ),
+            ).rejects.toThrow(SecretReferenceRefusedError);
+        });
+
+        it("refuses a value read before the secret was defined", async () => {
+            const stub = stubSecretReferences();
+            stub.vault.values.set("kv/eudiplo/acme/crm#token", "crm-token");
+            // The field held the reference before the secret existed.
+            expect((await stub.secrets.valueOf(source, use)).reveal()).toBe(
+                "crm-token",
+            );
+            stub.secrets.trackSources(owners().owners);
+
+            await expect(stub.secrets.valueOf(source, use)).rejects.toThrow(
+                /\{ "secretRef": "crm" \}/,
+            );
+        });
+
+        it("lets the secret itself read its source", async () => {
+            const { secrets } = create();
+
+            expect((await secrets.valueOfOwn(source, use)).reveal()).toBe(
+                "crm-token",
+            );
+        });
+
+        it("reads a secret's own source only for a tenant", async () => {
+            const { secrets, vault: stub } = create();
+
+            await expect(
+                secrets.valueOfOwn(source, {
+                    scope: { type: "instance" },
+                    field: "KmsConfig:providers.*.vaultToken",
+                }),
+            ).rejects.toThrow("only a tenant defines secrets of its own");
+            expect(stub.reads).toBe(0);
+        });
+
+        it("passes other references and literals of the tenant", async () => {
+            const { secrets } = create();
+
+            await expect(
+                secrets.assertAllowed(own, use),
+            ).resolves.toBeUndefined();
+            await expect(
+                secrets.assertAllowed(
+                    "${vault:kv/eudiplo/acme/crm#other}",
+                    use,
+                ),
+            ).resolves.toBeUndefined();
+            expect(
+                (await secrets.valueOf("kv/eudiplo/acme/crm", use)).reveal(),
+            ).toBe("kv/eudiplo/acme/crm");
+        });
+
+        it("does not ask for the instance, which has no secrets", async () => {
+            const operator = "${vault:kv/operator/kms#token}";
+            const { secrets, asked } = create(operator);
+            const instance: SecretUse = {
+                scope: { type: "instance" },
+                field: "KmsConfig:providers.*.vaultToken",
+            };
+
+            await expect(
+                secrets.assertAllowed(operator, instance),
+            ).resolves.toBeUndefined();
+            expect(asked).toEqual([]);
+        });
+
+        it("fails closed when the secrets cannot be looked up", async () => {
+            const { secrets, owners: tracked } = create();
+            tracked.failing = true;
+
+            await expect(secrets.assertAllowed(own, use)).rejects.toThrow(
+                "database down",
+            );
+            await expect(secrets.valueOf(own, use)).rejects.toThrow(
+                "database down",
+            );
+        });
     });
 });

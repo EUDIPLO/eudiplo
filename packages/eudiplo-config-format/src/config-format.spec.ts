@@ -1352,8 +1352,11 @@ describe("portable schema identity and migrations", () => {
         });
     });
 
-    it("accepts issuance:approve only from Client v4 on", () => {
-        const spec = { clientId: "approver", roles: ["issuance:approve"] };
+    it.each([
+        "issuance:approve",
+        "secrets:manage",
+    ])("accepts %s only from Client v4 on", (role) => {
+        const spec = { clientId: "approver", roles: [role] };
         const at = (version: number) =>
             validateConfigDocument({
                 $schema: schemaUrl("Client", version),
@@ -1814,6 +1817,90 @@ describe("portable schema identity and migrations", () => {
         );
         expect(result.migrations).toEqual(["key-chain-defaults-v2-authorization-server"]);
         expect(result.document.spec).toEqual({ access: "registrar" });
+    });
+
+    it.each([
+        ["WebhookEndpoint", 3, ["webhook-endpoint-v2-events", "webhook-endpoint-v3-deferred-events"]],
+        ["AttributeProvider", 2, ["attribute-provider-v2-secret-ref"]],
+    ] as const)("accepts an API key that names a secret only from %s v%i on", (kind, first, steps) => {
+        const key = (value: unknown) => ({
+            id: "crm",
+            name: "CRM",
+            url: "https://crm.example/hook",
+            auth: { type: "apiKey", config: { headerName: "x-api-key", value } },
+        });
+        const issues = (version: number, spec: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl(kind, version),
+                    metadata: { generation: 1 },
+                    spec,
+                }),
+            );
+        const named = key({ secretRef: "crm-key" });
+        expect(issues(first, named)).toEqual([]);
+        expect(issues(first - 1, named).length).toBeGreaterThan(0);
+        expect(issues(first, key({ secretRef: "Not An ID" })).length).toBeGreaterThan(0);
+        expect(issues(first, key({ secretRef: "crm-key", value: "x" })).length).toBeGreaterThan(0);
+        expect(bareFileVersion(kind, named)).toBe(first);
+        expect(bareFileVersion(kind, key("literal"))).toBe(1);
+
+        const v1 = {
+            $schema: schemaUrl(kind, 1),
+            metadata: { generation: 1 },
+            spec: key("literal"),
+        };
+        const result = migrateDocument(v1, validateConfigDocument);
+        expect(result.migrations).toEqual(steps);
+        expect(result.document.$schema).toBe(schemaUrl(kind, first));
+        expect(result.document.spec).toEqual(key("literal"));
+        expect(result.issues).toEqual([]);
+        const again = migrateDocument(result.document, validateConfigDocument);
+        expect(again.migrations).toEqual([]);
+    });
+
+    it("accepts an upstream client secret that names a secret only from IssuanceConfig v8 on", () => {
+        const spec = (clientSecret: unknown) => ({
+            authorizationServers: [
+                {
+                    type: "chained",
+                    id: "idp",
+                    upstream: {
+                        issuer: "https://idp.example",
+                        clientId: "eudiplo",
+                        clientSecret,
+                    },
+                },
+            ],
+        });
+        const issues = (version: number, value: Record<string, unknown>) =>
+            validateConfigDocument(
+                normalizeDocument({
+                    $schema: schemaUrl("IssuanceConfig", version),
+                    metadata: { generation: 1 },
+                    spec: value,
+                }),
+            );
+        const named = spec({ secretRef: "idp-secret" });
+        expect(issues(8, named)).toEqual([]);
+        expect(issues(7, named).length).toBeGreaterThan(0);
+        expect(issues(8, spec({ secretRef: "Not An ID" })).length).toBeGreaterThan(0);
+        expect(bareFileVersion("IssuanceConfig", named)).toBe(8);
+        expect(bareFileVersion("IssuanceConfig", spec("literal"))).toBe(1);
+
+        const v7 = {
+            $schema: schemaUrl("IssuanceConfig", 7),
+            metadata: { generation: 1 },
+            spec: spec("literal"),
+        };
+        expect(issues(7, spec("literal"))).toEqual([]);
+        const result = migrateDocument(v7, validateConfigDocument);
+        expect(result.migrations).toEqual(["issuance-config-v8-signed-metadata"]);
+        expect(result.document.$schema).toBe(schemaUrl("IssuanceConfig", 8));
+        expect(result.document.spec).toEqual(spec("literal"));
+        expect(result.issues).toEqual([]);
+        const again = migrateDocument(result.document, validateConfigDocument);
+        expect(again.migrations).toEqual([]);
     });
 
     it("accepts the events of a webhook endpoint only from WebhookEndpoint v2 on", () => {

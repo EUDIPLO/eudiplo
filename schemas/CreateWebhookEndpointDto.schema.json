@@ -63,9 +63,28 @@
                   "description": "HTTP header name for the API key."
                 },
                 "value": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "API key value sent with webhook requests."
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "secretRef": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                          "description": "ID of a secret of the tenant. Its `uses` must list this field, and its `destinations` the origin of the URL the value is sent to, unless the secret allows any destination."
+                        }
+                      },
+                      "required": [
+                        "secretRef"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Names a secret of the tenant (`/api/secrets`) instead of holding the value."
+                    }
+                  ],
+                  "description": "API key value sent with webhook requests, or `{ \"secretRef\": \"<id>\" }` to use a secret of the tenant."
                 }
               },
               "required": [

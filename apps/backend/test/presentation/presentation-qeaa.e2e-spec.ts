@@ -500,9 +500,7 @@ describe("Presentation - QEAA trusted through an ETSI TS 119 612 Trusted List", 
 
         expect(status).toBe(400);
         expect(session.status).toBe("failed");
-        expect(session.errorReason).toContain(
-            "Status List JWT verification failed",
-        );
+        expect(session.failureCode).toBe("trust_chain_not_trusted");
     });
 
     test("rejects every QEAA when the list of trusted lists is not signed by its pinned certificate", async () => {

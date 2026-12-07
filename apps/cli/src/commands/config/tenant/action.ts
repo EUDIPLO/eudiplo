@@ -13,24 +13,25 @@ import {
     schemaUrl,
     TENANT_ID_PATTERN,
 } from "@eudiplo/config-format/config-format.js";
+import { TENANT_FOLDER_IMAGES } from "@eudiplo/config-format/tenant-folder.js";
 import { readStringFlag } from "../../../options.js";
 import {
     configDirectoryName,
     copyBundledDemoConfig,
 } from "../../../services/compose-project.js";
 import type { CliConfig, CommandContext, ParsedArgs } from "../../../types.js";
+import { folderResources } from "../portability/folder-bundle.js";
 import { validateTenantConfig } from "../validate/action.js";
 
+/**
+ * The directories of a tenant folder, from the layout the offline validation
+ * and the import read, and the folder of its images.
+ */
 const tenantDirectories = [
-    "clients",
-    "key-chains",
-    "attribute-providers",
-    "webhook-endpoints",
-    "issuance/credentials",
-    "issuance/status-lists",
-    "presentation",
-    "trust-lists",
-    "images",
+    ...folderResources().flatMap((resource) =>
+        "directory" in resource ? [resource.directory] : [],
+    ),
+    TENANT_FOLDER_IMAGES,
 ];
 
 type TenantTemplate = "empty" | "demo";

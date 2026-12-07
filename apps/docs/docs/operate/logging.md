@@ -105,7 +105,8 @@ is recorded as `credential_status_changed` and every bulk revocation as
 attribute providers and the upstream client secrets of chained authorization
 servers appear as `[REDACTED]`, and a changed secret is still listed among the
 changed fields. A [secret reference](secret-references.md#what-eudiplo-shows)
-in their place is no secret and is recorded as written.
+in their place is no secret and is recorded as written, and so is the ID of a
+[secret of the tenant](secrets.md#use-a-secret-in-a-field) (`secretRef`).
 
 Changes through the management API to these objects are recorded with the ID
 of the object in `after.id` (where it has one) and the names of the fields the
@@ -123,6 +124,7 @@ passwords):
 | Status lists | `status_list_created`, `status_list_updated`, `status_list_deleted`, `status_list_reconciled` (re-applied status changes from the event register, see [Database](database.md#reconcile-status-lists-after-a-restore)) |
 | Status list publication target | `status_list_publication_updated`, `status_list_publication_removed` (the target before and after, its literal secret access key as `<redacted>`); by the system, `status_list_publication_failed` and `status_list_publication_recovered` for the first failed push of a list and the push that ends the failures ([status list publication](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) |
 | KMS provider configuration of the tenant | `kms_config_updated` (the names of its top-level fields, never credentials), `kms_config_reset` (also when the tenant had no configuration of its own) |
+| Secrets of the tenant | `secret_created`, `secret_updated` (with `value` in `changedFields` when the stored value was replaced), `secret_deleted`; the entries hold the source, `uses`, `destinations` and `allowAnyDestination`, never a value |
 | Caches | `cache_cleared` with `after.cache`: `all`, `trust_list`, `trust_list_sequence_numbers` or `status_list` |
 | Uploaded files | `file_uploaded` with the storage key as `after.id`, never the content |
 

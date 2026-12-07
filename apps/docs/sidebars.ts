@@ -104,6 +104,7 @@ const sidebars: SidebarsConfig = {
         'operate/data-retention',
         'operate/encryption-keys',
         'operate/secret-references',
+        'operate/secrets',
         'operate/object-storage',
         'operate/kms',
         'operate/logging',

@@ -2,6 +2,10 @@ import { z } from "zod";
 import { TENANT_ID_PATTERN } from "./config-format.js";
 import { parseSecretReference, type SecretReference } from "./config-values.js";
 import {
+    invalidDestinationsMessage,
+    readDestinations,
+} from "./secret-destinations.js";
+import {
     inTenantVariableSpace,
     isTenantKeyVariable,
     TENANT_KEY_VARIABLE,
@@ -159,6 +163,36 @@ export function secretIdentity(reference: SecretReference): string {
     }
 }
 
+/**
+ * The identity ({@link secretIdentity}) of the source a secret of a tenant
+ * reads, `{ type: "env", name }` or `{ type: "vault", mount, path, key }`;
+ * undefined for a stored secret or a source of another shape. The version
+ * of a Vault source is not part of it.
+ */
+export function secretSourceIdentity(source: unknown): string | undefined {
+    const read = source as Record<string, unknown> | null | undefined;
+    if (read?.type === "env" && typeof read.name === "string")
+        return `env:${read.name}`;
+    if (
+        read?.type === "vault" &&
+        typeof read.mount === "string" &&
+        typeof read.path === "string" &&
+        typeof read.key === "string"
+    )
+        return `vault:${read.mount}/${read.path}#${read.key}`;
+    return undefined;
+}
+
+/**
+ * Why a field of a tenant may not name a reference that the tenant's secret
+ * `owner` reads as its source: the secret's `uses` and `destinations`
+ * decide where that value goes, and a field cannot go around them by naming
+ * the source itself.
+ */
+export function secretSourceRefusal(owner: string): string {
+    return `it reads the source of the tenant's secret '${owner}', which a field can use only by naming the secret: { "secretRef": "${owner}" }`;
+}
+
 /** `<Kind>:<path>`, the path with `*` for any array index or key. */
 const FIELD_PATTERN = /^[A-Z][A-Za-z]*:[A-Za-z0-9_*]+(?:\.[A-Za-z0-9_*]+)*$/;
 
@@ -309,12 +343,7 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         reservations?: SecretReservations,
     ): string | undefined {
         const { scope } = use;
-        if (reference.source === "required")
-            return "${required:…} marks a value that must be supplied and has none";
-        const source = this.source(reference.source);
-        if (!source)
-            return `the source '${reference.source}' is not configured on this instance`;
-        const refused = source.refusal(reference, scope.type);
+        const refused = this.sourceRefusal(reference, scope);
         if (refused) return refused;
         if (scope.type === "instance")
             return tenantsOwnProblem(reference, "instance");
@@ -333,6 +362,53 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
             this.bound.get(scope.tenantId) ?? [],
             this.ownHint(reference, scope.tenantId),
         );
+    }
+
+    /**
+     * Why the tenant `tenantId` may not define a secret of its own that
+     * reads `reference` and may be used in `fields`, or undefined when it
+     * may. Only one of the tenant's own references passes, outside the part
+     * kept to private keys: a bound grant lets a tenant use an operator
+     * secret in one field toward one origin, not decide where it goes.
+     * `reservations` are asked for every field.
+     */
+    ownRefusal(
+        reference: SecretReference,
+        tenantId: string,
+        fields: readonly string[],
+        reservations?: SecretReservations,
+    ): string | undefined {
+        const scope: SecretScope = { type: "tenant", tenantId };
+        const refused = this.sourceRefusal(reference, scope);
+        if (refused) return refused;
+        if (this.keyNamespace(reference, tenantId))
+            return `${describeScope(scope)} keeps it to the private keys of key chains (KeyChain:keySource.*.d)`;
+        if (!this.isTenantsOwn(reference, tenantId)) {
+            const hint = this.ownHint(reference, tenantId);
+            return `it is no reference of ${describeScope(scope)} itself${hint ? `; ${hint}` : ""}`;
+        }
+        for (const field of fields) {
+            const reserved = reservationRefusal(
+                reference,
+                { scope, field },
+                reservations,
+            );
+            if (reserved) return reserved;
+        }
+        return undefined;
+    }
+
+    /** Why no grant can let `scope` name `reference`, or undefined. */
+    private sourceRefusal(
+        reference: SecretReference,
+        scope: SecretScope,
+    ): string | undefined {
+        if (reference.source === "required")
+            return "${required:…} marks a value that must be supplied and has none";
+        const source = this.source(reference.source);
+        if (!source)
+            return `the source '${reference.source}' is not configured on this instance`;
+        return source.refusal(reference, scope.type);
     }
 
     /** Whether `reference` is one of the tenant's own references. */
@@ -569,14 +645,15 @@ function readBoundGrant(
         }
         return true;
     });
+    // Read as a tenant's secret reads its destinations: an origin as URL
+    // writes it, so a grant matches the origin of the address it is sent to.
     const destinations = new Set<string>();
     for (const destination of grant.destinations) {
-        const found = origin(destination);
-        if (found && found === destination.replace(/\/$/, ""))
-            destinations.add(found);
+        const read = readDestinations([destination]);
+        if ("origins" in read) destinations.add(read.origins[0]);
         else
             issues.push(
-                `${at}.destinations: '${destination}' is no origin; write scheme, host and port only, for example https://csc.example.eu`,
+                `${at}.destinations: ${invalidDestinationsMessage(read.invalid)}`,
             );
     }
     return {

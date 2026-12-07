@@ -24,6 +24,7 @@ import {
     redactApiKey,
     restoreApiKey,
 } from "../../../shared/utils/write-only-secrets.util.js";
+import { OUTBOUND_API_KEY_REFUSED_DESCRIPTION } from "../outbound-api-key.openapi.js";
 import { AttributeProviderService } from "./attribute-provider.service.js";
 import { AttributeProviderInUseError } from "./domain/attribute-provider-reference.js";
 import { AttributeProviderInUseDto } from "./dto/attribute-provider-in-use.dto.js";
@@ -85,6 +86,10 @@ export class AttributeProviderController {
         description:
             "The tenant already has an attribute provider with this ID. Change it with PATCH.",
     })
+    @ApiResponse({
+        status: 400,
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
+    })
     @ApiBody({ type: CreateAttributeProviderDto })
     async create(
         @Body() dto: CreateAttributeProviderDto,
@@ -109,6 +114,10 @@ export class AttributeProviderController {
         type: AttributeProviderEntity,
     })
     @ApiResponse({ status: 404, description: "Attribute provider not found" })
+    @ApiResponse({
+        status: 400,
+        description: OUTBOUND_API_KEY_REFUSED_DESCRIPTION,
+    })
     @ApiBody({ type: UpdateAttributeProviderDto })
     async update(
         @Param("id") id: string,

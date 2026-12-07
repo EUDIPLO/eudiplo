@@ -9,9 +9,9 @@ import {
 import { PinoLogger } from "nestjs-pino";
 import { firstValueFrom } from "rxjs";
 import {
-    SECRET_REFERENCES,
-    type SecretReferences,
-} from "../platform/secrets/application/secret-references.js";
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import {
     storedWebhookSecretUse,
     type WebhookConfiguration,
@@ -90,17 +90,18 @@ export class WebhookService implements WebhookTransport {
         private readonly httpService: HttpService,
         private readonly outboundUrlPolicyService: OutboundUrlPolicyService,
         private readonly logger: PinoLogger,
-        @Inject(SECRET_REFERENCES)
-        private readonly secrets: SecretReferences,
+        @Inject(SECRET_FIELD_VALUES)
+        private readonly secrets: SecretFieldValues,
     ) {
         this.logger.setContext("WebhookService");
     }
 
     /**
-     * The API key header of the webhook, when it uses one. The key of a
-     * stored webhook endpoint or attribute provider may be a secret
-     * reference, resolved for the webhook's URL under the tenant's policy;
-     * the key of a webhook from a request is always sent as written.
+     * The API key header of the webhook, when it uses one. A stored webhook
+     * endpoint or attribute provider may name a secret of its tenant
+     * (`storedAs.secretRef`) or hold a secret reference; both are resolved
+     * for the webhook's URL when it is sent. The key of a webhook from a
+     * request is always sent as written.
      */
     private async authHeaders(
         webhook: WebhookConfiguration,
@@ -108,9 +109,10 @@ export class WebhookService implements WebhookTransport {
         if (webhook.auth?.type !== "apiKey") return {};
         const { headerName, value } = webhook.auth.config;
         if (!webhook.storedAs) return { [headerName]: value };
+        const { secretRef } = webhook.storedAs;
         const secret = await this.secrets
             .valueOf(
-                value,
+                secretRef === undefined ? value : { secretRef },
                 storedWebhookSecretUse(webhook.storedAs, webhook.url),
             )
             .catch((error: unknown) => {

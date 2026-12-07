@@ -147,7 +147,20 @@
               </div>
               <div class="detail">
                 <dt>Header value</dt>
-                <dd class="muted">Stored encrypted and never shown</dd>
+                @if (secretRef) {
+                  <dd>
+                    Secret:
+                    @if (canOpenSecrets) {
+                      <a [routerLink]="['/secrets', secretRef]"
+                        ><code>{{ secretRef }}</code></a
+                      >
+                    } @else {
+                      <code>{{ secretRef }}</code>
+                    }
+                  </dd>
+                } @else {
+                  <dd class="muted">Stored encrypted and never shown</dd>
+                }
               </div>
             }
             <div class="detail">

@@ -123,12 +123,12 @@ describe("SecretResolver", () => {
         await expect(
             resolver.resolve("${required:x}", use),
         ).rejects.toBeInstanceOf(SecretReferenceRefusedError);
-        expect(resolver.check("${env:EUDIPLO_ACME__TOKEN}", use)).toMatchObject(
-            {
-                source: "env",
-                variable: "EUDIPLO_ACME__TOKEN",
-            },
-        );
+        await expect(
+            resolver.check("${env:EUDIPLO_ACME__TOKEN}", use),
+        ).resolves.toMatchObject({
+            source: "env",
+            variable: "EUDIPLO_ACME__TOKEN",
+        });
     });
 
     it("reads again after the TTL and picks up a rotated value", async () => {
@@ -282,5 +282,43 @@ describe("SecretResolver", () => {
         expect(inspect(error, { depth: 10 })).not.toContain("v1");
         expect(stale).toHaveLength(1);
         expect(stale.join()).not.toContain("v1");
+    });
+
+    describe("checkOwn", () => {
+        const scope = "acme";
+        const own = "${vault:kv/eudiplo/acme/kms#token}";
+        const ownResolver = () =>
+            new SecretResolver(
+                SecretPolicy.empty([new StubVaultSource()]),
+                DEFAULT_SECRET_RESOLVER_OPTIONS,
+            );
+
+        it("asks the registered reservations for every field", () => {
+            const resolver = ownResolver();
+            resolver.reserve({ reservedFor: () => "KmsConfig" });
+
+            expect(() =>
+                resolver.checkOwn(own, scope, [
+                    "KmsConfig:providers.*.vaultToken",
+                    "WebhookEndpoint:auth.config.value",
+                ]),
+            ).toThrow(SecretReferenceRefusedError);
+            expect(() =>
+                resolver.checkOwn(own, scope, [
+                    "KmsConfig:providers.*.vaultToken",
+                ]),
+            ).not.toThrow();
+        });
+
+        it("refuses a malformed reference as invalid", () => {
+            const resolver = ownResolver();
+
+            expect(() => resolver.checkOwn("${vault:kv}", scope, [])).toThrow(
+                SecretReferenceInvalidError,
+            );
+            expect(() => resolver.checkOwn("plain", scope, [])).toThrow(
+                SecretReferenceInvalidError,
+            );
+        });
     });
 });

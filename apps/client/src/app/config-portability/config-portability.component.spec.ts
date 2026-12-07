@@ -106,6 +106,24 @@ describe('ConfigPortabilityComponent detaching selected resources', () => {
   });
 });
 
+describe('ConfigPortabilityComponent resource links', () => {
+  const component = new ConfigPortabilityComponent(
+    {} as ConfigPortabilityService,
+    {} as MatSnackBar,
+    { hasRole: () => true } as unknown as JwtService
+  );
+  const link = (kind: string, resourceId: string) =>
+    component.resourceLink({ kind, resourceId } as ConfigResourceMetadata);
+
+  it('links a secret to its page', () => {
+    expect(link('Secret', 'crm-key')).toEqual(['/secrets', 'crm-key']);
+  });
+
+  it('links a singleton to its one page', () => {
+    expect(link('IssuanceConfig', 'issuance')).toEqual(['/issuance-config']);
+  });
+});
+
 describe('ConfigPortabilityComponent import plan', () => {
   const bundle = {
     manifest: { format: 'eudiplo.config-bundle' },

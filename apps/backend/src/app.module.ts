@@ -20,6 +20,7 @@ import { ConfigResourceCoreModule } from "./platform/config-portability/config-r
 import { DataEncryptionModule } from "./platform/data-encryption/data-encryption.module.js";
 import { LogContextModule } from "./platform/observability/log-context.module.js";
 import { createLoggerOptions } from "./platform/observability/logger.factory.js";
+import { TenantSecretModule } from "./platform/secrets/tenant-secrets/tenant-secret.module.js";
 import { RegistrarModule } from "./registrar/registrar.module.js";
 import { SessionModule } from "./session/session.module.js";
 import { StorageModule } from "./storage/storage.module.js";
@@ -65,6 +66,7 @@ import { CredentialStatusWebhookModule } from "./webhook/credential-status-webho
         StorageModule.forRoot(),
         ConfigPortabilityModule,
         ConfigImportModule,
+        TenantSecretModule,
         TenantExportModule,
     ],
     controllers: [],

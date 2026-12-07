@@ -20,7 +20,10 @@ import {
     type StubVaultSource,
     stubSecretReferences,
 } from "../../test/secrets/secret-test-sources.js";
+import { memorySecretStore } from "../../test/secrets/tenant-secret-test-store.js";
 import type { SecretReferences } from "../platform/secrets/application/secret-references.js";
+import { SecretFieldValues } from "../platform/secrets/tenant-secrets/application/secret-field-values.js";
+import { storedWebhook } from "./domain/webhook-configuration.js";
 import { OutboundUrlPolicyService } from "./outbound-url-policy.service.js";
 import { WebhookService } from "./webhook.service.js";
 
@@ -43,6 +46,7 @@ describe("WebhookService deliveries", () => {
     let logger: { setContext: any; debug: any; error: any };
     let service: WebhookService;
     let secrets: SecretReferences;
+    let secretStore: ReturnType<typeof memorySecretStore>;
     let vault: StubVaultSource;
 
     function receiver(name: ReceivedRequest["server"]) {
@@ -140,6 +144,7 @@ describe("WebhookService deliveries", () => {
 
     beforeEach(() => {
         ({ secrets, vault } = stubSecretReferences());
+        secretStore = memorySecretStore();
         received = [];
         logger = { setContext: vi.fn(), debug: vi.fn(), error: vi.fn() };
         const config: Record<string, unknown> = {
@@ -153,7 +158,7 @@ describe("WebhookService deliveries", () => {
                 get: (key: string) => config[key],
             } as never),
             logger as never,
-            secrets,
+            new SecretFieldValues(secretStore.repo, secrets),
         );
     });
 
@@ -252,6 +257,86 @@ describe("WebhookService deliveries", () => {
 
             expect(received).toEqual([]);
             expect(vault.reads).toBe(0);
+        });
+    });
+
+    describe("API key as a secret of the tenant", () => {
+        const WEBHOOK = "WebhookEndpoint:auth.config.value" as const;
+        // Built from the stored entry, as every caller of the service does.
+        const send = (path: string, secretRef = "shop") =>
+            service.sendClaimsWebhook({
+                webhook: storedWebhook("WebhookEndpoint", {
+                    id: "shop",
+                    tenantId: "tenant-1",
+                    url: webhook(path).url,
+                    auth: {
+                        type: "apiKey",
+                        config: {
+                            headerName: "x-api-key",
+                            value: { secretRef },
+                        },
+                    },
+                }),
+                session: "session-1",
+                credentialConfigurationId: "pid",
+            });
+
+        it("sends the stored value of the named secret, only to the webhook's origin", async () => {
+            secretStore.put(
+                "tenant-1",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    allowAnyDestination: true,
+                },
+                "stored-key",
+            );
+
+            await send("/redirect-other-origin");
+
+            expect(received[0]).toMatchObject({
+                server: "main",
+                apiKey: "stored-key",
+            });
+            expect(received[1].apiKey).toBeUndefined();
+        });
+
+        it("sends nothing when the secret is not meant for the webhook's address", async () => {
+            secretStore.put(
+                "tenant-1",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    destinations: ["https://crm.example"],
+                },
+                "stored-key",
+            );
+
+            const err = await failure(send("/claims"));
+
+            expect(err.message).toBe(
+                "Error sending claims webhook: the API key of the webhook could not be read",
+            );
+            expect(received).toEqual([]);
+        });
+
+        it("sends nothing for a secret the tenant does not have", async () => {
+            secretStore.put(
+                "tenant-2",
+                "shop",
+                {
+                    source: { type: "stored" },
+                    uses: [WEBHOOK],
+                    allowAnyDestination: true,
+                },
+                "other-tenant-key",
+            );
+
+            await failure(send("/claims"));
+
+            expect(received).toEqual([]);
         });
     });
 
