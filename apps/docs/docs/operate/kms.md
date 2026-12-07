@@ -518,7 +518,7 @@ repository of tenant folders, can use every variable of that tenant.
 A credential of a provider
 (`vaultToken`; `auth.token` and `auth.clientSecret` of `http`; `clientSecret`,
 `sad` and `authorizeAuthData[].value` of `csc`; `secretAccessKey` of
-`aws-kms`; `pin` of `pkcs11`) can be a secret reference such
+`aws-kms`) can be a secret reference such
 as `${env:EUDIPLO_ACME__VAULT_TOKEN}` or `${vault:kv/eudiplo/acme/kms#token}`
 ([secret references](secret-references.md)); a whole `${VAR}` there is the
 reference `${env:VAR}`. Unlike a `${VAR}` placeholder in another setting,

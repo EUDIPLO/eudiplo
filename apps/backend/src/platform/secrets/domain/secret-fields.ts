@@ -10,7 +10,6 @@ export const SECRET_FIELDS = [
     "Client:secret",
     "KmsConfig:providers.*.vaultToken",
     "KmsConfig:providers.*.secretAccessKey",
-    "KmsConfig:providers.*.pin",
     "KmsConfig:providers.*.auth.token",
     "KmsConfig:providers.*.auth.clientSecret",
     "KmsConfig:providers.*.clientSecret",

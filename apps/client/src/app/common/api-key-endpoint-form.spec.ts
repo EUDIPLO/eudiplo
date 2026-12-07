@@ -160,9 +160,9 @@ const crm = {
   destinations: ['https://crm.example'],
 };
 const other = {
-  id: 'kms-pin',
+  id: 'kms-token',
   source: { type: 'stored' },
-  uses: ['KmsConfig:providers.*.pin'],
+  uses: ['KmsConfig:providers.*.vaultToken'],
   destinations: null,
 };
 
@@ -280,14 +280,14 @@ describe.each(forms)('ApiKeyEndpointFormComponent API key from a secret (%s)', (
 
   it('refuses a secret its field may not use', async () => {
     const { component, create } = await secretForm();
-    useSecret(component, 'kms-pin');
+    useSecret(component, 'kms-token');
 
     expect(component.unlistedSecretRef).toEqual({
-      id: 'kms-pin',
+      id: 'kms-token',
       reason: 'may not be used by this field',
     });
     expect(component.secretRefError).toBe(
-      'Secret "kms-pin" may not be used by this field: its uses do not list it. Edit the secret first.'
+      'Secret "kms-token" may not be used by this field: its uses do not list it. Edit the secret first.'
     );
     component.onSubmit();
     expect(create).not.toHaveBeenCalled();

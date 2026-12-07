@@ -69,7 +69,7 @@ const awsKmsDescriptions = {
 };
 const pkcs11KmsDescriptions = {
     ...kmsProviderDescriptions,
-    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER} ${NAMES_SECRET}`,
+    pin: `User PIN used for C_Login. ${REFERENCE_OR_PLACEHOLDER}`,
     library:
         "Absolute path to the PKCS#11 module library (.so/.dll/.dylib). Only the global kms.json holds pkcs11 providers. Supports ${ENV_VAR} placeholders.",
 };
