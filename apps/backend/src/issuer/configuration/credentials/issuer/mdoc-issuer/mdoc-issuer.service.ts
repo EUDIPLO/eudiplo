@@ -103,7 +103,8 @@ async function withProtectedX5u(
  * that {@link withProtectedX5u} replaces before the credential leaves the
  * issuer.
  */
-const unsignedSign1: Sign1Context["sign"] = async () => new Uint8Array(0);
+const unsignedSign1: Sign1Context["sign"] = () =>
+    Promise.resolve(new Uint8Array(0));
 
 export interface MdocIssueOptions {
     credentialConfiguration: CredentialConfiguration;
