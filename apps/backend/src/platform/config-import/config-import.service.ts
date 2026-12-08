@@ -72,9 +72,6 @@ export class ConfigImportService {
         const mode = this.importModeService.resolve();
         if (mode === "disabled") return;
         const updateExisting = mode !== "create";
-        const strictConfig = this.configService.get<any>(
-            "CONFIG_VARIABLE_STRICT",
-        );
 
         let counter = 0;
         const tenantFolder = tenantConfigFolder(configPath, tenantId);
@@ -241,10 +238,6 @@ export class ConfigImportService {
                 this.logger.error(
                     `[${tenantId}] Failed to import ${options.resourceType} ${file} (${filePath}): ${reason}`,
                 );
-                if (strictConfig === "abort") {
-                    // Abort the entire import process in strict abort mode
-                    throw error;
-                }
             }
         }
 
@@ -275,20 +268,19 @@ export class ConfigImportService {
 
     /**
      * Recursively replace placeholders of the form ${VAR} or ${VAR:default} in all string properties.
-     * ${VAR} -> replaced with process.env.VAR if defined; if undefined and no default given, it fails, or with CONFIG_VARIABLE_STRICT=ignore logs a warning and leaves the placeholder intact.
+     * ${VAR} -> replaced with process.env.VAR if defined; if undefined and no default given, the file fails.
      * ${VAR:default} -> replaced with env value if defined, otherwise with "default".
      *
      * @param scope where the file lives. It decides which variables the file
      * may name (see config-variable-scope.ts); a file that names another one
-     * is rejected, whatever CONFIG_VARIABLE_STRICT says.
+     * is rejected.
      * @param tenantId the tenant whose folder holds the file: its files may
      * name the variables of its prefix, EUDIPLO_<TENANT>__. Required, so that
      * no caller restricts a file to the built-in variables by leaving it out.
      * @param escapes what becomes of the escaped form `$${`. `keep` when
      * the result is planned as a configuration bundle, which reads a file:
-     * the escaped form stays, the values filled in are escaped, and a
-     * placeholder left unresolved stays one, so that the plan can tell it
-     * from text (readDocumentFile). Ignored for a tenant kms.json, which has
+     * the escaped form stays and the values filled in are escaped
+     * (readDocumentFile). Ignored for a tenant kms.json, which has
      * no escaped form: KmsConfigService reads `$${VAR}` as a `$` and a
      * placeholder, so the policy must see that variable too.
      */
@@ -298,14 +290,6 @@ export class ConfigImportService {
         escapes: Exclude<PlaceholderEscapes, "none">,
         tenantId: string,
     ): T {
-        const configured = this.configService.get<any>(
-            "CONFIG_VARIABLE_STRICT",
-        );
-        const strict =
-            configured === true ||
-            configured === "true" ||
-            configured === "abort" ||
-            configured === "skip";
         // A kms.json has no ${VAR:default} form: KmsConfigService keeps it as
         // text, so it must not resolve here either.
         if (scope === "tenant-kms" && holdsDefaultPlaceholder(input)) {
@@ -339,13 +323,10 @@ export class ConfigImportService {
             // A refused variable reads as unset; it is reported as refused.
             .filter((issue) => !refused.has(issue.variable))
             .map((issue) => `${issue.path}: ${issue.message}`);
-        // A refused variable fails the file in every mode, a missing one only
-        // in strict mode. Both are named at once, so one start shows all.
-        if (!strict) for (const message of missing) this.logger.warn(message);
-        if (refused.size > 0 || (strict && missing.length > 0))
-            throw new Error(
-                [...refused.values(), ...(strict ? missing : [])].join("; "),
-            );
+        // A refused or unset variable fails the file. Both are named at
+        // once, so one start shows all.
+        if (refused.size > 0 || missing.length > 0)
+            throw new Error([...refused.values(), ...missing].join("; "));
         return result.value;
     }
 

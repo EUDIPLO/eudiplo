@@ -592,13 +592,10 @@ text `${` ([placeholders and the API](#placeholders-and-the-api)). A whole
 `${VAR}` in a secret field is no placeholder but the secret reference
 `${env:VAR}`, read when the value is used
 ([reference syntax](../operate/secret-references.md#reference-syntax)); the
-rest of this section is about the other values. In tenant folders, unresolved
-placeholders are handled according to `CONFIG_VARIABLE_STRICT`:
-
-| Value                    | Effect                                                                 |
-| ------------------------ | ---------------------------------------------------------------------- |
-| `skip` (default), `abort`, `true` | Error; the import of this tenant fails, other tenants continue |
-| `ignore`, `false`        | Warning; a placeholder inside a longer value stays as literal text, and a value that is only a placeholder blocks that resource with `SECRET_REQUIRED` |
+rest of this section is about the other values. In tenant folders, a
+placeholder without a default whose variable is unset is an error: the import
+of the tenant fails, and other tenants continue. Give the placeholder a
+default (`${VAR:default}`) where the variable may be unset.
 
 ### Variables a file can use
 
@@ -634,8 +631,8 @@ credentials of the global `kms.json` are references, which may name no
 variable of a tenant, `EUDIPLO_<TENANT>__…`
 ([Vault](../operate/secret-references.md#vault)).
 
-A file that names a refused variable is rejected, with every value of
-`CONFIG_VARIABLE_STRICT` and also for `${VAR:default}`: the import of its
+A file that names a refused variable is rejected, also for
+`${VAR:default}`: the import of its
 tenant fails, also when the file is the tenant's `kms.json`, whose providers
 are then not stored
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)).
@@ -648,9 +645,8 @@ folder that cannot be read: a refused or unset variable, a placeholder in an
 identifier of a tenant `kms.json`
 ([KMS placeholders](../operate/kms.md#placeholders-in-a-tenant-kmsjson)), no
 JSON, no document envelope or an upgrade that needs input. Per file it lists
-every placeholder in an identifier, every refused variable and, unless
-`CONFIG_VARIABLE_STRICT` is `ignore` or `false`, every unset one (with those
-values, the unset ones are logged as warnings), separated by semicolons within
+every placeholder in an identifier, every refused variable and every unset
+one, separated by semicolons within
 a file and by ` | ` between files. A resource the plan blocks once every file
 reads is reported by the plan at a later start. `info.json` is applied before
 the other files and is not part of this

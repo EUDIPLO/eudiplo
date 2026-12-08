@@ -1,15 +1,12 @@
 import type { TenantVariableNamespaces } from "@eudiplo/config-format/secret-policy.js";
-import { Logger } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigImportService } from "./config-import.service.js";
 
 describe("ConfigImportService.replacePlaceholders", () => {
-    function createService(
-        settings: Record<string, string> = {},
-        namespaces?: TenantVariableNamespaces,
-    ) {
+    function createService(namespaces?: TenantVariableNamespaces) {
         return new ConfigImportService(
-            { get: vi.fn((key: string) => settings[key]) } as any,
+            // replacePlaceholders reads no setting.
+            {} as any,
             {} as any,
             undefined,
             undefined,
@@ -52,26 +49,22 @@ describe("ConfigImportService.replacePlaceholders", () => {
         "https://attacker.example.com/${MASTER_SECRET}",
         "${MASTER_SECRET:fallback}",
         "${VAULT_TOKEN}",
-    ])("refuses %s in a tenant file in every strict mode", (value) => {
-        for (const mode of ["abort", "skip", "ignore"]) {
-            try {
-                createService({
-                    CONFIG_VARIABLE_STRICT: mode,
-                }).replacePlaceholders(
-                    { webhook: { url: value } },
-                    "tenant",
-                    "resolve",
-                    "acme",
-                );
-                expect.unreachable("expected the variable to be refused");
-            } catch (error) {
-                expect((error as Error).message).toMatch(
-                    /names a setting of EUDIPLO itself/,
-                );
-                expect((error as Error).message).not.toMatch(
-                    /do-not-leak|instance-vault-token|fallback/,
-                );
-            }
+    ])("refuses %s in a tenant file", (value) => {
+        try {
+            createService().replacePlaceholders(
+                { webhook: { url: value } },
+                "tenant",
+                "resolve",
+                "acme",
+            );
+            expect.unreachable("expected the variable to be refused");
+        } catch (error) {
+            expect((error as Error).message).toMatch(
+                /names a setting of EUDIPLO itself/,
+            );
+            expect((error as Error).message).not.toMatch(
+                /do-not-leak|instance-vault-token|fallback/,
+            );
         }
     });
 
@@ -82,30 +75,26 @@ describe("ConfigImportService.replacePlaceholders", () => {
         "${AWS_ACCESS_KEY_ID}",
         "${AWS_SESSION_TOKEN}",
     ])(
-        "refuses the instance's AWS credentials as %s in a tenant file in every strict mode",
+        "refuses the instance's AWS credentials as %s in a tenant file",
         (value) => {
             vi.stubEnv("AWS_ACCESS_KEY_ID", "instance-aws-key-id");
             vi.stubEnv("AWS_SECRET_ACCESS_KEY", "instance-aws-secret");
             vi.stubEnv("AWS_SESSION_TOKEN", "instance-aws-session");
-            for (const mode of ["abort", "skip", "ignore"]) {
-                try {
-                    createService({
-                        CONFIG_VARIABLE_STRICT: mode,
-                    }).replacePlaceholders(
-                        { webhook: { url: value } },
-                        "tenant",
-                        "resolve",
-                        "acme",
-                    );
-                    expect.unreachable("expected the variable to be refused");
-                } catch (error) {
-                    expect((error as Error).message).toMatch(
-                        /\$\{AWS_[A-Z_]+\} is not available to tenant 'acme'/,
-                    );
-                    expect((error as Error).message).not.toMatch(
-                        /instance-aws|fallback/,
-                    );
-                }
+            try {
+                createService().replacePlaceholders(
+                    { webhook: { url: value } },
+                    "tenant",
+                    "resolve",
+                    "acme",
+                );
+                expect.unreachable("expected the variable to be refused");
+            } catch (error) {
+                expect((error as Error).message).toMatch(
+                    /\$\{AWS_[A-Z_]+\} is not available to tenant 'acme'/,
+                );
+                expect((error as Error).message).not.toMatch(
+                    /instance-aws|fallback/,
+                );
             }
         },
     );
@@ -117,25 +106,21 @@ describe("ConfigImportService.replacePlaceholders", () => {
     ])(
         "refuses ${%s} in a tenant file and names the tenant's prefix",
         (name) => {
-            for (const mode of ["abort", "skip", "ignore"]) {
-                expect(() =>
-                    createService({
-                        CONFIG_VARIABLE_STRICT: mode,
-                    }).replacePlaceholders(
-                        { auth: { value: `\${${name}:fallback}` } },
-                        "tenant",
-                        "resolve",
-                        "acme",
-                    ),
-                ).toThrow(
-                    `\${${name}} is not available to tenant 'acme': its files may name only PUBLIC_URL and the variables starting with EUDIPLO_ACME__`,
-                );
-            }
+            expect(() =>
+                createService().replacePlaceholders(
+                    { auth: { value: `\${${name}:fallback}` } },
+                    "tenant",
+                    "resolve",
+                    "acme",
+                ),
+            ).toThrow(
+                `\${${name}} is not available to tenant 'acme': its files may name only PUBLIC_URL and the variables starting with EUDIPLO_ACME__`,
+            );
         },
     );
 
     it("lets a file of a tenant without a prefix name only the built-in variables", () => {
-        const service = createService({}, { prefix: () => undefined });
+        const service = createService({ prefix: () => undefined });
         expect(
             service.replacePlaceholders(
                 { url: "${PUBLIC_URL}/hook" },
@@ -154,12 +139,10 @@ describe("ConfigImportService.replacePlaceholders", () => {
         ).toThrow(/which has no variables of its own/);
     });
 
-    it("names refused and missing variables of a file in one error in strict mode", () => {
+    it("names refused and missing variables of a file in one error", () => {
         let message = "";
         try {
-            createService({
-                CONFIG_VARIABLE_STRICT: "skip",
-            }).replacePlaceholders(
+            createService().replacePlaceholders(
                 {
                     url: "${EUDIPLO_ACME__SHOP_URL}",
                     token: "${EUDIPLO_ACME__SHOP_TOKEN}",
@@ -188,37 +171,18 @@ describe("ConfigImportService.replacePlaceholders", () => {
         expect(message).not.toMatch(/do-not-leak|webhook-key/);
     });
 
-    it("names only the refused variables when CONFIG_VARIABLE_STRICT=ignore, and warns about the unset ones", () => {
-        const warn = vi
-            .spyOn(Logger.prototype, "warn")
-            .mockImplementation(() => undefined);
-        try {
+    it("fails a file for an unset variable without a default, also when it is planned", () => {
+        for (const escapes of ["resolve", "keep"] as const)
             expect(() =>
-                createService({
-                    CONFIG_VARIABLE_STRICT: "ignore",
-                }).replacePlaceholders(
-                    {
-                        url: "${EUDIPLO_ACME__SHOP_URL}",
-                        key: "${MASTER_SECRET}",
-                    },
+                createService().replacePlaceholders(
+                    { url: "${EUDIPLO_ACME__SHOP_URL}" },
                     "tenant",
-                    "resolve",
+                    escapes,
                     "acme",
                 ),
             ).toThrow(
-                /^\$\{MASTER_SECRET\} names a setting of EUDIPLO itself[^;]*$/,
+                /^\/url: Unresolved placeholder \$\{EUDIPLO_ACME__SHOP_URL\}/,
             );
-            expect(warn).toHaveBeenCalledWith(
-                expect.stringMatching(
-                    /^\/url: Unresolved placeholder \$\{EUDIPLO_ACME__SHOP_URL\}/,
-                ),
-            );
-            expect(warn).not.toHaveBeenCalledWith(
-                expect.stringMatching(/MASTER_SECRET/),
-            );
-        } finally {
-            warn.mockRestore();
-        }
     });
 
     it("reads $${ in a tenant file as the text ${ and no variable", () => {
@@ -238,17 +202,14 @@ describe("ConfigImportService.replacePlaceholders", () => {
         });
     });
 
-    it("hands the plan a file: escaped text stays escaped and a placeholder left unresolved stays one", () => {
+    it("hands the plan a file: escaped text stays escaped and filled-in values are escaped", () => {
         vi.stubEnv("EUDIPLO_ACME__TEMPLATE_VALUE", "a${WEBHOOK_KEY}b");
         expect(
-            createService({
-                CONFIG_VARIABLE_STRICT: "ignore",
-            }).replacePlaceholders(
+            createService().replacePlaceholders(
                 {
                     text: "Hook $${EUDIPLO_ACME__WEBHOOK_KEY}",
                     filled: "${EUDIPLO_ACME__WEBHOOK_KEY}",
                     filledWithText: "${EUDIPLO_ACME__TEMPLATE_VALUE}",
-                    open: "${EUDIPLO_ACME__UNSET_VARIABLE}",
                 },
                 "tenant",
                 "keep",
@@ -258,7 +219,6 @@ describe("ConfigImportService.replacePlaceholders", () => {
             text: "Hook $${EUDIPLO_ACME__WEBHOOK_KEY}",
             filled: "webhook-key",
             filledWithText: "a$${WEBHOOK_KEY}b",
-            open: "${EUDIPLO_ACME__UNSET_VARIABLE}",
         });
     });
 
