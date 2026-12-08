@@ -316,7 +316,7 @@ A v3 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key c
 type `authorizationServer` as v4 (as 10.x read it).
 
 **KeyChain v5** comes with EUDIPLO 11.0. It adds the optional
-`credentialHeaders` (`x5u`, `thumbprint`) of attestation key chains
+`credentialHeaders` (`x5u`, `thumbprint`, `protectedX5chain`) of attestation key chains
 ([Certificate headers in credentials](../trust/credential-certificate-headers.md)).
 A v4 document is migrated unchanged; `eudiplo config upgrade` wraps a bare key
 chain file with `credentialHeaders` as v5.

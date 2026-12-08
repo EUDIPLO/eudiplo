@@ -5,7 +5,8 @@ import { pemCertificates, type RetiredSigningKey } from "./retired-keys.js";
  * Headers that credentials signed with a key chain carry besides the
  * certificate chain itself (`x5c` in SD-JWT VC, `x5chain` in mDOC), which
  * stays: HAIP 6.1.1 requires `x5c` in an SD-JWT VC, and ISO/IEC 18013-5
- * 9.1.2.4 requires `x5chain` in the IssuerAuth.
+ * 9.1.2.4 requires `x5chain` in the IssuerAuth. `protectedX5chain` moves
+ * the mDOC `x5chain` into the protected header.
  */
 export interface CredentialHeaders {
     /**
@@ -23,6 +24,14 @@ export interface CredentialHeaders {
      * protected header of the mDOC IssuerAuth.
      */
     thumbprint?: boolean;
+    /**
+     * `x5chain` (RFC 9360, label 33) in the protected header of the mDOC
+     * IssuerAuth instead of its unprotected header, as ETSI TS 119 472-1
+     * QEAA-6.6.2-04 recommends. ISO/IEC 18013-5 9.1.2.4 places it in the
+     * unprotected header, where verifiers that follow only ISO/IEC 18013-5
+     * look for it. SD-JWT VC is not affected: its `x5c` is always protected.
+     */
+    protectedX5chain?: boolean;
 }
 
 /**
@@ -36,6 +45,7 @@ export function normalizedCredentialHeaders(
     const normalized: CredentialHeaders = {};
     if (headers?.x5u && headers.thumbprint) normalized.x5u = true;
     if (headers?.thumbprint) normalized.thumbprint = true;
+    if (headers?.protectedX5chain) normalized.protectedX5chain = true;
     return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 

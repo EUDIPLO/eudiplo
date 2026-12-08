@@ -1,14 +1,19 @@
 import { createHash, verify, X509Certificate } from "node:crypto";
-import { DateOnly, IssuerSigned } from "@owf/mdoc";
+import { DateOnly, Issuer, IssuerSigned } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { exportJWK } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { CertService } from "../../../../../crypto/key/cert/cert.service.js";
 import type { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
+import type {
+    EventRecorder,
+    RecordEventInput,
+} from "../../../../../event-register/ports/event-recorder.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
 import type { StatusListService } from "../../../../status-list/status-list.service.js";
 import { InvalidCredentialClaims } from "../../domain/credential-claims-validation.js";
 import type { CredentialConfiguration } from "../../domain/credential-configuration.js";
+import { CredentialSigningFailed } from "../../domain/credential-signing-failed.js";
 import { CredentialOutlivesSigningCertificate } from "../../domain/signing-certificate-coverage.js";
 import type { ClaimFieldDefinition } from "../../utils/types.js";
 import { MdocIssuerService } from "./mdoc-issuer.service.js";
@@ -50,6 +55,11 @@ describe("MdocIssuerService date claims", () => {
     /** The key chain the issuer reads; tests set its credentialHeaders. */
     let keyChain: Record<string, unknown>;
     let leafDer: Uint8Array;
+    /** The key chain's signing service: the KMS provider, ECDSA r || s. */
+    let signBytes: ReturnType<typeof vi.fn>;
+    let activeJwk: Record<string, unknown>;
+    /** Events the issuer recorded, as the event register receives them. */
+    const recorded: RecordEventInput[] = [];
 
     beforeAll(async () => {
         x509.cryptoProvider.set(crypto);
@@ -67,7 +77,10 @@ describe("MdocIssuerService date claims", () => {
                 signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
                 keys: issuerKeys,
             });
-        const activeJwk = await exportJWK(issuerKeys.privateKey);
+        activeJwk = (await exportJWK(issuerKeys.privateKey)) as Record<
+            string,
+            unknown
+        >;
         const deviceKeys = await crypto.subtle.generateKey(algorithm, true, [
             "sign",
             "verify",
@@ -88,13 +101,33 @@ describe("MdocIssuerService date claims", () => {
         } as unknown as CertService;
         keyChain = { activeJwk };
         leafDer = new Uint8Array(certificate.rawData);
+        signBytes = vi.fn(
+            async (data: Uint8Array) =>
+                new Uint8Array(
+                    await crypto.subtle.sign(
+                        { name: "ECDSA", hash: "SHA-256" },
+                        issuerKeys.privateKey,
+                        data as BufferSource,
+                    ),
+                ),
+        );
         const keyChainService = {
             getEntity: vi.fn(async () => keyChain),
+            signBytes: (...args: unknown[]) => signBytes(...args),
         } as unknown as KeyChainService;
         service = new MdocIssuerService(
             certService,
             keyChainService,
             {} as StatusListService,
+            {
+                record: async (input) => {
+                    recorded.push(input);
+                },
+                recordQuietly: async (input) => {
+                    recorded.push(input);
+                },
+                keyedDigest: async () => "",
+            } satisfies EventRecorder,
         );
     });
 
@@ -349,6 +382,181 @@ describe("MdocIssuerService date claims", () => {
                 ).toBe(true);
             } finally {
                 keyChain.credentialHeaders = null;
+            }
+        });
+    });
+
+    describe("signing through the key chain's KMS provider", () => {
+        /** Whether the IssuerAuth signature verifies with the leaf certificate. */
+        function verifiesWithLeaf(issuerSigned: IssuerSigned): boolean {
+            const auth = issuerSigned.issuerAuth;
+            return verify(
+                "sha256",
+                auth.toBeSigned(),
+                {
+                    key: new X509Certificate(Buffer.from(leafDer)).publicKey,
+                    dsaEncoding: "ieee-p1363",
+                },
+                auth.signature,
+            );
+        }
+
+        it("signs the IssuerAuth with one call to the provider, for the tenant and key chain", async () => {
+            signBytes.mockClear();
+            const issuerSigned = await issue(dateFields, {});
+            expect(signBytes).toHaveBeenCalledTimes(1);
+            const [toBeSigned, tenantId, keyId] = signBytes.mock.calls[0];
+            expect(tenantId).toBe("tenant");
+            expect(keyId).toBe("attestation");
+            expect(Buffer.from(toBeSigned as Uint8Array)).toEqual(
+                Buffer.from(issuerSigned.issuerAuth.toBeSigned()),
+            );
+            expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+        });
+
+        it("calls the provider once with x5u too, over the header that carries it", async () => {
+            keyChain.credentialHeaders = { thumbprint: true, x5u: true };
+            signBytes.mockClear();
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                expect(signBytes).toHaveBeenCalledTimes(1);
+                expect(
+                    Buffer.from(signBytes.mock.calls[0][0] as Uint8Array),
+                ).toEqual(Buffer.from(issuerSigned.issuerAuth.toBeSigned()));
+                expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("moves x5chain into the protected header with one provider call, when the key chain asks for it", async () => {
+            keyChain.credentialHeaders = { protectedX5chain: true };
+            signBytes.mockClear();
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                const auth = issuerSigned.issuerAuth;
+                const chain = auth.protectedHeaders.headers?.get(33);
+                expect(
+                    Buffer.from(
+                        (Array.isArray(chain) ? chain[0] : chain) as Uint8Array,
+                    ),
+                ).toEqual(Buffer.from(leafDer));
+                expect(auth.unprotectedHeaders.headers?.has(33)).toBe(false);
+                // No x5u or x5t without their settings.
+                expect(auth.protectedHeaders.headers?.has(34)).toBe(false);
+                expect(auth.protectedHeaders.headers?.has(35)).toBe(false);
+                expect(Buffer.from(auth.certificate)).toEqual(
+                    Buffer.from(leafDer),
+                );
+                expect(signBytes).toHaveBeenCalledTimes(1);
+                expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("refuses an IssuerAuth without x5chain to move, before calling the provider", async () => {
+            keyChain.credentialHeaders = { protectedX5chain: true };
+            signBytes.mockClear();
+            const sign = Issuer.prototype.sign;
+            const spy = vi
+                .spyOn(Issuer.prototype, "sign")
+                .mockImplementationOnce(async function (this: Issuer, options) {
+                    const built = await sign.call(this, options);
+                    (
+                        built.issuerAuth.unprotectedHeaders
+                            .headers as unknown as Map<number, unknown>
+                    ).delete(33);
+                    return built;
+                });
+            try {
+                const error = await issue(dateFields, {}).catch((e) => e);
+                expect(error.message).toContain(
+                    "the IssuerAuth carries no x5chain to put into the protected header",
+                );
+                expect(signBytes).not.toHaveBeenCalled();
+            } finally {
+                spy.mockRestore();
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("puts x5chain, x5t and x5u together into the protected header", async () => {
+            keyChain.credentialHeaders = {
+                x5u: true,
+                thumbprint: true,
+                protectedX5chain: true,
+            };
+            signBytes.mockClear();
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                const headers =
+                    issuerSigned.issuerAuth.protectedHeaders.headers;
+                expect(headers?.has(33)).toBe(true);
+                expect(headers?.has(34)).toBe(true);
+                expect(headers?.get(35)).toBe(COSE_CHAIN_URL);
+                expect(
+                    issuerSigned.issuerAuth.unprotectedHeaders.headers?.has(33),
+                ).toBe(false);
+                expect(signBytes).toHaveBeenCalledTimes(1);
+                expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("issues with a key chain that holds only the public key, as HSM and CSC providers do", async () => {
+            const { d: _d, ...publicJwk } = activeJwk;
+            keyChain.activeJwk = publicJwk;
+            try {
+                expect(verifiesWithLeaf(await issue(dateFields, {}))).toBe(
+                    true,
+                );
+            } finally {
+                keyChain.activeJwk = activeJwk;
+            }
+        });
+
+        it("fails with CredentialSigningFailed when the provider fails, keeping its error as cause only", async () => {
+            const providerError = new Error(
+                "CSC signHash: 503 at csc.internal",
+            );
+            signBytes.mockRejectedValueOnce(providerError);
+            recorded.length = 0;
+            const error = await issue(dateFields, {}).catch((e) => e);
+            expect(error).toBeInstanceOf(CredentialSigningFailed);
+            expect(error.message).toBe("The credential could not be signed");
+            expect(error.cause).toBe(providerError);
+            // The event register records the failed signing call.
+            expect(
+                recorded.find((event) => event.type === "credential.signed"),
+            ).toMatchObject({
+                outcome: "failure",
+                details: {
+                    format: "mso_mdoc",
+                    keyChainId: "attestation",
+                    algorithm: "ES256",
+                },
+            });
+        });
+
+        it("refuses a key chain whose key does not match the leaf certificate before calling the provider", async () => {
+            const other = await crypto.subtle.generateKey(
+                { name: "ECDSA", namedCurve: "P-256" },
+                true,
+                ["sign", "verify"],
+            );
+            keyChain.activeJwk = await exportJWK(other.publicKey);
+            signBytes.mockClear();
+            try {
+                const error = await issue(dateFields, {}).catch((e) => e);
+                expect(error).not.toBeInstanceOf(CredentialSigningFailed);
+                expect(error.message).toContain(
+                    "signing key does not match the embedded attestation certificate",
+                );
+                expect(signBytes).not.toHaveBeenCalled();
+            } finally {
+                keyChain.activeJwk = activeJwk;
             }
         });
     });

@@ -20,7 +20,9 @@ Every field of `kms.json` is listed in the [KMS config reference](../reference/k
 | `http`    | Your own remote signing service               | yes    | if `canImport` | yes | Custom key management                         |
 | `csc`     | A Cloud Signature Consortium (CSC v2) service | yes    | no     | no     | Qualified remote signing                             |
 
-The provider of an `access` key chain also signs the `ReaderAuth` of
+The provider of a key chain signs SD-JWT VCs, the `IssuerAuth` of mDOCs (one
+signing call per mDOC), status lists and certificates. The provider of an
+`access` key chain also signs the `ReaderAuth` of
 [ISO 18013-7 requests](../presentation/configure-verification.md#reader-authentication-iso-18013-7),
 one signing call per request. Encryption keys for credential and response encryption always use the `db`
 provider. Keys that cannot be imported must be created in the provider, so plan
@@ -233,8 +235,7 @@ implement are specified in the
 A provider that does not answer or refuses a signing call (an HSM or CSC
 service that is down, an expired token, a CSC `signHash` error) fails the
 credential request. Nothing is issued, and the request can be sent again
-once the provider is back. This applies to SD-JWT VCs: mDOCs are signed
-inside EUDIPLO with the key chain's key, not through the provider.
+once the provider is back. This applies to SD-JWT VCs and mDOCs alike.
 
 - **The wallet** receives HTTP `500` with `"error": "server_error"` and the
   fixed `error_description` "The credential could not be signed. Request a

@@ -2,7 +2,7 @@
 title: Certificate Headers in Credentials
 ---
 
-Credentials always carry the certificate chain of the attestation key chain that signs them: `x5c` in the header of an SD-JWT VC, which HAIP 6.1.1 requires, and `x5chain` in the unprotected header of an mDOC IssuerAuth, as ISO/IEC 18013-5 does. An attestation key chain can add two headers next to the chain. ETSI TS 119 472-1 V1.2.1 requires both in the protected header for qualified (QEAA) and public-body (PuB-EAA) attestations: QEAA-5.6.2-02 and PuB-EAA-5.6.3-02 for SD-JWT VC, QEAA-6.6.2-02/-03 and PuB-EAA-6.6.3-02/-03 for mDOC.
+Credentials always carry the certificate chain of the attestation key chain that signs them: `x5c` in the header of an SD-JWT VC, which HAIP 6.1.1 requires, and `x5chain` in the unprotected header of an mDOC IssuerAuth, as ISO/IEC 18013-5 does. An attestation key chain can add two headers next to the chain, and move the mDOC `x5chain` into the protected header. ETSI TS 119 472-1 V1.2.1 requires `x5u` and the thumbprint in the protected header for qualified (QEAA) and public-body (PuB-EAA) attestations: QEAA-5.6.2-02 and PuB-EAA-5.6.3-02 for SD-JWT VC, QEAA-6.6.2-02/-03 and PuB-EAA-6.6.3-02/-03 for mDOC.
 
 **Prerequisites:** the `keys:manage` role, and an attestation key chain ([Keys and Certificates](keys-and-certificates.md)).
 
@@ -12,10 +12,17 @@ Credentials always carry the certificate chain of the attestation key chain that
 | --- | --- | --- |
 | `thumbprint` | `x5t#S256`: base64url SHA-256 of the DER leaf certificate (RFC 7515, section 4.1.8) | `x5t` (RFC 9360, label 34): `[-16, SHA-256 of the DER leaf certificate]` |
 | `x5u` | `x5u`: URL of the PEM chain (RFC 7515, section 4.1.5) | `x5u` (RFC 9360, label 35): URL of the COSE_X509 chain |
+| `protectedX5chain` | No change: `x5c` is always in the protected header | `x5chain` (RFC 9360, label 33) in the protected header instead of the unprotected one |
 
 `x5u` needs `thumbprint`: the thumbprint in the protected header is what binds the certificate behind the URL to the signature (RFC 9360, section 2), and TS 119 472-1 requires both. A key chain with `x5u` but without `thumbprint` is refused with `400`.
 
-The first edition of ISO/IEC 18013-5 puts only `alg` into the IssuerAuth protected header ("other elements should not be present"); its second edition adds `x5t`. Turn the headers on for mDOC where TS 119 472-1 applies or your wallets accept them. `x5chain` stays in the unprotected header, as ISO/IEC 18013-5 requires; TS 119 472-1 recommends it in the protected header (QEAA-6.6.2-04), which EUDIPLO does not do.
+The first edition of ISO/IEC 18013-5 puts only `alg` into the IssuerAuth protected header ("other elements should not be present"); its second edition adds `x5t`. Turn the headers on for mDOC where TS 119 472-1 applies or your wallets accept them.
+
+## Where the mDOC carries `x5chain`
+
+By default `x5chain` is in the unprotected header of the IssuerAuth, as ISO/IEC 18013-5 (9.1.2.4) places it. TS 119 472-1 recommends the protected header for QEAA (QEAA-6.6.2-04), where the signature covers the chain; `protectedX5chain: true` puts it there, and the unprotected header then has none. It needs neither `x5u` nor `thumbprint` and changes nothing in SD-JWT VCs.
+
+Verifiers that follow only ISO/IEC 18013-5 read `x5chain` from the unprotected header and cannot find the chain in the protected one, so they reject such an mDOC. Turn it on only for QEAA whose relying parties read both headers. EUDIPLO's own verifier reads `x5chain` from the protected header first and from the unprotected header otherwise, so it accepts both placements.
 
 ## Turn them on
 
@@ -29,9 +36,9 @@ curl -X PUT "$EUDIPLO_URL/api/key-chain/$KEY_ID" \
 ```
 
 - Only for usage type `attestation`; other key chains answer `400`.
-- An update replaces the stored value; `{}` turns both off.
+- An update replaces the stored value; `{}` turns them all off.
 - `GET /api/key-chain/{id}` and the export return it when set. Key chain files carry it from format v5 (`https://eudiplo.dev/schemas/v5/KeyChainConfigFile.schema.json`).
-- It applies to every credential configuration that signs with the key chain. The headers come from the stored certificate chain, not from the key, so they work with every KMS provider a credential format can sign with: SD-JWT VC with every provider, CSC included; mDOC issuance signs with keys held in the database (`db` provider).
+- It applies to every credential configuration that signs with the key chain. The headers come from the stored certificate chain, not from the key, so they work with every KMS provider, CSC included, for SD-JWT VC and mDOC.
 - An SD-JWT VC configuration that uses [OpenID Federation](federation.md) (`sdJwtTrustFormat: federation`) has no `x5c` and gets neither header.
 
 ## Served chains

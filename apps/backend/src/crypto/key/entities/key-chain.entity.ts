@@ -214,7 +214,8 @@ export class KeyChainEntity {
 
     /**
      * Headers that credentials signed with this attestation key chain carry
-     * besides the certificate chain: `x5u` and the certificate thumbprint.
+     * besides the certificate chain: `x5u` and the certificate thumbprint,
+     * and where an mDOC carries `x5chain`.
      * Null when none is set.
      */
     @Column("json", { nullable: true })
