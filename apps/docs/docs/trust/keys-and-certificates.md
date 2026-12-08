@@ -137,7 +137,7 @@ Rotating a standalone or imported key chain replaces its certificate with a self
 
 ## Certificate headers in credentials
 
-Credentials always carry the signing certificate chain (`x5c`, `x5chain`). An attestation key chain can add `x5u` and the certificate thumbprint as well, as ETSI TS 119 472-1 requires for QEAA and PuB-EAA: see [Certificate headers in credentials](credential-certificate-headers.md).
+Credentials always carry the signing certificate chain (`x5c`, `x5chain`). An attestation key chain can add `x5u` and the certificate thumbprint as well, as ETSI TS 119 472-1 requires for QEAA and PuB-EAA, and put the mDOC `x5chain` into the protected header: see [Certificate headers in credentials](credential-certificate-headers.md).
 
 ## Authorization server key chain
 

@@ -378,7 +378,7 @@ const KEY_CHAIN_COLUMNS = {
     previousKeyExpiry: "export",
     // Reduced to public members below, whatever is stored.
     retiredKeys: "omit",
-    // `x5u` and the certificate thumbprint credentials carry.
+    // `x5u`, the certificate thumbprint and where mDOCs carry `x5chain`.
     credentialHeaders: "export",
     createdAt: "export",
     updatedAt: "export",

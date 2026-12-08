@@ -515,7 +515,8 @@ export class MdocverifierService {
             };
         }
 
-        // Extract x5chain from IssuerAuth (COSE Sign1 unprotected headers)
+        // Extract x5chain from IssuerAuth: @owf/cose reads the protected
+        // header first, then the unprotected one.
         const issuerAuth = mdocDocument?.issuerSigned?.issuerAuth;
         const x5chain: Uint8Array[] | undefined = issuerAuth?.x5chain;
 

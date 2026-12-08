@@ -1458,7 +1458,11 @@ describe("startup configuration reconciliation", () => {
             id: "credential-headers",
             usageType: "attestation",
             keySource: { type: "regenerate", keyChainType: "standalone" },
-            credentialHeaders: { x5u: true, thumbprint: true },
+            credentialHeaders: {
+                x5u: true,
+                thumbprint: true,
+                protectedX5chain: true,
+            },
         };
         const planned = async (bundle: ConfigBundle, source?: string) =>
             (await service.plan("demo", bundle, "upsert", source)).items.find(
@@ -1474,7 +1478,7 @@ describe("startup configuration reconciliation", () => {
                         id: spec.id,
                     })
                 ).credentialHeaders,
-            ).toEqual({ x5u: true, thumbprint: true });
+            ).toEqual({ x5u: true, thumbprint: true, protectedX5chain: true });
             const exported = (
                 await service.exportBundle("demo")
             ).documents.find(
@@ -1485,6 +1489,7 @@ describe("startup configuration reconciliation", () => {
             expect(exported?.spec.credentialHeaders).toEqual({
                 x5u: true,
                 thumbprint: true,
+                protectedX5chain: true,
             });
             // Another source compares the stored values, not the source hash.
             expect(

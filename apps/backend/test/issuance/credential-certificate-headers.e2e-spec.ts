@@ -246,6 +246,57 @@ describe("Issuance - certificate headers (x5u, x5t)", () => {
         expect(Buffer.from(issuerAuth.certificate).equals(leaf)).toBe(true);
     });
 
+    test("protectedX5chain moves the mDOC x5chain into the protected header", async () => {
+        await request(app.getHttpServer())
+            .put(`/key-chain/${keyChainId}`)
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                credentialHeaders: {
+                    x5u: true,
+                    thumbprint: true,
+                    protectedX5chain: true,
+                },
+            })
+            .expect(204);
+        try {
+            const shown = await request(app.getHttpServer())
+                .get(`/key-chain/${keyChainId}`)
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            expect(shown.body.credentialHeaders).toEqual({
+                x5u: true,
+                thumbprint: true,
+                protectedX5chain: true,
+            });
+            const issuerAuth = IssuerSigned.fromEncodedForOid4Vci(
+                await issue(mdocConfigId),
+            ).issuerAuth;
+            expect(issuerAuth.protectedHeaders.headers?.has(COSE_X5CHAIN)).toBe(
+                true,
+            );
+            expect(issuerAuth.protectedHeaders.headers?.has(COSE_X5U)).toBe(
+                true,
+            );
+            expect(
+                issuerAuth.unprotectedHeaders.headers?.has(COSE_X5CHAIN),
+            ).toBe(false);
+            expectCoseSign1SignedWithX5chain(issuerAuth, "ES256");
+
+            // SD-JWT VCs of the same key chain are unchanged: x5c is always
+            // in their protected header.
+            const header = decodeProtectedHeader(
+                (await issue(sdJwtConfigId)).split("~")[0],
+            );
+            expect(header.x5c?.length).toBeGreaterThan(0);
+        } finally {
+            await request(app.getHttpServer())
+                .put(`/key-chain/${keyChainId}`)
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ credentialHeaders: { x5u: true, thumbprint: true } })
+                .expect(204);
+        }
+    });
+
     test("the chain of a rotated key stays resolvable", async () => {
         await request(app.getHttpServer())
             .post(`/key-chain/${keyChainId}/rotate`)

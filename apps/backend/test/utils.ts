@@ -16,10 +16,13 @@ import {
     DocRequest,
     Holder,
     Issuer,
+    IssuerAuth,
     IssuerSigned,
     ItemsRequest,
+    ProtectedHeaders,
     SessionTranscript,
     SignatureAlgorithm,
+    UnprotectedHeaders,
 } from "@owf/mdoc";
 import { X509Certificate } from "@peculiar/x509";
 import { KbJwtPayload } from "@sd-jwt/core";
@@ -70,6 +73,44 @@ export function readConfig<T>(path: string): T {
     return spec as T;
 }
 
+/** COSE header parameter `x5chain` (RFC 9360, label 33). */
+const COSE_X5CHAIN = 33;
+
+/**
+ * The IssuerSigned with `x5chain` moved from the unprotected into the
+ * protected header of its IssuerAuth, signed again with `signingKey`.
+ */
+async function withProtectedX5chain(
+    issuerSigned: IssuerSigned,
+    signingKey: CoseKey,
+): Promise<IssuerSigned> {
+    const built = issuerSigned.issuerAuth;
+    const protectedHeaders = new Map<number, unknown>(
+        built.protectedHeaders.headers as unknown as Map<number, unknown>,
+    );
+    const unprotectedHeaders = new Map<number, unknown>(
+        built.unprotectedHeaders.headers as unknown as Map<number, unknown>,
+    );
+    protectedHeaders.set(COSE_X5CHAIN, unprotectedHeaders.get(COSE_X5CHAIN));
+    unprotectedHeaders.delete(COSE_X5CHAIN);
+    const issuerAuth = await IssuerAuth.create({
+        payload: built.mobileSecurityObject,
+        protectedHeaders: ProtectedHeaders.create({ protectedHeaders }),
+        unprotectedHeaders: UnprotectedHeaders.create({
+            unprotectedHeaders: unprotectedHeaders as unknown as Parameters<
+                typeof UnprotectedHeaders.create
+            >[0]["unprotectedHeaders"],
+        }),
+    }).sign(
+        { signingKey, algorithm: SignatureAlgorithm.ES256 },
+        { sign: mdocContext.cose.sign1.sign },
+    );
+    return IssuerSigned.create({
+        issuerNamespaces: issuerSigned.issuerNamespaces,
+        issuerAuth,
+    });
+}
+
 export async function prepareMdocPresentation(
     nonce: string,
     privateKey: CryptoKey,
@@ -97,6 +138,11 @@ export async function prepareMdocPresentation(
      * to match the pid-de fixture.
      */
     docType = "eu.europa.ec.eudi.pid.1",
+    /**
+     * Put `x5chain` in the protected header of the IssuerAuth instead of
+     * the unprotected one (ETSI TS 119 472-1 QEAA-6.6.2-04).
+     */
+    protectedX5chain = false,
 ) {
     const namespace = docType;
 
@@ -135,7 +181,14 @@ export async function prepareMdocPresentation(
         status: mdocStatus,
     });
 
-    const encodedIssuerSigned = issuerSigned.encodedForOid4Vci;
+    const encodedIssuerSigned = (
+        protectedX5chain
+            ? await withProtectedX5chain(
+                  issuerSigned,
+                  CoseKey.fromJwk(key as Jwk),
+              )
+            : issuerSigned
+    ).encodedForOid4Vci;
 
     // openid4vci protocol
 

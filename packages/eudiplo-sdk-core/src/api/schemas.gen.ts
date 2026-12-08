@@ -4255,6 +4255,11 @@ export const CredentialHeadersDtoSchema = {
             description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
             type: 'boolean',
             default: false
+        },
+        protectedX5chain: {
+            description: 'Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.',
+            type: 'boolean',
+            default: false
         }
     },
     description: 'Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.',
@@ -4663,6 +4668,10 @@ export const KeyChainCreateDtoSchema = {
                 thumbprint: {
                     description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
                     type: 'boolean'
+                },
+                protectedX5chain: {
+                    description: 'Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false,
@@ -4888,6 +4897,10 @@ export const KeyChainImportDtoSchema = {
                 thumbprint: {
                     description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
                     type: 'boolean'
+                },
+                protectedX5chain: {
+                    description: 'Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.',
+                    type: 'boolean'
                 }
             },
             additionalProperties: false,
@@ -4975,6 +4988,10 @@ export const KeyChainUpdateDtoSchema = {
                 },
                 thumbprint: {
                     description: 'Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.',
+                    type: 'boolean'
+                },
+                protectedX5chain: {
+                    description: 'Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.',
                     type: 'boolean'
                 }
             },

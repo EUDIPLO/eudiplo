@@ -1,5 +1,5 @@
 import { createHash, verify, X509Certificate } from "node:crypto";
-import { DateOnly, IssuerSigned } from "@owf/mdoc";
+import { DateOnly, Issuer, IssuerSigned } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { exportJWK } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -423,6 +423,82 @@ describe("MdocIssuerService date claims", () => {
                 expect(
                     Buffer.from(signBytes.mock.calls[0][0] as Uint8Array),
                 ).toEqual(Buffer.from(issuerSigned.issuerAuth.toBeSigned()));
+                expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("moves x5chain into the protected header with one provider call, when the key chain asks for it", async () => {
+            keyChain.credentialHeaders = { protectedX5chain: true };
+            signBytes.mockClear();
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                const auth = issuerSigned.issuerAuth;
+                const chain = auth.protectedHeaders.headers?.get(33);
+                expect(
+                    Buffer.from(
+                        (Array.isArray(chain) ? chain[0] : chain) as Uint8Array,
+                    ),
+                ).toEqual(Buffer.from(leafDer));
+                expect(auth.unprotectedHeaders.headers?.has(33)).toBe(false);
+                // No x5u or x5t without their settings.
+                expect(auth.protectedHeaders.headers?.has(34)).toBe(false);
+                expect(auth.protectedHeaders.headers?.has(35)).toBe(false);
+                expect(Buffer.from(auth.certificate)).toEqual(
+                    Buffer.from(leafDer),
+                );
+                expect(signBytes).toHaveBeenCalledTimes(1);
+                expect(verifiesWithLeaf(issuerSigned)).toBe(true);
+            } finally {
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("refuses an IssuerAuth without x5chain to move, before calling the provider", async () => {
+            keyChain.credentialHeaders = { protectedX5chain: true };
+            signBytes.mockClear();
+            const sign = Issuer.prototype.sign;
+            const spy = vi
+                .spyOn(Issuer.prototype, "sign")
+                .mockImplementationOnce(async function (this: Issuer, options) {
+                    const built = await sign.call(this, options);
+                    (
+                        built.issuerAuth.unprotectedHeaders
+                            .headers as unknown as Map<number, unknown>
+                    ).delete(33);
+                    return built;
+                });
+            try {
+                const error = await issue(dateFields, {}).catch((e) => e);
+                expect(error.message).toContain(
+                    "the IssuerAuth carries no x5chain to put into the protected header",
+                );
+                expect(signBytes).not.toHaveBeenCalled();
+            } finally {
+                spy.mockRestore();
+                keyChain.credentialHeaders = null;
+            }
+        });
+
+        it("puts x5chain, x5t and x5u together into the protected header", async () => {
+            keyChain.credentialHeaders = {
+                x5u: true,
+                thumbprint: true,
+                protectedX5chain: true,
+            };
+            signBytes.mockClear();
+            try {
+                const issuerSigned = await issue(dateFields, {});
+                const headers =
+                    issuerSigned.issuerAuth.protectedHeaders.headers;
+                expect(headers?.has(33)).toBe(true);
+                expect(headers?.has(34)).toBe(true);
+                expect(headers?.get(35)).toBe(COSE_CHAIN_URL);
+                expect(
+                    issuerSigned.issuerAuth.unprotectedHeaders.headers?.has(33),
+                ).toBe(false);
+                expect(signBytes).toHaveBeenCalledTimes(1);
                 expect(verifiesWithLeaf(issuerSigned)).toBe(true);
             } finally {
                 keyChain.credentialHeaders = null;

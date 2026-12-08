@@ -88,6 +88,7 @@ describe("Presentation - mDOC Credential", () => {
         privateKey: CryptoKey;
         issuerCert: string;
         disclosedElements?: string[];
+        protectedX5chain?: boolean;
     }) {
         const requestBody: PresentationRequest = {
             response_type: ResponseType.URI,
@@ -128,6 +129,8 @@ describe("Presentation - mDOC Credential", () => {
             ),
             undefined,
             values.disclosedElements,
+            undefined,
+            values.protectedX5chain,
         );
 
         const jwt = await encryptVpToken(
@@ -186,6 +189,24 @@ describe("Presentation - mDOC Credential", () => {
 
         expect(submitRes).toBeDefined();
         expect(submitRes.response.status).toBe(200);
+    });
+
+    test("present mso mdoc credential with x5chain in the protected header", async () => {
+        const { res, submitRes } = await submitMdocPresentation({
+            requestId: "pid-de",
+            privateKey: privateIssuerKey,
+            issuerCert,
+            credentialId: "pid-mso-mdoc",
+            protectedX5chain: true,
+        });
+
+        expect(submitRes.response.status).toBe(200);
+        const session = await request(app.getHttpServer())
+            .get(`/session/${res.body.session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        expect(session.body.status).toBe("completed");
     });
 
     test("present mso mdoc credential without requesting claims", async () => {
