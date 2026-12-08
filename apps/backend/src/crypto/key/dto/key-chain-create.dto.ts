@@ -60,6 +60,12 @@ export class CredentialHeadersDto extends createZodDto(
         default: false,
     })
     thumbprint?: boolean;
+
+    @ApiPropertyOptional({
+        description: CREDENTIAL_HEADERS_DESCRIPTIONS.protectedX5chain,
+        default: false,
+    })
+    protectedX5chain?: boolean;
 }
 
 /**

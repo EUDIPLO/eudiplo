@@ -7,7 +7,7 @@ Wallets and verifiers only accept EUDIPLO if they trust its certificates, and EU
 | I want to...                                                                                    | Read                                                              |
 | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Create or import the keys that sign credentials, status lists, trust lists and requests        | [Keys and Certificates](keys-and-certificates.md)                 |
-| Add `x5u` and the certificate thumbprint to credentials (ETSI TS 119 472-1 QEAA, PuB-EAA)      | [Certificate Headers in Credentials](credential-certificate-headers.md) |
+| Add `x5u` and the certificate thumbprint to credentials, or `x5chain` to the protected mDOC header (ETSI TS 119 472-1 QEAA, PuB-EAA) | [Certificate Headers in Credentials](credential-certificate-headers.md) |
 | Know which certificates a specific wallet needs                                                 | [Wallet and Registrar Requirements](wallet-registrars.md)         |
 | Get access and registration certificates from the German EUDI Hub                               | [EUDI Hub](eudi-hub.md)                                           |
 | Tell wallets what my verifier may request or which credentials my issuer provides               | [Registration Certificates](registration-certificates.md)         |

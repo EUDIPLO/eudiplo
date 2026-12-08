@@ -1629,6 +1629,10 @@ export type CredentialHeadersDto = {
      * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
      */
     thumbprint?: boolean;
+    /**
+     * Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.
+     */
+    protectedX5chain?: boolean;
 };
 
 export type KeyChainResponseDto = {
@@ -1859,6 +1863,10 @@ export type KeyChainCreateDto = {
          * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
          */
         thumbprint?: boolean;
+        /**
+         * Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.
+         */
+        protectedX5chain?: boolean;
     };
 };
 
@@ -2006,6 +2014,10 @@ export type KeyChainImportDto = {
          * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
          */
         thumbprint?: boolean;
+        /**
+         * Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.
+         */
+        protectedX5chain?: boolean;
     };
 };
 
@@ -2062,6 +2074,10 @@ export type KeyChainUpdateDto = {
          * Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.
          */
         thumbprint?: boolean;
+        /**
+         * Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.
+         */
+        protectedX5chain?: boolean;
     };
 };
 

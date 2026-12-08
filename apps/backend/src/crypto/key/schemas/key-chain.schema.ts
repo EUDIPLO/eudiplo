@@ -39,6 +39,8 @@ export const CREDENTIAL_HEADERS_DESCRIPTIONS = {
     x5u: "Add `x5u`, the URL where EUDIPLO serves the certificate chain of the signing key: a PEM chain in SD-JWT VC (RFC 7515, section 4.1.5), a COSE_X509 chain in the protected header of the mDOC IssuerAuth (RFC 9360), as ETSI TS 119 472-1 requires for QEAA and PuB-EAA. Needs `thumbprint`.",
     thumbprint:
         "Add the SHA-256 thumbprint of the signing certificate: `x5t#S256` in SD-JWT VC (RFC 7515, section 4.1.8), `x5t` in the protected header of the mDOC IssuerAuth (RFC 9360). ISO/IEC 18013-5 (first edition) expects only `alg` in that protected header; its second edition and ETSI TS 119 472-1 add `x5t`.",
+    protectedX5chain:
+        "Put `x5chain`, the certificate chain, into the protected header of the mDOC IssuerAuth instead of the unprotected header, as ETSI TS 119 472-1 QEAA-6.6.2-04 recommends for QEAA. ISO/IEC 18013-5 places it in the unprotected header: verifiers that read it only there cannot find the chain. SD-JWT VC credentials are not affected.",
     object: "Headers that credentials signed with this attestation key chain carry besides the certificate chain (`x5c`, `x5chain`), which they always carry. Only for usage type `attestation`; SD-JWT VC credentials that use OpenID Federation instead of `x5c` get neither.",
     update: "Replaces the headers credentials signed with this attestation key chain carry besides the certificate chain; `{}` removes them. Only for usage type `attestation`.",
 };
@@ -53,6 +55,10 @@ export const CredentialHeadersSchema = z
             .boolean()
             .optional()
             .describe(CREDENTIAL_HEADERS_DESCRIPTIONS.thumbprint),
+        protectedX5chain: z
+            .boolean()
+            .optional()
+            .describe(CREDENTIAL_HEADERS_DESCRIPTIONS.protectedX5chain),
     })
     .strict()
     .refine((headers) => !headers.x5u || headers.thumbprint === true, {

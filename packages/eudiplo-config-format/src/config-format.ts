@@ -1381,8 +1381,9 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         kind: "KeyChain",
         from: 4,
         to: 5,
-        // v5 only adds the optional `credentialHeaders`: a v4 spec is a valid
-        // v5 spec, whose credentials keep the headers they had.
+        // v5 only adds the optional `credentialHeaders` (`x5u`, `thumbprint`,
+        // `protectedX5chain`): a v4 spec is a valid v5 spec, whose
+        // credentials keep the headers they had.
         migrate: (spec) => ({ spec }),
     },
     {

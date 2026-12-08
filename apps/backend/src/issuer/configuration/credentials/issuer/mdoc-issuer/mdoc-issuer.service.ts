@@ -14,6 +14,7 @@ import {
     ProtectedHeaders,
     SignatureAlgorithm,
     StatusOptions,
+    UnprotectedHeaders,
 } from "@owf/mdoc";
 import { exportJWK, importX509 } from "jose";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
@@ -65,19 +66,30 @@ import {
 } from "../credential-time.util.js";
 import { encodeMdocFormattedClaims } from "./mdoc-date-claims.js";
 
+/** COSE header parameter `x5chain` (RFC 9360, label 33). */
+const COSE_X5CHAIN = 33;
 /** COSE header parameter `x5u` (RFC 9360, label 35). */
 const COSE_X5U = 35;
 
+/** What {@link withProtectedHeaders} adds to the protected header. */
+interface ProtectedHeaderChanges {
+    /** `x5u`: the URL of the COSE_X509 chain EUDIPLO serves. */
+    x5u?: string;
+    /** Move `x5chain` from the unprotected into the protected header. */
+    x5chain?: boolean;
+}
+
 /**
  * The IssuerSigned with `x5u` added to the protected header of its
- * IssuerAuth, signed over the same MSO. `@owf/mdoc` 0.11 builds the
- * protected header itself and only offers `includeX5t`, so the IssuerAuth
- * it built is replaced. That one is built with {@link unsignedSign1}, so
- * the signing service is called once per credential.
+ * IssuerAuth, or `x5chain` moved there from the unprotected header, signed
+ * over the same MSO. `@owf/mdoc` 0.11 builds the headers itself and only
+ * offers `includeX5t`, so the IssuerAuth it built is replaced. That one is
+ * built with {@link unsignedSign1}, so the signing service is called once
+ * per credential.
  */
-async function withProtectedX5u(
+async function withProtectedHeaders(
     issuerSigned: IssuerSigned,
-    x5u: string,
+    changes: ProtectedHeaderChanges,
     signingKey: CoseKey,
     algorithm: SignatureAlgorithm,
     sign: Sign1Context["sign"],
@@ -86,11 +98,28 @@ async function withProtectedX5u(
     const protectedHeaders = new Map<number, unknown>(
         built.protectedHeaders.headers as unknown as Map<number, unknown>,
     );
-    protectedHeaders.set(COSE_X5U, x5u);
+    const unprotectedHeaders = new Map<number, unknown>(
+        built.unprotectedHeaders.headers as unknown as Map<number, unknown>,
+    );
+    if (changes.x5u) protectedHeaders.set(COSE_X5U, changes.x5u);
+    if (changes.x5chain) {
+        const x5chain = unprotectedHeaders.get(COSE_X5CHAIN);
+        if (x5chain === undefined) {
+            throw new Error(
+                "mDOC issuance failed: the IssuerAuth carries no x5chain to put into the protected header",
+            );
+        }
+        protectedHeaders.set(COSE_X5CHAIN, x5chain);
+        unprotectedHeaders.delete(COSE_X5CHAIN);
+    }
     const issuerAuth = await IssuerAuth.create({
         payload: built.mobileSecurityObject,
         protectedHeaders: ProtectedHeaders.create({ protectedHeaders }),
-        unprotectedHeaders: built.unprotectedHeaders,
+        unprotectedHeaders: UnprotectedHeaders.create({
+            unprotectedHeaders: unprotectedHeaders as unknown as Parameters<
+                typeof UnprotectedHeaders.create
+            >[0]["unprotectedHeaders"],
+        }),
     }).sign({ signingKey, algorithm }, { sign });
     return IssuerSigned.create({
         issuerNamespaces: issuerSigned.issuerNamespaces,
@@ -100,7 +129,7 @@ async function withProtectedX5u(
 
 /**
  * A COSE_Sign1 `sign` that calls no signing service: for an IssuerAuth
- * that {@link withProtectedX5u} replaces before the credential leaves the
+ * that {@link withProtectedHeaders} replaces before the credential leaves the
  * issuer.
  */
 const unsignedSign1: Sign1Context["sign"] = () =>
@@ -199,13 +228,18 @@ export class MdocIssuerService {
             ? this.certService.coseChainUrl(certificate, certificateChain[0])
             : undefined;
 
-        // With x5u, the IssuerAuth @owf/mdoc builds is replaced by
-        // withProtectedX5u, which signs; without, it is the one issued.
+        // With x5u or a protected x5chain, the IssuerAuth @owf/mdoc builds
+        // is replaced by withProtectedHeaders, which signs; without, it is
+        // the one issued.
+        const headerChanges: ProtectedHeaderChanges | undefined =
+            x5u || headers?.protectedX5chain
+                ? { x5u, x5chain: headers?.protectedX5chain }
+                : undefined;
         const issuer = new Issuer(docType, {
             ...mdocContext,
             cose: {
                 sign1: {
-                    sign: x5u ? unsignedSign1 : kmsSign1,
+                    sign: headerChanges ? unsignedSign1 : kmsSign1,
                     verify: mdocContext.cose.sign1.verify,
                 },
             },
@@ -376,10 +410,10 @@ export class MdocIssuerService {
                     async () => {
                         const issuerSigned = await issuer.sign(signSpec);
                         return (
-                            x5u
-                                ? await withProtectedX5u(
+                            headerChanges
+                                ? await withProtectedHeaders(
                                       issuerSigned,
-                                      x5u,
+                                      headerChanges,
                                       signingKey,
                                       signSpec.algorithm,
                                       kmsSign1,

@@ -254,19 +254,30 @@ describe("portable schema identity and migrations", () => {
             id: "issuer",
             usageType: "attestation",
             keySource: { type: "regenerate" },
-            credentialHeaders: { x5u: true, thumbprint: true },
+            credentialHeaders: {
+                x5u: true,
+                thumbprint: true,
+                protectedX5chain: true,
+            },
         };
-        const issues = (version: number) =>
+        const issues = (version: number, document = spec) =>
             validateConfigDocument(
                 normalizeDocument({
                     $schema: schemaUrl("KeyChain", version),
                     metadata: { generation: 1 },
-                    spec,
+                    spec: document,
                 }),
             );
         expect(issues(4).length).toBeGreaterThan(0);
         expect(issues(5)).toEqual([]);
         expect(bareFileVersion("KeyChain", spec)).toBe(5);
+        // protectedX5chain needs neither x5u nor thumbprint.
+        expect(
+            issues(5, {
+                ...spec,
+                credentialHeaders: { protectedX5chain: true },
+            } as typeof spec),
+        ).toEqual([]);
     });
 
     it("accepts the federation entity fields only from IssuanceConfig v5 on", () => {

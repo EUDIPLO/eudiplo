@@ -42,6 +42,16 @@ describe("credential headers", () => {
         expect(
             normalizedCredentialHeaders({ x5u: true, thumbprint: false }),
         ).toBeUndefined();
+        expect(normalizedCredentialHeaders({ protectedX5chain: true })).toEqual(
+            { protectedX5chain: true },
+        );
+        expect(
+            normalizedCredentialHeaders({ protectedX5chain: false }),
+        ).toBeUndefined();
+        // protectedX5chain stays when x5u is dropped for lack of a thumbprint.
+        expect(
+            normalizedCredentialHeaders({ x5u: true, protectedX5chain: true }),
+        ).toEqual({ protectedX5chain: true });
     });
 
     it("hashes the DER of the certificate into a base64url thumbprint", () => {
