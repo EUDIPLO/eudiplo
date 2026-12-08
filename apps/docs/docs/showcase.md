@@ -16,9 +16,8 @@ import Adopters from "@site/docs/_generated/adopters.md";
 
 Add a row to
 [ADOPTERS.md](https://github.com/EUDIPLO/eudiplo/blob/main/ADOPTERS.md#add-your-organization)
-with a pull request, or ask a maintainer in
-[Discord](https://discord.gg/5Q4bgBQABa) to add it for you. The file describes
-what to include and how the entry is confirmed.
+with a pull request. The file describes what to include and how the entry is
+confirmed.
 
 ## Community
 
