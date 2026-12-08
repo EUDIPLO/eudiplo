@@ -1,4 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import {
+    createHash,
+    generateKeyPairSync,
+    randomUUID,
+    verify,
+    X509Certificate,
+} from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -7,6 +13,7 @@ import { INestApplication } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
+import { IssuerSigned } from "@owf/mdoc";
 import { compactVerify, decodeProtectedHeader, importX509 } from "jose";
 import request from "supertest";
 import type { Repository } from "typeorm";
@@ -16,6 +23,7 @@ import { SIGNING_ALG_SPECS } from "../../src/crypto/key/domain/signing-algs.js";
 import { KeyChainType } from "../../src/crypto/key/dto/key-chain-create.dto.js";
 import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.js";
 import type { CredentialConfiguration } from "../../src/issuer/configuration/credentials/domain/credential-configuration.js";
+import { MdocIssuerService } from "../../src/issuer/configuration/credentials/issuer/mdoc-issuer/mdoc-issuer.service.js";
 import { SdjwtvcIssuerService } from "../../src/issuer/configuration/credentials/issuer/sdjwtvc-issuer/sdjwtvc-issuer.service.js";
 import type { SessionData } from "../../src/session/domain/session-data.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
@@ -198,6 +206,111 @@ describe("Key Chain - CSC KMS adapter (e2e)", () => {
         )![0];
         // Signed by the CSC service with the key of the served certificate.
         await compactVerify(jwt, await importX509(leafPem, header.alg!));
+    });
+
+    /**
+     * Issues an mDOC with a new attestation key chain of `kmsProvider`
+     * and returns it with the DER leaf of its x5chain. `signRequests` is
+     * emptied once the key chain exists, so it then holds only the calls
+     * for the mDOC.
+     */
+    async function issueMdoc(
+        kmsProvider: string,
+        signRequests: SignHashRequest[],
+        credentialHeaders?: { x5u?: boolean; thumbprint?: boolean },
+    ): Promise<{ issuerSigned: IssuerSigned; leafDer: Buffer }> {
+        const createRes = await request(app.getHttpServer())
+            .post("/key-chain")
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                type: KeyChainType.Standalone,
+                usageType: "attestation",
+                kmsProvider,
+                ...(credentialHeaders ? { credentialHeaders } : {}),
+            })
+            .expect(201);
+        const keyChainId: string = createRes.body.id;
+        const { tenantId } = await app
+            .get<Repository<KeyChainEntity>>(getRepositoryToken(KeyChainEntity))
+            .findOneByOrFail({ id: keyChainId });
+        signRequests.length = 0;
+        const deviceKey = generateKeyPairSync("ec", {
+            namedCurve: "P-256",
+        }).publicKey.export({ format: "jwk" });
+
+        const encoded = await app.get(MdocIssuerService).issue({
+            credentialConfiguration: {
+                id: "csc-mdoc",
+                config: { format: "mso_mdoc", docType: "org.example.csc.1" },
+                keyChainId,
+                lifeTime: 24 * 3600,
+                fields: [],
+            } as unknown as CredentialConfiguration,
+            deviceKey: deviceKey as never,
+            session: { id: randomUUID(), tenantId } as SessionData,
+            claims: { given_name: "Erika" },
+        });
+        const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(encoded);
+        const x5chain =
+            issuerSigned.issuerAuth.unprotectedHeaders.headers?.get(33);
+        const leaf = Array.isArray(x5chain) ? x5chain[0] : x5chain;
+        return {
+            issuerSigned,
+            leafDer: Buffer.from(leaf as Uint8Array),
+        };
+    }
+
+    /** Whether the IssuerAuth signature verifies with the leaf certificate. */
+    function issuerAuthVerifies(
+        issuerSigned: IssuerSigned,
+        leafDer: Buffer,
+        hash: "sha256" | "sha384",
+    ): boolean {
+        const auth = issuerSigned.issuerAuth;
+        return verify(
+            hash,
+            auth.toBeSigned(),
+            {
+                key: new X509Certificate(leafDer).publicKey,
+                dsaEncoding: "ieee-p1363",
+            },
+            auth.signature,
+        );
+    }
+
+    test("mDOCs are signed through CSC: one signHash call per credential, also with x5u", async () => {
+        const { issuerSigned, leafDer } = await issueMdoc(
+            PROVIDER_ID,
+            p256SignRequests,
+            { x5u: true, thumbprint: true },
+        );
+        const signHashes = p256SignRequests.filter(
+            (r) => r.endpoint === "signHash",
+        );
+        expect(signHashes).toHaveLength(1);
+        expect(base64UrlOrBase64ToBuffer(signHashes[0].hashes[0])).toEqual(
+            createHash("sha256")
+                .update(issuerSigned.issuerAuth.toBeSigned())
+                .digest(),
+        );
+        expect(issuerSigned.issuerAuth.protectedHeaders.headers?.has(35)).toBe(
+            true,
+        );
+        expect(issuerAuthVerifies(issuerSigned, leafDer, "sha256")).toBe(true);
+        expect(issuerSigned.getPrettyClaims("org.example.csc.1")).toEqual({
+            given_name: "Erika",
+        });
+    });
+
+    test("an mDOC of a P-384 CSC credential is signed with ES384", async () => {
+        const { issuerSigned, leafDer } = await issueMdoc(
+            P384_PROVIDER_ID,
+            p384SignRequests,
+        );
+        expect(issuerSigned.issuerAuth.protectedHeaders.headers?.get(1)).toBe(
+            -35,
+        );
+        expect(issuerAuthVerifies(issuerSigned, leafDer, "sha384")).toBe(true);
     });
 
     test("creates an ES384 key chain from a P-384 credential with SHA-384 OIDs", async () => {

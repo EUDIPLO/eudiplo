@@ -113,6 +113,10 @@ ones EUDIPLO sends for new and imported keys (only `defaultAlgorithm`, `ES256`
 unless set, if `algorithms` is missing). The returned `publicJwk` must be on the matching curve
 (P-256, P-384 or P-521), otherwise the key is refused. `sign` hashes `data` with
 SHA-256, SHA-384 or SHA-512 and returns the raw `r‖s` of 64, 96 or 132 bytes.
+`data` is a JWS signing input (SD-JWT VCs and other JWTs), a COSE
+`Sig_structure` (the `IssuerAuth` of mDOCs and status list CWTs) or the
+to-be-signed part of a certificate or certificate signing request; a service
+that checks what it signs has to accept all of them.
 
 ## Cloud Signature Consortium (`csc`)
 
