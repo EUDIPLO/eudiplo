@@ -151,12 +151,15 @@ describe("status list publication target", () => {
         ).rejects.toThrow(
             /statusListPublication\.secretAccessKey: .*\{ "secretRef": "s3-key" \}/,
         );
+        // Another reference of the tenant's own: only through a secret.
         await expect(
             assertStatusListPublicationTarget(secrets, allowAll, "acme", {
                 ...TARGET,
                 secretAccessKey: "${vault:kv/eudiplo/acme/other#key}",
             }),
-        ).resolves.toBeUndefined();
+        ).rejects.toThrow(
+            /statusListPublication\.secretAccessKey: .*only through a secret of the tenant/,
+        );
     });
 
     test("the fingerprint changes with the place, not the credentials", () => {

@@ -139,7 +139,12 @@ export class StatusListPublicationComponent implements OnInit, PageWithUnsavedCh
   /** Setting and removing the target needs issuance:manage; reading it needs less. */
   readonly writeRoles = ISSUANCE_WRITE_ROLES;
   readonly defaultPrefix = DEFAULT_PREFIX;
-  readonly referenceExample = '${vault:kv/eudiplo/acme/s3#secret}';
+  /**
+   * An operator secret a bound grant of the secret policy may give the tenant. The tenant's own
+   * references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/`) are refused here: the field
+   * sends its value out, so it uses them only through a secret of the tenant.
+   */
+  readonly referenceExample = '${vault:kv/operator/s3#secret}';
 
   private readonly fb = inject(FormBuilder);
   private readonly service = inject(StatusListConfigService);

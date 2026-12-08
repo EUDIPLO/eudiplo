@@ -276,7 +276,7 @@ describe("ChainedAsService upstream client secret", () => {
         return { run, exchanger };
     }
 
-    it("sends the value of a granted reference to the token endpoint", async () => {
+    it("sends no reference of the tenant's own, which needs a secret of the tenant", async () => {
         const { secrets, vault } = stubSecretReferences();
         vault.values.set("kv/eudiplo/tenant-1/idp#secret", "from-vault");
         const { run, exchanger } = exchange(
@@ -284,14 +284,9 @@ describe("ChainedAsService upstream client secret", () => {
             secrets,
         );
 
-        await run;
-
-        expect(exchanger.exchange).toHaveBeenCalledWith(
-            expect.objectContaining({
-                clientId: "client",
-                clientSecret: "from-vault",
-            }),
-        );
+        await expect(run).rejects.toThrow(/only through a secret of the tenant/);
+        expect(exchanger.exchange).not.toHaveBeenCalled();
+        expect(vault.reads).toBe(0);
     });
 
     describe("a secret of the tenant", () => {

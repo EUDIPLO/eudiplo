@@ -143,7 +143,22 @@ describe("WebhookService deliveries", () => {
     });
 
     beforeEach(() => {
-        ({ secrets, vault } = stubSecretReferences());
+        // tenant-1 may send the operator secret kv/operator/shop#token as a
+        // webhook's API key to the main server; its own references reach
+        // the field only through a secret of the tenant.
+        ({ secrets, vault } = stubSecretReferences({
+            tenants: {
+                "tenant-1": {
+                    bound: [
+                        {
+                            ref: "${vault:kv/operator/shop#token}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: [mainUrl],
+                        },
+                    ],
+                },
+            },
+        }));
         secretStore = memorySecretStore();
         received = [];
         logger = { setContext: vi.fn(), debug: vi.fn(), error: vi.fn() };
@@ -190,7 +205,7 @@ describe("WebhookService deliveries", () => {
     }
 
     describe("API key as a secret reference", () => {
-        const reference = "${vault:kv/eudiplo/tenant-1/shop#token}";
+        const reference = "${vault:kv/operator/shop#token}";
         const stored = (path: string) => ({
             ...webhook(path),
             auth: {
@@ -210,7 +225,7 @@ describe("WebhookService deliveries", () => {
             });
 
         it("sends the value of a stored endpoint's reference, only to its origin", async () => {
-            vault.values.set("kv/eudiplo/tenant-1/shop#token", "from-vault");
+            vault.values.set("kv/operator/shop#token", "from-vault");
 
             await send(stored("/redirect-other-origin"));
 
@@ -223,7 +238,7 @@ describe("WebhookService deliveries", () => {
         });
 
         it("sends the reference of a webhook from a request as written", async () => {
-            vault.values.set("kv/eudiplo/tenant-1/shop#token", "from-vault");
+            vault.values.set("kv/operator/shop#token", "from-vault");
             const { storedAs: _, ...inline } = stored("/claims");
 
             await send(inline as never);
@@ -245,6 +260,17 @@ describe("WebhookService deliveries", () => {
                 }),
                 expect.any(String),
             );
+        });
+
+        it("refuses a reference of the tenant's own, which needs a secret of the tenant", async () => {
+            vault.values.set("kv/eudiplo/tenant-1/shop#token", "own");
+            const target = stored("/claims");
+            target.auth.config.value = "${vault:kv/eudiplo/tenant-1/shop#token}";
+
+            await failure(send(target));
+
+            expect(received).toEqual([]);
+            expect(vault.reads).toBe(0);
         });
 
         it("refuses a reference of another tenant", async () => {

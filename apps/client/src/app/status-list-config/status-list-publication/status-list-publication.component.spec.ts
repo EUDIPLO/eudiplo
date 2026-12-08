@@ -209,7 +209,8 @@ describe('StatusListPublicationComponent', () => {
   });
 
   it('shows a secret reference as written and sends it back unchanged', async () => {
-    const reference = '${vault:kv/eudiplo/acme/s3#secret}';
+    // An operator secret a bound grant gives the tenant; its own references need a secret.
+    const reference = '${vault:kv/operator/s3#secret}';
     responses['GET /api/status-list-config/publication'] = {
       status: 200,
       body: { ...stored, secretAccessKey: reference },

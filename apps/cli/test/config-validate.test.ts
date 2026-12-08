@@ -1502,13 +1502,25 @@ describe("eudiplo config validate tenant(s)", () => {
             },
         });
 
-        const passed = await runCli(
+        const read = await runCli(
             ["config", "validate", "tenant", tenantDir, "--format", "json"],
             context,
         );
 
-        expect(JSON.parse(output.stdout).tenants[0].errors).toEqual([]);
-        expect(passed).toBe(0);
+        // The publication key sends its value out, so it takes the tenant's
+        // own reference only through a secret of the tenant: the refusal
+        // shows that the placeholder is read as ${env:…}.
+        expect(
+            JSON.parse(output.stdout).tenants[0].errors.map(
+                (error: { file: string; path: string; message: string }) =>
+                    `${error.file} ${error.path}: ${error.message}`,
+            ),
+        ).toEqual([
+            expect.stringMatching(
+                /^info\.json \/spec\/statusListPublication\/secretAccessKey: \$\{env:EUDIPLO_ACME__STATUS_SECRET\} is refused: .*only through a secret of the tenant/,
+            ),
+        ]);
+        expect(read).toBe(1);
 
         // Outside the tenant's own variables, each is refused as a reference.
         await writeTenantInfo(tenantDir, {
@@ -1647,7 +1659,7 @@ describe("eudiplo config validate tenant(s)", () => {
         const { context, output, cwd } = await createContext();
         const tenantDir = join(cwd, "acme");
         await writeTenantInfo(tenantDir, { name: "Acme" });
-        await writeWebhook(tenantDir, "${vault:kv/eudiplo/acme/shop#key}");
+        await writeClient(tenantDir, "${vault:kv/eudiplo/acme/shop#key}");
         await writeKms(tenantDir, "${vault:kv/eudiplo/acme/kms#token}");
         const run = async () => {
             output.stdout = "";
@@ -1677,7 +1689,7 @@ describe("eudiplo config validate tenant(s)", () => {
                 "'other' is no KV mount this instance lists for references",
             ],
         ]) {
-            await writeWebhook(tenantDir, reference);
+            await writeClient(tenantDir, reference);
             expect(await run(), reference).toBe(1);
             expect(output.stdout).toContain(
                 `${reference} is refused: ${reason}`,
@@ -1955,6 +1967,15 @@ const BOUND_POLICY = {
 };
 const GRANT_REFUSED =
     "${env:SHOP_KEY} is refused: no grant of tenant 'root' covers it";
+
+/** A client of the built-in authorization server whose secret is `secret`. */
+async function writeClient(tenantDir: string, secret: string): Promise<void> {
+    await writeResource(tenantDir, "clients", "shop.json", {
+        clientId: "shop",
+        secret,
+        roles: ["issuance:manage"],
+    });
+}
 
 async function writeWebhook(tenantDir: string, value: string): Promise<void> {
     await writeResource(tenantDir, "webhook-endpoints", "shop.json", {

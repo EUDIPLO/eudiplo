@@ -11,7 +11,7 @@ secret store instead of in configuration files or EUDIPLO's database. The
 value is then a reference such as `${vault:kv/eudiplo/acme/shop#token}`,
 which EUDIPLO reads when it needs the value and keeps only in memory.
 
-Two rules cover the model:
+Three rules cover the model:
 
 1. In a secret field, `${NAME}` is read each time the value is used, as a
    secret reference; in any other field of a configuration file it is a
@@ -19,11 +19,17 @@ Two rules cover the model:
 2. A tenant may name the environment variables `EUDIPLO_<TENANT>__*`
    ([a tenant's variables](#a-tenants-variables)) and the Vault secrets below
    `<mount>/eudiplo/<tenant>/` ([Vault](#vault)), without any configuration.
+3. The fields that send their value to an address the resource names (the
+   API key of a webhook endpoint or attribute provider, an upstream client
+   secret and the status list publication key) use the tenant's own
+   references only through a [secret of the tenant](secrets.md), which limits
+   the value to that field and to the addresses it lists
+   ([outbound fields](#outbound-fields)).
 
 Anything else a tenant may use is an operator secret that the
 [policy file](#the-policy-file) binds to one field and address.
 
-To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key as a secret reference](../cookbooks/secret-references.md).
+To try it with one webhook endpoint and an environment variable, follow the cookbook [Webhook API key from an environment variable](../cookbooks/secret-references.md).
 
 ## Where references are read
 
@@ -38,11 +44,48 @@ To try it with one webhook endpoint and an environment variable, follow the cook
 | Secret (tenant folder or bundle) | `source.value` of a `stored` [secret of the tenant](secrets.md#secrets-in-files-and-bundles) | Once, when the secret's document is applied; the value is stored encrypted, and the reference is not kept. Only one of the tenant's own references is accepted |
 | Key chain (tenant folder or bundle) | `d` of `keySource.jwk` and `keySource.activeJwk` (`private-jwk` key source) | Once, when the document is imported; the key is then stored as a key written into the document is, and the reference is not kept. Only a reference to the tenant's [keys](#a-tenants-keys) is accepted |
 
-The reference must be the whole value. A webhook defined in a session request
+The reference must be the whole value. In the first four rows, a reference
+is accepted only for an operator secret that a `bound` grant gives the tenant;
+the tenant's own references go through a secret of the tenant
+([outbound fields](#outbound-fields)). A webhook defined in a session request
 (an offer's `credentialClaims.<id>.webhook`, a presentation request's `webhook`)
 cannot use a reference: the request is refused with `400`, because its API
 client also chooses the URL. Configure a webhook endpoint or attribute provider
 and refer to it by ID instead.
+
+## Outbound fields
+
+The API key of a webhook endpoint and of an attribute provider, the upstream
+client secret of a chained authorization server and the secret access key of
+the status list publication target are sent to an address that the resource
+itself names. A client that may write one of these fields could name any
+reference of the tenant there, point the resource at its own server and
+receive the value, even a value that another resource of the tenant uses. So
+these fields never name one of the tenant's own references
+(`${env:EUDIPLO_<TENANT>__…}`, `${vault:<mount>/eudiplo/<tenant>/…}`) directly:
+
+- To use a value from the tenant's variables or Vault secrets, create a
+  [secret of the tenant](secrets.md) whose source reads it, list the field in
+  its `uses` and the origin of the address in its `destinations`, and write
+  `{ "secretRef": "<id>" }` in the field. The secret then decides where the
+  value may go.
+- A reference to one of the tenant's own references is refused with `400`
+  through the API. A bundle plan blocks the document
+  (`SECRET_REFERENCE_REFUSED`), so neither the bundle nor, at startup, the
+  tenant folder that holds it is imported; the reason is logged.
+  `eudiplo config validate` reports it.
+  The message names the field and says to use a secret. When a secret of the
+  tenant reads the same source, the message names that secret.
+- An operator secret that a `bound` grant gives the tenant for the field and
+  origin stays a reference: the grant already ties it to that field and
+  address ([grants](#grants)).
+- A value written into the field, such as a literal API key, is stored
+  encrypted as before.
+
+The client secrets of the built-in authorization server, KMS credentials, the
+private keys of key chains and the value of a stored secret are not sent to
+an address a tenant writes in the same resource, and keep accepting the
+tenant's own references.
 
 ## Reference syntax
 
@@ -220,12 +263,12 @@ inside is the tenant's, and it may send those values to any URL the
 [outbound URL policy](../reference/webhooks.md#redirect-and-limits) allows. Put
 only the tenant's own secrets there.
 
-Inside a tenant, every client that may write a secret field can name any
-reference of the namespace there, whatever role guards the field that names
-it now. A client with `presentation:manage` can set a webhook endpoint's API
-key to the reference of an upstream client secret and send its value to its
-own server. Three exceptions are built in, and they hold for every secret
-field. The tenant's
+Inside a tenant, every client that may write a secret field other than the
+[outbound fields](#outbound-fields) can name any reference of the namespace
+there, whatever role guards the field that names it now. The outbound fields,
+which send a value to an address of the resource's choosing, name the
+namespace only through a secret of the tenant. Three further exceptions are
+built in, and they hold for every secret field. The tenant's
 [keys](#a-tenants-keys) are kept to the private keys of key chains, so no
 other field can name them. A secret that the tenant's KMS configuration
 names, as a reference or as a `${VAR}` placeholder, is kept to KMS provider
@@ -247,7 +290,8 @@ define a [secret of the tenant](secrets.md) with a stored value, or use a
 
 - `tenants.<id>` names one tenant; there is no entry for every tenant.
 - Exports name a tenant's secrets `${env:EUDIPLO_<TENANT>__…}`, its own
-  variables, which need no grant
+  variables, which need no grant; for an outbound field, the export writes a
+  secret of the tenant that reads such a variable
   ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 - `bound` lists operator secrets a tenant may use but not read: the reference
   is accepted only in the listed fields and only while the field's URL has one
@@ -299,7 +343,8 @@ included, may name only `PUBLIC_URL` and the [tenant's own variables](#a-tenants
 - The global `kms.json` keeps its own rules, and the CLI resolves placeholders
   of a folder it sends from its own environment (`--allow-env`).
 - A secret belongs in a secret field: there the placeholder is a
-  [reference](#reference-syntax), read when it is used and never stored.
+  [reference](#reference-syntax), read when it is used and never stored
+  (outside the [outbound fields](#outbound-fields), which refuse it).
 
 `eudiplo config validate tenants ./config` checks the placeholders and
 secret references of every tenant folder against the tenant's own variables
@@ -340,7 +385,9 @@ eudiplo config secret-policy suggest ./config
   moved below `<mount>/eudiplo/<tenant>/keys/`, such as
   `kv/eudiplo/acme/root -> kv/eudiplo/acme/keys/root`.
 - What neither fixes is listed as a problem, such as a secret of the
-  instance, a reference that a `bound` grant or the tenant's `kms.json`
+  instance, a reference in an [outbound field](#outbound-fields) that no
+  `bound` grant covers (use a secret of the tenant there instead), a
+  reference that a `bound` grant or the tenant's `kms.json`
   keeps to other fields, another field or a placeholder that names the
   tenant's keys, a default in a secret field, or two folders whose IDs
   map to the same prefix. Folders whose names are no tenant IDs are skipped.
@@ -361,11 +408,11 @@ eudiplo config secret-policy suggest ./config
   client secret, private key of a key chain or value of a stored secret
   whose reference is refused or has no value (`SECRET_REFERENCE_REFUSED`,
   the references a plan reads), and
-  a default in a secret field (`SECRET_FIELD_DEFAULT`). Through the API, a
-  refused or malformed reference is answered with `400`; a bundle with one is
-  refused when it is imported, not yet when it is planned; a configuration
-  folder file with one is skipped and logged at startup, like any file that
-  does not import, and the stored resource it would replace is kept. A
+  a default in a secret field (`SECRET_FIELD_DEFAULT`), and blocks a refused
+  reference in an [outbound field](#outbound-fields) (`SECRET_REFERENCE_REFUSED`)
+  without reading it, so neither the bundle nor, at startup, the tenant
+  folder that holds it is imported. Through the API, a refused or malformed
+  reference is answered with `400`. A
   `kms.json` of a folder is the operator's file and is not checked at
   startup: a refused reference in it, or one whose variable is unset, fails
   when a key operation uses it
@@ -402,5 +449,6 @@ records only the field names of a KMS configuration, see
 `<redacted>` in responses and `[REDACTED]` in the audit log, as does a
 literal upstream client secret. A
 [configuration export](configuration-as-code.md#export-a-tenant) still replaces
-a stored value with a reference to one of the tenant's own variables and keeps a stored reference as written ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Sessions keep only the ID of a configured webhook endpoint, so
+a stored value with a reference to one of the tenant's own variables, in an
+outbound field through a secret of the tenant, and keeps a stored reference as written ([exported secrets](../reference/config-bundle-format.md#exported-secrets)). Sessions keep only the ID of a configured webhook endpoint, so
 neither the reference nor the value is copied into session data.

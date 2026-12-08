@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseSecretReference, type SecretReference } from "./config-values.js";
 import {
+    isOutboundSecretField,
+    OUTBOUND_SECRET_FIELDS,
+    outboundReferenceRefusal,
     SecretPolicy,
     type SecretUse,
     TENANT_VAULT_ROOT,
@@ -30,6 +33,14 @@ const reference = (text: string): SecretReference => {
     return parsed.reference;
 };
 
+/** A field of a tenant that may name the tenant's own references. */
+const kmsCredential = (tenantId: string): SecretUse => ({
+    scope: { type: "tenant", tenantId },
+    field: "KmsConfig:providers.*.clientSecret",
+    destination: "https://csc.example/token",
+});
+
+/** A field that sends its value to an address the resource names. */
 const webhook = (tenantId: string): SecretUse => ({
     scope: { type: "tenant", tenantId },
     field: "WebhookEndpoint:auth.config.value",
@@ -73,20 +84,20 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             policy.refusal(
                 reference("${env:EUDIPLO_ACME__SHOP}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBeUndefined();
         expect(
             SecretPolicy.empty(sources).refusal(
                 reference("${env:EUDIPLO_ACME_SHOP__KEY}"),
-                webhook("acme-shop"),
+                kmsCredential("acme-shop"),
             ),
         ).toBeUndefined();
     });
 
     it("refuses other variables and points to the tenant's prefix", () => {
         expect(
-            policy.refusal(reference("${env:ACME_SHOP}"), webhook("acme")),
+            policy.refusal(reference("${env:ACME_SHOP}"), kmsCredential("acme")),
         ).toBe(
             "no grant of tenant 'acme' covers it; name a variable starting with EUDIPLO_ACME__, which is the tenant's own",
         );
@@ -94,13 +105,13 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             policy.refusal(
                 reference("${env:EUDIPLO_ACME_SHOP__KEY}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toContain("no grant of tenant 'acme' covers it");
         expect(
             policy.refusal(
                 reference("${env:EUDIPLO_ACME__KEY}"),
-                webhook("acme-shop"),
+                kmsCredential("acme-shop"),
             ),
         ).toContain("no grant of tenant 'acme-shop' covers it");
     });
@@ -110,7 +121,7 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             shared.refusal(
                 reference("${env:EUDIPLO_ACME__SHOP}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe("no grant of tenant 'acme' covers it");
     });
@@ -119,19 +130,19 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             policy.refusal(
                 reference("${vault:kv/eudiplo/acme/shop#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBeUndefined();
         expect(
             policy.refusal(
                 reference("${vault:kv/eudiplo/acme/a/b#key@3}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBeUndefined();
         expect(
             policy.refusal(
                 reference("${vault:old/eudiplo/acme/shop#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBeUndefined();
     });
@@ -142,23 +153,23 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             policy.refusal(
                 reference("${vault:kv/eudiplo/beta/shop#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe(hint);
         // A tenant whose ID starts with this one's.
         expect(
             policy.refusal(
                 reference("${vault:kv/eudiplo/acme-shop/x#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe(hint);
         expect(
-            policy.refusal(reference("${vault:kv/shop#key}"), webhook("acme")),
+            policy.refusal(reference("${vault:kv/shop#key}"), kmsCredential("acme")),
         ).toBe(hint);
         expect(
             policy.refusal(
                 reference("${vault:kv/acme/eudiplo/acme/x#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe(hint);
     });
@@ -167,13 +178,13 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             policy.refusal(
                 reference("${vault:sys/eudiplo/acme/x#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe("'sys' is no KV mount this instance lists for references");
         expect(
             policy.refusal(
                 reference("${vault:old/eudiplo/acme/b#c@2}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe("'old' is a KV version 1 mount, which keeps no versions");
     });
@@ -182,7 +193,7 @@ describe("SecretPolicy with the CLI's source rules", () => {
         expect(
             SecretPolicy.empty([new EnvSecretRules(new Map())]).refusal(
                 reference("${vault:kv/eudiplo/acme/x#key}"),
-                webhook("acme"),
+                kmsCredential("acme"),
             ),
         ).toBe("the source 'vault' is not configured on this instance");
     });
@@ -238,7 +249,7 @@ describe("SecretPolicy with the CLI's source rules", () => {
             withSettings.refusal(reference("${env:S3_SECRET}"), instance),
         ).toBeUndefined();
         expect(
-            withSettings.refusal(reference("${env:S3_SECRET}"), webhook("acme")),
+            withSettings.refusal(reference("${env:S3_SECRET}"), kmsCredential("acme")),
         ).toBe(
             "S3_SECRET is a setting of EUDIPLO itself, which only the instance can name",
         );
@@ -261,7 +272,7 @@ describe("SecretPolicy with the CLI's source rules", () => {
             "tenant 'beta' may use it only in KmsConfig:providers.*.clientSecret, not in WebhookEndpoint:auth.config.value",
         );
         // Another tenant has no grant for it.
-        expect(policy.refusal(csc, webhook("acme"))).toContain(
+        expect(policy.refusal(csc, kmsCredential("acme"))).toContain(
             "no grant of tenant 'acme' covers it",
         );
     });
@@ -340,6 +351,95 @@ describe("SecretPolicy with the CLI's source rules", () => {
         ).toBe(
             "${required:…} marks a value that must be supplied and has none",
         );
+    });
+});
+
+describe("references in fields that send their value out", () => {
+    const outbound = (field: string, destination?: string): SecretUse => ({
+        scope: { type: "tenant", tenantId: "acme" },
+        field,
+        ...(destination ? { destination } : {}),
+    });
+    const granted = SecretPolicy.create(
+        {
+            tenants: {
+                acme: {
+                    bound: [
+                        {
+                            ref: "${env:SHARED_HOOK_KEY}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://shop.example"],
+                        },
+                    ],
+                },
+            },
+        },
+        sources,
+    );
+
+    it.each(OUTBOUND_SECRET_FIELDS)(
+        "refuses the tenant's own references in %s and points to a secret",
+        (field) => {
+            for (const text of [
+                "${env:EUDIPLO_ACME__HOOK_KEY}",
+                "${vault:kv/eudiplo/acme/hook#key}",
+            ]) {
+                const reason = granted.refusal(
+                    reference(text),
+                    outbound(field, "https://shop.example/hook"),
+                );
+                expect(reason).toBe(outboundReferenceRefusal(field));
+                expect(reason).toContain('{ "secretRef": "<id>" }');
+            }
+        },
+    );
+
+    it("keeps an operator secret a bound grant gives the tenant", () => {
+        expect(
+            granted.refusal(
+                reference("${env:SHARED_HOOK_KEY}"),
+                outbound(
+                    "WebhookEndpoint:auth.config.value",
+                    "https://shop.example/hook",
+                ),
+            ),
+        ).toBeUndefined();
+    });
+
+    it("points to a secret, not to the tenant's variables, for an ungranted reference", () => {
+        expect(
+            granted.refusal(
+                reference("${env:OTHER_KEY}"),
+                outbound("AttributeProvider:auth.config.value"),
+            ),
+        ).toBe(
+            'no grant of tenant \'acme\' covers it; name a secret of the tenant instead: { "secretRef": "<id>" }',
+        );
+    });
+
+    it("lets a secret of the tenant read the same source for the field", () => {
+        for (const field of OUTBOUND_SECRET_FIELDS)
+            expect(
+                granted.ownRefusal(
+                    reference("${env:EUDIPLO_ACME__HOOK_KEY}"),
+                    "acme",
+                    [field],
+                ),
+            ).toBeUndefined();
+    });
+
+    it("leaves the fields that send nothing to the resource's address as they are", () => {
+        expect(isOutboundSecretField("Client:secret")).toBe(false);
+        expect(isOutboundSecretField("Secret:source.value")).toBe(false);
+        expect(
+            isOutboundSecretField("KmsConfig:providers.*.clientSecret"),
+        ).toBe(false);
+        expect(
+            granted.refusal(
+                reference("${env:EUDIPLO_ACME__CLIENT}"),
+                outbound("Client:secret"),
+            ),
+        ).toBeUndefined();
     });
 });
 
@@ -476,7 +576,7 @@ describe("tenantVaultPath", () => {
         expect(
             SecretPolicy.empty(sources).refusal(
                 reference("${vault:kv/eudiplo/Acme/x#key}"),
-                webhook("Acme"),
+                kmsCredential("Acme"),
             ),
         ).toBe("no grant of tenant 'Acme' covers it");
     });

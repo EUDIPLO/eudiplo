@@ -11,7 +11,10 @@ import { documentsBundle } from "../shared/config-bundle.js";
 /**
  * Exports name secrets as references in the tenant's own namespace,
  * `${env:EUDIPLO_<TENANT>__…}`, which the tenant may name without a secret
- * policy. A stored reference is exported as written.
+ * policy. An outbound field (a webhook's API key, an upstream client
+ * secret) names such a reference only through a secret of the tenant: the
+ * export writes a stored `Secret` that reads the variable and names it in
+ * the field. A stored reference is exported as written.
  */
 describe("Secret references written by exports", () => {
     let app: INestApplication;
@@ -30,6 +33,7 @@ describe("Secret references written by exports", () => {
         "CONFIG_IMPORT_MODE",
         "FOLDER",
         "EUDIPLO_EXPORTS_RT__HOOK",
+        "EXPORTS_OPERATOR_HOOK",
     ];
     const before = Object.fromEntries(
         keys.map((key) => [key, process.env[key]]),
@@ -59,7 +63,22 @@ describe("Secret references written by exports", () => {
                 roles: ["tenant:admin"],
             },
         });
-        process.env.EUDIPLO_EXPORTS_RT__HOOK = "value-of-the-stored-reference";
+        // An operator secret the tenant may send as a webhook's API key.
+        write(join(runtimeFolder, "config", "secret-policy.json"), {
+            tenants: {
+                [tenant]: {
+                    bound: [
+                        {
+                            ref: "${env:EXPORTS_OPERATOR_HOOK}",
+                            fields: ["WebhookEndpoint:auth.config.value"],
+                            destinations: ["https://hooks.example.com"],
+                        },
+                    ],
+                },
+            },
+        });
+        process.env.EUDIPLO_EXPORTS_RT__HOOK = "value-of-the-tenant-variable";
+        process.env.EXPORTS_OPERATOR_HOOK = "value-of-the-stored-reference";
         Object.assign(process.env, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
@@ -113,16 +132,25 @@ describe("Secret references written by exports", () => {
         );
 
     it("writes a stored reference as it is, with no requirement", async () => {
+        // The tenant's own variable needs a secret of the tenant here.
+        const own = await request(http())
+            .post("/issuer/webhook-endpoints")
+            .set("Authorization", auth)
+            .send(webhook("own-ref", "${env:EUDIPLO_EXPORTS_RT__HOOK}"))
+            .expect(400);
+        expect(JSON.stringify(own.body)).toContain(
+            "only through a secret of the tenant",
+        );
         await request(http())
             .post("/issuer/webhook-endpoints")
             .set("Authorization", auth)
-            .send(webhook("stored-ref", "${env:EUDIPLO_EXPORTS_RT__HOOK}"))
+            .send(webhook("stored-ref", "${env:EXPORTS_OPERATOR_HOOK}"))
             .expect(201);
         const bundle = await exportBundle();
         expect(
             documentOf(bundle, "WebhookEndpoint", "stored-ref").spec.auth.config
                 .value,
-        ).toBe("${env:EUDIPLO_EXPORTS_RT__HOOK}");
+        ).toBe("${env:EXPORTS_OPERATOR_HOOK}");
         expect(
             bundle.manifest.requirements.filter(
                 (requirement: any) => requirement.resource.id === "stored-ref",
@@ -181,24 +209,74 @@ describe("Secret references written by exports", () => {
             .expect(201);
 
         const bundle = await exportBundle();
-        expect(JSON.stringify(bundle)).not.toMatch(/literal-/);
-        const references = {
-            hook: documentOf(bundle, "WebhookEndpoint", "literal").spec.auth
+        const noLiterals = (value: unknown) => {
+            for (const literal of Object.values(literals))
+                expect(JSON.stringify(value)).not.toContain(literal);
+        };
+        noLiterals(bundle);
+        const fields = (exported: any) => ({
+            hook: documentOf(exported, "WebhookEndpoint", "literal").spec.auth
                 .config.value,
-            kms: documentOf(bundle, "KmsConfig").spec.providers.find(
+            kms: documentOf(exported, "KmsConfig").spec.providers.find(
                 (provider: any) => provider.id === "tenant-vault",
             ).vaultToken,
-            upstream: documentOf(bundle, "IssuanceConfig").spec
+            upstream: documentOf(exported, "IssuanceConfig").spec
                 .authorizationServers[0].upstream.clientSecret,
+        });
+        const references = fields(bundle);
+        // The outbound fields name a secret; the KMS credential keeps the
+        // reference.
+        const secretIds = {
+            hook: "webhookendpoint-literal-auth-config-value",
+            upstream:
+                "issuanceconfig-issuance-authorizationservers-0-upstream-clients",
         };
         expect(references).toEqual({
-            hook: `\${env:${prefix}WEBHOOKENDPOINT_LITERAL_AUTH_CONFIG_VALUE}`,
+            hook: { secretRef: secretIds.hook },
             kms: `\${env:${prefix}KMSCONFIG_KMS_PROVIDERS_1_VAULTTOKEN}`,
-            upstream: `\${env:${prefix}ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_0_UPSTREAM_CLIENTSECRET}`,
+            upstream: { secretRef: secretIds.upstream },
         });
+        // Each named secret reads the variable the export named before, is
+        // kept to its field and sent only to the resource's origin.
+        const variablesOf = {
+            hook: `${prefix}WEBHOOKENDPOINT_LITERAL_AUTH_CONFIG_VALUE`,
+            kms: `${prefix}KMSCONFIG_KMS_PROVIDERS_1_VAULTTOKEN`,
+            upstream: `${prefix}ISSUANCECONFIG_ISSUANCE_AUTHORIZATIONSERVERS_0_UPSTREAM_CLIENTSECRET`,
+        };
+        expect(documentOf(bundle, "Secret", secretIds.hook).spec).toMatchObject(
+            {
+                uses: ["WebhookEndpoint:auth.config.value"],
+                destinations: ["https://hooks.example.com"],
+                source: {
+                    type: "stored",
+                    value: `\${env:${variablesOf.hook}}`,
+                },
+            },
+        );
+        expect(
+            documentOf(bundle, "Secret", secretIds.upstream).spec,
+        ).toMatchObject({
+            uses: [
+                "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+            ],
+            destinations: ["https://idp.example"],
+            source: {
+                type: "stored",
+                value: `\${env:${variablesOf.upstream}}`,
+            },
+        });
+        expect(bundle.manifest.requirements).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    code: "SECRET_REQUIRED",
+                    resource: { kind: "Secret", id: secretIds.hook },
+                    path: "/spec/source/value",
+                    placeholder: variablesOf.hook,
+                }),
+            ]),
+        );
         // The operator sets the variables the export names.
-        for (const [name, reference] of Object.entries(references)) {
-            const variable = /^\$\{env:(\w+)\}$/.exec(reference)![1];
+        for (const [name, variable] of Object.entries(variablesOf)) {
             exportedVariables.add(variable);
             process.env[variable] = literals[name as keyof typeof literals];
         }
@@ -218,7 +296,7 @@ describe("Secret references written by exports", () => {
             .expect(201);
         expect(plan.body.issues).toEqual([]);
         expect(plan.body.applicable).toBe(true);
-        expect(JSON.stringify(plan.body)).not.toMatch(/literal-/);
+        noLiterals(plan.body);
         await request(http())
             .post("/config-bundles/import")
             .query({ planFingerprint: plan.body.planFingerprint })
@@ -226,22 +304,19 @@ describe("Secret references written by exports", () => {
             .send(bundle)
             .expect(201);
 
-        // The resources store the references now and export them as written.
+        // The resources name the secrets now and export them as written.
         const again = await exportBundle();
-        expect({
-            hook: documentOf(again, "WebhookEndpoint", "literal").spec.auth
-                .config.value,
-            kms: documentOf(again, "KmsConfig").spec.providers.find(
-                (provider: any) => provider.id === "tenant-vault",
-            ).vaultToken,
-            upstream: documentOf(again, "IssuanceConfig").spec
-                .authorizationServers[0].upstream.clientSecret,
-        }).toEqual(references);
+        expect(fields(again)).toEqual(references);
+        noLiterals(again);
+        // Only the stored secrets ask for their values.
         expect(
-            again.manifest.requirements.filter(
-                (requirement: any) => requirement.code === "SECRET_REQUIRED",
-            ),
-        ).toEqual([]);
+            again.manifest.requirements
+                .filter(
+                    (requirement: any) =>
+                        requirement.code === "SECRET_REQUIRED",
+                )
+                .map((requirement: any) => requirement.resource.kind),
+        ).toEqual(["Secret", "Secret"]);
     });
 
     it("skips an existing client in create mode without reading its refused reference", async () => {

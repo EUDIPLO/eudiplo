@@ -249,12 +249,17 @@ describe("SecretFieldValues", () => {
             }
             expect(stub.reads).toBe(0);
 
-            // A reference no secret of this tenant reads stays usable.
+            // A reference no secret of this tenant reads is refused too: an
+            // outbound field names the tenant's own references only through a
+            // secret, whose destinations then decide where it goes (#1824).
             const free = "${vault:kv/eudiplo/acme/free#token}";
-            await values.assertAllowed(free, elsewhere);
-            expect((await values.valueOf(free, elsewhere)).reveal()).toBe(
-                "free",
+            await expect(values.assertAllowed(free, elsewhere)).rejects.toThrow(
+                /only through a secret of the tenant/,
             );
+            await expect(
+                values.valueOf(free, elsewhere),
+            ).rejects.toBeInstanceOf(SecretReferenceRefusedError);
+            expect(stub.reads).toBe(0);
         });
 
         it("is refused where no source is read", async () => {

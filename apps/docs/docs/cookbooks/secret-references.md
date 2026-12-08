@@ -1,5 +1,5 @@
 ---
-title: "Cookbook: Webhook API Key as a Secret Reference"
+title: "Cookbook: Webhook API Key from an Environment Variable"
 sidebar_label: Secret references
 ---
 
@@ -7,7 +7,7 @@ You keep the API key of a webhook endpoint out of EUDIPLO's database: the backen
 
 ## What you will build
 
-An environment variable `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` of the backend, which belongs to tenant `membership-demo` by its name, and a webhook endpoint `membership-secret` whose API key is the reference `${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}`. A cancelled offer sends a webhook to a small receiver that checks the key.
+An environment variable `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` of the backend, which belongs to tenant `membership-demo` by its name, a [secret of the tenant](../operate/secrets.md) `membership-webhook-key` that reads it and may be sent only to the receiver, and a webhook endpoint `membership-secret` whose API key names that secret. A cancelled offer sends a webhook to a small receiver that checks the key.
 
 ## Before you start
 
@@ -70,25 +70,35 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8788/eudiplo \
   -H 'x-api-key: wrong' -d '{"status": "test"}'
 ```
 
-## Step 2: Store the reference as the API key
+## Step 2: Name the variable in a secret and the secret in the endpoint
 
-The single quotes keep the shell from expanding `${env:…}`. Inside the container, `host.docker.internal` reaches your computer with Docker Desktop; use `host.containers.internal` with Podman, or your computer's LAN IP address with Docker Engine on Linux.
+A webhook's API key is sent to the address the endpoint names, so the endpoint cannot name the tenant's variable itself: any client that may write webhook endpoints could then send it to its own server. A secret of the tenant reads the variable and says where its value may go ([outbound fields](../operate/secret-references.md#outbound-fields)). The single quotes keep the shell from expanding `${…}`. Inside the container, `host.docker.internal` reaches your computer with Docker Desktop; use `host.containers.internal` with Podman, or your computer's LAN IP address with Docker Engine on Linux, in both requests.
 
 ```bash
+curl -s -X POST "$EUDIPLO/api/secrets" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "id": "membership-webhook-key",
+    "description": "API key of the membership webhook receiver",
+    "source": { "type": "env", "name": "EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY" },
+    "uses": ["WebhookEndpoint:auth.config.value"],
+    "destinations": ["http://host.docker.internal:8788"]
+  }' -o /dev/null -w '%{http_code}\n'
+
 curl -s -X POST "$EUDIPLO/api/issuer/webhook-endpoints" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{
     "id": "membership-secret",
-    "name": "Membership secret reference",
+    "name": "Membership secret",
     "url": "http://host.docker.internal:8788/eudiplo",
-    "auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": "${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}" } }
+    "auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": { "secretRef": "membership-webhook-key" } } }
   }' -o /dev/null -w '%{http_code}\n'
 
 curl -s "$EUDIPLO/api/issuer/webhook-endpoints/membership-secret" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" | jq -r .auth.config.value
+  -H "Authorization: Bearer $ADMIN_TOKEN" | jq -c .auth.config.value
 ```
 
-**Checkpoint:** the first call prints `201`, the second `${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}`. A variable that is not the tenant's, such as `${env:OTHER_KEY}` or another tenant's `${env:EUDIPLO_ACME__WEBHOOK_KEY}`, is refused with `400` and an error that names `auth.config.value`.
+**Checkpoint:** the first two calls print `201`, the third `{"secretRef":"membership-webhook-key"}`. A variable that is not the tenant's, such as `OTHER_KEY` or another tenant's `EUDIPLO_ACME__WEBHOOK_KEY`, is refused with `400` when the secret is created. Writing the reference `${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}` directly as the endpoint's API key is refused with `400` too, and the message names the secret that reads the variable.
 
 ## Step 3: Send a webhook and check what is shown
 
@@ -112,27 +122,28 @@ curl -s -X POST "$EUDIPLO/api/session/$SESSION/cancel" \
   -d '{}' -w '%{http_code}\n'
 ```
 
-**Checkpoint:** the cancel call prints `204`, and the receiver prints `cancelled API key matches`. The value appears neither in the session nor in an export of the tenant. The first command prints `0`; the second prints the reference, `"${env:EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY}"`:
+**Checkpoint:** the cancel call prints `204`, and the receiver prints `cancelled API key matches`. The value appears neither in the session nor in an export of the tenant. The first command prints `0`; the second prints the secret's source, `{"name":"EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY","type":"env"}`:
 
 ```bash
 curl -s "$EUDIPLO/api/session/$SESSION" -H "Authorization: Bearer $ADMIN_TOKEN" | grep -c "$WEBHOOK_KEY"
 
 curl -s "$EUDIPLO/api/config-bundles/export" -H "Authorization: Bearer $ADMIN_TOKEN" \
-  | jq '.documents[] | select(.spec.id == "membership-secret") | .spec.auth.config.value'
+  | jq -c '.documents[] | select(.kind == "Secret" and .spec.id == "membership-webhook-key") | .spec.source'
 ```
 
-An export keeps a stored reference as written and names a literal API key as a reference to one of the tenant's own variables, so set the variable on the target instance ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
+An export keeps the secret's source and the endpoint's `secretRef` as written, so set the variable on the target instance. A literal API key is exported as a new secret that reads one of the tenant's own variables ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
 
 ## Use Vault instead
 
-With Vault, the value becomes a reference such as `${vault:kv/eudiplo/membership-demo/webhook#key}`, and the backend gets the `SECRET_VAULT_*` variables with the server, its KV mounts and its credentials ([Vault](../operate/secret-references.md#vault)). Each tenant may name the secrets below `<mount>/eudiplo/<tenant>/`, so store this tenant's secrets under `kv/eudiplo/membership-demo/` and give EUDIPLO's Vault token read access to `eudiplo/` only. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
+With Vault, the secret's source becomes `{ "type": "vault", "mount": "kv", "path": "eudiplo/membership-demo/webhook", "key": "key" }`, and the backend gets the `SECRET_VAULT_*` variables with the server, its KV mounts and its credentials ([Vault](../operate/secret-references.md#vault)). Each tenant may name the secrets below `<mount>/eudiplo/<tenant>/`, so store this tenant's secrets under `kv/eudiplo/membership-demo/` and give EUDIPLO's Vault token read access to `eudiplo/` only. An environment variable changes only when the backend restarts with the new value, while a value in Vault is cached for 5 minutes, so a rotated secret is used at the latest 5 minutes later without a restart.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | The backend does not start after step 1 | A `config/secret-policy.json` is invalid, for example one with `sources`, `vault` or `env` grants or `templates` from an earlier 11.0 preview | Read the reason with `eudiplo logs --instance cookbook --service eudiplo --tail 100`, take out the entries it names (or the whole file, if it holds nothing else) and run `eudiplo restart --instance cookbook --service eudiplo`. |
-| Step 2 returns `400` naming `auth.config.value` | The variable does not start with the tenant's prefix `EUDIPLO_MEMBERSHIP_DEMO__`, or the token belongs to another tenant | Rename the variable in `.eudiplo.env` and in the request, then run `eudiplo up --instance cookbook`. |
+| Creating the secret in step 2 returns `400` | The variable does not start with the tenant's prefix `EUDIPLO_MEMBERSHIP_DEMO__`, the destination is no origin (no path), or the token belongs to another tenant | Rename the variable in `.eudiplo.env` and in the request, then run `eudiplo up --instance cookbook`; write the destination as scheme, host and port only. |
+| Creating the endpoint returns `400` naming `auth.config.value` | The secret does not list `WebhookEndpoint:auth.config.value` in `uses`, or the endpoint's `url` has another origin than the secret's `destinations` | Change the secret with `PUT /api/secrets/membership-webhook-key`, or use the same host name in both requests. |
 | Creating the endpoint fails for its `url` | The outbound URL policy refuses it, or the host does not resolve in the container | Check the two `OUTBOUND_URL_*` lines and the host name. |
 | The receiver prints nothing, and the backend log shows "the API key of the webhook could not be read" | `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` is empty or missing in the container | Check `.eudiplo.env` and run `eudiplo up --instance cookbook`. |
 | The receiver prints nothing, and the backend log shows another error for the `webhookUrl` | The receiver is not running or not reachable from the container | Start the receiver and check the host name. |
@@ -141,6 +152,7 @@ General problems are covered in [Troubleshooting](../troubleshooting.md).
 
 ## Next steps
 
+- [Secrets of a tenant](../operate/secrets.md): stored values, rotation and who may manage them.
 - [Secret references](../operate/secret-references.md): Vault, `bound` operator secrets, attribute providers, chained authorization servers and KMS credentials.
 - [Integrate into your backend](integrate-backend.md): use the endpoint for presentation results and issuance notifications.
 - [Webhooks](../reference/webhooks.md): every payload and how delivery works.

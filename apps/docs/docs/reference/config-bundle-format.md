@@ -505,7 +505,7 @@ exception, when the operator sets `KEY_CHAIN_PRIVATE_KEY_EXPORT=true`
 
 | Value                                                                 | In the export                                                | Requirement code         | On import                                                             |
 | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------- |
-| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint, attribute provider, upstream client secret, KMS credential or status list publication key that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), and the `source` of a secret that is read from a variable or Vault; the value of a stored secret is exported like every other stored value, as a reference at `source.value`; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}` | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)); a stored secret of the tenant reads it once, when its document is applied, and stores the value ([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)) |
+| Retrievable secrets (KMS, webhook and attribute-provider credentials, upstream client secrets of chained authorization servers, the secret access key of a tenant's status list publication target) | A stored [secret reference](../operate/secret-references.md) as written, with no requirement, and so the `secretRef` of a webhook endpoint, attribute provider, upstream client secret, KMS credential or status list publication key that names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), and the `source` of a secret that is read from a variable or Vault; the value of a stored secret is exported like every other stored value, as a reference at `source.value`; a stored value as the reference `${env:EUDIPLO_<TENANT>__<KIND>_<ID>_<PATH>}`, in an outbound field through a new `Secret` document whose stored value is that reference ([exported secrets](#exported-secrets)) | `SECRET_REQUIRED` for a stored value | Set the variable in the backend's environment, or replace the reference with the value; the variable is one of the tenant's own and needs no grant. The resource stores the reference and reads it when it is used ([exported secrets](#exported-secrets)); a stored secret of the tenant reads it once, when its document is applied, and stores the value ([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)) |
 | Client secrets (stored as bcrypt hash)                                | The reference `${env:EUDIPLO_<TENANT>__CLIENT_<ID>_SECRET}`; for a client whose secret names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), the `secretRef` as written, with no requirement  | `CLIENT_SECRET_REQUIRED` | Set the variable, supply a secret, or `"secret": "!generate"` to get a new one once in `generatedSecrets`. A reference is read when the document is applied; the client stores only the hash. A `secretRef` is stored and read at each login |
 | Private keys of `db` key chains                                       | `keySource: { "type": "required", "publicJwk": … }`          | `PRIVATE_KEY_REQUIRED`   | Supply `private-jwk`, or `{ "type": "regenerate" }` for new key material. Its `d` can be a [secret reference](../operate/secret-references.md#where-references-are-read) to one of the [tenant's keys](../operate/secret-references.md#a-tenants-keys) (`${EUDIPLO_ACME__KEY_ROOT}`, `${vault:kv/eudiplo/acme/keys/signing#d}`), read once when the document is applied; the key is stored as if the document had held it |
 | Keys in an external KMS                                               | `keySource: { "type": "external-reference", provider, externalKeyId, publicJwk }` | -  | The target provider must reach the same key; checked by signing a challenge, in the plan (not for a key chain the plan leaves `unchanged`) and again on import; only on import (plan warning `KMS_PREFLIGHT_DEFERRED`) when the bundle contains a `KmsConfig` and that makes the provider the tenant's own or the key cannot sign with the KMS configuration in place; without a `KmsConfig` in the bundle, a key that cannot sign blocks the plan (`KMS_REFERENCE_UNAVAILABLE`). On a provider the tenant shares with other tenants, a bundle sent to the API can only name a key the tenant's key chains already hold ([shared providers](../operate/kms.md#keys-of-a-provider-that-tenants-share)) |
@@ -521,6 +521,44 @@ environment variable of the [tenant's own](../operate/secret-references.md#a-ten
 the tenant ID in upper case with `_` for every run of characters that are no
 letter or digit, and two underscores end it. The tenant names these variables
 without a grant or a secret policy, and no other tenant can name them.
+
+An [outbound field](../operate/secret-references.md#outbound-fields) (the
+API key of a webhook endpoint or attribute provider, an upstream client
+secret, the status list publication key) cannot name such a variable itself.
+For one that holds a value, the export writes a stored
+[secret of the tenant](../operate/secrets.md) instead and names it in the
+field:
+
+```json
+"auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": { "secretRef": "webhookendpoint-crm-auth-config-value" } } }
+```
+
+```json
+{
+  "kind": "Secret",
+  "spec": {
+    "id": "webhookendpoint-crm-auth-config-value",
+    "description": "auth.config.value of WebhookEndpoint 'crm'",
+    "uses": ["WebhookEndpoint:auth.config.value"],
+    "destinations": ["https://crm.example"],
+    "source": { "type": "stored", "value": "${env:EUDIPLO_ACME__WEBHOOKENDPOINT_CRM_AUTH_CONFIG_VALUE}" }
+  }
+}
+```
+
+The variable is the one earlier exports wrote into the field, and the
+requirement (`SECRET_REQUIRED`) names the secret at `/spec/source/value`. The
+secret's ID is `<kind>-<id>-<path>` in lower case, at most 63 characters, with
+`-2`, `-3`, … added when the tenant already has that ID. The secret may be
+used only in that field and sent only to the origin of the resource's `url`
+(the issuer of an upstream client secret, the `endpoint` of the publication
+target); without one it allows any destination. For an upstream client secret
+whose token endpoint lies on another origin than the issuer, add that origin
+to the secret's `destinations`. A single document downloaded from
+`GET /api/config-bundles/resources/{kind}/{id}/document` names such a
+secret but does not contain it: import it together with the secret's
+document from a bundle export, or create the secret first. Its ID is the
+bundle export's unless two fields map to the same one.
 
 Tenant IDs that differ only in `-` and `_`, such as `acme-shop` and
 `acme_shop`, map to the same prefix: EUDIPLO refuses to create the second with
@@ -549,6 +587,11 @@ after the import directly as a secret reference
 creates or changes counts), and a `Secret` document whose new source a
 stored field of the tenant names directly, unless the import also writes
 the resource that holds that field (`SECRET_SOURCE_NAMED`).
+It blocks a refused reference in an
+[outbound field](../operate/secret-references.md#outbound-fields) (a
+webhook endpoint's or attribute provider's API key, an upstream client
+secret, the status list publication key), such as one of the tenant's own,
+without reading it (`SECRET_REFERENCE_REFUSED`).
 References in the other fields are checked when the resource is stored. Another tenant cannot
 use a reference of this tenant: it is refused, and the import fails with the
 reference and the reason, never the value.
@@ -678,7 +721,11 @@ key and the value of a stored secret once at import, and the key or value is
 stored), and `${VAR:default}` fails the
 file (in a bundle plan with `SECRET_FIELD_DEFAULT`); `${vault:…}` reads one
 of the tenant's Vault secrets below `<mount>/eudiplo/<tenant>/`
-([Vault](../operate/secret-references.md#vault)).
+([Vault](../operate/secret-references.md#vault)). The API key of a webhook
+endpoint or attribute provider, the upstream client secret and the secret
+access key of the publication target are the exception: they refuse the
+tenant's own references and name a secret of the tenant instead
+([outbound fields](../operate/secret-references.md#outbound-fields)).
 
 A tenant `kms.json` with `${VAR:default}` fails the import in the same way:
 `kms.json` has no default form. So does one with a placeholder in
@@ -707,7 +754,9 @@ it contains `${VAR}`: nothing resolves it.
   issue `SECRET_REQUIRED`, which blocks the resource: replace it with the
   value. In a secret field, a whole `${VAR}` is the reference `${env:VAR}`
   instead, read when it is used under the
-  [tenant's variables and grants](../operate/secret-references.md#a-tenants-variables),
+  [tenant's variables and grants](../operate/secret-references.md#a-tenants-variables)
+  (in an [outbound field](../operate/secret-references.md#outbound-fields),
+  one of the tenant's own variables is refused),
   and `${VAR:default}` there is refused with `SECRET_FIELD_DEFAULT`. A placeholder inside a longer value is stored as text, with the plan
   warning `PLACEHOLDER_STORED_AS_TEXT`: replace it with the value, or write
   `$${` to say that you mean the text.
@@ -825,7 +874,9 @@ a document in the current format version: the content of its file in a
 [tenant folder](#tenant-folder-layout) or a bundle. Save it as
 `<directory>/<id>.json` (for the singletons `info.json`, `kms.json`,
 `key-chain-defaults.json` and `issuance/issuance.json`) and, once its `${…}`
-placeholders are set, the next import plans it as `unchanged`. A `KeyChain`
+placeholders are set, the next import plans it as `unchanged`. An outbound
+field that holds a value is an exception: the document names a secret of the
+tenant that the file does not contain (see below). A `KeyChain`
 document of a `db` key chain written without `KEY_CHAIN_PRIVATE_KEY_EXPORT`
 is the exception: its `keySource` is `required`, so the plan asks for the key
 (`PRIVATE_KEY_REQUIRED`) until you give it one, `private-jwk` with `d` as a
@@ -838,6 +889,10 @@ Portability** accepts it in place of a bundle.
 Secrets are secret references as in a bundle export
 ([exported secrets](#exported-secrets)): set the variables, which are the
 tenant's own and need no grant, or replace them with the values. The Web Client names them after the download.
+An outbound field names a secret, `{ "secretRef": "<id>" }`, as the bundle
+export does; import the document together with the bundle export's `Secret`
+document, or after creating the secret. The ID is the bundle export's unless
+two fields of the tenant map to the same one, which the bundle export numbers.
 Image references name
 the file, which has to be in the folder's `images/` or already stored on the
 target instance. A `KeyChain` document of a key held in the database has

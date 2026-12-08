@@ -1,4 +1,7 @@
 import "reflect-metadata";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { INestApplication } from "@nestjs/common";
 import nock from "nock";
 import request from "supertest";
@@ -16,12 +19,18 @@ import { Role } from "../../src/auth/roles/role.enum.js";
 import { setupIssuanceTestApp } from "../utils.js";
 
 const receiver = "http://localhost:8788";
-/** In the root tenant's own variables, which it names without a grant. */
-const granted = "${env:EUDIPLO_ROOT__SHOP_TOKEN}";
+/**
+ * An operator secret a bound grant gives the root tenant for its outbound
+ * fields. The tenant's own variables reach these fields only through a
+ * secret of the tenant.
+ */
+const granted = "${env:E2E_OPERATOR_SHOP_TOKEN}";
+const own = "${env:EUDIPLO_ROOT__SHOP_TOKEN}";
 
 describe("Secret references in webhook endpoints, attribute providers and the issuance configuration", () => {
     let app: INestApplication<App>;
     let authToken: string;
+    let policyFolder: string;
 
     const api = () => request(app.getHttpServer());
     const post = (path: string, body: unknown) =>
@@ -37,10 +46,39 @@ describe("Secret references in webhook endpoints, attribute providers and the is
     });
 
     beforeAll(async () => {
-        process.env.EUDIPLO_ROOT__SHOP_TOKEN = "value-from-env";
+        process.env.E2E_OPERATOR_SHOP_TOKEN = "value-from-env";
+        process.env.EUDIPLO_ROOT__SHOP_TOKEN = "own-value";
         process.env.E2E_OTHER_TOKEN = "not-granted";
+        policyFolder = mkdtempSync(join(tmpdir(), "eudiplo-secret-refs-"));
+        writeFileSync(
+            join(policyFolder, "secret-policy.json"),
+            JSON.stringify({
+                tenants: {
+                    root: {
+                        bound: [
+                            {
+                                ref: granted,
+                                fields: [
+                                    "WebhookEndpoint:auth.config.value",
+                                    "AttributeProvider:auth.config.value",
+                                ],
+                                destinations: [receiver],
+                            },
+                            {
+                                ref: granted,
+                                fields: [
+                                    "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+                                ],
+                                destinations: ["https://idp.example"],
+                            },
+                        ],
+                    },
+                },
+            }),
+        );
         ({ app, authToken } = await setupIssuanceTestApp({
             extraRoles: [Role.Secrets],
+            appConfigFolder: policyFolder,
         }));
     });
 
@@ -50,6 +88,8 @@ describe("Secret references in webhook endpoints, attribute providers and the is
 
     afterAll(async () => {
         await app?.close();
+        rmSync(policyFolder, { recursive: true, force: true });
+        delete process.env.E2E_OPERATOR_SHOP_TOKEN;
         delete process.env.EUDIPLO_ROOT__SHOP_TOKEN;
         delete process.env.E2E_OTHER_TOKEN;
     });
@@ -195,13 +235,22 @@ describe("Secret references in webhook endpoints, attribute providers and the is
         expect(stored.body.auth.config.value).toBe("<redacted>");
     });
 
-    test("refuses references outside the tenant's own variables", async () => {
+    test("refuses references the tenant has no grant for, and its own", async () => {
         const res = await post(
             "/issuer/webhook-endpoints",
             endpoint("other", "${env:E2E_OTHER_TOKEN}"),
         ).expect(400);
         expect(JSON.stringify(res.body)).toContain("auth.config.value");
         expect(JSON.stringify(res.body)).not.toContain("not-granted");
+        // The tenant's own variable reaches the field only through a secret.
+        const ownRefused = await post(
+            "/issuer/webhook-endpoints",
+            endpoint("own", own),
+        ).expect(400);
+        expect(JSON.stringify(ownRefused.body)).toContain(
+            "only through a secret of the tenant",
+        );
+        expect(JSON.stringify(ownRefused.body)).not.toContain("own-value");
 
         await post("/issuer/attribute-providers", {
             ...endpoint("crm", "${vault:kv/crm#token}"),
@@ -240,6 +289,12 @@ describe("Secret references in webhook endpoints, attribute providers and the is
         ).expect(400);
         expect(JSON.stringify(refused.body)).toContain(
             "authorizationServers[0].upstream.clientSecret",
+        );
+        const ownRefused = await post("/issuer/config", withSecret(own)).expect(
+            400,
+        );
+        expect(JSON.stringify(ownRefused.body)).toContain(
+            "only through a secret of the tenant",
         );
 
         const stored = await post("/issuer/config", withSecret(granted)).expect(

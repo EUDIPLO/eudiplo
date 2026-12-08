@@ -78,12 +78,14 @@ eudiplo config import ./config/acme --instance staging --mode upsert --plan plan
    `kms.json`, fill in every placeholder outside a credential: the API
    accepts none there
    ([placeholders in a tenant `kms.json`](kms.md#placeholders-in-a-tenant-kmsjson)).
-   A credential, like every secret field (such as `secretAccessKey` in
-   `info.json` or a key chain's `d`), is sent as the reference
+   A credential, like every secret field (such as a client's `secret` or a
+   key chain's `d`), is sent as the reference
    `${env:VAR}`, even when `--allow-env` names the variable: name a variable
    of the tenant, `EUDIPLO_<TENANT>__…` (`EUDIPLO_<TENANT>__KEY_…` for a key
    chain's `d`, see [a tenant's keys](secret-references.md#a-tenants-keys)),
-   and set it on the backend.
+   and set it on the backend. API keys, upstream client secrets and
+   `secretAccessKey` in `info.json` name such a variable only through a
+   secret of the tenant ([outbound fields](secret-references.md#outbound-fields)).
    It also refuses a `pkcs11` provider, mTLS authentication and an `aws-kms`
    provider without credentials there, which only the global `kms.json` holds
    ([files and AWS credentials only in the catalogue](kms.md#files-and-aws-credentials-only-in-the-catalogue)),

@@ -30,6 +30,7 @@ import {
     test,
 } from "vitest";
 import { AppModule } from "../../src/app.module.js";
+import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { CredentialConfigCreate } from "../../src/issuer/configuration/credentials/dto/credential-config-create.dto.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
@@ -61,7 +62,8 @@ const UPSTREAM_CLIENT_SECRET = "test-secret";
 
 /**
  * Tenant `haip` names the environment variables starting with
- * `EUDIPLO_HAIP__` as secret references without any grant.
+ * `EUDIPLO_HAIP__` without any grant. The upstream client secret sends its
+ * value out, so it names them only through a secret of the tenant.
  */
 const SECRET_ENV = "EUDIPLO_HAIP__UPSTREAM_SECRET";
 const SECRET_VALUE = "upstream-secret-from-env";
@@ -216,7 +218,9 @@ describe("Issuance - Chained AS Flow", () => {
 
         sessionStore = app.get(SessionStore);
 
-        authToken = await getToken(app, clientId, clientSecret, "haip");
+        authToken = await getToken(app, clientId, clientSecret, "haip", [
+            Role.Secrets,
+        ]);
 
         const configFolder = resolve(__dirname + "/../fixtures");
 
@@ -317,7 +321,9 @@ describe("Issuance - Chained AS Flow", () => {
 
     async function configureChainedAs(
         refreshTokenEnabled = false,
-        upstreamClientSecret = UPSTREAM_CLIENT_SECRET,
+        upstreamClientSecret:
+            | string
+            | { secretRef: string } = UPSTREAM_CLIENT_SECRET,
     ): Promise<void> {
         // First get the current issuance config
         const currentConfigResponse = await request(app.getHttpServer())
@@ -631,10 +637,31 @@ describe("Issuance - Chained AS Flow", () => {
         return bodies;
     }
 
-    test("sends the value of a secret reference as the upstream client secret", async () => {
+    /** A secret of the tenant that reads `variable` for the upstream client secret. */
+    async function upstreamSecret(id: string, variable: string) {
+        await request(app.getHttpServer())
+            .post("/secrets")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                id,
+                source: { type: "env", name: variable },
+                uses: [
+                    "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+                ],
+                destinations: [new URL(UPSTREAM_ISSUER).origin],
+            })
+            .expect(201);
+        return { secretRef: id };
+    }
+
+    test("sends the value of a secret of the tenant as the upstream client secret", async () => {
         setupUpstreamOidcMocks();
         const tokenRequests = captureUpstreamTokenRequests();
-        await configureChainedAs(false, `\${env:${SECRET_ENV}}`);
+        await configureChainedAs(
+            false,
+            await upstreamSecret("upstream", SECRET_ENV),
+        );
 
         const upstreamState = await startChainedLogin();
         const callbackResponse = await request(app.getHttpServer())
@@ -673,8 +700,11 @@ describe("Issuance - Chained AS Flow", () => {
     test("ends the login with server_error when a referenced secret has no value", async () => {
         setupUpstreamOidcMocks();
         const tokenRequests = captureUpstreamTokenRequests();
-        // Granted, so it can be stored; the variable is not set.
-        await configureChainedAs(false, `\${env:${MISSING_ENV}}`);
+        // The tenant's own variable, so it can be stored; it is not set.
+        await configureChainedAs(
+            false,
+            await upstreamSecret("upstream-missing", MISSING_ENV),
+        );
 
         const upstreamState = await startChainedLogin();
         const callbackResponse = await request(app.getHttpServer())
@@ -690,40 +720,48 @@ describe("Issuance - Chained AS Flow", () => {
         expect(tokenRequests).toHaveLength(0);
     });
 
-    test("refuses to store a reference the tenant's secret policy does not grant", async () => {
+    test("refuses to store a reference the tenant's secret policy does not grant, and one of its own", async () => {
         const current = await request(app.getHttpServer())
             .get("/issuer/config")
             .trustLocalhost()
             .set("Authorization", `Bearer ${authToken}`)
             .expect(200);
-        const response = await request(app.getHttpServer())
-            .post("/issuer/config")
-            .trustLocalhost()
-            .set("Authorization", `Bearer ${authToken}`)
-            .send({
-                ...current.body,
-                authorizationServers: [
-                    {
-                        id: "chained-auth",
-                        type: "chained",
-                        enabled: true,
-                        upstream: {
-                            issuer: UPSTREAM_ISSUER,
-                            clientId: UPSTREAM_CLIENT_ID,
-                            // Not under EUDIPLO_HAIP__, and no setting of EUDIPLO.
-                            clientSecret: "${env:OTHER_UPSTREAM_SECRET}",
+        const store = (clientSecret: string) =>
+            request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...current.body,
+                    authorizationServers: [
+                        {
+                            id: "chained-auth",
+                            type: "chained",
+                            enabled: true,
+                            upstream: {
+                                issuer: UPSTREAM_ISSUER,
+                                clientId: UPSTREAM_CLIENT_ID,
+                                clientSecret,
+                            },
+                            requireDPoP: false,
                         },
-                        requireDPoP: false,
-                    },
-                ],
-            })
-            .expect(400);
+                    ],
+                })
+                .expect(400);
+        // Not under EUDIPLO_HAIP__, and no setting of EUDIPLO.
+        const response = await store("${env:OTHER_UPSTREAM_SECRET}");
         expect(JSON.stringify(response.body)).toContain(
             "authorizationServers[0].upstream.clientSecret",
         );
-        expect(JSON.stringify(response.body)).toContain(
-            "no grant of tenant 'haip' covers it; name a variable starting with EUDIPLO_HAIP__, which is the tenant's own",
+        expect(response.body.message).toContain(
+            'no grant of tenant \'haip\' covers it; name a secret of the tenant instead: { "secretRef": "<id>" }',
         );
+        // A variable of the tenant no secret reads: only through a secret.
+        const own = await store("${env:EUDIPLO_HAIP__OTHER_UPSTREAM}");
+        expect(own.body.message).toContain(
+            "only through a secret of the tenant",
+        );
+        expect(JSON.stringify(own.body)).not.toContain(SECRET_VALUE);
     });
 
     test("disabled refresh tokens are neither advertised nor accepted in Chained AS flow", async () => {

@@ -185,34 +185,64 @@ describe("Tenant folder placeholders without a secret policy", () => {
                 },
             })
             .expect(201);
-        const exported = await request(app.getHttpServer())
+        // A single document names the secret the bundle export writes for
+        // the API key, with the same ID.
+        const secretId = "webhookendpoint-keyed-auth-config-value";
+        const single = await request(app.getHttpServer())
             .get("/config-bundles/resources/WebhookEndpoint/keyed/document")
             .set("Authorization", auth)
             .expect(200);
-        const reference = exported.body.spec.auth.config.value;
-        expect(reference).toBe(
-            "${env:EUDIPLO_PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE}",
-        );
-
-        const plan = await request(app.getHttpServer())
-            .post("/config-bundles/plan")
+        expect(single.body.spec.auth.config.value).toEqual({
+            secretRef: secretId,
+        });
+        const bundle = await request(app.getHttpServer())
+            .get("/config-bundles/export")
             .set("Authorization", auth)
-            .send(
-                documentsBundle(publicTenant, [
-                    {
-                        kind: "WebhookEndpoint",
-                        id: "keyed",
-                        path: "webhook-endpoints/keyed.json",
-                        spec: exported.body.spec,
-                        generation: exported.body.metadata.generation,
-                    },
-                ]),
-            )
-            .expect(201);
-        // The reference names one of the tenant's own variables, which it
-        // may name without a policy: it is stored and read when it is used.
-        expect(plan.body.applicable).toBe(true);
-        expect(plan.body.items[0].issues ?? []).toEqual([]);
-        expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
+            .expect(200);
+        const documentOf = (kind: string, id: string) =>
+            bundle.body.documents.find(
+                (document: any) =>
+                    String(document.$schema).includes(`/${kind}`) &&
+                    document.spec.id === id,
+            );
+        const secret = documentOf("Secret", secretId);
+        const variable =
+            "EUDIPLO_PLACEHOLDERS_PUBLIC_URL__WEBHOOKENDPOINT_KEYED_AUTH_CONFIG_VALUE";
+        expect(secret.spec.source).toEqual({
+            type: "stored",
+            value: `\${env:${variable}}`,
+        });
+        process.env[variable] = "literal-api-key";
+
+        try {
+            const plan = await request(app.getHttpServer())
+                .post("/config-bundles/plan")
+                .set("Authorization", auth)
+                .send(
+                    documentsBundle(publicTenant, [
+                        {
+                            kind: "Secret",
+                            id: secretId,
+                            path: `secrets/${secretId}.json`,
+                            spec: secret.spec,
+                        },
+                        {
+                            kind: "WebhookEndpoint",
+                            id: "keyed",
+                            path: "webhook-endpoints/keyed.json",
+                            spec: single.body.spec,
+                            generation: single.body.metadata.generation,
+                        },
+                    ]),
+                )
+                .expect(201);
+            // The secret reads one of the tenant's own variables, which it may
+            // name without a policy, and the endpoint names the secret.
+            expect(plan.body.applicable).toBe(true);
+            expect(plan.body.issues ?? []).toEqual([]);
+            expect(JSON.stringify(plan.body)).not.toContain("literal-api-key");
+        } finally {
+            delete process.env[variable];
+        }
     });
 });

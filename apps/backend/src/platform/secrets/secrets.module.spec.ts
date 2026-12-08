@@ -41,14 +41,14 @@ describe("loadSecretReferences", () => {
                 "${env:EUDIPLO_ACME__SHOP_TOKEN}",
                 {
                     scope: { type: "tenant", tenantId: "acme" },
-                    field: "WebhookEndpoint:auth.config.value",
+                    field: "Client:secret",
                 },
             );
             expect(value.reveal()).toBe("s3cret");
             await expect(
                 secrets.assertAllowed("${env:OTHER}", {
                     scope: { type: "tenant", tenantId: "acme" },
-                    field: "WebhookEndpoint:auth.config.value",
+                    field: "Client:secret",
                 }),
             ).rejects.toThrow(/no grant of tenant 'acme' covers it/);
         }
@@ -107,7 +107,7 @@ describe("loadSecretReferences", () => {
         await expect(
             secrets.assertAllowed("${env:SHARED_CSC}", {
                 scope,
-                field: "WebhookEndpoint:auth.config.value",
+                field: "Client:secret",
                 destination: "https://csc.example/hook",
             }),
         ).rejects.toThrow(
@@ -123,7 +123,7 @@ describe("loadSecretReferences", () => {
         };
         const tenant = {
             scope: { type: "tenant" as const, tenantId: "acme" },
-            field: "WebhookEndpoint:auth.config.value",
+            field: "Client:secret",
         };
         // With or without a policy file.
         for (const read of [missing, () => "{}"]) {
@@ -205,7 +205,7 @@ describe("loadSecretReferences", () => {
         await expect(
             secrets.assertAllowed("${vault:kv/eudiplo/acme/shop#key}", {
                 scope: { type: "tenant", tenantId: "acme" },
-                field: "WebhookEndpoint:auth.config.value",
+                field: "Client:secret",
             }),
         ).resolves.not.toThrow();
         // Without it, http: to a host that is no loopback address stops the
@@ -249,7 +249,7 @@ describe("loadSecretReferences", () => {
         await expect(
             secrets.assertAllowed("${env:EUDIPLO_ACME_SHOP__TOKEN}", {
                 scope: { type: "tenant", tenantId: "acme-shop" },
-                field: "WebhookEndpoint:auth.config.value",
+                field: "Client:secret",
             }),
         ).rejects.toThrow(/no grant of tenant 'acme-shop' covers it/);
     });

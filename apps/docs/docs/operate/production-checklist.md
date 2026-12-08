@@ -30,13 +30,16 @@ again after major upgrades. Each item links to the guide that explains it.
 - [ ] No demo tenant or bundled demo keys (`eudiplo demo`, `--demo-tenant`,
       `--template demo`) are deployed.
 - [ ] Secrets in tenant config files are not literal values: credentials of
-      webhooks, attribute providers, chained authorization servers, KMS
-      providers and clients and private keys of key chains are
+      KMS providers and clients and private keys of key chains are
       [secret references](secret-references.md) in the tenant's own
       namespace (`EUDIPLO_<TENANT>__…` or Vault below
       `<mount>/eudiplo/<tenant>/`; private keys as `EUDIPLO_<TENANT>__KEY_…`
-      or below `<mount>/eudiplo/<tenant>/keys/`), other values `${VAR}`
-      placeholders of the tenant's own variables
+      or below `<mount>/eudiplo/<tenant>/keys/`); API keys of webhooks and
+      attribute providers, upstream client secrets and the status list
+      publication key name a [secret of the tenant](secrets.md)
+      (`{ "secretRef": "<id>" }`) that reads that namespace, or a `bound`
+      operator secret ([outbound fields](secret-references.md#outbound-fields)); other
+      values are `${VAR}` placeholders of the tenant's own variables
       ([Configuration as code](configuration-as-code.md#provision-tenants-from-a-folder)).
 - [ ] A variable `EUDIPLO_<TENANT>__…` and a Vault secret below
       `<mount>/eudiplo/<tenant>/` hold only values that tenant may read:

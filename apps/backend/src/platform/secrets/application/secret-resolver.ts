@@ -13,7 +13,11 @@ import type { SecretValue } from "../domain/secret-value.js";
 import type { SecretReservations } from "../ports/secret-reservations.js";
 import type { SecretSource } from "../ports/secret-source.js";
 import type { SecretSourceOwners } from "../ports/secret-source-owners.js";
-import { type SecretPolicy, secretSourceRefusal } from "./secret-policy.js";
+import {
+    isOutboundSecretField,
+    type SecretPolicy,
+    secretSourceRefusal,
+} from "./secret-policy.js";
 
 export interface SecretResolverOptions {
     /** How long a value is used without asking the source again. */
@@ -159,8 +163,15 @@ export class SecretResolver {
      */
     async check(text: string, use: SecretUse): Promise<SecretReference> {
         await this.prepare(use.scope);
-        const reference = this.checkPolicy(text, use);
-        if (use.scope.type === "tenant" && this.owners) {
+        const reference = parse(text);
+        const reason = this.policy.refusal(reference, use, this.reserved);
+        // An outbound field refuses every reference of the tenant's own; when
+        // a secret reads it, naming that secret is the way to use it.
+        if (
+            use.scope.type === "tenant" &&
+            this.owners &&
+            (!reason || isOutboundSecretField(use.field))
+        ) {
             const owner = await this.owners.ownerOf(
                 use.scope.tenantId,
                 reference,
@@ -171,13 +182,6 @@ export class SecretResolver {
                     secretSourceRefusal(owner),
                 );
         }
-        return reference;
-    }
-
-    /** {@link check} without the tenant's secrets. */
-    private checkPolicy(text: string, use: SecretUse): SecretReference {
-        const reference = parse(text);
-        const reason = this.policy.refusal(reference, use, this.reserved);
         if (reason) throw new SecretReferenceRefusedError(text, reason);
         return reference;
     }
@@ -229,8 +233,10 @@ export class SecretResolver {
     /**
      * The value of the reference `text` for a secret the tenant of
      * `use.scope` defined itself, read for the field of `use`: checked as
-     * {@link checkOwn} and against the policy for `use`, but not refused for
-     * being the source of a secret of the tenant, since it is that secret's.
+     * {@link checkOwn}, but not refused for being the source of a secret of
+     * the tenant, since it is that secret's, nor for the field being one
+     * that sends its value out (OUTBOUND_SECRET_FIELDS), which reaches a
+     * tenant's own reference only through such a secret.
      *
      * @throws SecretReferenceRefusedError when `use` is not a tenant's
      * @throws what {@link checkOwn} and {@link resolve} throw otherwise
@@ -243,7 +249,7 @@ export class SecretResolver {
             );
         await this.prepare(use.scope);
         this.checkOwnPolicy(text, use.scope.tenantId, [use.field]);
-        return this.fetch(this.checkPolicy(text, use));
+        return this.fetch(parse(text));
     }
 
     /** The value of a reference that passed the checks. */

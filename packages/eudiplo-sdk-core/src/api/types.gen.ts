@@ -335,7 +335,7 @@ export type ImportTenantDto = {
          */
         accessKeyId: string;
         /**
-         * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference. `{ "secretRef": "<id>" }` names a secret of the tenant instead, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written.
+         * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference to an operator secret that a bound grant of the secret policy gives the tenant for this field, such as `${vault:kv/operator/s3#secret}`; the tenant's own references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/…`) are refused here and reach the field only through a secret of the tenant. `{ "secretRef": "<id>" }` names a secret of the tenant, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written.
          */
         secretAccessKey: string | {
             /**
@@ -6246,7 +6246,7 @@ export type StatusListPublicationTargetDto = {
      */
     accessKeyId: string;
     /**
-     * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference such as `${vault:kv/eudiplo/acme/s3#secret}` while a secret policy is set; exports write a reference. `{ "secretRef": "<id>" }` names a secret of the tenant instead, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written.
+     * Secret access key. Write-only: responses show `<redacted>`, and sending `<redacted>` keeps the stored value as long as `endpoint` and `bucket` stay the same. May be a secret reference to an operator secret that a bound grant of the secret policy gives the tenant for this field, such as `${vault:kv/operator/s3#secret}`; the tenant's own references (`EUDIPLO_<TENANT>__…`, `<mount>/eudiplo/<tenant>/…`) are refused here and reach the field only through a secret of the tenant. `{ "secretRef": "<id>" }` names a secret of the tenant, whose `uses` must list `Tenant:statusListPublication.secretAccessKey` and whose `destinations` the origin of `endpoint` (or it allows any destination); every push reads its value. Responses and exports show it as written.
      */
     secretAccessKey: string | {
         /**
