@@ -19,6 +19,10 @@ Report security vulnerabilities privately as described in [SECURITY.md](SECURITY
 
 Open an issue with the `feature request` label and describe the problem you want to solve, the proposed solution and the alternatives you considered.
 
+## Listing your organization
+
+If your organization uses EUDIPLO, add it to [ADOPTERS.md](ADOPTERS.md) with a pull request. The file describes what to include and how the entry is confirmed.
+
 ## Finding something to work on
 
 - Issues labeled [`good first issue`](https://github.com/EUDIPLO/eudiplo/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).

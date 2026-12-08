@@ -192,6 +192,9 @@ in advancing the EUDI Wallet ecosystem.
 
 See [CONTRIBUTING.md](CONTRIBUTING.MD) for guidelines.
 
+🏢 **Using EUDIPLO?** [Add your organization to ADOPTERS.md](ADOPTERS.md) so
+others can see where it runs and find someone to talk to.
+
 💬 **Have questions?** Join our
 [Discord community](https://discord.gg/5Q4bgBQABa) to ask questions, get help,
 and connect with other developers.

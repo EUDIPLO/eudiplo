@@ -10,7 +10,7 @@ The documentation is a [Docusaurus](https://docusaurus.io/) site in `apps/docs`;
 
 ```bash
 pnpm --filter @eudiplo/config-format build     # the generators import backend code
-pnpm --filter @eudiplo/docs run prebuild       # generate docs/_generated/ (once, and after schema changes)
+pnpm --filter @eudiplo/docs run prebuild       # generate docs/_generated/ (once, and after schema or ADOPTERS.md changes)
 pnpm --filter @eudiplo/docs start              # live reload on http://127.0.0.1:3003
 ```
 
@@ -19,7 +19,7 @@ pnpm --filter @eudiplo/docs start              # live reload on http://127.0.0.1
 | `pnpm --filter @eudiplo/docs build` | Runs `prebuild`, then a production build. Broken links and anchors fail the build. |
 | `pnpm --filter @eudiplo/docs serve` | Serves the last build on port 3003 |
 | `pnpm --filter @eudiplo/docs lint` | markdownlint (`apps/docs/.markdownlint.json`); `lint:fix` fixes what it can |
-| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema and roles generator tests and the Wallet QA results model tests |
+| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema, roles and adopters generator tests and the Wallet QA results model tests |
 | `pnpm --filter @eudiplo/docs typecheck:scripts` | Type-checks the generator scripts |
 
 The search widget reads `ALGOLIA_APP_ID`, `ALGOLIA_SEARCH_API_KEY`, `ALGOLIA_INDEX_NAME` and `DOCSEARCH_AGENT_ID`; local builds work without them.
@@ -69,6 +69,7 @@ Prefer a reference generated from code over a hand-written table. `prebuild` wri
 | CLI command reference | The commander program of `apps/cli` | `scripts/generate-cli-reference.ts` → `_generated/cli-reference.md` | Imported as an MDX partial in `reference/cli.md` |
 | Request bodies and configuration fields | Zod schemas registered in `scripts/schema-docs/registry.ts` | `scripts/generate-schema-docs.ts` → `_generated/schemas/` | `<SchemaReference name="…" mode="table" />` (field table) or `mode="body"` (annotated JSON sample) |
 | Roles and the endpoints that accept them | `apps/backend/src/auth/roles/role.enum.ts` (member comments are the descriptions) and the `@Secured` decorators of the controllers | `scripts/generate-roles-docs.ts` → `_generated/roles.json` | `<RoleReference table="roles" />` or `table="endpoints"` (`src/components/RoleReference`) |
+| Organizations that use EUDIPLO | The "Adopters" section of `ADOPTERS.md` in the repository root | `scripts/generate-adopters.ts` → `_generated/adopters.md` | Imported as an MDX partial in `showcase.md` |
 
 To document a new Zod schema, add `{ name, schema }` to `registry.ts`, run `prebuild`, import `SchemaReference` from `@site/src/components/SchemaReference` and place the component. Field descriptions come from the schema's `.describe(…)` texts, so improve the description in the backend schema instead of the page. An unknown `name` fails the build. Descriptions that are part of a published configuration file format can't change without a new format version (`pnpm schemas:check-contract` fails); correct those with the entry's `descriptions` overrides in `registry.ts` until the next format version. Text in backticks renders as inline code in the generated tables.
 
