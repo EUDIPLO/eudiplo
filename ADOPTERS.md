@@ -20,6 +20,7 @@ before they adopt it.
 | Aioblak | Issuer and verifier | Evaluation | [EUDI Web Client Demo](https://eudi-web-client.h.aioblak.com/): public instance of the EUDIPLO Web Client for trying issuance and presentation flows. |
 | espuni | Verifier | Production | [Multi-tenant age verification as a service](https://www.espuni.com/) for online platforms subject to DSA Article 28, following the EU age verification blueprint. |
 | German EUDI Wallet Ecosystem | Issuer and verifier | Pilot | [EUDI Wallet Playground](https://playground.eudi-wallet.org/) for testing wallets of the German EUDI ecosystem and their interoperability. |
+| Open Elements | Issuer and verifier | Evaluation | [EUDI Wallet Examples](https://eudi.solutions/) for testing general EUDI features on concrete examples. |
 
 **Role**: `Issuer`, `Verifier` or `Issuer and verifier`.
 
