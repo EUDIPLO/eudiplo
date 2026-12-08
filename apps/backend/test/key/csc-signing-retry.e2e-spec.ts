@@ -1,3 +1,4 @@
+import { verify, X509Certificate } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
 import { Openid4vciClient } from "@openid4vc/openid4vci";
 import type { Jwk, JwsSignerJwk } from "@owf/jose";
+import { IssuerSigned } from "@owf/mdoc";
 import { exportJWK, generateKeyPair } from "jose";
 import request from "supertest";
 import type { App } from "supertest/types";
@@ -36,6 +38,8 @@ import {
 const PROVIDER_ID = "csc-retry";
 const CONFIGURATION = "csc-pid";
 const APPROVAL_CONFIGURATION = "csc-pid-approval";
+const MDOC_CONFIGURATION = "csc-mdoc";
+const MDOC_DOCTYPE = "org.example.csc.retry.1";
 
 interface RegisterEvent {
     type: string;
@@ -369,6 +373,29 @@ describe("CSC signing failure and retry (e2e)", () => {
                 })
                 .expect(201);
         }
+        await as(authToken)
+            .post("/issuer/credentials", {
+                id: MDOC_CONFIGURATION,
+                keyChainId: attestation.body.id,
+                config: {
+                    format: "mso_mdoc",
+                    docType: MDOC_DOCTYPE,
+                    display: [{ name: "mDOC", locale: "en-US" }],
+                },
+                keyBinding: true,
+                statusManagement: true,
+                lifeTime: 3600,
+                fields: [
+                    {
+                        namespace: MDOC_DOCTYPE,
+                        path: ["given_name"],
+                        type: "string",
+                        defaultValue: "ERIKA",
+                        mandatory: true,
+                    },
+                ],
+            })
+            .expect(201);
     });
 
     afterAll(async () => {
@@ -408,6 +435,55 @@ describe("CSC signing failure and retry (e2e)", () => {
         expect(
             events.filter((event) => event.type === "credential.delivered"),
         ).toHaveLength(1);
+    });
+
+    test("an mDOC whose signing call fails is retried with a fresh nonce and issues one credential", async () => {
+        const wallet = await startIssuance(MDOC_CONFIGURATION);
+        const refused = refusedSignHashes();
+        csc.failSignHash();
+
+        expectRetryableFailure(await wallet.requestCredential());
+        expect(refusedSignHashes()).toBe(refused + 1);
+        expect(await statusEntriesOf(wallet.session)).toEqual([]);
+
+        const retry = await wallet.requestCredential();
+        expect(retry.status).toBe(200);
+        expect(retry.body.credentials).toHaveLength(1);
+        const issuerSigned = IssuerSigned.fromEncodedForOid4Vci(
+            retry.body.credentials[0].credential,
+        );
+        expect(issuerSigned.getPrettyClaims(MDOC_DOCTYPE)).toEqual({
+            given_name: "ERIKA",
+        });
+        // Signed by the CSC service with the key of the leaf certificate.
+        const x5chain =
+            issuerSigned.issuerAuth.unprotectedHeaders.headers?.get(33);
+        const leaf = (Array.isArray(x5chain) ? x5chain[0] : x5chain) as
+            | Uint8Array
+            | undefined;
+        expect(leaf).toBeInstanceOf(Uint8Array);
+        expect(
+            verify(
+                "sha256",
+                issuerSigned.issuerAuth.toBeSigned(),
+                {
+                    key: new X509Certificate(Buffer.from(leaf!)).publicKey,
+                    dsaEncoding: "ieee-p1363",
+                },
+                issuerSigned.issuerAuth.signature,
+            ),
+        ).toBe(true);
+
+        const entries = await statusEntriesOf(wallet.session);
+        expect(entries).toHaveLength(1);
+        const events = await eventsOf(wallet.session);
+        expect(signingOutcomes(events)).toEqual(["failure", "success"]);
+        const [failedIndex, issuedIndex] = preparedIndexes(events);
+        expect(failedIndex).not.toBe(issuedIndex);
+        expect(entries.map((entry) => entry.index)).toEqual([issuedIndex]);
+        expect(
+            events.find((event) => event.type === "credential.signed")?.details,
+        ).toMatchObject({ format: "mso_mdoc" });
     });
 
     test("a batch whose second signing call fails leaves no status entry; the retry issues the whole batch once", async () => {

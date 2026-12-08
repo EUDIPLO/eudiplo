@@ -31,7 +31,7 @@ curl -X PUT "$EUDIPLO_URL/api/key-chain/$KEY_ID" \
 - Only for usage type `attestation`; other key chains answer `400`.
 - An update replaces the stored value; `{}` turns both off.
 - `GET /api/key-chain/{id}` and the export return it when set. Key chain files carry it from format v5 (`https://eudiplo.dev/schemas/v5/KeyChainConfigFile.schema.json`).
-- It applies to every credential configuration that signs with the key chain. The headers come from the stored certificate chain, not from the key, so they work with every KMS provider a credential format can sign with: SD-JWT VC with every provider, CSC included; mDOC issuance signs with keys held in the database (`db` provider).
+- It applies to every credential configuration that signs with the key chain. The headers come from the stored certificate chain, not from the key, so they work with every KMS provider, CSC included, for SD-JWT VC and mDOC.
 - An SD-JWT VC configuration that uses [OpenID Federation](federation.md) (`sdJwtTrustFormat: federation`) has no `x5c` and gets neither header.
 
 ## Served chains

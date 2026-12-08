@@ -3,6 +3,7 @@ import {
     MDOC_IMAGE_FIELD_MESSAGE,
 } from "@eudiplo/config-format/mdoc-image-elements.js";
 import { Inject, Injectable, Logger } from "@nestjs/common";
+import type { Sign1Context } from "@owf/cose";
 import type { Jwk } from "@owf/jose";
 import {
     CoseKey,
@@ -17,10 +18,9 @@ import {
 import { exportJWK, importX509 } from "jose";
 import { CertService } from "../../../../../crypto/key/cert/cert.service.js";
 import { normalizedCredentialHeaders } from "../../../../../crypto/key/domain/credential-headers.js";
-import {
-    signingAlgForJwk,
-    signingAlgSpec,
-} from "../../../../../crypto/key/domain/signing-algs.js";
+import { toPublicJwk } from "../../../../../crypto/key/domain/public-jwk.js";
+import { arePublicJwksEquivalent } from "../../../../../crypto/key/domain/public-jwk-match.js";
+import { signingAlgForJwk } from "../../../../../crypto/key/domain/signing-algs.js";
 import { KeyChainService } from "../../../../../crypto/key/key-chain.service.js";
 import type { KmsSigningAlg } from "../../../../../crypto/key/kms/kms-adapter.js";
 import { KeyUsageType } from "../../../../../crypto/key/types/key-usage-type.js";
@@ -48,6 +48,7 @@ import {
     DEFAULT_MDOC_LIFETIME_SECONDS,
     effectiveCredentialLifetime,
 } from "../../domain/credential-lifetime.js";
+import { signingServiceCall } from "../../domain/credential-signing-failed.js";
 import {
     boundCredentialExpiry,
     maintenancePeriodEnd,
@@ -69,31 +70,40 @@ const COSE_X5U = 35;
 
 /**
  * The IssuerSigned with `x5u` added to the protected header of its
- * IssuerAuth, signed again over the same MSO. `@owf/mdoc` 0.11 builds the
+ * IssuerAuth, signed over the same MSO. `@owf/mdoc` 0.11 builds the
  * protected header itself and only offers `includeX5t`, so the IssuerAuth
- * it signed is replaced.
+ * it built is replaced. That one is built with {@link unsignedSign1}, so
+ * the signing service is called once per credential.
  */
 async function withProtectedX5u(
     issuerSigned: IssuerSigned,
     x5u: string,
     signingKey: CoseKey,
     algorithm: SignatureAlgorithm,
+    sign: Sign1Context["sign"],
 ): Promise<IssuerSigned> {
-    const signed = issuerSigned.issuerAuth;
+    const built = issuerSigned.issuerAuth;
     const protectedHeaders = new Map<number, unknown>(
-        signed.protectedHeaders.headers as unknown as Map<number, unknown>,
+        built.protectedHeaders.headers as unknown as Map<number, unknown>,
     );
     protectedHeaders.set(COSE_X5U, x5u);
     const issuerAuth = await IssuerAuth.create({
-        payload: signed.mobileSecurityObject,
+        payload: built.mobileSecurityObject,
         protectedHeaders: ProtectedHeaders.create({ protectedHeaders }),
-        unprotectedHeaders: signed.unprotectedHeaders,
-    }).sign({ signingKey, algorithm }, { sign: mdocContext.cose.sign1.sign });
+        unprotectedHeaders: built.unprotectedHeaders,
+    }).sign({ signingKey, algorithm }, { sign });
     return IssuerSigned.create({
         issuerNamespaces: issuerSigned.issuerNamespaces,
         issuerAuth,
     });
 }
+
+/**
+ * A COSE_Sign1 `sign` that calls no signing service: for an IssuerAuth
+ * that {@link withProtectedX5u} replaces before the credential leaves the
+ * issuer.
+ */
+const unsignedSign1: Sign1Context["sign"] = async () => new Uint8Array(0);
 
 export interface MdocIssueOptions {
     credentialConfiguration: CredentialConfiguration;
@@ -149,21 +159,6 @@ export class MdocIssuerService {
             (credentialConfiguration.config as any).doctype ||
             "org.iso.18013.5.1.mDL";
 
-        const issuer = new Issuer(docType, mdocContext);
-
-        const defaultNamespace = mdocDefaultNamespace(docType);
-        this.addClaimsToIssuer(
-            issuer,
-            credentialConfiguration.fields as any,
-            defaultNamespace,
-            claims,
-        );
-        if (options.issuancePolicy) {
-            issuer.addIssuerNamespace(MDOC_POLICY_NAMESPACE, {
-                [CREDENTIAL_POLICY_OID_CLAIM]: options.issuancePolicy.oid,
-            });
-        }
-
         // Get signing certificate
         const certificate = await this.certService.find({
             tenantId: session.tenantId,
@@ -171,21 +166,23 @@ export class MdocIssuerService {
             keyId: credentialConfiguration.keyChainId,
         });
 
-        // Get the private key for signing via KeyChainEntity
+        // The key chain's KMS provider signs (`db`, HSM, CSC and the
+        // others): the private key is not read here.
         const keyChain = await this.keyChainService.getEntity(
             session.tenantId,
             certificate.keyId,
         );
         const signingAlg = signingAlgForJwk(keyChain.activeJwk);
         const headers = normalizedCredentialHeaders(keyChain.credentialHeaders);
-        const privateKey = await exportJWK(
-            await crypto.subtle.importKey(
-                "jwk",
-                keyChain.activeJwk,
-                { name: "ECDSA", namedCurve: signingAlgSpec(signingAlg).crv },
-                true,
-                ["sign"],
-            ),
+        const publicKey = toPublicJwk(keyChain.activeJwk) as Jwk;
+        // Only the call to the KMS provider counts as a signing failure.
+        const kmsSign1: Sign1Context["sign"] = signingServiceCall(
+            ({ toBeSigned }) =>
+                this.keyChainService.signBytes(
+                    toBeSigned,
+                    session.tenantId,
+                    certificate.keyId,
+                ),
         );
 
         // Convert all certificates in the chain to Uint8Array
@@ -194,6 +191,35 @@ export class MdocIssuerService {
             const x509Cert = parseX509Certificate(certPem);
             return new Uint8Array(x509Cert.rawData.slice(0));
         });
+
+        // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
+        // header, pointing at the COSE_X509 chain EUDIPLO serves.
+        const x5u = headers?.x5u
+            ? this.certService.coseChainUrl(certificate, certificateChain[0])
+            : undefined;
+
+        // With x5u, the IssuerAuth @owf/mdoc builds is replaced by
+        // withProtectedX5u, which signs; without, it is the one issued.
+        const issuer = new Issuer(docType, {
+            ...mdocContext,
+            cose: {
+                sign1: {
+                    sign: x5u ? unsignedSign1 : kmsSign1,
+                    verify: mdocContext.cose.sign1.verify,
+                },
+            },
+        });
+        this.addClaimsToIssuer(
+            issuer,
+            credentialConfiguration.fields as any,
+            mdocDefaultNamespace(docType),
+            claims,
+        );
+        if (options.issuancePolicy) {
+            issuer.addIssuerNamespace(MDOC_POLICY_NAMESPACE, {
+                [CREDENTIAL_POLICY_OID_CLAIM]: options.issuancePolicy.oid,
+            });
+        }
 
         // Diagnostic: log the leaf cert that will be embedded in the mDOC.
         try {
@@ -212,9 +238,9 @@ export class MdocIssuerService {
             // ignore diagnostic failures
         }
 
-        // Ensure the private key used for signing matches the embedded leaf certificate.
+        // Ensure the key the provider signs with matches the embedded leaf certificate.
         await this.assertSigningKeyMatchesLeafCertificate(
-            privateKey as Jwk,
+            publicKey,
             signingAlg,
             certificate.crt[0],
         );
@@ -300,7 +326,9 @@ export class MdocIssuerService {
             options.issuedStatusEntries,
             () => {
                 // Sign the mDOC
-                const signingKey = CoseKey.fromJwk(privateKey as Jwk);
+                // @owf/cose checks that the key fits the algorithm, so the
+                // public key stands for the key the KMS provider signs with.
+                const signingKey = CoseKey.fromJwk(publicKey);
                 const signSpec: Parameters<typeof issuer.sign>[0] = {
                     signingKey,
                     certificates: certificateChain,
@@ -316,14 +344,6 @@ export class MdocIssuerService {
                     // 119 472-1 QEAA-6.6.2-02/-03 require.
                     includeX5t: headers?.thumbprint === true,
                 };
-                // ETSI TS 119 472-1 QEAA-6.6.2-02 also wants x5u in the protected
-                // header, pointing at the COSE_X509 chain EUDIPLO serves.
-                const x5u = headers?.x5u
-                    ? this.certService.coseChainUrl(
-                          certificate,
-                          certificateChain[0],
-                      )
-                    : undefined;
                 return signWithEvidence(
                     this.events,
                     {
@@ -361,6 +381,7 @@ export class MdocIssuerService {
                                       x5u,
                                       signingKey,
                                       signSpec.algorithm,
+                                      kmsSign1,
                                   )
                                 : issuerSigned
                         ).encodedForOid4Vci;
@@ -378,7 +399,7 @@ export class MdocIssuerService {
     }
 
     private async assertSigningKeyMatchesLeafCertificate(
-        privateJwk: Jwk,
+        signingJwk: Jwk,
         alg: KmsSigningAlg,
         leafCertificatePem?: string,
     ): Promise<void> {
@@ -402,25 +423,9 @@ export class MdocIssuerService {
                 error instanceof Error ? error.message : String(error);
         }
 
-        const privateJwkPublicPart = {
-            kty: privateJwk.kty,
-            crv: privateJwk.crv,
-            x: privateJwk.x,
-            y: privateJwk.y,
-        };
-        const certJwkPublicPart = certPublicJwk && {
-            kty: certPublicJwk.kty,
-            crv: certPublicJwk.crv,
-            x: certPublicJwk.x,
-            y: certPublicJwk.y,
-        };
-
         if (
-            !certJwkPublicPart ||
-            privateJwkPublicPart.kty !== certJwkPublicPart.kty ||
-            privateJwkPublicPart.crv !== certJwkPublicPart.crv ||
-            privateJwkPublicPart.x !== certJwkPublicPart.x ||
-            privateJwkPublicPart.y !== certJwkPublicPart.y
+            !certPublicJwk ||
+            !arePublicJwksEquivalent(signingJwk, certPublicJwk)
         ) {
             this.logger.error(
                 "mDOC issuance key mismatch: active signing key does not match leaf certificate public key",

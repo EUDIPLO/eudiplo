@@ -356,9 +356,8 @@ export class Iso18013Service {
      * the EncryptionInfo (base64url) and browser origin — identical to the one
      * the wallet derives — so the reader signature binds to this exact request.
      *
-     * Note: signing extracts the Access private key as a JWK (mirroring mDOC
-     * issuance), so KMS-backed non-extractable keys are not yet supported for
-     * reader authentication.
+     * Note: signing extracts the Access private key as a JWK, so KMS-backed
+     * non-extractable keys are not yet supported for reader authentication.
      */
     private async buildReaderAuthForOffer(
         tenantId: string,
