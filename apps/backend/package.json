@@ -81,7 +81,7 @@
         "@owf/eudi-access-certificate": "^0.8.0",
         "@owf/eudi-attestation-schema": "0.8.0",
         "@owf/eudi-lote": "^0.8.0",
-        "@owf/eudi-tl": "0.7.0",
+        "@owf/eudi-tl": "0.8.0",
         "@owf/identity-common": "^0.9.0",
         "@owf/jose": "^0.9.0",
         "@owf/mdoc": "^0.11.0",
@@ -151,7 +151,7 @@
         "typescript": "^6.0.0",
         "undici": "^8.13.1",
         "unplugin-swc": "^2.0.0",
-        "vitest": "5.1.1"
+        "vitest": "5.1.2"
     },
     "packageManager": "pnpm@10.13.1"
 }
