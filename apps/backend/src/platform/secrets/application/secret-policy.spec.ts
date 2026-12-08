@@ -126,11 +126,7 @@ describe("SecretPolicy", () => {
         expect(
             policy.refusal(
                 reference(SHARED_HUB),
-                tenant(
-                    "acme",
-                    "Client:secret",
-                    "https://hub.example",
-                ),
+                tenant("acme", "Client:secret", "https://hub.example"),
                 reservations,
             ),
         ).toBeUndefined();
@@ -332,9 +328,7 @@ describe("SecretPolicy", () => {
         expect(
             at("KmsConfig:providers.*.sad", "https://sad.example.eu/sign"),
         ).toBeUndefined();
-        expect(
-            at("Client:secret", "https://csc.example.eu"),
-        ).toBe(
+        expect(at("Client:secret", "https://csc.example.eu")).toBe(
             "tenant 'acme' may use it only in KmsConfig:providers.*.clientSecret, KmsConfig:providers.*.sad, not in Client:secret",
         );
         expect(

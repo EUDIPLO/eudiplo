@@ -323,9 +323,7 @@ describe("SecretResolver", () => {
             });
 
             await expect(
-                resolver.checkOwn(own, scope, [
-                    "Client:secret",
-                ]),
+                resolver.checkOwn(own, scope, ["Client:secret"]),
             ).rejects.toThrow(SecretReferenceRefusedError);
             expect(loaded).toEqual([scope]);
         });

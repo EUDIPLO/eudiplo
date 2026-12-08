@@ -284,7 +284,9 @@ describe("ChainedAsService upstream client secret", () => {
             secrets,
         );
 
-        await expect(run).rejects.toThrow(/only through a secret of the tenant/);
+        await expect(run).rejects.toThrow(
+            /only through a secret of the tenant/,
+        );
         expect(exchanger.exchange).not.toHaveBeenCalled();
         expect(vault.reads).toBe(0);
     });

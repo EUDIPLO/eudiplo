@@ -265,7 +265,8 @@ describe("WebhookService deliveries", () => {
         it("refuses a reference of the tenant's own, which needs a secret of the tenant", async () => {
             vault.values.set("kv/eudiplo/tenant-1/shop#token", "own");
             const target = stored("/claims");
-            target.auth.config.value = "${vault:kv/eudiplo/tenant-1/shop#token}";
+            target.auth.config.value =
+                "${vault:kv/eudiplo/tenant-1/shop#token}";
 
             await failure(send(target));
 
