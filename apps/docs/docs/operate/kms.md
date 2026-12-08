@@ -21,9 +21,10 @@ Every field of `kms.json` is listed in the [KMS config reference](../reference/k
 | `csc`     | A Cloud Signature Consortium (CSC v2) service | yes    | no     | no     | Qualified remote signing                             |
 
 The provider of a key chain signs SD-JWT VCs, the `IssuerAuth` of mDOCs (one
-signing call per mDOC), status lists and certificates. ISO 18013-7 reader
-authentication is the exception: its `access` key chain needs the `db` provider
-([Reader authentication](../presentation/configure-verification.md#reader-authentication-iso-18013-7)). Encryption keys for credential and response encryption always use the `db`
+signing call per mDOC), status lists and certificates. The provider of an
+`access` key chain also signs the `ReaderAuth` of
+[ISO 18013-7 requests](../presentation/configure-verification.md#reader-authentication-iso-18013-7),
+one signing call per request. Encryption keys for credential and response encryption always use the `db`
 provider. Keys that cannot be imported must be created in the provider, so plan
 the provider before you create key chains.
 

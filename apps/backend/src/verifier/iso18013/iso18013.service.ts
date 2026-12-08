@@ -5,7 +5,7 @@
  * encrypted device response processing (HPKE decrypt → verify → webhook).
  */
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import {
     BadRequestException,
     Inject,
@@ -15,15 +15,13 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { InjectRepository } from "@nestjs/typeorm";
 import type { ItemsRequest, ReaderAuth } from "@owf/mdoc";
-import { exportJWK } from "jose";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { Repository } from "typeorm";
 import { EncryptionService } from "../../crypto/encryption/encryption.service.js";
 import { CertService } from "../../crypto/key/cert/cert.service.js";
-import {
-    signingAlgForJwk,
-    signingAlgSpec,
-} from "../../crypto/key/domain/signing-algs.js";
+import { toPublicJwk } from "../../crypto/key/domain/public-jwk.js";
+import { certificateHoldsKey } from "../../crypto/key/domain/public-jwk-match.js";
+import { signingAlgForJwk } from "../../crypto/key/domain/signing-algs.js";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import { KeyUsageType } from "../../crypto/key/types/key-usage-type.js";
 import { WebhookEndpointEntity } from "../../issuer/configuration/webhook-endpoint/entities/webhook-endpoint.entity.js";
@@ -356,8 +354,10 @@ export class Iso18013Service {
      * the EncryptionInfo (base64url) and browser origin — identical to the one
      * the wallet derives — so the reader signature binds to this exact request.
      *
-     * Note: signing extracts the Access private key as a JWK, so KMS-backed
-     * non-extractable keys are not yet supported for reader authentication.
+     * The key chain's KMS provider signs (`db`, HSM, CSC and the others),
+     * once per offer: the private key is not read here. The key is checked
+     * against the leaf certificate with its public part first, so a
+     * mismatch fails before the provider is called.
      */
     private async buildReaderAuthForOffer(
         tenantId: string,
@@ -381,16 +381,18 @@ export class Iso18013Service {
             tenantId,
             cert.keyId,
         );
-        const alg = signingAlgForJwk(keyChain.activeJwk);
-        const signingJwk = (await exportJWK(
-            await crypto.subtle.importKey(
-                "jwk",
-                keyChain.activeJwk,
-                { name: "ECDSA", namedCurve: signingAlgSpec(alg).crv },
-                true,
-                ["sign"],
-            ),
-        )) as Record<string, unknown>;
+        const publicJwk = toPublicJwk(keyChain.activeJwk);
+        const alg = signingAlgForJwk(publicJwk);
+
+        if (!certificateHoldsKey(new X509Certificate(cert.crt[0]), publicJwk)) {
+            this.logger.error(
+                { tenantId, keyChainId: cert.keyId },
+                "Reader authentication key mismatch: active access key does not match the leaf certificate",
+            );
+            throw new Error(
+                `Reader authentication failed: the access key of key chain "${cert.keyId}" does not match its certificate. Regenerate or re-import the certificate for this key chain.`,
+            );
+        }
 
         const certificateChain = cert.crt.map(
             (pem) => new Uint8Array(parseX509Certificate(pem).rawData.slice(0)),
@@ -399,9 +401,15 @@ export class Iso18013Service {
         return buildReaderAuth(
             itemsRequest,
             sessionTranscript,
-            signingJwk,
+            publicJwk as Record<string, unknown>,
             certificateChain,
             alg,
+            ({ toBeSigned }) =>
+                this.keyChainService.signBytes(
+                    toBeSigned,
+                    tenantId,
+                    cert.keyId,
+                ),
         );
     }
 

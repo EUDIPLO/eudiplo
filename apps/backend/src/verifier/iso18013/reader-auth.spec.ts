@@ -1,5 +1,6 @@
 import { webcrypto } from "node:crypto";
-import { DeviceRequest } from "@owf/mdoc";
+import type { Sign1Context } from "@owf/cose";
+import { CoseKey, DeviceRequest } from "@owf/mdoc";
 import * as x509 from "@peculiar/x509";
 import { exportJWK } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -36,7 +37,8 @@ describe.each(KMS_SIGNING_ALGS)(
         const y = Buffer.alloc(32, 0x22).toString("base64url");
         const nonce = Buffer.alloc(16, 0x42);
 
-        let signingJwk: Record<string, unknown>;
+        let publicJwk: Record<string, unknown>;
+        let sign: Sign1Context["sign"];
         let certificateChain: Uint8Array[];
 
         beforeAll(async () => {
@@ -57,10 +59,17 @@ describe.each(KMS_SIGNING_ALGS)(
                 keys,
             });
 
-            signingJwk = (await exportJWK(keys.privateKey)) as Record<
+            publicJwk = (await exportJWK(keys.publicKey)) as Record<
                 string,
                 unknown
             >;
+            // Stands for the KMS provider: the private key stays outside
+            // buildReaderAuth, which only sees the public key.
+            const privateKey = CoseKey.fromJwk(
+                (await exportJWK(keys.privateKey)) as Record<string, unknown>,
+            );
+            sign = (input) =>
+                mdocContext.cose.sign1.sign({ ...input, key: privateKey });
             certificateChain = [new Uint8Array(cert.rawData)];
         });
 
@@ -83,9 +92,10 @@ describe.each(KMS_SIGNING_ALGS)(
             const readerAuth = await buildReaderAuth(
                 itemsRequest,
                 sessionTranscript,
-                signingJwk,
+                publicJwk,
                 certificateChain,
                 alg,
+                sign,
             );
 
             // Recomputes the detached ReaderAuthentication payload internally and
@@ -115,9 +125,10 @@ describe.each(KMS_SIGNING_ALGS)(
             const readerAuth = await buildReaderAuth(
                 itemsRequest,
                 sessionTranscript,
-                signingJwk,
+                publicJwk,
                 certificateChain,
                 alg,
+                sign,
             );
 
             // A transcript from a different origin must not verify.
@@ -149,9 +160,10 @@ describe.each(KMS_SIGNING_ALGS)(
             const readerAuth = await buildReaderAuth(
                 itemsRequest,
                 sessionTranscript,
-                signingJwk,
+                publicJwk,
                 certificateChain,
                 alg,
+                sign,
             );
 
             const withAuth = DeviceRequest.decode(

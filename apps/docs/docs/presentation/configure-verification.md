@@ -128,7 +128,7 @@ Set the list when callers you do not fully control create requests, for example 
 
 Set `readerAuth: true` to sign the `DeviceRequest` of [ISO 18013-7 requests](requests.md#iso-18013-7-annex-c) with the access key chain (`accessKeyChainId`, or the [default access key chain](../trust/keys-and-certificates.md#default-access-key-chain)). The wallet then validates the reader certificate chain before it releases data. The setting has no effect on OpenID4VP requests, which are always signed.
 
-Reader authentication signs with the stored private key, so it needs an access key chain on the `db` [KMS provider](../operate/kms.md). Access keys in an external KMS cannot be used for it.
+The access key chain's [KMS provider](../operate/kms.md) signs the `ReaderAuth`, with one signing call per request, so access key chains on an HSM, CSC, AWS KMS, Vault or `http` provider work as well as `db`. Before the call, EUDIPLO checks that the key matches the key chain's certificate. If the check fails or the provider does not sign, the request is not created and the caller receives HTTP `500`.
 
 ## Next steps
 
