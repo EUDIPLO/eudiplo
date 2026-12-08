@@ -224,7 +224,9 @@ describeWithContainers("Secret references — Vault source (e2e)", () => {
         });
         const use = (tenantId: string) => ({
             scope: { type: "tenant" as const, tenantId },
-            field: "WebhookEndpoint:auth.config.value",
+            // A field that takes the tenant's own references directly; the
+            // outbound fields name them only through a secret of the tenant.
+            field: "Client:secret",
         });
         const text = "${vault:kv/eudiplo/acme/shop#token}";
         expect((await resolver.resolve(text, use("acme"))).reveal()).toBe(
