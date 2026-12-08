@@ -236,7 +236,7 @@ test('downloads stored text with ${ in its escaped form, which imports unchanged
   await expect(page.locator('div.issue')).toHaveCount(0);
 });
 
-test('names the secret references of a download until the snackbar is closed', async ({ page }) => {
+test('names the secret of a download until the snackbar is closed', async ({ page }) => {
   await webhookTenant(page, 'secret-download-e2e', {
     id: 'secured',
     name: 'Secured Webhook',
@@ -246,23 +246,23 @@ test('names the secret references of a download until the snackbar is closed', a
 
   const { document } = await downloadWebhook(page, 'secured');
 
-  const value = (document.spec['auth'] as { config: { value: string } }).config.value;
-  const variable = /^\$\{env:(EUDIPLO_SECRET_DOWNLOAD_E2E\w*__\w+)\}$/.exec(value)?.[1];
-  expect(
-    variable,
-    `the secret is a reference to one of the tenant's own variables, not ${value}`
-  ).toBeTruthy();
+  // An API key is sent out, so the document names a secret of the tenant instead of one of the
+  // tenant's own variables; the bundle export carries the secret's document.
+  const value = (document.spec['auth'] as { config: { value: unknown } }).config.value;
+  expect(value).toEqual({ secretRef: 'webhookendpoint-secured-auth-config-value' });
   expect(JSON.stringify(document)).not.toContain('webhook-secret');
   const snackBar = page.locator('mat-snack-bar-container');
-  await expect(snackBar).toContainText(`environment variables of this tenant (${variable})`);
-  await expect(snackBar).toContainText("Set them in the backend's environment");
+  await expect(snackBar).toContainText(
+    'It names the secret webhookendpoint-secured-auth-config-value, which is not in the file.'
+  );
+  await expect(snackBar).toContainText('even back into this tenant');
 
   // Real time: page.clock, even installed before the first page, did not end a fixed duration.
   // Past the 3 s plain message, the 5 s minimum and 8 s, it is still there; the unit spec pins
   // `duration: 0`, which also rules out the longer fixed durations up to 15 s.
   await page.waitForTimeout(9000);
   expect(await snackBar.count()).toBe(1);
-  await expect(snackBar).toContainText(`environment variables of this tenant (${variable})`);
+  await expect(snackBar).toContainText('webhookendpoint-secured-auth-config-value');
   await snackBar.getByRole('button', { name: 'Close' }).click();
   await expect(snackBar).toBeHidden();
 });

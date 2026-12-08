@@ -438,12 +438,16 @@ test('blocks a value that is only a placeholder until it is resolved', async ({ 
 
 // In a secret field, a whole placeholder is a secret reference: read when the value is used,
 // never stored, so it needs no value to plan and blocks nothing.
-test('plans a placeholder in a secret field as a secret reference', async ({ page }) => {
+// A webhook's API key is an outbound field: the placeholder is read as `${env:…}`, which names
+// one of the tenant's own variables and is refused there (only through a secret of the tenant).
+test('refuses a tenant variable in an outbound secret field and blocks the import', async ({
+  page,
+}) => {
   const tenant = await createTenant();
   await openConfigPortability(page, tenant);
   const variable = `EUDIPLO_${tenant.id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}__EVENTS_KEY`;
 
-  await planBundle(
+  await submitBundle(
     page,
     endpointBundle(tenant.id, {
       ...endpointSpec,
@@ -452,7 +456,12 @@ test('plans a placeholder in a secret field as a secret reference', async ({ pag
   );
 
   await expect(page.locator('div.issue', { hasText: 'SECRET_REQUIRED' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Apply bundle' })).toBeEnabled();
+  await expect(
+    page.locator('div.issue', { hasText: 'SECRET_REFERENCE_REFUSED' }).filter({
+      hasText: 'only through a secret of the tenant',
+    })
+  ).toBeVisible();
+  await expect(page.getByText('Resolve blocking issues before import')).toBeVisible();
 });
 
 // A new stored secret needs its value: a Secret document without one is blocked.

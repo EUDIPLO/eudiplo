@@ -444,9 +444,31 @@ describe("IssuanceService audit log", () => {
         return { issuance, record, save };
     }
 
+    /**
+     * References under a policy that gives tenant-1 the operator secret
+     * `kv/operator/idp#secret` for the upstream client secret: the tenant's
+     * own references reach the field only through a secret of the tenant.
+     */
+    const grantedIdpSecret = () =>
+        stubSecretReferences({
+            tenants: {
+                "tenant-1": {
+                    bound: [
+                        {
+                            ref: "${vault:kv/operator/idp#secret}",
+                            fields: [
+                                "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+                            ],
+                            destinations: ["https://idp.example"],
+                        },
+                    ],
+                },
+            },
+        }).secrets;
+
     it("shows a secret reference as the upstream client secret in the audit log", async () => {
-        const { issuance, record } = service(stubSecretReferences().secrets);
-        const reference = "${vault:kv/eudiplo/tenant-1/idp#secret}";
+        const { issuance, record } = service(grantedIdpSecret());
+        const reference = "${vault:kv/operator/idp#secret}";
 
         await issuance.storeIssuanceConfiguration(
             "tenant-1",
@@ -688,7 +710,7 @@ describe("IssuanceService audit log", () => {
     });
 
     it("keeps the stored configuration when a folder file names a refused reference", async () => {
-        const { issuance } = service(stubSecretReferences().secrets);
+        const { issuance } = service(grantedIdpSecret());
         const importConfigsForTenant = vi.fn();
         const deleteForTenant = vi.fn();
         Object.assign(issuance, {
@@ -713,12 +735,18 @@ describe("IssuanceService audit log", () => {
                 ],
             }),
         ).rejects.toThrow(/authorizationServers\[0\]\.upstream\.clientSecret/);
+        // The tenant's own reference: only through a secret of the tenant.
+        await expect(
+            deleteExisting("tenant-1", {
+                authorizationServers: [
+                    chained("${vault:kv/eudiplo/tenant-1/idp#secret}"),
+                ],
+            }),
+        ).rejects.toThrow(/only through a secret of the tenant/);
         expect(deleteForTenant).not.toHaveBeenCalled();
 
         await deleteExisting("tenant-1", {
-            authorizationServers: [
-                chained("${vault:kv/eudiplo/tenant-1/idp#secret}"),
-            ],
+            authorizationServers: [chained("${vault:kv/operator/idp#secret}")],
         });
         expect(deleteForTenant).toHaveBeenCalledWith("tenant-1");
     });

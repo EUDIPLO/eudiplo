@@ -24,6 +24,9 @@ describe('ConfigDocumentService', () => {
             hasRole: (role: string | string[]) =>
               [role].flat().some((r) => effectiveRoles(roles).includes(r)),
             getTenantId: () => tenantId,
+            canUseConfigPortability: () =>
+              tenantId !== null &&
+              effectiveRoles(roles).some((r) => ['tenant:admin', 'tenants:manage'].includes(r)),
           },
         },
         { provide: MatSnackBar, useValue: snackBar },
@@ -63,7 +66,12 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('CredentialConfig', 'pid')
-      ).resolves.toEqual({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
+      ).resolves.toEqual({
+        placeholders: [],
+        secretRefs: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
@@ -78,13 +86,48 @@ describe('ConfigDocumentService', () => {
       fetch: async () =>
         new Response(
           JSON.stringify({
-            $schema: 'https://eudiplo.dev/schemas/v1/WebhookEndpointConfigFile.schema.json',
+            $schema: 'https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json',
+            spec: {
+              clientId: 'shop',
+              // Stored text in its escaped form: no placeholder to set.
+              description: 'Shop $${STORED_TEXT}',
+              secret: '${env:EUDIPLO_ACME__CLIENT_SHOP_SECRET}',
+            },
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const { createObjectURL, revokeObjectURL } = URL;
+    URL.createObjectURL = () => 'blob:document';
+    URL.revokeObjectURL = () => undefined;
+
+    try {
+      await expect(create(['clients:manage']).download('Client', 'shop')).resolves.toEqual({
+        placeholders: ['EUDIPLO_ACME__CLIENT_SHOP_SECRET'],
+        secretRefs: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
+    } finally {
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
+  });
+
+  it('names the secrets of the tenant the document names', async () => {
+    client.setConfig({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            $schema: 'https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json',
             spec: {
               id: 'hook',
-              // Stored text in its escaped form: no placeholder to set.
-              name: 'Hook $${STORED_TEXT}',
               auth: {
-                config: { value: '${env:EUDIPLO_ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE}' },
+                type: 'apiKey',
+                config: {
+                  headerName: 'x-api-key',
+                  value: { secretRef: 'webhookendpoint-hook-auth-config-value' },
+                },
               },
             },
           }),
@@ -100,7 +143,8 @@ describe('ConfigDocumentService', () => {
       await expect(
         create(['issuance:manage']).download('WebhookEndpoint', 'hook')
       ).resolves.toEqual({
-        placeholders: ['EUDIPLO_ACME__WEBHOOKENDPOINT_HOOK_AUTH_CONFIG_VALUE'],
+        placeholders: [],
+        secretRefs: ['webhookendpoint-hook-auth-config-value'],
         privateKeyLeftOut: false,
         privateKeyIncluded: false,
       });
@@ -129,7 +173,12 @@ describe('ConfigDocumentService', () => {
     try {
       await expect(
         create(['issuance:manage']).download('WebhookEndpoint', 'hook')
-      ).resolves.toEqual({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
+      ).resolves.toEqual({
+        placeholders: [],
+        secretRefs: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
@@ -160,6 +209,7 @@ describe('ConfigDocumentService', () => {
       try {
         await expect(create(['keys:export']).download('KeyChain', 'signer')).resolves.toEqual({
           placeholders: [],
+          secretRefs: [],
           privateKeyLeftOut: leftOut,
           privateKeyIncluded: included,
         });
@@ -174,6 +224,7 @@ describe('ConfigDocumentService', () => {
       const service = create(['issuance:manage']);
       vi.spyOn(service, 'download').mockResolvedValue({
         placeholders: [],
+        secretRefs: [],
         privateKeyLeftOut: false,
         privateKeyIncluded: false,
       });
@@ -186,10 +237,47 @@ describe('ConfigDocumentService', () => {
       });
     });
 
+    it('names the secrets to import with the document, until closed', async () => {
+      const service = create(['tenant:admin']);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: [],
+        secretRefs: ['webhookendpoint-hook-auth-config-value'],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
+
+      await service.downloadWithFeedback('WebhookEndpoint', 'hook');
+
+      expect(snackBar.open).toHaveBeenCalledWith(
+        'Configuration downloaded. It names the secret webhookendpoint-hook-auth-config-value, which is not in the file. Before you import the file, even back into this tenant, create it under Secrets if the tenant does not have it, or import the export of the whole configuration (Settings > Config Portability) instead.',
+        'Close',
+        { duration: 0 }
+      );
+    });
+
+    it('points a caller without Config Portability to a tenant administrator for the export', async () => {
+      const service = create(['issuance:manage']);
+      vi.spyOn(service, 'download').mockResolvedValue({
+        placeholders: [],
+        secretRefs: ['webhookendpoint-hook-auth-config-value'],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
+
+      await service.downloadWithFeedback('WebhookEndpoint', 'hook');
+
+      const [message] = snackBar.open.mock.calls[0];
+      expect(message).toContain(
+        'ask a tenant administrator for the export of the whole configuration'
+      );
+      expect(message).not.toContain('Settings > Config Portability');
+    });
+
     it('names the placeholders to set before an import, until closed', async () => {
       const service = create(['issuance:manage']);
       vi.spyOn(service, 'download').mockResolvedValue({
         placeholders: ['EUDIPLO_ACME__HOOK_SECRET', 'EUDIPLO_ACME__HOOK_TOKEN'],
+        secretRefs: [],
         privateKeyLeftOut: false,
         privateKeyIncluded: false,
       });
@@ -208,6 +296,7 @@ describe('ConfigDocumentService', () => {
       const service = create(['keys:export']);
       vi.spyOn(service, 'download').mockResolvedValue({
         placeholders: [],
+        secretRefs: [],
         privateKeyLeftOut: true,
         privateKeyIncluded: false,
       });
@@ -226,6 +315,7 @@ describe('ConfigDocumentService', () => {
       const service = create(['keys:export']);
       vi.spyOn(service, 'download').mockResolvedValue({
         placeholders: [],
+        secretRefs: [],
         privateKeyLeftOut: false,
         privateKeyIncluded: true,
       });
@@ -291,7 +381,12 @@ describe('ConfigDocumentService', () => {
 
       expect(service.isDownloading('CredentialConfig', 'pid')).toBe(true);
       expect(service.isDownloading('CredentialConfig', 'other')).toBe(false);
-      finish({ placeholders: [], privateKeyLeftOut: false, privateKeyIncluded: false });
+      finish({
+        placeholders: [],
+        secretRefs: [],
+        privateKeyLeftOut: false,
+        privateKeyIncluded: false,
+      });
       await first;
       expect(service.download).toHaveBeenCalledTimes(1);
       expect(service.isDownloading('CredentialConfig', 'pid')).toBe(false);

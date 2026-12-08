@@ -732,6 +732,69 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         );
         expect(item.action).toBe("unchanged");
 
+        // A plan blocks the tenant's own reference written into an outbound
+        // field directly, before anything is applied.
+        const raw = structuredClone(bundle);
+        const rawHook = raw.documents.find(
+            (entry: { spec: { id?: string } }) =>
+                entry.spec.id === "exported-hook",
+        );
+        rawHook.spec.auth.config.value =
+            "${env:EUDIPLO_SECRETS_EXPORT__HOOK_KEY}";
+        // The document changed, so does its hash in the manifest.
+        raw.manifest.resources.find(
+            (entry: { kind: string; id: string }) =>
+                entry.kind === "WebhookEndpoint" &&
+                entry.id === "exported-hook",
+        ).sha256 = createHash("sha256")
+            .update(JSON.stringify(rawHook))
+            .digest("hex");
+        const rawPlan = await api(admin)
+            .post("/config-bundles/plan", raw)
+            .expect(201);
+        const rawItem = rawPlan.body.items.find(
+            (entry: { kind: string; id: string }) =>
+                entry.kind === "WebhookEndpoint" &&
+                entry.id === "exported-hook",
+        );
+        expect(rawItem.action).toBe("blocked");
+        expect(rawItem.issues).toEqual([
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/auth/config/value",
+                message: expect.stringContaining(
+                    "only through a secret of the tenant",
+                ),
+            }),
+        ]);
+        expect(rawPlan.body.applicable).toBe(false);
+
+        // The escaped form a file writes is read as the same reference.
+        rawHook.spec.auth.config.value =
+            "$" + "${env:EUDIPLO_SECRETS_EXPORT__HOOK_KEY}";
+        raw.manifest.resources.find(
+            (entry: { kind: string; id: string }) =>
+                entry.kind === "WebhookEndpoint" &&
+                entry.id === "exported-hook",
+        ).sha256 = createHash("sha256")
+            .update(JSON.stringify(rawHook))
+            .digest("hex");
+        const escapedPlan = await api(admin)
+            .post("/config-bundles/plan", raw)
+            .expect(201);
+        expect(
+            escapedPlan.body.items.find(
+                (entry: { kind: string; id: string }) =>
+                    entry.kind === "WebhookEndpoint" &&
+                    entry.id === "exported-hook",
+            ).issues,
+        ).toEqual([
+            expect.objectContaining({
+                code: "SECRET_REFERENCE_REFUSED",
+                path: "/spec/auth/config/value",
+            }),
+        ]);
+
         // The attribute provider keeps its secret from being deleted.
         const refused = await api(admin).delete("/secrets/export-key");
         expect(refused.status).toBe(409);
@@ -1239,7 +1302,8 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             ]);
 
             // A secret document the plan blocks defines nothing, so the
-            // field is not refused for its source.
+            // field is not refused for its source, but as the tenant's own
+            // reference in an outbound field.
             const blockedSecret = await plan(
                 target,
                 bundle({
@@ -1249,20 +1313,26 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             );
             expect(blockedSecret.actions).toEqual({
                 Secret: "blocked",
-                AttributeProvider: "create",
+                AttributeProvider: "blocked",
             });
-            expect(blockedSecret.codes).toEqual(["SECRET_REFUSED"]);
+            expect(blockedSecret.codes).toEqual([
+                "SECRET_REFUSED",
+                "SECRET_REFERENCE_REFUSED",
+            ]);
         });
 
-        test("refuses a secret over a source a stored field names, unless the bundle moves the field to the secret", async () => {
+        test("moves an outbound field to a secret in one bundle, since the field cannot name the source itself", async () => {
             const target = await tokenOf("secrets-gap-two");
             const reference = "${env:EUDIPLO_SECRETS_GAP_TWO__CRM}";
             const source = {
                 type: "env",
                 name: "EUDIPLO_SECRETS_GAP_TWO__CRM",
             };
-            await api(target)
-                .post("/issuer/attribute-providers", {
+            // The tenant's own variable reaches the field only through a
+            // secret of the tenant.
+            const direct = await api(target).post(
+                "/issuer/attribute-providers",
+                {
                     id: "bundled",
                     name: "Bundled",
                     url: "https://crm.example/claims",
@@ -1270,33 +1340,17 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                         type: "apiKey",
                         config: { headerName: "x-api-key", value: reference },
                     },
-                })
-                .expect(201);
-            const refusal = `source: ${reference} is named directly by attribute provider 'bundled' (auth.config.value), which would stop being read once a secret reads it. Change these fields first, or import the secret in one bundle with these fields naming it ({ "secretRef": "bundle-key" })`;
-
-            // The API refuses the secret and stores nothing.
-            const refused = await api(target).post("/secrets", {
-                id: "bundle-key",
-                source,
-                uses: [PROVIDER],
-                destinations: ["https://crm.example"],
-            });
-            expect(refused.status).toBe(400);
-            expect(refused.body.message).toBe(refusal);
-            await api(target).get("/secrets/bundle-key").expect(404);
-
-            // So does a plan that leaves the provider as it is.
-            const alone = await plan(
-                target,
-                bundle({ source, provider: false }),
+                },
             );
-            expect(alone.actions).toEqual({ Secret: "blocked" });
-            expect(alone.issues).toEqual([
-                "SECRET_SOURCE_NAMED Secret /spec/source",
-            ]);
-            expect(alone.messages).toEqual([refusal]);
+            expect(direct.status).toBe(400);
+            expect(direct.body.message).toContain(
+                "only through a secret of the tenant",
+            );
+            await api(target)
+                .get("/issuer/attribute-providers/bundled")
+                .expect(404);
 
-            // Defining the secret and moving the field to it together passes.
+            // Defining the secret and the field that names it together passes.
             await apply(target, bundle({ source }));
             expect(
                 (
@@ -1687,7 +1741,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         await api(token).delete("/key-chain/providers/config").expect(204);
     });
 
-    test("refuses a secret over a source a webhook endpoint and an upstream client secret name", async () => {
+    test("refuses the tenant's own reference in a webhook endpoint and an upstream client secret, and leaves the source to a secret", async () => {
         const config = app.get(ConfigService);
         const token = await utils.getToken(
             app,
@@ -1697,17 +1751,19 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             [Role.TenantAdmin],
         );
         const reference = "${env:EUDIPLO_SECRETS_DIRECT__TOKEN}";
-        await api(token)
-            .post("/issuer/webhook-endpoints", {
-                id: "orders",
-                name: "Orders",
-                url: "https://hooks.example/orders",
-                auth: {
-                    type: "apiKey",
-                    config: { headerName: "x-api-key", value: reference },
-                },
-            })
-            .expect(201);
+        const webhook = await api(token).post("/issuer/webhook-endpoints", {
+            id: "orders",
+            name: "Orders",
+            url: "https://hooks.example/orders",
+            auth: {
+                type: "apiKey",
+                config: { headerName: "x-api-key", value: reference },
+            },
+        });
+        expect(webhook.status).toBe(400);
+        expect(webhook.body.message).toContain(
+            "only through a secret of the tenant",
+        );
         const issuer = await api(token).post("/issuer/config", {
             authorizationServers: [
                 {
@@ -1722,21 +1778,23 @@ describe("Secrets of a tenant (/api/secrets)", () => {
                 },
             ],
         });
-        expect(issuer.status, JSON.stringify(issuer.body)).toBe(201);
-
-        const refused = await api(token).post("/secrets", {
-            id: "direct",
-            source: { type: "env", name: "EUDIPLO_SECRETS_DIRECT__TOKEN" },
-            uses: [WEBHOOK],
-            allowAnyDestination: true,
-        });
-        expect(refused.status).toBe(400);
-        expect(refused.body.message).toContain(
-            `source: ${reference} is named directly by authorization server 'chained-auth' of the issuance configuration (upstream.clientSecret), webhook endpoint 'orders' (auth.config.value)`,
+        expect(issuer.status).toBe(400);
+        expect(JSON.stringify(issuer.body)).toContain(
+            "only through a secret of the tenant",
         );
+
+        // No field names the source, so a secret may read it.
+        await api(token)
+            .post("/secrets", {
+                id: "direct",
+                source: { type: "env", name: "EUDIPLO_SECRETS_DIRECT__TOKEN" },
+                uses: [WEBHOOK],
+                destinations: ["https://hooks.example"],
+            })
+            .expect(201);
     });
 
-    test("refuses a secret over the source the status list publication key names", async () => {
+    test("refuses the tenant's own reference as the status list publication key, which names a secret instead", async () => {
         const config = app.get(ConfigService);
         const token = await utils.getToken(
             app,
@@ -1745,52 +1803,44 @@ describe("Secrets of a tenant (/api/secrets)", () => {
             "secrets-s3",
             [Role.TenantAdmin],
         );
-        const reference = "${env:EUDIPLO_SECRETS_S3__KEY}";
-        await api(token)
-            .put("/status-list-config/publication", {
-                type: "s3",
-                endpoint: "https://s3.example.com",
-                region: "eu-central-1",
-                bucket: "status-lists",
-                accessKeyId: "s3-access-key",
-                secretAccessKey: reference,
-            })
-            .expect(200);
-
-        const refused = await api(token).post("/secrets", {
-            id: "s3-key",
-            source: { type: "env", name: "EUDIPLO_SECRETS_S3__KEY" },
-            uses: [WEBHOOK],
-            allowAnyDestination: true,
+        const target = (secretAccessKey: unknown) => ({
+            type: "s3",
+            endpoint: "https://s3.example.com",
+            region: "eu-central-1",
+            bucket: "status-lists",
+            accessKeyId: "s3-access-key",
+            secretAccessKey,
         });
-        expect(refused.status).toBe(400);
-        expect(refused.body.message).toContain(
-            `source: ${reference} is named directly by the tenant's status list publication target (statusListPublication.secretAccessKey)`,
+        const direct = await api(token).put(
+            "/status-list-config/publication",
+            target("${env:EUDIPLO_SECRETS_S3__KEY}"),
         );
-        // A secret over another source, then changed to this one: refused too.
+        expect(direct.status).toBe(400);
+        expect(direct.body.message).toContain(
+            "only through a secret of the tenant",
+        );
+
         await api(token)
             .post("/secrets", {
                 id: "s3-key",
-                source: { type: "env", name: "EUDIPLO_SECRETS_S3__OTHER" },
-                uses: [WEBHOOK],
-                allowAnyDestination: true,
+                source: { type: "env", name: "EUDIPLO_SECRETS_S3__KEY" },
+                uses: ["Tenant:statusListPublication.secretAccessKey"],
+                destinations: ["https://s3.example.com"],
             })
             .expect(201);
-        const changed = await api(token).put("/secrets/s3-key", {
-            source: { type: "env", name: "EUDIPLO_SECRETS_S3__KEY" },
-            uses: [WEBHOOK],
-            allowAnyDestination: true,
-        });
-        expect(changed.status).toBe(400);
-        expect(changed.body.message).toContain("is named directly by");
-        // Publication still reads its key.
+        await api(token)
+            .put(
+                "/status-list-config/publication",
+                target({ secretRef: "s3-key" }),
+            )
+            .expect(200);
         expect(
             (
                 await api(token)
                     .get("/status-list-config/publication")
                     .expect(200)
             ).body.secretAccessKey,
-        ).toBe(reference);
+        ).toEqual({ secretRef: "s3-key" });
     });
 
     test("deletes a secret", async () => {

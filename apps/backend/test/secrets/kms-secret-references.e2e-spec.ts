@@ -164,7 +164,11 @@ describe("Secret references in a tenant kms.json", () => {
             expect(JSON.stringify(response.body)).toContain(
                 "auth.config.value",
             );
-            expect(JSON.stringify(response.body)).toContain("KmsConfig");
+            // An outbound field names no reference of the tenant's own;
+            // a secret over this source is kept from it too (KmsConfig).
+            expect(JSON.stringify(response.body)).toContain(
+                "only through a secret of the tenant",
+            );
             expect(JSON.stringify(response.body)).not.toContain(
                 variables.EUDIPLO_KMSREFS__KMS_TOKEN,
             );

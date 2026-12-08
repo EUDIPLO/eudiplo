@@ -114,7 +114,12 @@ tenant's own [KMS providers](kms.md#credentials-that-name-a-secret), the
 secret of an [API client](tenants-and-access.md#api-clients-with-least-privilege) of the built-in
 authorization server and the secret access key of the
 [status list publication target](../issuance/revocation.md#publish-status-lists-outside-eudiplo) can
-name a secret:
+name a secret. For the API keys, the upstream client secret and the
+publication key, a secret is the only way to use one of the tenant's own
+environment variables or Vault secrets: these fields send their value to an
+address the resource names and refuse a direct `${env:…}` or `${vault:…}`
+reference to them
+([outbound fields](secret-references.md#outbound-fields)).
 
 ```json
 {

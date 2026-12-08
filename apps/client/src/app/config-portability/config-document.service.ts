@@ -43,6 +43,12 @@ export interface DownloadedDocument {
   /** Names of the `${env:…}` references the document has for secrets. */
   placeholders: string[];
   /**
+   * IDs of the secrets of the tenant the document names (`{ "secretRef": "<id>" }`). An export
+   * names one for every API key, upstream client secret or publication key that holds a value;
+   * the document of the secret is not part of the file.
+   */
+  secretRefs: string[];
+  /**
    * True when the document is a key chain whose key source is `required`:
    * the instance exports no private keys of keys held in its database.
    */
@@ -101,8 +107,21 @@ export class ConfigDocumentService {
     if (this.running().has(key)) return;
     this.running.update((running) => new Set(running).add(key));
     try {
-      const { placeholders, privateKeyLeftOut, privateKeyIncluded } = await this.download(kind, id);
+      const { placeholders, secretRefs, privateKeyLeftOut, privateKeyIncluded } =
+        await this.download(kind, id);
       const notes: string[] = [];
+      if (secretRefs.length) {
+        // An export names a new secret for an API key, upstream client secret or publication key
+        // that holds a value; only the export of the whole configuration has its document.
+        const whole = this.jwt.canUseConfigPortability()
+          ? 'import the export of the whole configuration (Settings > Config Portability) instead'
+          : 'ask a tenant administrator for the export of the whole configuration';
+        const note =
+          secretRefs.length === 1
+            ? `It names the secret ${secretRefs[0]}, which is not in the file. Before you import the file, even back into this tenant, create it under Secrets if the tenant does not have it, or ${whole}.`
+            : `It names the secrets ${secretRefs.join(', ')}, which are not in the file. Before you import the file, even back into this tenant, create those the tenant does not have under Secrets, or ${whole}.`;
+        notes.push(note);
+      }
       // Secrets are `${env:…}` references to the tenant's own variables.
       if (placeholders.length) {
         notes.push(
@@ -158,12 +177,25 @@ export class ConfigDocumentService {
         )
       ),
     ];
+    const secretRefs = [...new Set(namedSecretIds(result.data))];
     const keySource = (result.data as { spec?: { keySource?: { type?: unknown } } }).spec
       ?.keySource;
     return {
       placeholders,
+      secretRefs,
       privateKeyLeftOut: kind === 'KeyChain' && keySource?.type === 'required',
       privateKeyIncluded: kind === 'KeyChain' && keySource?.type === 'private-jwk',
     };
   }
+}
+
+/** The IDs of every `{ "secretRef": "<id>" }` in `value`, in document order. */
+function namedSecretIds(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(namedSecretIds);
+  if (!value || typeof value !== 'object') return [];
+  const record = value as Record<string, unknown>;
+  if (typeof record['secretRef'] === 'string' && Object.keys(record).length === 1) {
+    return [record['secretRef']];
+  }
+  return Object.values(record).flatMap(namedSecretIds);
 }

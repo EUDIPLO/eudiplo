@@ -16,6 +16,11 @@ import { SecretReferences } from "./secret-references.js";
 
 const use: SecretUse = {
     scope: { type: "tenant", tenantId: "acme" },
+    field: "Client:secret",
+};
+/** A field that sends its value to an address the resource names. */
+const webhook: SecretUse = {
+    scope: { type: "tenant", tenantId: "acme" },
     field: "WebhookEndpoint:auth.config.value",
     destination: "https://shop.example/hook",
 };
@@ -85,7 +90,7 @@ describe("SecretReferences", () => {
 
     describe("assertOwn", () => {
         const scope = "acme";
-        const fields = ["WebhookEndpoint:auth.config.value"];
+        const fields = ["WebhookEndpoint:auth.config.value", "Client:secret"];
 
         it("accepts a reference of the tenant's namespace without reading it", async () => {
             const { secrets, vault } = stubSecretReferences();
@@ -145,13 +150,11 @@ describe("SecretReferences", () => {
             stub.secrets.trackSources(tracked.owners);
             return { ...stub, ...tracked };
         };
-        // Every secret field, the three that also name secrets by ID and
-        // those that take only a string.
+        // The secret fields that may name the tenant's own references; the
+        // outbound fields refuse every one of them (OUTBOUND_SECRET_FIELDS).
         const fields = [
-            "WebhookEndpoint:auth.config.value",
             "Client:secret",
             "KmsConfig:providers.*.vaultToken",
-            "Tenant:statusListPublication.secretAccessKey",
             "Secret:source.value",
         ];
 
@@ -200,6 +203,17 @@ describe("SecretReferences", () => {
             const { secrets } = create();
 
             expect((await secrets.valueOfOwn(source, use)).reveal()).toBe(
+                "crm-token",
+            );
+        });
+
+        it("lets the secret read its source for an outbound field, which cannot name it itself", async () => {
+            const { secrets } = create();
+
+            await expect(secrets.assertAllowed(own, webhook)).rejects.toThrow(
+                /only through a secret of the tenant/,
+            );
+            expect((await secrets.valueOfOwn(source, webhook)).reveal()).toBe(
                 "crm-token",
             );
         });

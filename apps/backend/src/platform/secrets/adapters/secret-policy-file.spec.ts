@@ -53,7 +53,7 @@ describe("readSecretPolicyFile", () => {
     it("hands the tenant prefixes on to the policy", () => {
         const use = {
             scope: { type: "tenant" as const, tenantId: "acme" },
-            field: "WebhookEndpoint:auth.config.value",
+            field: "Client:secret",
         };
         expect(
             read({}).refusal(reference("${env:EUDIPLO_ACME__TOKEN}"), use),

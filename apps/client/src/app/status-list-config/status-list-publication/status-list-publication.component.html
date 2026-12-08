@@ -147,9 +147,10 @@
           <h2 id="credentials-heading">Credentials</h2>
           <p>
             An access key that may write the objects. Enter its secret here, or choose
-            <strong>Use a secret</strong> to take it from a secret of this tenant. An entered value
-            may also name a secret of the instance's secret policy, such as
-            <code>{{ referenceExample }}</code>.
+            <strong>Use a secret</strong> to take it from a secret of this tenant, which is how this
+            field uses the tenant's own environment variables and Vault secrets. An entered value
+            may also name an operator secret that the instance's secret policy gives this tenant,
+            such as <code>{{ referenceExample }}</code>.
           </p>
         </div>
         <mat-card appearance="outlined">

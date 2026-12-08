@@ -14,9 +14,10 @@ import { documentsBundle } from "../shared/config-bundle.js";
 
 /**
  * A whole `${NAME}` in every secret field of a tenant folder is a secret
- * reference: in a KeyChain's private key `d` (read once at import), in a
- * credential of kms.json and in the secret access key of info.json's
- * status list publication (both stored as the reference).
+ * reference: in a KeyChain's private key `d` (read once at import) and in a
+ * credential of kms.json (stored as the reference). The secret access key of
+ * info.json's status list publication sends its value out, so it names the
+ * tenant's variable only through a secret of the tenant.
  */
 describe("Secret fields of a tenant folder as references", () => {
     let app: INestApplication;
@@ -24,6 +25,7 @@ describe("Secret fields of a tenant folder as references", () => {
     const tenant = "fields-own";
     const unsetTenant = "fields-unset";
     const keyUrlTenant = "fields-keyurl";
+    const rawS3Tenant = "fields-raw-s3";
     const keyChainId = "0c3f6d1e-5b2a-4e8f-9a7c-1d2e3f4a5b6c";
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const jwk = privateKey.export({ format: "jwk" });
@@ -39,6 +41,7 @@ describe("Secret fields of a tenant folder as references", () => {
         "EUDIPLO_FIELDS_UNSET__KEY_D",
         "EUDIPLO_FIELDS_OWN__KEY_MISSING_D",
         "EUDIPLO_FIELDS_KEYURL__KEY_HOOK",
+        "EUDIPLO_FIELDS_RAW_S3__S3_SECRET",
         ...Object.keys(variables),
     ];
     const before = Object.fromEntries(
@@ -98,18 +101,35 @@ describe("Secret fields of a tenant folder as references", () => {
         );
     };
 
+    const publication = (secretAccessKey: unknown) => ({
+        statusListPublication: {
+            type: "s3",
+            endpoint: "https://s3.example.com",
+            region: "eu-central-1",
+            bucket: "status-lists",
+            accessKeyId: "fields-access-key",
+            secretAccessKey,
+        },
+    });
+
     beforeAll(async () => {
         runtimeFolder = mkdtempSync(join(tmpdir(), "eudiplo-secret-fields-"));
-        const own = tenantFolder(tenant, {
-            statusListPublication: {
-                type: "s3",
-                endpoint: "https://s3.example.com",
-                region: "eu-central-1",
-                bucket: "status-lists",
-                accessKeyId: "fields-access-key",
-                secretAccessKey: "${EUDIPLO_FIELDS_OWN__S3_SECRET}",
+        const own = tenantFolder(tenant, publication({ secretRef: "s3" }));
+        write(join(own, "secrets", "s3.json"), {
+            $schema: schemaUrl("Secret"),
+            metadata: { generation: 1 },
+            spec: {
+                id: "s3",
+                uses: ["Tenant:statusListPublication.secretAccessKey"],
+                destinations: ["https://s3.example.com"],
+                source: { type: "env", name: "EUDIPLO_FIELDS_OWN__S3_SECRET" },
             },
         });
+        // The tenant's own variable written into the field itself.
+        tenantFolder(
+            rawS3Tenant,
+            publication("${EUDIPLO_FIELDS_RAW_S3__S3_SECRET}"),
+        );
         write(join(own, "key-chains", "signing.json"), {
             $schema: schemaUrl("KeyChain"),
             metadata: { generation: 1 },
@@ -141,6 +161,7 @@ describe("Secret fields of a tenant folder as references", () => {
         delete process.env.EUDIPLO_FIELDS_OWN__KEY_MISSING_D;
         process.env.EUDIPLO_FIELDS_KEYURL__KEY_HOOK =
             "https://hooks.example.com/key";
+        process.env.EUDIPLO_FIELDS_RAW_S3__S3_SECRET = "raw-s3-secret";
         Object.assign(process.env, variables, {
             CONFIG_FOLDER: join(runtimeFolder, "config"),
             CONFIG_IMPORT_MODE: "create",
@@ -349,16 +370,35 @@ describe("Secret fields of a tenant folder as references", () => {
         }
     });
 
-    it("stores the secret access key of info.json's publication target as a reference", async () => {
+    it("stores the secret access key of info.json's publication target as the secret it names", async () => {
         const response = await get("/status-list-config/publication");
         expect(response.status).toBe(200);
         expect(response.body).toMatchObject({
             type: "s3",
             bucket: "status-lists",
-            secretAccessKey: "${env:EUDIPLO_FIELDS_OWN__S3_SECRET}",
+            secretAccessKey: { secretRef: "s3" },
         });
         expect(JSON.stringify(response.body)).not.toContain(
             variables.EUDIPLO_FIELDS_OWN__S3_SECRET,
+        );
+    });
+
+    it("refuses a publication key that names the tenant's variable itself", async () => {
+        // The folder that does so is not imported at startup.
+        await token(rawS3Tenant).expect(401);
+
+        const issued = await token(tenant).expect(201);
+        const response = await request(app.getHttpServer())
+            .put("/status-list-config/publication")
+            .set("Authorization", `Bearer ${issued.body.access_token}`)
+            .send(
+                // A variable of the tenant no secret reads.
+                publication("${env:EUDIPLO_FIELDS_OWN__OTHER_S3_SECRET}")
+                    .statusListPublication,
+            );
+        expect(response.status).toBe(400);
+        expect(JSON.stringify(response.body)).toContain(
+            "only through a secret of the tenant",
         );
     });
 });

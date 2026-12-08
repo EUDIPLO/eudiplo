@@ -12,7 +12,7 @@ const sources = [envSource({}), new StubVaultSource()];
 
 const tenant = (
     tenantId: string,
-    field = "WebhookEndpoint:auth.config.value",
+    field = "Client:secret",
     destination?: string,
 ): SecretUse => ({ scope: { type: "tenant", tenantId }, field, destination });
 
@@ -53,7 +53,7 @@ describe("SecretPolicy", () => {
                         },
                         {
                             ref: SHARED_HUB,
-                            fields: ["WebhookEndpoint:auth.config.value"],
+                            fields: ["Client:secret"],
                             destinations: ["https://hub.example"],
                         },
                     ],
@@ -62,7 +62,7 @@ describe("SecretPolicy", () => {
                     bound: [
                         {
                             ref: SHARED_HUB,
-                            fields: ["WebhookEndpoint:auth.config.value"],
+                            fields: ["Client:secret"],
                             destinations: ["https://hub.example"],
                         },
                     ],
@@ -99,11 +99,11 @@ describe("SecretPolicy", () => {
         expect(
             policy.refusal(
                 reference(kms),
-                tenant("acme", "WebhookEndpoint:auth.config.value"),
+                tenant("acme", "Client:secret"),
                 reservations,
             ),
         ).toBe(
-            "tenant 'acme' keeps it to the fields of KmsConfig, not WebhookEndpoint:auth.config.value",
+            "tenant 'acme' keeps it to the fields of KmsConfig, not Client:secret",
         );
         expect(
             policy.refusal(
@@ -126,18 +126,14 @@ describe("SecretPolicy", () => {
         expect(
             policy.refusal(
                 reference(SHARED_HUB),
-                tenant(
-                    "acme",
-                    "WebhookEndpoint:auth.config.value",
-                    "https://hub.example",
-                ),
+                tenant("acme", "Client:secret", "https://hub.example"),
                 reservations,
             ),
         ).toBeUndefined();
     });
 
     describe("a secret a tenant defines itself (ownRefusal)", () => {
-        const webhook = ["WebhookEndpoint:auth.config.value"];
+        const webhook = ["Client:secret"];
 
         it("accepts one of the tenant's own references", () => {
             for (const text of [
@@ -197,7 +193,7 @@ describe("SecretPolicy", () => {
                     reservations,
                 ),
             ).toBe(
-                "tenant 'acme' keeps it to the fields of KmsConfig, not WebhookEndpoint:auth.config.value",
+                "tenant 'acme' keeps it to the fields of KmsConfig, not Client:secret",
             );
             expect(
                 policy.ownRefusal(
@@ -332,10 +328,8 @@ describe("SecretPolicy", () => {
         expect(
             at("KmsConfig:providers.*.sad", "https://sad.example.eu/sign"),
         ).toBeUndefined();
-        expect(
-            at("WebhookEndpoint:auth.config.value", "https://csc.example.eu"),
-        ).toBe(
-            "tenant 'acme' may use it only in KmsConfig:providers.*.clientSecret, KmsConfig:providers.*.sad, not in WebhookEndpoint:auth.config.value",
+        expect(at("Client:secret", "https://csc.example.eu")).toBe(
+            "tenant 'acme' may use it only in KmsConfig:providers.*.clientSecret, KmsConfig:providers.*.sad, not in Client:secret",
         );
         expect(
             at(

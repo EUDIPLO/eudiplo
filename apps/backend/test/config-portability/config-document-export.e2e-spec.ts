@@ -36,6 +36,14 @@ const fixtureSecrets: Record<string, string> = {
     "presentation-test": "presentation-test-secret",
     notification: "foo-bar",
 };
+/**
+ * The secret an export writes for the API key of haip's webhook endpoint,
+ * which holds the key itself: an outbound field names the tenant's variable
+ * only through a secret of the tenant.
+ */
+const hookSecretId = "webhookendpoint-notification-auth-config-value";
+const hookVariable =
+    "EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
 const tenants = {
     demo: resolve(__dirname, "../../../../assets/config/demo"),
     haip: resolve(__dirname, "../fixtures/haip"),
@@ -190,6 +198,45 @@ describe("single-resource configuration documents", () => {
                 }
                 downloaded.set(resource.path, document);
             }
+            // A single document names the secret of an outbound field; the
+            // bundle export carries that secret, which joins the files.
+            const named = [...downloaded.values()].flatMap((document) =>
+                [
+                    ...JSON.stringify(document).matchAll(
+                        /"secretRef":"([a-z0-9_-]+)"/g,
+                    ),
+                ].map(([, id]) => id),
+            );
+            if (named.length > 0) {
+                const bundle = await request(app.getHttpServer())
+                    .get("/config-bundles/export")
+                    .set("Authorization", auth)
+                    .expect(200);
+                for (const id of named) {
+                    const entry = bundle.body.manifest.resources.find(
+                        (resource: { kind: string; id: string }) =>
+                            resource.kind === "Secret" && resource.id === id,
+                    );
+                    const document = bundle.body.documents.find(
+                        (candidate: { spec: { id?: string } }) =>
+                            String((candidate as any).$schema).includes(
+                                "/Secret",
+                            ) && candidate.spec.id === id,
+                    );
+                    expect(entry, `exported secret ${id}`).toBeDefined();
+                    expect(document.spec.source.value).toBe(
+                        `\${env:${hookVariable}}`,
+                    );
+                    downloaded.set(entry.path, {
+                        $schema: document.$schema,
+                        metadata: document.metadata,
+                        spec: document.spec,
+                    });
+                }
+                process.env[hookVariable] = fixtureSecrets.notification;
+                placeholders.add(hookVariable);
+            }
+            expect(named).toEqual(tenant === "haip" ? [hookSecretId] : []);
 
             // Only the downloaded files and the images they name remain.
             rmSync(tenantRoot, { recursive: true });
@@ -217,14 +264,18 @@ describe("single-resource configuration documents", () => {
             expect(plan.issues).toEqual([]);
             // A client compares the value of its reference with the stored
             // hash. A webhook endpoint stored a literal API key, which the
-            // reference replaces once.
+            // secret that the export writes for it replaces once.
             expect(
                 plan.items
                     .filter((item) => item.action !== "unchanged")
-                    .map((item) => `${item.kind}/${item.id}: ${item.action}`),
+                    .map((item) => `${item.kind}/${item.id}: ${item.action}`)
+                    .sort(),
             ).toEqual(
                 tenant === "haip"
-                    ? ["WebhookEndpoint/notification: update"]
+                    ? [
+                          `Secret/${hookSecretId}: create`,
+                          "WebhookEndpoint/notification: update",
+                      ]
                     : [],
             );
             expect(JSON.stringify(plan)).not.toContain(adminSecret);
@@ -244,7 +295,7 @@ describe("single-resource configuration documents", () => {
             expect(
                 again.items.filter((item) => item.action !== "unchanged"),
             ).toEqual([]);
-            // The export names the reference again, not its value.
+            // The export names the secret again, not its value.
             const hook = resources.find(
                 (resource) => resource.kind === "WebhookEndpoint",
             );
@@ -254,9 +305,9 @@ describe("single-resource configuration documents", () => {
                     hook.kind,
                     hook.id,
                 ).expect(200);
-                expect(JSON.stringify(exported.body)).toContain(
-                    "${env:EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE}",
-                );
+                expect(exported.body.spec.auth.config.value).toEqual({
+                    secretRef: hookSecretId,
+                });
                 expect(JSON.stringify(exported.body)).not.toContain("foo-bar");
             }
         },
@@ -283,12 +334,13 @@ describe("single-resource configuration documents", () => {
             "session.fetched",
         ]);
 
-        // The export names the API key as a reference, which the folder reads.
-        const reference =
-            "EUDIPLO_HAIP__WEBHOOKENDPOINT_NOTIFICATION_AUTH_CONFIG_VALUE";
-        expect(JSON.stringify(exported.body)).toContain(`\${env:${reference}}`);
-        process.env[reference] = fixtureSecrets.notification;
-        placeholders.add(reference);
+        // The export names the API key's secret, which the folder holds
+        // since the round trip above.
+        expect(exported.body.spec.auth.config.value).toEqual({
+            secretRef: hookSecretId,
+        });
+        process.env[hookVariable] = fixtureSecrets.notification;
+        placeholders.add(hookVariable);
         // Like other fields, events a file leaves out keep their stored
         // value; null goes back to the default events.
         const path = join(

@@ -21,7 +21,7 @@ const SHOP = "${vault:kv/eudiplo/acme/shop#token}";
 const ref = (name: string) => `\${vault:kv/eudiplo/acme/${name}#token}`;
 const use: SecretUse = {
     scope: { type: "tenant", tenantId: "acme" },
-    field: "WebhookEndpoint:auth.config.value",
+    field: "Client:secret",
     destination: "https://shop.example/hook",
 };
 
@@ -99,7 +99,7 @@ describe("SecretResolver", () => {
         });
 
         await expect(resolver.resolve(SHOP, use)).rejects.toThrow(
-            /keeps it to the fields of KmsConfig, not WebhookEndpoint:auth\.config\.value/,
+            /keeps it to the fields of KmsConfig, not Client:secret/,
         );
         expect(
             (
@@ -300,7 +300,7 @@ describe("SecretResolver", () => {
             await expect(
                 resolver.checkOwn(own, scope, [
                     "KmsConfig:providers.*.vaultToken",
-                    "WebhookEndpoint:auth.config.value",
+                    "Client:secret",
                 ]),
             ).rejects.toThrow(SecretReferenceRefusedError);
             await expect(
@@ -323,9 +323,7 @@ describe("SecretResolver", () => {
             });
 
             await expect(
-                resolver.checkOwn(own, scope, [
-                    "WebhookEndpoint:auth.config.value",
-                ]),
+                resolver.checkOwn(own, scope, ["Client:secret"]),
             ).rejects.toThrow(SecretReferenceRefusedError);
             expect(loaded).toEqual([scope]);
         });
@@ -343,7 +341,7 @@ describe("SecretResolver", () => {
             });
             const use = {
                 scope: { type: "tenant", tenantId: scope },
-                field: "WebhookEndpoint:auth.config.value",
+                field: "Client:secret",
             } as const;
 
             await expect(resolver.check(own, use)).rejects.toThrow(

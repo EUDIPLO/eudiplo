@@ -160,7 +160,9 @@ file of `acme`, never a variable that configures EUDIPLO itself, such as
 ([placeholders in tenant folders](secret-references.md#placeholders-in-tenant-folders));
 any other variable fails the import of that tenant too. In a secret field, a
 whole `${EUDIPLO_ACME__…}` is a [secret reference](secret-references.md),
-read when it is used and never stored. One start
+read when it is used and never stored; the
+[outbound fields](secret-references.md#outbound-fields) refuse it and name a secret of
+the tenant instead. One start
 names every file that cannot be read this way
 ([variables a file can use](../reference/config-bundle-format.md#variables-a-file-can-use)).
 Restart the backend to apply changed files. The folder layout is listed in the
@@ -237,7 +239,7 @@ the tenant's own variables and Vault secrets and the
 [bound grants](secret-references.md#grants) of the instance's secret policy,
 with the rules of the backend, and reports each reference the backend would
 refuse with its reason, such as
-`/spec/auth/config/value: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own`.
+`/spec/secret: ${vault:kv/shop#key} is refused: no grant of tenant 'acme' covers it; name a secret below kv/eudiplo/acme/, which is the tenant's own`.
 It takes the Vault mounts from `SECRET_VAULT_MOUNTS` of its own environment,
 as the backend does; without it, every `${vault:…}` reference is refused.
 For a tenant or global `kms.json`, the backend refuses such a reference when
@@ -338,6 +340,11 @@ namespace, as in a bundle export; the Web Client names the variables after the
 download. Set them in the backend's environment; they are the tenant's own
 variables and need no grant
 ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
+The API key of a webhook endpoint or attribute provider, an upstream client
+secret and the status list publication key name a secret of the tenant
+instead, `{ "secretRef": "<id>" }`, whose document is not in the file; the Web
+Client names those secrets. Import the file together with the bundle export's
+`Secret` documents, or after creating the secrets.
 **Choose bundle or document** under **Settings > Config Portability** also
 takes the file and plans it like a bundle with that one resource. A key chain document
 needs `keys:export`, which `tenant:admin` includes. It contains the private

@@ -21,8 +21,14 @@ import {
 } from "@eudiplo/config-format/config-values.js";
 import { publishableDisplayEntries } from "@eudiplo/config-format/display-entries.js";
 import { kmsHostBoundSetting } from "@eudiplo/config-format/kms-catalogue.js";
-import { secretFieldReferences } from "@eudiplo/config-format/secret-fields.js";
-import { secretSourceRefusal } from "@eudiplo/config-format/secret-policy.js";
+import {
+    secretFieldReferences,
+    secretFieldValues,
+} from "@eudiplo/config-format/secret-fields.js";
+import {
+    isOutboundSecretField,
+    secretSourceRefusal,
+} from "@eudiplo/config-format/secret-policy.js";
 import { exportedSecretVariable } from "@eudiplo/config-format/tenant-placeholders.js";
 import {
     BadRequestException,
@@ -111,6 +117,10 @@ import {
     SECRET_REFERENCES,
     type SecretReferences,
 } from "../secrets/application/secret-references.js";
+import {
+    SecretReferenceInvalidError,
+    SecretReferenceRefusedError,
+} from "../secrets/domain/secret-errors.js";
 import { isSecretRef } from "../secrets/domain/secret-field-value.js";
 import {
     SECRET_FIELD_VALUES,
@@ -167,6 +177,7 @@ import {
 } from "./key-chain-document.js";
 import { keyChainPrivateKeys } from "./key-chain-secret-reference.js";
 import { type NamedSecretUse, namedSecretUses } from "./named-secret-uses.js";
+import { OutboundSecretExport } from "./outbound-secret-export.js";
 import {
     normalizedSecretSpec,
     type SecretDocumentSpec,
@@ -344,6 +355,13 @@ function exportedSecret(
     return { variable, reference: `\${env:${variable}}` };
 }
 
+/** The escaped form `$${`, which a file and an export write for stored text. */
+const ESCAPED_PLACEHOLDER = "$$" + "{";
+
+/** `value` without the `$` of its escaped form, as the field reads it. */
+const unescapedSecretField = (value: string) =>
+    value.startsWith(ESCAPED_PLACEHOLDER) ? value.slice(1) : value;
+
 @Injectable()
 export class ConfigBundleService {
     constructor(
@@ -441,6 +459,11 @@ export class ConfigBundleService {
         const requirements: ConfigBundleRequirement[] = [];
         const warnings: ConfigMigrationIssue[] = [];
         const documents: ConfigDocument[] = [];
+        const tenantSecrets = await this.tenantSecrets.getAll(tenantId);
+        const outbound = new OutboundSecretExport(
+            tenantId,
+            tenantSecrets.map((secret) => secret.id),
+        );
 
         await this.addDocument(
             documents,
@@ -449,6 +472,8 @@ export class ConfigBundleService {
             "Tenant",
             "tenant",
             this.tenantSpec(tenant),
+            true,
+            outbound,
         );
 
         for (const client of await this.clients.find({ where: { tenantId } })) {
@@ -528,6 +553,8 @@ export class ConfigBundleService {
                 "IssuanceConfig",
                 "issuance",
                 this.canonicalEntitySpec("IssuanceConfig", issuance),
+                true,
+                outbound,
             );
         }
 
@@ -551,6 +578,7 @@ export class ConfigBundleService {
             tenantId,
             "AttributeProvider",
             await this.attributeProviders.find({ where: { tenantId } }),
+            outbound,
         );
         await this.addEntities(
             documents,
@@ -558,6 +586,7 @@ export class ConfigBundleService {
             tenantId,
             "WebhookEndpoint",
             await this.webhookEndpoints.find({ where: { tenantId } }),
+            outbound,
         );
         await this.addEntities(
             documents,
@@ -599,7 +628,7 @@ export class ConfigBundleService {
             );
         }
 
-        for (const secret of await this.tenantSecrets.getAll(tenantId)) {
+        for (const secret of tenantSecrets) {
             // A stored value stays in the secret: the document names a
             // variable for it instead, as for every other secret field.
             await this.addDocument(
@@ -610,6 +639,17 @@ export class ConfigBundleService {
                 secret.id,
                 secretSpec(secret),
             );
+        }
+        // The secrets for the outbound fields that hold a value: new
+        // resources, whose spec is written escaped already.
+        for (const secret of outbound.secrets) {
+            documents.push({
+                $schema: schemaUrl("Secret"),
+                kind: "Secret",
+                metadata: { generation: 1, ownership: "unmanaged" },
+                spec: secret.spec,
+            });
+            requirements.push(secret.requirement);
         }
 
         await this.rewriteAssetReferences(tenantId, documents);
@@ -691,6 +731,16 @@ export class ConfigBundleService {
             // A client names a placeholder for its secret; a key chain names
             // its keys by its key source.
             kind !== "Client" && kind !== "KeyChain",
+            // An outbound field names a secret as the bundle export does;
+            // the document carries only the field. The ID is the bundle's
+            // unless two fields of the tenant map to the same one, which
+            // the bundle numbers in its own order.
+            new OutboundSecretExport(
+                tenantId,
+                (await this.tenantSecrets.getAll(tenantId)).map(
+                    (secret) => secret.id,
+                ),
+            ),
         );
         await this.rewriteAssetReferences(tenantId, documents);
         return serializeDocument(documents[0]);
@@ -1252,6 +1302,13 @@ export class ConfigBundleService {
                 items,
             )),
             ...(await this.blockSecretSourceConflicts(
+                tenantId,
+                upgradedDocuments,
+                items,
+            )),
+            // After the source conflicts, which name the secret that reads
+            // a source: the same field is not reported twice.
+            ...(await this.blockRefusedOutboundReferences(
                 tenantId,
                 upgradedDocuments,
                 items,
@@ -2823,6 +2880,7 @@ export class ConfigBundleService {
         tenantId: string,
         kind: ConfigResourceKind,
         entities: Array<Record<string, any>>,
+        outbound?: OutboundSecretExport,
     ): Promise<void> {
         for (const entity of entities) {
             await this.addDocument(
@@ -2832,6 +2890,8 @@ export class ConfigBundleService {
                 kind,
                 String(entity.id),
                 this.canonicalEntitySpec(kind, entity),
+                true,
+                outbound,
             );
         }
     }
@@ -3140,11 +3200,26 @@ export class ConfigBundleService {
         id: string,
         rawSpec: object,
         redact = true,
+        outbound?: OutboundSecretExport,
     ): Promise<void> {
         const metadata = await this.ownershipService.get(tenantId, kind, id);
-        const values = exportedValues(kind, canonicalize(rawSpec));
+        const canonical = canonicalize(rawSpec);
+        const values = exportedValues(kind, canonical);
         const spec = redact
-            ? this.redact(tenantId, kind, id, values, requirements)
+            ? this.redact(
+                  tenantId,
+                  kind,
+                  id,
+                  values,
+                  requirements,
+                  outbound && {
+                      secrets: outbound,
+                      destinations: OutboundSecretExport.destinations(
+                          kind,
+                          canonical,
+                      ),
+                  },
+              )
             : values;
         if (!CONFIG_SINGLETON_IDS[kind]) {
             // Escaped like every other value: an ID is text a tenant chose.
@@ -3173,6 +3248,11 @@ export class ConfigBundleService {
         id: string,
         value: unknown,
         requirements: ConfigBundleRequirement[],
+        outbound?: {
+            secrets: OutboundSecretExport;
+            /** Where each outbound field sends its value, by its path. */
+            destinations: Map<string, string | undefined>;
+        },
     ): unknown {
         // Every value but a KMS configuration's and a client's is escaped
         // already (exportedValues): `$${vault:…}` is the stored reference.
@@ -3182,16 +3262,27 @@ export class ConfigBundleService {
             value,
             (item, path) => {
                 const stored =
-                    escaped &&
-                    typeof item === "string" &&
-                    item.startsWith("$${")
-                        ? item.slice(1)
+                    escaped && typeof item === "string"
+                        ? unescapedSecretField(item)
                         : item;
                 // A reference is no secret: the export keeps it as written.
                 // Nor is the ID of a secret of the tenant.
                 if (isSecretRef(stored)) return stored;
                 if (typeof stored === "string" && this.secrets.isShown(stored))
                     return stored;
+                // An outbound field names one of the tenant's own references
+                // only through a secret of the tenant.
+                const field = OutboundSecretExport.field(kind, path);
+                if (outbound && field)
+                    return {
+                        secretRef: outbound.secrets.add(
+                            kind,
+                            id,
+                            path,
+                            field,
+                            outbound.destinations.get(path.join(".")),
+                        ),
+                    };
                 const secret = exportedSecret(
                     tenantId,
                     kind,
@@ -3298,6 +3389,71 @@ export class ConfigBundleService {
 
     private assertBundle(bundle: ConfigBundle): void {
         assertConfigBundle(bundle);
+    }
+
+    /**
+     * Blocks a document whose outbound field (the API key of a webhook
+     * endpoint or attribute provider, an upstream client secret, the status
+     * list publication key) names a secret reference the policy refuses for
+     * it (`SECRET_REFERENCE_REFUSED`), such as one of the tenant's own, which
+     * these fields use only through a secret of the tenant. The reference is
+     * checked, not read. Without the plan's check, the apply would stop at
+     * that document and leave the documents after it unapplied.
+     */
+    private async blockRefusedOutboundReferences(
+        tenantId: string,
+        documents: ConfigDocument[],
+        items: ConfigImportPlanItem[],
+    ): Promise<ConfigMigrationIssue[]> {
+        const issues: ConfigMigrationIssue[] = [];
+        if (!this.secrets.enabled) return issues;
+        for (const document of documents) {
+            const item = items.find(
+                (candidate) =>
+                    candidate.kind === document.kind &&
+                    candidate.id === resourceId(document),
+            );
+            if (item?.action !== "create" && item?.action !== "update")
+                continue;
+            for (const field of secretFieldValues(
+                document.kind,
+                document.spec,
+                {
+                    type: "tenant",
+                    tenantId,
+                },
+            )) {
+                if (!isOutboundSecretField(field.use.field)) continue;
+                const path = `/spec/${field.at.join("/")}`;
+                if (item.issues.some((issue) => issue.path === path)) continue;
+                // A file may write the reference in its escaped form; the
+                // field reads it as the reference all the same.
+                const value = unescapedSecretField(field.value);
+                if (!this.secrets.isReference(value)) continue;
+                try {
+                    await this.secrets.assertAllowed(value, field.use);
+                } catch (error) {
+                    if (
+                        !(error instanceof SecretReferenceRefusedError) &&
+                        !(error instanceof SecretReferenceInvalidError)
+                    )
+                        throw error;
+                    issues.push(
+                        this.block(item, {
+                            severity: "error",
+                            code: "SECRET_REFERENCE_REFUSED",
+                            path,
+                            message: error.message,
+                            resource: {
+                                kind: document.kind,
+                                id: resourceId(document),
+                            },
+                        }),
+                    );
+                }
+            }
+        }
+        return issues;
     }
 
     /**

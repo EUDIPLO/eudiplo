@@ -17,6 +17,7 @@ import {
     secretFieldValues,
 } from "@eudiplo/config-format/secret-fields.js";
 import {
+    isOutboundSecretField,
     isPrivateKeyField,
     type SecretPolicy,
     type SecretScope,
@@ -496,7 +497,10 @@ export async function suggestSecretPolicy(
             const reason = policy.refusal(reference, field.use, reservations);
             if (!reason) continue;
             let fix: Fix | undefined;
-            if (tenant === undefined) fix = undefined;
+            // An outbound field takes no reference of the tenant's own either:
+            // no rename or move helps, only a secret of the tenant.
+            if (tenant === undefined || isOutboundSecretField(field.use.field))
+                fix = undefined;
             else if (isPrivateKeyField(field.use.field))
                 fix = privateKeyFixFor(
                     reference,

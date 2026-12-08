@@ -22,9 +22,10 @@ describe("Tenant variables: placeholders of tenant folders", () => {
     const ownTenant = "variables-own";
     const otherTenant = "variables-other";
     const defaultTenant = "variables-default";
+    const rawKeyTenant = "variables-raw-key";
     const variables = {
         EUDIPLO_VARIABLES_OWN__HOOK_URL: "https://hooks.example.com/own",
-        EUDIPLO_VARIABLES_OWN__HOOK_KEY: "own-hook-api-key",
+        EUDIPLO_VARIABLES_RAW_KEY__HOOK_KEY: "own-hook-api-key",
         EUDIPLO_VARIABLES_OWN__BUNDLE_CLIENT_SECRET: "bundle-client-secret",
         EUDIPLO_VARIABLES_OWN__STORED_SECRET: "folder-stored-secret",
         EUDIPLO_VARIABLES_OWN__ENV_SECRET: "folder-env-secret",
@@ -76,26 +77,6 @@ describe("Tenant variables: placeholders of tenant folders", () => {
         tenantFolder(ownTenant, {
             url: "${EUDIPLO_VARIABLES_OWN__HOOK_URL}",
         });
-        // A whole placeholder in a secret field is a secret reference.
-        write(
-            join(
-                runtimeFolder,
-                "config",
-                ownTenant,
-                "webhook-endpoints",
-                "keyed.json",
-            ),
-            webhook("keyed", {
-                url: "https://hooks.example.com/keyed",
-                auth: {
-                    type: "apiKey",
-                    config: {
-                        headerName: "x-api-key",
-                        value: "${EUDIPLO_VARIABLES_OWN__HOOK_KEY}",
-                    },
-                },
-            }),
-        );
         // Secrets of the tenant, and an endpoint that names one of them.
         const secretFile = (id: string, source: Record<string, unknown>) =>
             write(
@@ -144,6 +125,19 @@ describe("Tenant variables: placeholders of tenant folders", () => {
                 },
             }),
         );
+        // A whole placeholder in a secret field is a secret reference, which
+        // an outbound field such as a webhook's API key refuses: it names the
+        // tenant's variables only through a secret of the tenant.
+        tenantFolder(rawKeyTenant, {
+            url: "https://hooks.example.com/keyed",
+            auth: {
+                type: "apiKey",
+                config: {
+                    headerName: "x-api-key",
+                    value: "${EUDIPLO_VARIABLES_RAW_KEY__HOOK_KEY}",
+                },
+            },
+        });
         // A secret field has no default: the tenant does not import.
         tenantFolder(defaultTenant, {
             url: "https://hooks.example.com/default",
@@ -205,17 +199,13 @@ describe("Tenant variables: placeholders of tenant folders", () => {
         );
     });
 
-    it("stores a whole placeholder in a secret field as a reference, never its value", async () => {
-        const issued = await token(ownTenant).expect(201);
-        const response = await request(app.getHttpServer())
-            .get("/issuer/webhook-endpoints/keyed")
-            .set("Authorization", `Bearer ${issued.body.access_token}`)
-            .expect(200);
-        expect(response.body.auth.config.value).toBe(
-            "${env:EUDIPLO_VARIABLES_OWN__HOOK_KEY}",
-        );
-        expect(JSON.stringify(response.body)).not.toContain(
-            variables.EUDIPLO_VARIABLES_OWN__HOOK_KEY,
+    it("does not import a folder whose webhook API key names the tenant's variable itself", async () => {
+        // The plan blocks the endpoint (SECRET_REFERENCE_REFUSED), so nothing
+        // of the folder is applied, not even the client before it.
+        const refused = await token(rawKeyTenant);
+        expect(refused.status).toBe(401);
+        expect(JSON.stringify(refused.body)).not.toContain(
+            variables.EUDIPLO_VARIABLES_RAW_KEY__HOOK_KEY,
         );
     });
 

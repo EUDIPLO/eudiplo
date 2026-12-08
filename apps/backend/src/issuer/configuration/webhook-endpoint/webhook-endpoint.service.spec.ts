@@ -100,18 +100,49 @@ describe.each([
     });
 
     describe("with a secret policy", () => {
-        const reference = "${vault:kv/eudiplo/t/shop#token}";
+        // An operator secret a bound grant gives the tenant: the tenant's own
+        // references reach the field only through a secret of the tenant.
+        const reference = "${vault:kv/operator/shop#token}";
+        const granted = () =>
+            stubSecretReferences({
+                tenants: {
+                    t: {
+                        bound: [
+                            {
+                                ref: reference,
+                                fields: [
+                                    "WebhookEndpoint:auth.config.value",
+                                    "AttributeProvider:auth.config.value",
+                                ],
+                                destinations: ["https://endpoint.example"],
+                            },
+                        ],
+                    },
+                },
+            }).secrets;
 
         it("shows a secret reference in the audit entry", async () => {
-            const { instance, record } = service(
-                stubSecretReferences().secrets,
-            );
+            const { instance, record } = service(granted());
 
             await instance.update("t", "e", { auth: auth(reference) }, token);
 
             const [entry] = record.mock.calls[0];
             expect(entry.before.auth).toEqual(auth("[REDACTED]"));
             expect(entry.after.auth).toEqual(auth(reference));
+        });
+
+        it("refuses a reference of the tenant's own and points to a secret", async () => {
+            const { instance, record } = service(granted());
+
+            await expect(
+                instance.update(
+                    "t",
+                    "e",
+                    { auth: auth("${vault:kv/eudiplo/t/shop#token}") },
+                    token,
+                ),
+            ).rejects.toThrow(/only through a secret of the tenant/);
+            expect(record).not.toHaveBeenCalled();
         });
 
         it("refuses a reference outside the tenant's grant on create and update", async () => {

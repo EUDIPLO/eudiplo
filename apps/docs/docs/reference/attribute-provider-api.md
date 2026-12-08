@@ -26,7 +26,7 @@ An offer `webhook` source has the shape `{ "url", "auth", "includeRawTokensFor"?
 
 ## Request
 
-EUDIPLO sends `POST <url>` with `Content-Type: application/json` and, for `apiKey` authentication, the configured header. For a configured attribute provider, its value can be a secret reference, read when the provider is called ([Secret references](../operate/secret-references.md)), or name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field); an offer `webhook` source cannot use one. It calls the provider when the wallet requests the credential, once per credential request.
+EUDIPLO sends `POST <url>` with `Content-Type: application/json` and, for `apiKey` authentication, the configured header. For a configured attribute provider, its value can name a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), which is how it uses the tenant's own variables and Vault secrets, or be a secret reference to an operator secret that a `bound` grant gives the tenant ([outbound fields](../operate/secret-references.md#outbound-fields)), read when the provider is called; an offer `webhook` source cannot use one. It calls the provider when the wallet requests the credential, once per credential request.
 
 ```json
 {

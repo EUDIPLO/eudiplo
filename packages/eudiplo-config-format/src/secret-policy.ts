@@ -23,6 +23,8 @@ import {
  * - A tenant may name its own references without a grant: the variables of
  *   its prefix, `EUDIPLO_<TENANT>__…` (TenantVariableNamespaces), and the
  *   Vault secrets below `<mount>/eudiplo/<tenant>/` of every listed mount.
+ *   The fields that send their value to an address the resource names
+ *   (OUTBOUND_SECRET_FIELDS) use them only through a secret of the tenant.
  * - Beyond those, a tenant may name only the operator secrets that a bound
  *   grant of the policy file (`secret-policy.json` in CONFIG_FOLDER) gives
  *   it, in the listed fields and toward the listed origins.
@@ -193,6 +195,41 @@ export function secretSourceRefusal(owner: string): string {
     return `it reads the source of the tenant's secret '${owner}', which a field can use only by naming the secret: { "secretRef": "${owner}" }`;
 }
 
+/**
+ * The secret fields whose value a tenant's resource sends to an address it
+ * chooses: the API key of a webhook endpoint and of an attribute provider,
+ * the upstream client secret of a chained authorization server and the
+ * secret access key of the status list publication target.
+ *
+ * Such a field names a secret of the tenant's own only through a `Secret`
+ * resource (`{ "secretRef": "<id>" }`), whose `uses` and `destinations`
+ * decide where its value goes. A `${env:…}` or `${vault:…}` reference to
+ * the tenant's own variables or Vault secrets is refused there: any client
+ * that may write one of these fields could otherwise name a reference that
+ * another resource of the tenant uses, point the field at its own server and
+ * receive the value. An operator secret that a bound grant of the policy
+ * gives the tenant stays a reference: the grant names the field and the
+ * origins itself.
+ */
+export const OUTBOUND_SECRET_FIELDS: readonly string[] = [
+    "WebhookEndpoint:auth.config.value",
+    "AttributeProvider:auth.config.value",
+    "IssuanceConfig:authorizationServers.*.upstream.clientSecret",
+    "Tenant:statusListPublication.secretAccessKey",
+];
+
+/** Whether `field` sends its value to an address ({@link OUTBOUND_SECRET_FIELDS}). */
+export const isOutboundSecretField = (field: string) =>
+    OUTBOUND_SECRET_FIELDS.includes(field);
+
+/**
+ * Why an outbound field may not name one of the tenant's own references
+ * itself ({@link OUTBOUND_SECRET_FIELDS}).
+ */
+export function outboundReferenceRefusal(field: string): string {
+    return `${field} sends its value to an address the resource names, so it uses one of the tenant's own references only through a secret of the tenant: create a Secret that reads this source, lists ${field} in its uses and the origin in its destinations, and write { "secretRef": "<id>" } here`;
+}
+
 /** `<Kind>:<path>`, the path with `*` for any array index or key. */
 const FIELD_PATTERN = /^[A-Z][A-Za-z]*:[A-Za-z0-9_*]+(?:\.[A-Za-z0-9_*]+)*$/;
 
@@ -238,7 +275,8 @@ function fieldMatches(pattern: string[], field: string): boolean {
     );
 }
 
-function origin(url: string): string | undefined {
+/** The origin of an http(s) URL, or undefined for anything else. */
+export function origin(url: string): string | undefined {
     try {
         const parsed = new URL(url);
         return parsed.protocol === "https:" || parsed.protocol === "http:"
@@ -254,9 +292,11 @@ function origin(url: string): string | undefined {
  *
  * - The instance may name every reference its sources allow.
  * - A tenant may name its own references (variables of its prefix, Vault
- *   secrets below `<mount>/eudiplo/<tenant>/`): the value is the tenant's
- *   own and may be sent wherever the outbound URL policy allows, unless a
- *   kind reserves it ({@link SecretReservations}).
+ *   secrets below `<mount>/eudiplo/<tenant>/`) in the fields that send no
+ *   value to an address of their choosing, unless a kind reserves it
+ *   ({@link SecretReservations}). The outbound fields
+ *   ({@link OUTBOUND_SECRET_FIELDS}) use them only through a secret of the
+ *   tenant.
  * - A tenant may name an operator secret a bound grant gives it, only in the
  *   listed fields and toward the listed origins.
  *
@@ -355,12 +395,16 @@ export class SecretPolicy<S extends SecretSourceRules = SecretSourceRules> {
         if (key)
             return `${describeScope(scope)} keeps it to the private keys of key chains (KeyChain:keySource.*.d), not ${use.field}`;
         if (this.isTenantsOwn(reference, scope.tenantId))
-            return reservationRefusal(reference, use, reservations);
+            return isOutboundSecretField(use.field)
+                ? outboundReferenceRefusal(use.field)
+                : reservationRefusal(reference, use, reservations);
         return boundRefusal(
             reference,
             use,
             this.bound.get(scope.tenantId) ?? [],
-            this.ownHint(reference, scope.tenantId),
+            isOutboundSecretField(use.field)
+                ? `name a secret of the tenant instead: { "secretRef": "<id>" }`
+                : this.ownHint(reference, scope.tenantId),
         );
     }
 

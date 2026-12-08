@@ -236,7 +236,7 @@ The target belongs to the tenant and applies to all of its status lists. Today i
     "bucket": "acme-status",
     "prefix": "status-lists/",
     "accessKeyId": "AKIA…",
-    "secretAccessKey": "${vault:kv/eudiplo/acme/status-bucket#secret}",
+    "secretAccessKey": { "secretRef": "status-bucket-key" },
     "publicBaseUrl": "https://status.acme.example"
 }
 ```
@@ -247,7 +247,7 @@ The target belongs to the tenant and applies to all of its status lists. Today i
 | `region`, `bucket` | Where the objects go. |
 | `prefix` | Key prefix: empty, or path segments ending in `/`; default `status-lists/`. A list's tokens are written to `<prefix><list ID>.jwt` (`application/statuslist+jwt`) and `<prefix><list ID>.cwt` (`application/statuslist+cwt`), with `Cache-Control: public, max-age=<seconds>`: half the `ttl`, when the token is renewed, or less if the token expires sooner. |
 | `forcePathStyle` | `true` for most S3-compatible servers. |
-| `accessKeyId`, `secretAccessKey` | Credentials that may write the objects. Give them `s3:PutObject` on the prefix only. The secret is write-only: responses show `<redacted>`, sending `<redacted>` keeps it while `endpoint` and `bucket` stay the same, and it is encrypted at rest. It can also be a [secret reference](../operate/secret-references.md) (field `Tenant:statusListPublication.secretAccessKey`), and in `info.json` a whole `${EUDIPLO_ACME__…}` is the reference `${env:EUDIPLO_ACME__…}`; an [export](../reference/config-bundle-format.md#exported-secrets) writes a reference instead of a stored value. Or it names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), `{ "secretRef": "<id>" }`, whose `uses` list that field and whose `destinations` the origin of `endpoint`: every push reads it, so a replaced value is used at the next push, and responses and exports show the `secretRef` as written. |
+| `accessKeyId`, `secretAccessKey` | Credentials that may write the objects. Give them `s3:PutObject` on the prefix only. The secret is write-only: responses show `<redacted>`, sending `<redacted>` keeps it while `endpoint` and `bucket` stay the same, and it is encrypted at rest. It can also be a [secret reference](../operate/secret-references.md) to an operator secret that a `bound` grant gives the tenant for the field `Tenant:statusListPublication.secretAccessKey`; the tenant's own variables and Vault secrets, also a whole `${EUDIPLO_ACME__…}` in `info.json`, are refused here and go through a secret of the tenant ([outbound fields](../operate/secret-references.md#outbound-fields)). An [export](../reference/config-bundle-format.md#exported-secrets) writes a stored value as a new `Secret` document and names it. Or it names a [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field), `{ "secretRef": "<id>" }`, whose `uses` list that field and whose `destinations` the origin of `endpoint`: every push reads it, so a replaced value is used at the next push, and responses and exports show the `secretRef` as written. |
 | `publicBaseUrl` | Optional HTTPS URL under which the bucket's objects are public, for example a CDN or the bucket's website endpoint, so that `<publicBaseUrl>/<key>` serves an object. Setting or changing it through the API needs `tenant:admin`: it decides which server answers for the status of every new credential. While lists are served from the target, so does changing `endpoint` or `bucket`. See below. |
 
 ### What is pushed, and when
