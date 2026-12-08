@@ -37,6 +37,10 @@ interface ReceivedRequest {
 }
 
 /** Real sockets against local receivers; complements the mocked spec. */
+
+/** The secret reference `${vault:<path>}`, which is no template here. */
+const vaultReference = (path: string) => `\${vault:${path}}`;
+
 describe("WebhookService deliveries", () => {
     let main: Server;
     let other: Server;
@@ -151,7 +155,7 @@ describe("WebhookService deliveries", () => {
                 "tenant-1": {
                     bound: [
                         {
-                            ref: "${vault:kv/operator/shop#token}",
+                            ref: vaultReference("kv/operator/shop#token"),
                             fields: ["WebhookEndpoint:auth.config.value"],
                             destinations: [mainUrl],
                         },
@@ -205,7 +209,7 @@ describe("WebhookService deliveries", () => {
     }
 
     describe("API key as a secret reference", () => {
-        const reference = "${vault:kv/operator/shop#token}";
+        const reference = vaultReference("kv/operator/shop#token");
         const stored = (path: string) => ({
             ...webhook(path),
             auth: {
@@ -265,8 +269,9 @@ describe("WebhookService deliveries", () => {
         it("refuses a reference of the tenant's own, which needs a secret of the tenant", async () => {
             vault.values.set("kv/eudiplo/tenant-1/shop#token", "own");
             const target = stored("/claims");
-            target.auth.config.value =
-                "${vault:kv/eudiplo/tenant-1/shop#token}";
+            target.auth.config.value = vaultReference(
+                "kv/eudiplo/tenant-1/shop#token",
+            );
 
             await failure(send(target));
 
@@ -277,8 +282,9 @@ describe("WebhookService deliveries", () => {
         it("refuses a reference of another tenant", async () => {
             vault.values.set("kv/eudiplo/tenant-2/shop#token", "other");
             const target = stored("/claims");
-            target.auth.config.value =
-                "${vault:kv/eudiplo/tenant-2/shop#token}";
+            target.auth.config.value = vaultReference(
+                "kv/eudiplo/tenant-2/shop#token",
+            );
 
             await failure(send(target));
 
