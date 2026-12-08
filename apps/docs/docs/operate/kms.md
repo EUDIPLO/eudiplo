@@ -20,7 +20,9 @@ Every field of `kms.json` is listed in the [KMS config reference](../reference/k
 | `http`    | Your own remote signing service               | yes    | if `canImport` | yes | Custom key management                         |
 | `csc`     | A Cloud Signature Consortium (CSC v2) service | yes    | no     | no     | Qualified remote signing                             |
 
-Encryption keys for credential and response encryption always use the `db`
+The provider of an `access` key chain also signs the `ReaderAuth` of
+[ISO 18013-7 requests](../presentation/configure-verification.md#reader-authentication-iso-18013-7),
+one signing call per request. Encryption keys for credential and response encryption always use the `db`
 provider. Keys that cannot be imported must be created in the provider, so plan
 the provider before you create key chains.
 

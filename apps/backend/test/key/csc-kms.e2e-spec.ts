@@ -7,6 +7,8 @@ import { INestApplication } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
+import { DeviceRequest } from "@owf/mdoc";
+import { X509Certificate } from "@peculiar/x509";
 import { compactVerify, decodeProtectedHeader, importX509 } from "jose";
 import request from "supertest";
 import type { Repository } from "typeorm";
@@ -19,6 +21,9 @@ import type { CredentialConfiguration } from "../../src/issuer/configuration/cre
 import { SdjwtvcIssuerService } from "../../src/issuer/configuration/credentials/issuer/sdjwtvc-issuer/sdjwtvc-issuer.service.js";
 import type { SessionData } from "../../src/session/domain/session-data.js";
 import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.util.js";
+import { buildIsoMdocDcApiTranscript } from "../../src/verifier/iso18013/cbor-request.js";
+import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
+import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
 import { getToken } from "../utils.js";
 import { createSelfSignedCa, expectCertificateSignedBy } from "../utils-ec.js";
 import {
@@ -199,6 +204,107 @@ describe("Key Chain - CSC KMS adapter (e2e)", () => {
         // Signed by the CSC service with the key of the served certificate.
         await compactVerify(jwt, await importX509(leafPem, header.alg!));
     });
+
+    test.each([PROVIDER_ID, "db"])(
+        "ISO 18013-7 reader authentication signs through the %s provider of the access key chain",
+        async (kmsProvider) => {
+            const server = app.getHttpServer();
+            const auth = `Bearer ${authToken}`;
+            const origin = "https://reader.example";
+            const keyChain = await request(server)
+                .post("/key-chain")
+                .set("Authorization", auth)
+                .send({
+                    type: KeyChainType.Standalone,
+                    usageType: "access",
+                    kmsProvider,
+                    description: `${kmsProvider} reader auth`,
+                })
+                .expect(201);
+            const keyChainId: string = keyChain.body.id;
+            const keyRes = await request(server)
+                .get(`/key-chain/${keyChainId}`)
+                .set("Authorization", auth)
+                .expect(200);
+
+            const configId = `csc-reader-auth-${randomUUID()}`;
+            await request(server)
+                .post("/verifier/config")
+                .set("Authorization", auth)
+                .send({
+                    id: configId,
+                    description: "Reader authentication through CSC",
+                    dcql_query: {
+                        credentials: [
+                            {
+                                id: "mdl",
+                                format: "mso_mdoc",
+                                meta: {
+                                    doctype_value: "org.iso.18013.5.1.mDL",
+                                },
+                                claims: [
+                                    {
+                                        path: [
+                                            "org.iso.18013.5.1",
+                                            "age_over_18",
+                                        ],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                    allowUntrustedIssuers: true,
+                    readerAuth: true,
+                    accessKeyChainId: keyChainId,
+                    allowedOrigins: [origin],
+                })
+                .expect(201);
+
+            p256SignRequests.length = 0;
+            const offer = await request(server)
+                .post("/verifier/offer")
+                .set("Authorization", auth)
+                .send({
+                    response_type: ResponseType.ISO_18013_7,
+                    requestId: configId,
+                    expected_origin: origin,
+                })
+                .expect(201);
+
+            // One signHash for the ReaderAuth of this request, none for db.
+            expect(
+                p256SignRequests.filter((r) => r.endpoint === "signHash"),
+            ).toHaveLength(kmsProvider === PROVIDER_ID ? 1 : 0);
+
+            const { device_request, encryption_info } = offer.body.org_iso_mdoc;
+            const docRequest = DeviceRequest.decode(
+                Buffer.from(device_request, "base64url"),
+            ).docRequests[0];
+            const { sessionTranscript } = await buildIsoMdocDcApiTranscript(
+                encryption_info,
+                origin,
+            );
+            // What the wallet checks: signed by the key of the certificate.
+            await expect(
+                docRequest.readerAuth!.verify(
+                    {
+                        readerAuthentication: {
+                            sessionTranscript,
+                            itemsRequest: docRequest.itemsRequest,
+                        },
+                        trustedCertificates: [
+                            new Uint8Array(
+                                new X509Certificate(
+                                    keyRes.body.activeCertificate.pem,
+                                ).rawData,
+                            ),
+                        ],
+                    },
+                    mdocContext,
+                ),
+            ).resolves.not.toThrow();
+        },
+    );
 
     test("creates an ES384 key chain from a P-384 credential with SHA-384 OIDs", async () => {
         const providers = await request(app.getHttpServer())

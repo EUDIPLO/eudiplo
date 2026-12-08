@@ -14,6 +14,7 @@ import {
     DataItem,
     ProtectedHeaders,
     RegisteredCwtHeaderClaimKey,
+    type Sign1Context,
     UnprotectedHeaders,
 } from "@owf/cose";
 import {
@@ -116,18 +117,26 @@ export function buildDeviceRequestCbor(
  * a deterministic function of `encryptionInfo` + browser origin), so the reader
  * signature can be produced when the DeviceRequest is built.
  *
+ * The signature comes from `sign`, called once with the COSE_Sign1
+ * Sig_structure, so the private key never has to be in this process: the
+ * verifier passes the key chain's KMS provider here.
+ *
  * @param itemsRequest       the same ItemsRequest embedded in the DocRequest
  * @param sessionTranscript  DCAPIHandover transcript from {@link buildIsoMdocDcApiTranscript}
- * @param signingJwk         verifier Access private JWK (must include `d`)
+ * @param publicJwk          public JWK of the verifier's access key; `@owf/cose`
+ *                           checks that it fits `alg`
  * @param certificateChain   leaf-first DER certificate chain for `x5chain`
- * @param alg                signing algorithm of `signingJwk`
+ * @param alg                signing algorithm of the key
+ * @param sign               signs the Sig_structure and returns the raw
+ *                           COSE signature (r || s)
  */
 export async function buildReaderAuth(
     itemsRequest: ItemsRequest,
     sessionTranscript: SessionTranscript,
-    signingJwk: Record<string, unknown>,
+    publicJwk: Record<string, unknown>,
     certificateChain: Uint8Array[],
     alg: KmsSigningAlg,
+    sign: Sign1Context["sign"],
 ): Promise<ReaderAuth> {
     // ReaderAuthentication = ["ReaderAuthentication", SessionTranscript, ItemsRequestBytes].
     // `@owf/mdoc` declares but does not export the ReaderAuthentication model, so
@@ -163,11 +172,11 @@ export async function buildReaderAuth(
 
     await readerAuth.sign(
         {
-            signingKey: CoseKey.fromJwk(signingJwk),
+            signingKey: CoseKey.fromJwk(publicJwk),
             algorithm: SignatureAlgorithm[alg],
             detachedPayload,
         },
-        { sign: mdocContext.cose.sign1.sign },
+        { sign },
     );
 
     return readerAuth;
