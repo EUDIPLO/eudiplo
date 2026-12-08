@@ -23,9 +23,4 @@ export const CONFIG_VALIDATION_SCHEMA = Joi.object({
             defaultText:
                 "`assets/config` of the repository; the container image sets `/app/config/config`",
         }),
-    CONFIG_VARIABLE_STRICT: Joi.alternatives()
-        .try(Joi.string().valid("abort", "skip", "ignore"), Joi.boolean())
-        .default("skip")
-        .description("Strict mode for config import.")
-        .meta({ group: "config", order: 50 }),
 });
