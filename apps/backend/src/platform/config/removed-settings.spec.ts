@@ -69,6 +69,26 @@ describe("removed settings", () => {
         }
     });
 
+    it.each(["ignore", "false", "abort", "IGNORE", false])(
+        "refuses CONFIG_VARIABLE_STRICT=%s, a mode that no longer exists",
+        (value) => {
+            const error = removedSettingError({
+                CONFIG_VARIABLE_STRICT: value,
+            });
+            expect(error).toContain(
+                "CONFIG_VARIABLE_STRICT was removed in EUDIPLO 11.0",
+            );
+            expect(error).toContain("always fails its file");
+        },
+    );
+
+    it("accepts CONFIG_VARIABLE_STRICT empty, skip or true, which is what every file does now", () => {
+        for (const value of ["", "skip", "SKIP", "true", " true ", true])
+            expect(
+                removedSettingError({ CONFIG_VARIABLE_STRICT: value }),
+            ).toBeUndefined();
+    });
+
     it("accepts the setting unset or empty", () => {
         expect(removedSettingError({})).toBeUndefined();
         expect(

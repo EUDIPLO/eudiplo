@@ -18,16 +18,20 @@ const REMOVED_SETTINGS: Record<string, string> = {
         "KMS_TENANT_FILES is no setting of EUDIPLO 11.0; it existed only in development builds before the release. A tenant's own KMS providers can no longer name files of the backend's host: a pkcs11 provider or an http provider with mTLS authentication exists only in the global kms.json, the operator's KMS catalogue. Move each such provider into the global kms.json with the same id, list the tenants that may use it in its tenants, remove it from the tenant's KMS configuration, and unset KMS_TENANT_FILES.",
     KMS_TENANT_AWS_DEFAULT_CREDENTIALS:
         "KMS_TENANT_AWS_DEFAULT_CREDENTIALS is no setting of EUDIPLO 11.0; it existed only in development builds before the release. A tenant's own aws-kms provider needs accessKeyId and secretAccessKey; one that uses the AWS identity of the backend's environment exists only in the global kms.json, the operator's KMS catalogue. Move each such provider into the global kms.json with the same id, list the tenants that may use it in its tenants, remove it from the tenant's KMS configuration, and unset KMS_TENANT_AWS_DEFAULT_CREDENTIALS.",
+    CONFIG_VARIABLE_STRICT:
+        "CONFIG_VARIABLE_STRICT was removed in EUDIPLO 11.0. A ${VAR} placeholder without a default whose variable is unset now always fails its file, as with the former default skip: the import of that tenant fails and the log names every such placeholder, while other tenants continue. ignore (or false), which only logged a warning and kept the placeholder as text, and abort no longer exist. Set the variables the files name, or give the placeholders a default (${VAR:default}), and unset CONFIG_VARIABLE_STRICT.",
     SECRET_POLICY_FILE:
         "SECRET_POLICY_FILE is no setting of EUDIPLO 11.0; it existed only in development builds before the release. EUDIPLO reads the secret policy from secret-policy.json in CONFIG_FOLDER, next to the global kms.json, if that file exists. Move the policy file there and unset SECRET_POLICY_FILE; to run without a policy, remove secret-policy.json from CONFIG_FOLDER.",
 };
 
 /**
  * Values of a removed setting that granted nothing either, besides an empty
- * one: a removed switch set to off.
+ * one: a removed switch set to off, or a mode that is now the only one.
  */
 const GRANTED_NOTHING: Record<string, readonly string[]> = {
     KMS_TENANT_AWS_DEFAULT_CREDENTIALS: ["false"],
+    // The former default and its boolean form: what every file does now.
+    CONFIG_VARIABLE_STRICT: ["skip", "true"],
 };
 
 /**

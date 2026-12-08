@@ -836,7 +836,8 @@ export class ConfigBundleService {
                 secretFields.spec as typeof result.document.spec;
             // A document is a file: its values are read here, and no variable
             // of the backend with them. In a folder bundle the loader has
-            // filled in the placeholders it could.
+            // filled in every placeholder, or failed the file; a placeholder
+            // left here comes from a bundle sent in a request.
             const placeholders = readDocumentFile(result.document);
             // A private key that is a reference is read once, here and on
             // apply, and checked and compared as the key it reads.
@@ -3895,8 +3896,9 @@ export class ConfigBundleService {
                     resource,
                 });
             } else if (fromRequest && !kms) {
-                // Stored as text, as before. A folder file is not warned
-                // about: its loader has reported what it could not fill in.
+                // Stored as text, as before. A folder file never gets here
+                // with a placeholder: its loader fails a file for an unset
+                // variable.
                 // KmsTenantConfigService resolves those of a KMS
                 // configuration when it loads the tenant's file.
                 issues.push({

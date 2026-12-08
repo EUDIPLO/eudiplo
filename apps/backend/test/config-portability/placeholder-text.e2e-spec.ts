@@ -36,7 +36,6 @@ describe("placeholder text in configuration stored through the API", () => {
     const before = {
         CONFIG_FOLDER: process.env.CONFIG_FOLDER,
         CONFIG_IMPORT_MODE: process.env.CONFIG_IMPORT_MODE,
-        CONFIG_VARIABLE_STRICT: process.env.CONFIG_VARIABLE_STRICT,
         [UNSET]: process.env[UNSET],
         FOLDER: process.env.FOLDER,
         EUDIPLO_PLACEHOLDER_TEXT__API_KEY:
@@ -82,6 +81,7 @@ describe("placeholder text in configuration stored through the API", () => {
         );
         mkdirSync(folder, { recursive: true });
         writeFileSync(join(folder, `${id}.json`), JSON.stringify(document));
+        return join(folder, `${id}.json`);
     };
 
     beforeAll(async () => {
@@ -94,9 +94,6 @@ describe("placeholder text in configuration stored through the API", () => {
         // name, as may the unset variable: text stored through the API must
         // still never resolve it.
         process.env.EUDIPLO_PLACEHOLDER_TEXT__API_KEY = SECRET;
-        // A folder file may leave a placeholder unresolved, which the plan
-        // then reports. The mode is read when the module is compiled.
-        process.env.CONFIG_VARIABLE_STRICT = "ignore";
         delete process.env[UNSET];
 
         const { AppModule } = await import("../../src/app.module.js");
@@ -600,58 +597,44 @@ describe("placeholder text in configuration stored through the API", () => {
         },
     );
 
-    it("plans a folder file with an unresolved placeholder under CONFIG_VARIABLE_STRICT=ignore", async () => {
-        await request(http())
-            .post("/issuer/webhook-endpoints")
-            .set("Authorization", authorization)
-            .send(webhook({ id: "unset-name" }))
-            .expect(201);
-        const named = await exportedDocument("unset-name");
-        named.spec.name = `\${${UNSET}}`;
-        writeFolderFile("unset-name", named);
-
-        const namePlan = await request(http())
-            .post(
-                "/config-bundles/resources/WebhookEndpoint/unset-name/reattach/plan",
-            )
-            .set("Authorization", authorization)
-            .expect(201);
-        expect(namePlan.body.applicable).toBe(false);
-        expect(namePlan.body.items[0].issues).toEqual([
-            expect.objectContaining({
-                code: "SECRET_REQUIRED",
-                path: "/spec/name",
-            }),
-        ]);
-
-        // Inside a longer value, the placeholder of a folder file is stored
-        // as text: the loader has reported it, so the plan does not.
-        await request(http())
-            .post("/issuer/webhook-endpoints")
-            .set("Authorization", authorization)
-            .send(webhook({ id: "unset-url" }))
-            .expect(201);
-        const linked = await exportedDocument("unset-url");
-        const url = `https://hooks.example.com/?k=\${${UNSET}}`;
-        linked.spec.url = url;
-        writeFolderFile("unset-url", linked);
-
-        const urlPlan = await request(http())
-            .post(
-                "/config-bundles/resources/WebhookEndpoint/unset-url/reattach/plan",
-            )
-            .set("Authorization", authorization)
-            .expect(201);
-        expect(urlPlan.body.applicable).toBe(true);
-        expect(urlPlan.body.items[0].issues).toEqual([]);
-        await request(http())
-            .post(
-                "/config-bundles/resources/WebhookEndpoint/unset-url/reattach",
-            )
-            .query({ planFingerprint: urlPlan.body.planFingerprint })
-            .set("Authorization", authorization)
-            .expect(201);
-        expect((await stored("unset-url")).url).toBe(url);
+    it("refuses a folder file with a placeholder whose variable is unset, whole or inside a value", async () => {
+        for (const [id, change] of [
+            [
+                "unset-name",
+                (spec: Record<string, unknown>) => {
+                    spec.name = `\${${UNSET}}`;
+                },
+            ],
+            [
+                "unset-url",
+                (spec: Record<string, unknown>) => {
+                    spec.url = `https://hooks.example.com/?k=\${${UNSET}}`;
+                },
+            ],
+        ] as const) {
+            await request(http())
+                .post("/issuer/webhook-endpoints")
+                .set("Authorization", authorization)
+                .send(webhook({ id }))
+                .expect(201);
+            const document = await exportedDocument(id);
+            change(document.spec);
+            const file = writeFolderFile(id, document);
+            try {
+                const plan = await request(http())
+                    .post(
+                        `/config-bundles/resources/WebhookEndpoint/${id}/reattach/plan`,
+                    )
+                    .set("Authorization", authorization)
+                    .expect(400);
+                expect(JSON.stringify(plan.body)).toContain(
+                    `Unresolved placeholder \${${UNSET}}`,
+                );
+            } finally {
+                // A folder file that cannot be read fails every reattach.
+                rmSync(file);
+            }
+        }
     });
 
     it("validates the values of a file, not their escaped form, so a value at maxLength holding ${ re-imports from its export", async () => {

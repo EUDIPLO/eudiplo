@@ -18,11 +18,7 @@ import { ConfigImportModeService } from "../../src/platform/config-import/config
 import { ConfigMigrationService } from "../../src/platform/config-portability/config-migration.service.js";
 import { ConfigResourceRegistry } from "../../src/platform/config-portability/config-resource.registry.js";
 
-function createConfigServiceStub(
-    configFolder: string,
-    importMode = "create",
-    strict = "ignore",
-) {
+function createConfigServiceStub(configFolder: string, importMode = "create") {
     return {
         getOrThrow: (key: string) => {
             if (key === "CONFIG_FOLDER") {
@@ -33,9 +29,6 @@ function createConfigServiceStub(
         get: (key: string) => {
             if (key === "CONFIG_IMPORT_MODE") {
                 return importMode;
-            }
-            if (key === "CONFIG_VARIABLE_STRICT") {
-                return strict;
             }
             return undefined;
         },
@@ -248,8 +241,8 @@ describe("ConfigImportService", () => {
     });
 
     describe("with the migration service", () => {
-        const importer = (strict = "ignore") => {
-            const config = createConfigServiceStub(tmpRoot, "create", strict);
+        const importer = () => {
+            const config = createConfigServiceStub(tmpRoot, "create");
             const registry = new ConfigResourceRegistry();
             return new ConfigImportService(
                 config,
@@ -306,26 +299,6 @@ describe("ConfigImportService", () => {
                     /Failed to import client config bare\.json .*: clients\/bare\.json: The file holds only the Client content, without the document envelope .*eudiplo config upgrade/,
                 ),
             );
-        });
-
-        it("aborts on a bare client file with CONFIG_VARIABLE_STRICT=abort", async () => {
-            // Only the bare file: the order of the files is the file system's.
-            writeClients(false);
-            vi.spyOn(Logger.prototype, "error").mockImplementation(
-                () => undefined,
-            );
-            const processItem = vi.fn();
-
-            await expect(
-                importer("abort").importConfigsForTenant(
-                    "tenant-a",
-                    options(processItem),
-                ),
-            ).rejects.toMatchObject({
-                file: "clients/bare.json",
-                issue: expect.objectContaining({ code: "BARE_CONFIG_FILE" }),
-            });
-            expect(processItem).not.toHaveBeenCalled();
         });
     });
 });

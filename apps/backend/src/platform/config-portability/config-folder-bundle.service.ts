@@ -394,8 +394,8 @@ export class ConfigFolderBundleService {
                       findKmsIdentifierPlaceholderIssues(config),
                   )
                 : [];
-        // Filled in, but still a file: the plan reads the escaped form and
-        // tells a placeholder left unresolved from stored text.
+        // Filled in, but still a file: the plan reads the escaped form as
+        // stored text. An unset variable fails the file here.
         let resolvedPayload: Record<string, unknown>;
         try {
             resolvedPayload = this.configImportService.replacePlaceholders(
