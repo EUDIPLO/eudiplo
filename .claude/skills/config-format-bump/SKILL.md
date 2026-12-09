@@ -33,7 +33,7 @@ git ls-tree -r --name-only origin/main schemas/v<N>/ | grep <Kind>
 1. Backend schema/DTO change; increment `version` in `CONFIG_FORMATS` (`packages/eudiplo-config-format/src/config-format.ts`).
 2. Exactly one step in `CONFIG_MIGRATIONS`. When every old file is a valid new file, it is a no-op step (for example `key-chain-v2-type`). Lossy changes return `warning` issues; changes needing a decision return `required-input`. `presentationConfigV1ToV2` is the reference.
 3. Bare files without `$schema` (key chain files, `kms.json`, `registrar.json`, `info.json`): if the new field or value tells the versions apart, extend `bareFileVersion()` in the same module. The backend (`detectLegacyVersion`) and the CLI (`wrapBare`) both use it.
-4. Stored data changes need a database migration in `apps/backend/src/database/migrations`. Take a timestamp newer than the newest one on `origin/main` (renumber after merging main if someone took yours). Use `json`, not `jsonb`, where the entity uses `json`, or the drift check in `apps/backend/test/migrations.e2e-spec.ts` fails.
+4. Stored data changes need a database migration in `apps/backend/src/database/migrations`. Take a timestamp newer than the newest one on `origin/main` (renumber after merging main if someone took yours). Use `json`, not `jsonb`, where the entity uses `json`, or the drift check in `apps/backend/test/migrations/` fails.
 5. Regenerate, then snapshot and sync:
 
    ```bash

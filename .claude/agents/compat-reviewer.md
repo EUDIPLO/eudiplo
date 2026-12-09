@@ -64,7 +64,7 @@ For every change you classify as breaking, and for every migration the diff cont
 
 Database migrations (`apps/backend/src/database/migrations/`)
 - Works on SQLite and PostgreSQL; uses `queryRunner.getTable()` / `findColumnByName()` so it is idempotent; implements `down()` where possible; column types match the entity (watch `timestamp` vs `timestamptz`).
-- Exported from `apps/backend/src/database/migrations/index.ts`; data changes have a `*-migration.spec.ts`; `apps/backend/test/migrations.e2e-spec.ts` still covers the chain.
+- Exported from `apps/backend/src/database/migrations/index.ts`; data changes have a `*-migration.spec.ts`; the specs in `apps/backend/test/migrations/` still cover the chain.
 - A released migration file (present on `origin/main`) is not modified. Migrations that shipped in a release are immutable; a correction is a new migration.
 
 Configuration file formats (`packages/eudiplo-config-format/src/config-format.ts`)

@@ -1,0 +1,1015 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DataSource } from "typeorm";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { AddKeyUsageEntity1743000000000 } from "../../src/database/migrations/1743000000000-AddKeyUsageEntity.js";
+import { FlattenKeyUsageType1746000000000 } from "../../src/database/migrations/1746000000000-FlattenKeyUsageType.js";
+import { MigrateKeysToKeyChain1747000000000 } from "../../src/database/migrations/1747000000000-MigrateKeysToKeyChain.js";
+import { AddDefaultAccessKeyChainIdToTenant1785600000000 } from "../../src/database/migrations/1785600000000-AddDefaultAccessKeyChainIdToTenant.js";
+import { MoveDefaultAccessKeyChainIntoDefaultKeyChains1785800000000 } from "../../src/database/migrations/1785800000000-MoveDefaultAccessKeyChainIntoDefaultKeyChains.js";
+import { describeWithContainers } from "../container-runtime.js";
+import {
+    createPostgresDatabase,
+    type PostgresDatabase,
+    useSharedPostgres,
+} from "./postgres.js";
+
+// All PostgreSQL suites of this file share one container (./postgres.ts).
+useSharedPostgres();
+
+describe("Migration tests: keys", () => {
+    describe("AddKeyUsageEntity1743000000000", () => {
+        /**
+         * Creates the v3.1.2 schema structure needed before this migration runs.
+         * This includes key_entity, cert_entity, and cert_usage_entity tables.
+         */
+        async function createOldSchema(dataSource: DataSource): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+
+            // Create tenant_entity (required for foreign keys)
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "tenant_entity" (
+                    "id" varchar PRIMARY KEY NOT NULL,
+                    "name" varchar NOT NULL
+                )
+            `);
+
+            // Create key_entity (v3.1.2 schema - before usageType column was added)
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "key" text,
+                    "description" varchar,
+                    "kmsProvider" varchar,
+                    "externalKeyId" varchar,
+                    "createdAt" datetime DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" datetime DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            // Create cert_entity
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "cert_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "keyId" varchar,
+                    "crt" text,
+                    "description" varchar,
+                    "createdAt" datetime DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            // Create cert_usage_entity (the source table for migration)
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "cert_usage_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "certId" varchar NOT NULL,
+                    "usage" varchar NOT NULL,
+                    PRIMARY KEY ("tenantId", "certId", "usage")
+                )
+            `);
+
+            await queryRunner.release();
+        }
+
+        /**
+         * Creates the v3.1.2 schema for PostgreSQL (uses different datetime type).
+         */
+        async function createOldSchemaPostgres(
+            dataSource: DataSource,
+        ): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "tenant_entity" (
+                    "id" varchar PRIMARY KEY NOT NULL,
+                    "name" varchar NOT NULL
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "key" text,
+                    "description" varchar,
+                    "kmsProvider" varchar,
+                    "externalKeyId" varchar,
+                    "createdAt" timestamp DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" timestamp DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "cert_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "keyId" varchar,
+                    "crt" text,
+                    "description" varchar,
+                    "createdAt" timestamp DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "cert_usage_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "certId" varchar NOT NULL,
+                    "usage" varchar NOT NULL,
+                    PRIMARY KEY ("tenantId", "certId", "usage")
+                )
+            `);
+
+            await queryRunner.release();
+        }
+
+        /**
+         * Inserts test data that simulates a v3.1.2 database state.
+         */
+        async function insertTestData(dataSource: DataSource): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+
+            // Insert tenant
+            await queryRunner.query(`
+                INSERT INTO "tenant_entity" ("id", "name") VALUES ('test-tenant', 'Test Tenant')
+            `);
+
+            // Insert keys
+            await queryRunner.query(`
+                INSERT INTO "key_entity" ("tenantId", "id", "key", "description")
+                VALUES 
+                    ('test-tenant', 'key-1', 'dummy-key-1', 'Test Key 1'),
+                    ('test-tenant', 'key-2', 'dummy-key-2', 'Test Key 2')
+            `);
+
+            // Insert certificates linked to keys
+            await queryRunner.query(`
+                INSERT INTO "cert_entity" ("tenantId", "id", "keyId", "crt", "description")
+                VALUES 
+                    ('test-tenant', 'cert-1', 'key-1', 'dummy-cert-1', 'Test Cert 1'),
+                    ('test-tenant', 'cert-2', 'key-2', 'dummy-cert-2', 'Test Cert 2'),
+                    ('test-tenant', 'cert-3', NULL, 'orphan-cert', 'Orphan Cert without key')
+            `);
+
+            // Insert usage entries (the data that will be migrated)
+            await queryRunner.query(`
+                INSERT INTO "cert_usage_entity" ("tenantId", "certId", "usage")
+                VALUES 
+                    ('test-tenant', 'cert-1', 'issuance'),
+                    ('test-tenant', 'cert-1', 'attestation'),
+                    ('test-tenant', 'cert-2', 'issuance'),
+                    ('test-tenant', 'cert-3', 'signing')
+            `);
+
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                // Create a temp directory for the SQLite database
+                tmpDir = mkdtempSync(join(tmpdir(), "eudiplo-migration-test-"));
+
+                dataSource = new DataSource({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createOldSchema(dataSource);
+                await insertTestData(dataSource);
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) {
+                    rmSync(tmpDir, { recursive: true, force: true });
+                }
+            });
+
+            test("migrates cert_usage_entity data to key_usage_entity", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify key_usage_entity was created and populated
+                const keyUsages = await queryRunner.query(`
+                    SELECT * FROM "key_usage_entity" ORDER BY "keyId", "usage"
+                `);
+
+                expect(keyUsages).toHaveLength(3); // 3 usages for certs with keyId (cert-3 has no keyId)
+
+                // Verify specific entries
+                const key1Usages = keyUsages.filter(
+                    (u: { keyId: string }) => u.keyId === "key-1",
+                );
+                expect(key1Usages).toHaveLength(2);
+                expect(
+                    key1Usages.map((u: { usage: string }) => u.usage).sort(),
+                ).toEqual(["attestation", "issuance"]);
+
+                const key2Usages = keyUsages.filter(
+                    (u: { keyId: string }) => u.keyId === "key-2",
+                );
+                expect(key2Usages).toHaveLength(1);
+                expect(key2Usages[0].usage).toBe("issuance");
+
+                await queryRunner.release();
+            });
+
+            test("migration is idempotent (can run twice)", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Running migration again should not fail
+                await expect(migration.up(queryRunner)).resolves.not.toThrow();
+
+                // Data should remain the same
+                const keyUsages = await queryRunner.query(`
+                    SELECT * FROM "key_usage_entity"
+                `);
+                expect(keyUsages).toHaveLength(3);
+
+                await queryRunner.release();
+            });
+
+            test("down migration removes the table", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run down migration
+                await migration.down(queryRunner);
+
+                // Verify table was dropped
+                const tables = await queryRunner.query(`
+                    SELECT name FROM sqlite_master WHERE type='table' AND name='key_usage_entity'
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let postgresContainer: PostgresDatabase;
+
+            beforeAll(async () => {
+                postgresContainer = await createPostgresDatabase();
+
+                dataSource = new DataSource({
+                    type: "postgres",
+                    host: postgresContainer.getHost(),
+                    port: postgresContainer.getMappedPort(5432),
+                    username: postgresContainer.getUsername(),
+                    password: postgresContainer.getPassword(),
+                    database: postgresContainer.getDatabase(),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createOldSchemaPostgres(dataSource);
+                await insertTestData(dataSource);
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("migrates cert_usage_entity data to key_usage_entity", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify key_usage_entity was created and populated
+                const keyUsages = await queryRunner.query(`
+                    SELECT * FROM "key_usage_entity" ORDER BY "keyId", "usage"
+                `);
+
+                expect(keyUsages).toHaveLength(3);
+
+                // Verify specific entries
+                const key1Usages = keyUsages.filter(
+                    (u: { keyId: string }) => u.keyId === "key-1",
+                );
+                expect(key1Usages).toHaveLength(2);
+                expect(
+                    key1Usages.map((u: { usage: string }) => u.usage).sort(),
+                ).toEqual(["attestation", "issuance"]);
+
+                const key2Usages = keyUsages.filter(
+                    (u: { keyId: string }) => u.keyId === "key-2",
+                );
+                expect(key2Usages).toHaveLength(1);
+                expect(key2Usages[0].usage).toBe("issuance");
+
+                await queryRunner.release();
+            });
+
+            test("migration is idempotent (can run twice)", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Running migration again should not fail
+                await expect(migration.up(queryRunner)).resolves.not.toThrow();
+
+                // Data should remain the same
+                const keyUsages = await queryRunner.query(`
+                    SELECT * FROM "key_usage_entity"
+                `);
+                expect(keyUsages).toHaveLength(3);
+
+                await queryRunner.release();
+            });
+
+            test("down migration removes the table", async () => {
+                const migration = new AddKeyUsageEntity1743000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run down migration
+                await migration.down(queryRunner);
+
+                // Verify table was dropped
+                const tables = await queryRunner.query(`
+                    SELECT tablename FROM pg_tables WHERE tablename = 'key_usage_entity'
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+        });
+    });
+
+    describe("FlattenKeyUsageType1746000000000", () => {
+        /**
+         * Creates the schema state AFTER AddKeyUsageEntity migration ran.
+         * This means key_entity exists with key_usage_entity table.
+         */
+        async function createSchemaAfterKeyUsageMigration(
+            dataSource: DataSource,
+            dbType: "sqlite" | "postgres",
+        ): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+            const timestampType =
+                dbType === "sqlite" ? "datetime" : "timestamp";
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "tenant_entity" (
+                    "id" varchar PRIMARY KEY NOT NULL,
+                    "name" varchar NOT NULL
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "key" text,
+                    "description" varchar,
+                    "kmsProvider" varchar,
+                    "externalKeyId" varchar,
+                    "createdAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_usage_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "keyId" varchar NOT NULL,
+                    "usage" varchar NOT NULL,
+                    PRIMARY KEY ("tenantId", "keyId", "usage")
+                )
+            `);
+
+            await queryRunner.release();
+        }
+
+        async function insertTestDataForFlatten(
+            dataSource: DataSource,
+        ): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+
+            await queryRunner.query(`
+                INSERT INTO "tenant_entity" ("id", "name") VALUES ('test-tenant', 'Test Tenant')
+            `);
+
+            await queryRunner.query(`
+                INSERT INTO "key_entity" ("tenantId", "id", "key", "description")
+                VALUES 
+                    ('test-tenant', 'key-1', 'dummy-key-1', 'Key with issuance usage'),
+                    ('test-tenant', 'key-2', 'dummy-key-2', 'Key with attestation usage'),
+                    ('test-tenant', 'key-3', 'dummy-key-3', 'Root CA key without usage')
+            `);
+
+            // key_usage_entity with usages (key-3 has no usage - it's a CA key)
+            await queryRunner.query(`
+                INSERT INTO "key_usage_entity" ("tenantId", "keyId", "usage")
+                VALUES 
+                    ('test-tenant', 'key-1', 'issuance'),
+                    ('test-tenant', 'key-2', 'attestation')
+            `);
+
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(
+                    join(tmpdir(), "eudiplo-migration-flatten-test-"),
+                );
+
+                dataSource = new DataSource({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createSchemaAfterKeyUsageMigration(dataSource, "sqlite");
+                await insertTestDataForFlatten(dataSource);
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) {
+                    rmSync(tmpDir, { recursive: true, force: true });
+                }
+            });
+
+            test("flattens key_usage_entity into key_entity.usageType", async () => {
+                const migration = new FlattenKeyUsageType1746000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify usageType column was added and populated
+                const keys = await queryRunner.query(`
+                    SELECT "id", "usageType" FROM "key_entity" ORDER BY "id"
+                `);
+
+                expect(keys).toHaveLength(3);
+                expect(keys[0]).toEqual({ id: "key-1", usageType: "issuance" });
+                expect(keys[1]).toEqual({
+                    id: "key-2",
+                    usageType: "attestation",
+                });
+                expect(keys[2]).toEqual({ id: "key-3", usageType: null }); // CA key has no usage
+
+                // Verify key_usage_entity was dropped
+                const tables = await queryRunner.query(`
+                    SELECT name FROM sqlite_master WHERE type='table' AND name='key_usage_entity'
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+
+            test("migration is idempotent", async () => {
+                const migration = new FlattenKeyUsageType1746000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Running again should not fail (usageType column already exists)
+                await expect(migration.up(queryRunner)).resolves.not.toThrow();
+
+                await queryRunner.release();
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let postgresContainer: PostgresDatabase;
+
+            beforeAll(async () => {
+                postgresContainer = await createPostgresDatabase();
+
+                dataSource = new DataSource({
+                    type: "postgres",
+                    host: postgresContainer.getHost(),
+                    port: postgresContainer.getMappedPort(5432),
+                    username: postgresContainer.getUsername(),
+                    password: postgresContainer.getPassword(),
+                    database: postgresContainer.getDatabase(),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createSchemaAfterKeyUsageMigration(
+                    dataSource,
+                    "postgres",
+                );
+                await insertTestDataForFlatten(dataSource);
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("flattens key_usage_entity into key_entity.usageType", async () => {
+                const migration = new FlattenKeyUsageType1746000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify usageType column was added and populated
+                const keys = await queryRunner.query(`
+                    SELECT "id", "usageType" FROM "key_entity" ORDER BY "id"
+                `);
+
+                expect(keys).toHaveLength(3);
+                expect(keys[0]).toEqual({ id: "key-1", usageType: "issuance" });
+                expect(keys[1]).toEqual({
+                    id: "key-2",
+                    usageType: "attestation",
+                });
+                expect(keys[2]).toEqual({ id: "key-3", usageType: null });
+
+                // Verify key_usage_entity was dropped
+                const tables = await queryRunner.query(`
+                    SELECT tablename FROM pg_tables WHERE tablename = 'key_usage_entity'
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+
+            test("migration is idempotent", async () => {
+                const migration = new FlattenKeyUsageType1746000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                await expect(migration.up(queryRunner)).resolves.not.toThrow();
+
+                await queryRunner.release();
+            });
+        });
+    });
+
+    describe("MigrateKeysToKeyChain1747000000000", () => {
+        /**
+         * Creates the schema state AFTER FlattenKeyUsageType migration.
+         * key_entity has usageType column, and we need key_chain table.
+         */
+        async function createSchemaForKeyChainMigration(
+            dataSource: DataSource,
+            dbType: "sqlite" | "postgres",
+        ): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+            const timestampType =
+                dbType === "sqlite" ? "datetime" : "timestamp";
+            const boolType = dbType === "sqlite" ? "integer" : "boolean";
+            const boolDefault = dbType === "sqlite" ? "0" : "false";
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "tenant_entity" (
+                    "id" varchar PRIMARY KEY NOT NULL,
+                    "name" varchar NOT NULL
+                )
+            `);
+
+            // key_entity with usageType (after FlattenKeyUsageType migration)
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "key" text,
+                    "description" varchar,
+                    "usageType" varchar,
+                    "usage" varchar,
+                    "kmsProvider" varchar,
+                    "externalKeyId" varchar,
+                    "signingCaKeyId" varchar,
+                    "rotationEnabled" ${boolType} DEFAULT ${boolDefault},
+                    "rotationIntervalDays" integer,
+                    "certValidityDays" integer,
+                    "lastRotatedAt" ${timestampType},
+                    "createdAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "cert_entity" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "keyId" varchar,
+                    "crt" text,
+                    "description" varchar,
+                    "signingCaKeyId" varchar,
+                    "createdAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            // The new key_chain table (target of migration)
+            await queryRunner.query(`
+                CREATE TABLE IF NOT EXISTS "key_chain" (
+                    "tenantId" varchar NOT NULL,
+                    "id" varchar NOT NULL,
+                    "description" varchar,
+                    "usageType" varchar,
+                    "usage" varchar,
+                    "kmsProvider" varchar,
+                    "externalKeyId" varchar,
+                    "rootKey" text,
+                    "rootCertificate" text,
+                    "activeKey" text,
+                    "activeCertificate" text,
+                    "rotationEnabled" ${boolType} DEFAULT ${boolDefault},
+                    "rotationIntervalDays" integer,
+                    "certValidityDays" integer,
+                    "lastRotatedAt" ${timestampType},
+                    "previousKey" text,
+                    "previousCertificate" text,
+                    "previousKeyExpiry" ${timestampType},
+                    "createdAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    "updatedAt" ${timestampType} DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY ("tenantId", "id")
+                )
+            `);
+
+            await queryRunner.release();
+        }
+
+        async function insertTestDataForKeyChain(
+            dataSource: DataSource,
+        ): Promise<void> {
+            const queryRunner = dataSource.createQueryRunner();
+
+            await queryRunner.query(`
+                INSERT INTO "tenant_entity" ("id", "name") VALUES ('test-tenant', 'Test Tenant')
+            `);
+
+            // Root CA key (no usageType, will be skipped but used as reference)
+            await queryRunner.query(`
+                INSERT INTO "key_entity" ("tenantId", "id", "key", "description", "usageType", "usage", "kmsProvider")
+                VALUES ('test-tenant', 'root-ca', 'root-ca-private-key', 'Root CA', NULL, 'sign', 'db')
+            `);
+
+            // Signing key (with CA)
+            await queryRunner.query(`
+                INSERT INTO "key_entity" ("tenantId", "id", "key", "description", "usageType", "usage", "kmsProvider", "signingCaKeyId")
+                VALUES ('test-tenant', 'signing-key', 'signing-private-key', 'Signing Key', 'attestation', 'sign', 'db', 'root-ca')
+            `);
+
+            // Issuance key (self-signed, no CA)
+            await queryRunner.query(`
+                INSERT INTO "key_entity" ("tenantId", "id", "key", "description", "usageType", "usage", "kmsProvider")
+                VALUES ('test-tenant', 'issuance-key', 'issuance-private-key', 'Issuance Key', 'issuance', 'sign', 'db')
+            `);
+
+            // Certificates
+            await queryRunner.query(`
+                INSERT INTO "cert_entity" ("tenantId", "id", "keyId", "crt", "description")
+                VALUES 
+                    ('test-tenant', 'root-ca-cert', 'root-ca', '["-----BEGIN CERTIFICATE-----\\nROOTCA\\n-----END CERTIFICATE-----"]', 'Root CA Cert'),
+                    ('test-tenant', 'signing-cert', 'signing-key', '["-----BEGIN CERTIFICATE-----\\nSIGNING\\n-----END CERTIFICATE-----"]', 'Signing Cert'),
+                    ('test-tenant', 'issuance-cert', 'issuance-key', '-----BEGIN CERTIFICATE-----\\nISSUANCE\\n-----END CERTIFICATE-----', 'Issuance Cert')
+            `);
+
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(
+                    join(tmpdir(), "eudiplo-migration-keychain-test-"),
+                );
+
+                dataSource = new DataSource({
+                    type: "better-sqlite3",
+                    database: join(tmpDir, "test.db"),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createSchemaForKeyChainMigration(dataSource, "sqlite");
+                await insertTestDataForKeyChain(dataSource);
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) {
+                    rmSync(tmpDir, { recursive: true, force: true });
+                }
+            });
+
+            test("migrates keys with usageType to key_chain", async () => {
+                const migration = new MigrateKeysToKeyChain1747000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify key_chain was populated (only keys with usageType)
+                const keyChains = await queryRunner.query(`
+                    SELECT "id", "usageType", "activeKey", "activeCertificate", "rootKey", "rootCertificate"
+                    FROM "key_chain"
+                    ORDER BY "id"
+                `);
+
+                expect(keyChains).toHaveLength(2); // signing-key and issuance-key (root-ca has no usageType)
+
+                // Verify issuance key (self-signed, no CA)
+                const issuanceKey = keyChains.find(
+                    (k: { id: string }) => k.id === "issuance-key",
+                );
+                expect(issuanceKey).toBeDefined();
+                expect(issuanceKey.usageType).toBe("issuance");
+                expect(issuanceKey.activeKey).toBe("issuance-private-key");
+                expect(issuanceKey.activeCertificate).toContain("ISSUANCE");
+                expect(issuanceKey.rootKey).toBeNull();
+
+                // Verify signing key (with CA)
+                const signingKey = keyChains.find(
+                    (k: { id: string }) => k.id === "signing-key",
+                );
+                expect(signingKey).toBeDefined();
+                expect(signingKey.usageType).toBe("attestation");
+                expect(signingKey.activeKey).toBe("signing-private-key");
+                expect(signingKey.rootKey).toBe("root-ca-private-key");
+                expect(signingKey.rootCertificate).toContain("ROOTCA");
+
+                // Verify legacy tables were dropped
+                const tables = await queryRunner.query(`
+                    SELECT name FROM sqlite_master WHERE type='table' AND name IN ('key_entity', 'cert_entity')
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let postgresContainer: PostgresDatabase;
+
+            beforeAll(async () => {
+                postgresContainer = await createPostgresDatabase();
+
+                dataSource = new DataSource({
+                    type: "postgres",
+                    host: postgresContainer.getHost(),
+                    port: postgresContainer.getMappedPort(5432),
+                    username: postgresContainer.getUsername(),
+                    password: postgresContainer.getPassword(),
+                    database: postgresContainer.getDatabase(),
+                    synchronize: false,
+                    logging: false,
+                });
+
+                await dataSource.initialize();
+                await createSchemaForKeyChainMigration(dataSource, "postgres");
+                await insertTestDataForKeyChain(dataSource);
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("migrates keys with usageType to key_chain", async () => {
+                const migration = new MigrateKeysToKeyChain1747000000000();
+                const queryRunner = dataSource.createQueryRunner();
+
+                // Run the migration
+                await migration.up(queryRunner);
+
+                // Verify key_chain was populated
+                const keyChains = await queryRunner.query(`
+                    SELECT "id", "usageType", "activeKey", "activeCertificate", "rootKey", "rootCertificate"
+                    FROM "key_chain"
+                    ORDER BY "id"
+                `);
+
+                expect(keyChains).toHaveLength(2);
+
+                // Verify issuance key
+                const issuanceKey = keyChains.find(
+                    (k: { id: string }) => k.id === "issuance-key",
+                );
+                expect(issuanceKey).toBeDefined();
+                expect(issuanceKey.usageType).toBe("issuance");
+
+                // Verify signing key
+                const signingKey = keyChains.find(
+                    (k: { id: string }) => k.id === "signing-key",
+                );
+                expect(signingKey).toBeDefined();
+                expect(signingKey.usageType).toBe("attestation");
+                expect(signingKey.rootKey).toBe("root-ca-private-key");
+
+                // Verify legacy tables were dropped
+                const tables = await queryRunner.query(`
+                    SELECT tablename FROM pg_tables WHERE tablename IN ('key_entity', 'cert_entity')
+                `);
+                expect(tables).toHaveLength(0);
+
+                await queryRunner.release();
+            });
+        });
+    });
+
+    describe("AddDefaultAccessKeyChainIdToTenant1785600000000 and MoveDefaultAccessKeyChainIntoDefaultKeyChains1785800000000", () => {
+        const add = new AddDefaultAccessKeyChainIdToTenant1785600000000();
+        const move =
+            new MoveDefaultAccessKeyChainIntoDefaultKeyChains1785800000000();
+        const table = "tenant_entity";
+        const legacy = "defaultAccessKeyChainId";
+        const map = "defaultKeyChains";
+
+        /** Tenant schema from the entities, then both migrations undone. */
+        async function tenantSchemaBefore(
+            options:
+                | { type: "better-sqlite3"; database: string }
+                | { type: "postgres"; url: string },
+        ): Promise<{
+            dataSource: DataSource;
+            driftAfterSynchronize: string[];
+        }> {
+            const [
+                { Session },
+                { SessionLogEntry },
+                { TenantEntity },
+                { ClientEntity },
+            ] = await Promise.all([
+                import("../../src/session/entities/session.entity.js"),
+                import(
+                    "../../src/session/entities/session-log-entry.entity.js"
+                ),
+                import("../../src/auth/tenant/entities/tenant.entity.js"),
+                import("../../src/auth/client/entities/client.entity.js"),
+            ]);
+            const dataSource = new DataSource({
+                ...options,
+                entities: [
+                    Session,
+                    SessionLogEntry,
+                    TenantEntity,
+                    ClientEntity,
+                ],
+                synchronize: true,
+                logging: false,
+            });
+            await dataSource.initialize();
+            const driftAfterSynchronize = await drift(dataSource);
+
+            const queryRunner = dataSource.createQueryRunner();
+            await move.down(queryRunner);
+            await add.down(queryRunner);
+            await queryRunner.release();
+            await dataSource.query(
+                `INSERT INTO "${table}" ("id", "name") VALUES ('t', 't'), ('u', 'u')`,
+            );
+            return { dataSource, driftAfterSynchronize };
+        }
+
+        const drift = async (dataSource: DataSource) =>
+            (await dataSource.driver.createSchemaBuilder().log()).upQueries
+                .map((query) => query.query)
+                .sort();
+
+        const parse = (value: unknown) =>
+            typeof value === "string" ? JSON.parse(value) : value;
+
+        async function expectMovedAndReversible(
+            dataSource: DataSource,
+            driftAfterSynchronize: string[],
+        ) {
+            const queryRunner = dataSource.createQueryRunner();
+            const column = async (name: string) =>
+                (await queryRunner.getTable(table))?.findColumnByName(name);
+            expect(await column(legacy)).toBeUndefined();
+            expect(await column(map)).toBeUndefined();
+
+            await add.up(queryRunner);
+            await add.up(queryRunner);
+            expect((await column(legacy))?.isNullable).toBe(true);
+            await dataSource.query(
+                `UPDATE "${table}" SET "${legacy}" = 'access-1' WHERE "id" = 't'`,
+            );
+
+            await move.up(queryRunner);
+            await move.up(queryRunner);
+            expect(await column(legacy)).toBeUndefined();
+            expect((await column(map))?.isNullable).toBe(true);
+            const rows: Array<{ id: string; map: unknown }> =
+                await dataSource.query(
+                    `SELECT "id", "${map}" AS "map" FROM "${table}" ORDER BY "id"`,
+                );
+            expect(rows.map((row) => [row.id, parse(row.map)])).toEqual([
+                ["t", { access: "access-1" }],
+                ["u", null],
+            ]);
+            // SQLite always rebuilds the table here; only the column order
+            // differs, so the drift check is for PostgreSQL.
+            if (dataSource.options.type === "postgres") {
+                expect(await drift(dataSource)).toEqual(driftAfterSynchronize);
+            }
+
+            // A map without an access entry leaves the column empty.
+            await dataSource.query(
+                `UPDATE "${table}" SET "${map}" = '{}' WHERE "id" = 'u'`,
+            );
+            await move.down(queryRunner);
+            await move.down(queryRunner);
+            expect(await column(map)).toBeUndefined();
+            await expect(
+                dataSource.query(
+                    `SELECT "${legacy}" AS "legacy" FROM "${table}" WHERE "id" = 'u'`,
+                ),
+            ).resolves.toEqual([{ legacy: null }]);
+            await expect(
+                dataSource.query(
+                    `SELECT "${legacy}" AS "legacy" FROM "${table}" WHERE "id" = 't'`,
+                ),
+            ).resolves.toEqual([{ legacy: "access-1" }]);
+            await add.down(queryRunner);
+            expect(await column(legacy)).toBeUndefined();
+            await queryRunner.release();
+        }
+
+        describe("SQLite", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let tmpDir: string;
+
+            beforeAll(async () => {
+                tmpDir = mkdtempSync(join(tmpdir(), "eudiplo-migration-test-"));
+                ({ dataSource, driftAfterSynchronize } =
+                    await tenantSchemaBefore({
+                        type: "better-sqlite3",
+                        database: join(tmpDir, "test.db"),
+                    }));
+            }, 30_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+            });
+
+            test("adds the column, moves its value into the map, is idempotent and reversible", async () => {
+                await expectMovedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+
+        describeWithContainers("PostgreSQL", () => {
+            let dataSource: DataSource;
+            let driftAfterSynchronize: string[];
+            let postgresContainer: PostgresDatabase;
+
+            beforeAll(async () => {
+                postgresContainer = await createPostgresDatabase();
+                ({ dataSource, driftAfterSynchronize } =
+                    await tenantSchemaBefore({
+                        type: "postgres",
+                        url: postgresContainer.getConnectionUri(),
+                    }));
+            }, 60_000);
+
+            afterAll(async () => {
+                await dataSource?.destroy();
+                await postgresContainer?.stop();
+            });
+
+            test("adds the column, moves its value into the map, is idempotent and reversible", async () => {
+                await expectMovedAndReversible(
+                    dataSource,
+                    driftAfterSynchronize,
+                );
+            });
+        });
+    });
+});
