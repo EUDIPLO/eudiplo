@@ -41,7 +41,8 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            for (let attempt = 0; attempt < 60; attempt += 1) {
+            // CI / Docker on main takes 10 to 16 minutes; poll every 10 s for up to 20 minutes.
+            for (let attempt = 0; attempt < 120; attempt += 1) {
               const response = await github.rest.actions.listWorkflowRunsForRepo({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -66,7 +67,7 @@ jobs:
               await new Promise((resolve) => setTimeout(resolve, 10000));
             }
 
-            core.setFailed(`Timed out waiting for CI / Docker for ${context.sha}.`);
+            core.setFailed(`Timed out after 20 minutes waiting for CI / Docker for ${context.sha}.`);
 
       - name: Checkout CI commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
