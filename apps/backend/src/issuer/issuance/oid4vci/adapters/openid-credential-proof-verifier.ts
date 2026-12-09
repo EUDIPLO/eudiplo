@@ -8,10 +8,7 @@ import type {
 } from "../../../../trust/types.js";
 import type { WalletAttestationService } from "../../../../trust/wallet-attestation.service.js";
 import type { X509ValidationService } from "../../../../trust/x509-validation.service.js";
-import {
-    MAX_WALLET_UNIT_STATUS_INDEX,
-    type WalletUnitReference,
-} from "../../../status-list/domain/wallet-unit-reference.js";
+import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { BuildIssuerMetadata } from "../application/build-issuer-metadata.js";
 import {
     type AttestationProofTrust,
@@ -23,6 +20,7 @@ import type {
     VerifiedCredentialProof,
     VerifiedKeyAttestation,
 } from "../domain/key-attestation-requirements.js";
+import { keyAttestationWalletUnit } from "../domain/key-attestation-wallet-unit.js";
 import type { Oid4vciSdkFactory } from "../oid4vci-sdk.factory.js";
 import type {
     CredentialProofVerifier,
@@ -129,8 +127,8 @@ export class OpenIdCredentialProofVerifier implements CredentialProofVerifier {
 
     /**
      * Check the status of a key attestation whose provider is trusted.
-     * @returns The attestation's status list reference and `x5c`, when it
-     * has a reference
+     * @returns The attestation's status list and identifier list entries
+     * and `x5c`, when it names an entry
      * @throws InvalidCredentialProof when the attestation is revoked or
      * suspended, or the check failed and the mode does not tolerate it; the
      * reason is logged
@@ -158,22 +156,9 @@ export class OpenIdCredentialProofVerifier implements CredentialProofVerifier {
             }
             throw error;
         }
-        if (!entry) return undefined;
-        // Larger indexes do not fit the stored record; a list with that many
-        // entries also exceeds the size a status list may inflate to.
-        if (entry.idx > MAX_WALLET_UNIT_STATUS_INDEX) {
-            throw new InvalidCredentialProof(
-                "Key attestation status list index is too large",
-            );
-        }
-        return {
-            statusUri: entry.uri,
-            statusIdx: entry.idx,
-            certificates: provider.certificates,
-            ...(entry.maintainedUntil !== undefined && {
-                maintainedUntil: entry.maintainedUntil,
-            }),
-        };
+        return entry
+            ? keyAttestationWalletUnit(entry, provider.certificates)
+            : undefined;
     }
 }
 

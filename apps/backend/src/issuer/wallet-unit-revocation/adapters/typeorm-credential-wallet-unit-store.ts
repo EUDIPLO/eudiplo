@@ -4,8 +4,16 @@ import type {
     CredentialBoundToWalletUnit,
     CredentialStatusEntry,
     CredentialWalletUnitStore,
+    WalletUnitList,
+    WalletUnitListMechanism,
     WalletUnitRecordKey,
 } from "../ports/wallet-unit-revocation.ports.js";
+
+/** The column that names the list of each mechanism. */
+const LIST_URI_COLUMN = {
+    statusList: "walletUnitStatusUri",
+    identifierList: "walletUnitIdentifierListUri",
+} as const satisfies Record<WalletUnitListMechanism, string>;
 
 /** Records per delete statement, below the parameter limits of both drivers. */
 const DELETE_CHUNK_SIZE = 200;
@@ -23,29 +31,39 @@ export class TypeOrmCredentialWalletUnitStore
         });
     }
 
-    async listStatusLists(
-        now: Date,
-    ): Promise<{ tenantId: string; uri: string }[]> {
-        const rows = await this.repository
-            .createQueryBuilder("record")
-            .select("record.tenantId", "tenantId")
-            .addSelect("record.walletUnitStatusUri", "uri")
-            .where(this.notExpired(now))
-            .distinct(true)
-            .getRawMany<{ tenantId: string; uri: string }>();
-        return rows.map((row) => ({ tenantId: row.tenantId, uri: row.uri }));
+    async listLists(now: Date): Promise<WalletUnitList[]> {
+        const lists: WalletUnitList[] = [];
+        for (const mechanism of ["statusList", "identifierList"] as const) {
+            const rows = await this.repository
+                .createQueryBuilder("record")
+                .select("record.tenantId", "tenantId")
+                .addSelect(`record.${LIST_URI_COLUMN[mechanism]}`, "uri")
+                .where(`record.${LIST_URI_COLUMN[mechanism]} IS NOT NULL`)
+                .andWhere(this.notExpired(now))
+                .distinct(true)
+                .getRawMany<{ tenantId: string; uri: string }>();
+            lists.push(
+                ...rows.map((row) => ({
+                    tenantId: row.tenantId,
+                    mechanism,
+                    uri: row.uri,
+                })),
+            );
+        }
+        return lists;
     }
 
-    async findByStatusList(
-        tenantId: string,
-        uri: string,
+    async findByList(
+        list: WalletUnitList,
         now: Date,
         page: { after?: WalletUnitRecordKey; limit: number },
     ): Promise<CredentialBoundToWalletUnit[]> {
         const query = this.repository
             .createQueryBuilder("record")
-            .where("record.tenantId = :tenantId", { tenantId })
-            .andWhere("record.walletUnitStatusUri = :uri", { uri })
+            .where("record.tenantId = :tenantId", { tenantId: list.tenantId })
+            .andWhere(`record.${LIST_URI_COLUMN[list.mechanism]} = :uri`, {
+                uri: list.uri,
+            })
             .andWhere(this.notExpired(now));
         const { after } = page;
         if (after) {
@@ -96,8 +114,18 @@ export class TypeOrmCredentialWalletUnitStore
             sessionId: record.sessionId,
             credentialConfigurationId: record.credentialConfigurationId,
             walletUnit: {
-                statusUri: record.walletUnitStatusUri,
-                statusIdx: record.walletUnitStatusIdx,
+                ...(record.walletUnitStatusUri !== null &&
+                    record.walletUnitStatusIdx !== null && {
+                        statusUri: record.walletUnitStatusUri,
+                        statusIdx: record.walletUnitStatusIdx,
+                    }),
+                ...(record.walletUnitIdentifierListUri !== null &&
+                    record.walletUnitIdentifierListId !== null && {
+                        identifierList: {
+                            uri: record.walletUnitIdentifierListUri,
+                            id: record.walletUnitIdentifierListId,
+                        },
+                    }),
                 certificates: record.walletUnitCertificates,
             },
         }));

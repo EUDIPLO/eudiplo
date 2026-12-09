@@ -1154,8 +1154,12 @@ export class StatusListService implements OnApplicationBootstrap {
                 attestationKind,
                 sessionId: session.id,
                 credentialConfigurationId,
-                walletUnitStatusUri: reference.statusUri,
-                walletUnitStatusIdx: reference.statusIdx,
+                walletUnitStatusUri: reference.statusUri ?? null,
+                walletUnitStatusIdx: reference.statusIdx ?? null,
+                walletUnitIdentifierListUri:
+                    reference.identifierList?.uri ?? null,
+                walletUnitIdentifierListId:
+                    reference.identifierList?.id ?? null,
                 walletUnitCertificates: reference.certificates,
                 credentialExpiresAt: credentialExpiresAt ?? null,
             })),

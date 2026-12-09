@@ -158,10 +158,11 @@ export class Session {
     @Column("varchar", { nullable: true })
     client_key_jkt?: string;
     /**
-     * Status list entry and `x5c` of the latest wallet attestation a token
-     * endpoint accepted for the session. Credentials issued with
-     * `revokeWithWalletUnit` are recorded with it, so that they are revoked
-     * with the wallet instance. Internal: not part of the API schema.
+     * Status list or identifier list entry and `x5c` of the latest wallet
+     * attestation a token endpoint accepted for the session. Credentials
+     * issued with `revokeWithWalletUnit` are recorded with it, so that they
+     * are revoked with the wallet instance. Internal: not part of the API
+     * schema.
      */
     @ApiHideProperty()
     @Column("json", { nullable: true })

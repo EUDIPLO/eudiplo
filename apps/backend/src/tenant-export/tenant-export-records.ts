@@ -348,6 +348,8 @@ export const WALLET_UNIT_COLUMNS = {
     credentialConfigurationId: "export",
     walletUnitStatusUri: "export",
     walletUnitStatusIdx: "export",
+    walletUnitIdentifierListUri: "export",
+    walletUnitIdentifierListId: "export",
     walletUnitCertificates: "export",
     credentialExpiresAt: "export",
 } as const satisfies Record<

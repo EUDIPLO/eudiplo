@@ -25,7 +25,7 @@ export class TrustWalletUnitStatusReader implements WalletUnitStatusReader {
     constructor(
         private readonly walletAttestations: Pick<
             WalletAttestationService,
-            "readWalletUnitStatuses"
+            "readWalletUnitStatuses" | "readWalletUnitIdentifierList"
         >,
     ) {}
 
@@ -41,6 +41,22 @@ export class TrustWalletUnitStatusReader implements WalletUnitStatusReader {
             certificates,
             uri,
             indexes,
+            trustLists,
+        );
+    }
+
+    readIdentifierList(
+        tenantId: string,
+        uri: string,
+        certificates: string[],
+        ids: string[],
+        trustLists: TrustListRef[],
+    ): Promise<Set<string>> {
+        return this.walletAttestations.readWalletUnitIdentifierList(
+            tenantId,
+            certificates,
+            uri,
+            ids,
             trustLists,
         );
     }

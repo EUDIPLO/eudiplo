@@ -175,7 +175,7 @@ describe("WalletAttestationService trust requirements", () => {
             ],
         ])("%s", async (_case, mode, fetchError) => {
             await expect(verify(accepting(fetchError), mode)).resolves.toEqual({
-                ...entry,
+                statusList: entry,
                 certificates: ["leaf", "ca"],
             });
         });
@@ -1249,10 +1249,15 @@ describe("WalletAttestationService status check mode", () => {
     }) {
         const statusListVerifierService = {
             getAttestationIdentifierListEntries: vi.fn(
-                (jwt: string, kind: "wallet" | "key") =>
+                (
+                    jwt: string,
+                    kind: "wallet" | "key",
+                    parseOptions?: { skipMalformed?: boolean },
+                ) =>
                     StatusListVerifierService.prototype.getAttestationIdentifierListEntries(
                         jwt,
                         kind,
+                        parseOptions,
                     ),
             ),
             getIdentifierList: vi.fn(async () => {
@@ -1343,7 +1348,7 @@ describe("WalletAttestationService status check mode", () => {
 
         await expect(
             check(service, RevocationCheckMode.BestEffort),
-        ).resolves.toEqual(statusEntry);
+        ).resolves.toEqual({ statusList: statusEntry });
     });
 
     it.each([RevocationCheckMode.Strict, RevocationCheckMode.BestEffort])(
@@ -1392,6 +1397,19 @@ describe("WalletAttestationService status check mode", () => {
         ).resolves.toBeUndefined();
     });
 
+    it("disabled leaves out a malformed identifier_list and follows the claim's status list", async () => {
+        const { service } = createService({});
+
+        await expect(
+            check(service, RevocationCheckMode.Disabled, {
+                client_status: { status: { status_list: ts3Entry } },
+                status: {
+                    identifier_list: { uri: "https://wp.example/ids" },
+                },
+            }),
+        ).resolves.toEqual({ statusList: ts3Entry });
+    });
+
     it.each([RevocationCheckMode.Strict, RevocationCheckMode.BestEffort])(
         "%s rejects a revoked attestation",
         async (mode) => {
@@ -1434,7 +1452,7 @@ describe("WalletAttestationService status check mode", () => {
 
         await expect(
             check(service, RevocationCheckMode.Disabled),
-        ).resolves.toEqual(statusEntry);
+        ).resolves.toEqual({ statusList: statusEntry });
         expect(
             statusListVerifierService.getStatusListJwt,
         ).not.toHaveBeenCalled();
@@ -1453,9 +1471,14 @@ describe("WalletAttestationService status check mode", () => {
             isValid: false,
             description: "Invalid/Revoked",
         });
+        /** The entry the attestation names, as followed after issuance. */
+        const followedIdEntry = {
+            uri: idEntry.uri,
+            id: new Uint8Array([1, 2, 3, 4]),
+        };
 
         it.each([RevocationCheckMode.Strict, RevocationCheckMode.BestEffort])(
-            "%s accepts an attestation whose identifier is not listed, with nothing to follow",
+            "%s accepts an attestation whose identifier is not listed, and returns its entry to follow",
             async (mode) => {
                 const { service, statusListVerifierService } = createService(
                     {},
@@ -1463,7 +1486,7 @@ describe("WalletAttestationService status check mode", () => {
 
                 await expect(
                     check(service, mode, identifierListStatus),
-                ).resolves.toBeUndefined();
+                ).resolves.toEqual({ identifierList: followedIdEntry });
                 expect(
                     statusListVerifierService.getIdentifierList,
                 ).toHaveBeenCalledWith(idEntry.uri, "tenant-a");
@@ -1509,7 +1532,7 @@ describe("WalletAttestationService status check mode", () => {
             ).rejects.toThrow(/^Wallet attestation status check failed$/);
         });
 
-        it("best_effort accepts an identifier list that cannot be fetched", async () => {
+        it("best_effort accepts an identifier list that cannot be fetched, and returns its entry to follow", async () => {
             const { service } = createService({
                 identifierListFetchError: unavailableList(),
             });
@@ -1520,7 +1543,7 @@ describe("WalletAttestationService status check mode", () => {
                     RevocationCheckMode.BestEffort,
                     identifierListStatus,
                 ),
-            ).resolves.toBeUndefined();
+            ).resolves.toEqual({ identifierList: followedIdEntry });
         });
 
         it.each([RevocationCheckMode.Strict, RevocationCheckMode.BestEffort])(
@@ -1591,7 +1614,7 @@ describe("WalletAttestationService status check mode", () => {
             },
         );
 
-        it("checks both mechanisms of one claim, and returns the status list entry", async () => {
+        it("checks both mechanisms of one claim, and returns both entries", async () => {
             const payload = {
                 client_status: {
                     status: {
@@ -1603,7 +1626,10 @@ describe("WalletAttestationService status check mode", () => {
             const valid = createService({});
             await expect(
                 check(valid.service, RevocationCheckMode.Strict, payload),
-            ).resolves.toEqual(ts3Entry);
+            ).resolves.toEqual({
+                statusList: ts3Entry,
+                identifierList: followedIdEntry,
+            });
             expect(
                 valid.statusListVerifierService.getIdentifierList,
             ).toHaveBeenCalledTimes(1);
@@ -1614,7 +1640,7 @@ describe("WalletAttestationService status check mode", () => {
             ).rejects.toThrow("Wallet attestation is not valid");
         });
 
-        it("disabled does not fetch the identifier list", async () => {
+        it("disabled does not fetch the identifier list, and returns its entry to follow", async () => {
             const { service, statusListVerifierService } = createService({
                 readIdentifierStatus: revoked,
             });
@@ -1625,7 +1651,7 @@ describe("WalletAttestationService status check mode", () => {
                     RevocationCheckMode.Disabled,
                     identifierListStatus,
                 ),
-            ).resolves.toBeUndefined();
+            ).resolves.toEqual({ identifierList: followedIdEntry });
             expect(
                 statusListVerifierService.getIdentifierList,
             ).not.toHaveBeenCalled();
@@ -1677,7 +1703,7 @@ describe("WalletAttestationService status check mode", () => {
 
             await expect(
                 checkKey(service, RevocationCheckMode.Strict),
-            ).resolves.toEqual(statusEntry);
+            ).resolves.toEqual({ statusList: statusEntry });
             // Fetched for the tenant the key attestation was presented to.
             expect(
                 statusListVerifierService.getStatusListJwt,
@@ -1734,7 +1760,7 @@ describe("WalletAttestationService status check mode", () => {
                     key_storage_status: { status: { status_list: ts3Entry } },
                     status: "malformed",
                 }),
-            ).resolves.toEqual(ts3Entry);
+            ).resolves.toEqual({ statusList: ts3Entry });
             expect(
                 statusListVerifierService.getStatusListJwt,
             ).not.toHaveBeenCalled();
@@ -1747,7 +1773,7 @@ describe("WalletAttestationService status check mode", () => {
                 checkKey(service, RevocationCheckMode.BestEffort, {
                     key_storage_status: { status: { status_list: ts3Entry } },
                 }),
-            ).resolves.toEqual(ts3Entry);
+            ).resolves.toEqual({ statusList: ts3Entry });
         });
 
         it("returns the reference when the check is disabled", async () => {
@@ -1757,7 +1783,7 @@ describe("WalletAttestationService status check mode", () => {
 
             await expect(
                 checkKey(service, RevocationCheckMode.Disabled),
-            ).resolves.toEqual(statusEntry);
+            ).resolves.toEqual({ statusList: statusEntry });
             expect(
                 statusListVerifierService.getStatusListJwt,
             ).not.toHaveBeenCalled();
@@ -1790,7 +1816,7 @@ describe("WalletAttestationService status check mode", () => {
                     key_storage_status: { status: { status_list: ts3Entry } },
                     status: { status_list: statusEntry },
                 }),
-            ).resolves.toEqual(ts3Entry);
+            ).resolves.toEqual({ statusList: ts3Entry });
             expect(
                 statusListVerifierService.getStatusListJwt,
             ).toHaveBeenCalledTimes(2);
@@ -1823,7 +1849,10 @@ describe("WalletAttestationService status check mode", () => {
 
             await expect(
                 check(service, RevocationCheckMode.Strict, ts3Payload),
-            ).resolves.toEqual({ ...ts3Entry, maintainedUntil: 2_000_000_000 });
+            ).resolves.toEqual({
+                statusList: ts3Entry,
+                maintainedUntil: 2_000_000_000,
+            });
             expect(
                 statusListVerifierService.getStatusListJwt,
             ).toHaveBeenCalledWith(ts3Entry.uri, "tenant-a");
@@ -1858,7 +1887,10 @@ describe("WalletAttestationService status check mode", () => {
 
             await expect(
                 check(service, RevocationCheckMode.BestEffort, ts3Payload),
-            ).resolves.toEqual({ ...ts3Entry, maintainedUntil: 2_000_000_000 });
+            ).resolves.toEqual({
+                statusList: ts3Entry,
+                maintainedUntil: 2_000_000_000,
+            });
         });
 
         it.each([
@@ -1909,7 +1941,7 @@ describe("WalletAttestationService status check mode", () => {
                         exp: "soon",
                     },
                 }),
-            ).resolves.toEqual(ts3Entry);
+            ).resolves.toEqual({ statusList: ts3Entry });
         });
 
         it("disabled returns the client_status reference without fetching", async () => {
@@ -1920,7 +1952,10 @@ describe("WalletAttestationService status check mode", () => {
                     ...ts3Payload,
                     status: "malformed",
                 }),
-            ).resolves.toEqual({ ...ts3Entry, maintainedUntil: 2_000_000_000 });
+            ).resolves.toEqual({
+                statusList: ts3Entry,
+                maintainedUntil: 2_000_000_000,
+            });
             expect(
                 statusListVerifierService.getStatusListJwt,
             ).not.toHaveBeenCalled();
@@ -1940,7 +1975,7 @@ describe("WalletAttestationService status check mode", () => {
                 await expect(
                     check(service, RevocationCheckMode.Strict, both),
                 ).resolves.toEqual({
-                    ...ts3Entry,
+                    statusList: ts3Entry,
                     maintainedUntil: 2_000_000_000,
                 });
                 expect(
@@ -2615,5 +2650,159 @@ describe("WalletAttestationService wallet unit status", () => {
         await expect(
             service.readWalletUnitStatuses("tenant", ["leaf"], uri, [1], []),
         ).rejects.toThrow("No wallet provider trust lists are configured");
+    });
+});
+
+describe("WalletAttestationService wallet unit identifier list", () => {
+    const uri = "https://wp.example/wua-ids";
+    const trustLists = [{ trustListId: "providers", url: "" }];
+    const provider = { entity: { entityId: "wp" } };
+    /** base64url of the bytes 01 02 03 04, which the list holds. */
+    const listedId = "AQIDBA";
+    /** base64url of the bytes 05 06 07 08, which it does not. */
+    const unlistedId = "BQYHCA";
+
+    function createService(options: {
+        matched?: boolean;
+        signatureValid?: boolean;
+        fetchError?: Error;
+        claimsError?: Error;
+    }) {
+        const getTrustStore = vi.fn(async () => ({
+            entities: [{ entityId: "wp" }],
+            discarded: [],
+        }));
+        const matchAttestationSigner = vi.fn(async () =>
+            options.matched === false ? null : provider,
+        );
+        const verifyClaims = vi.fn(() => {
+            if (options.claimsError) throw options.claimsError;
+        });
+        const list = {
+            token: new Uint8Array(),
+            cwt: { verifyClaims },
+            identifiers: new Set(["01020304"]),
+        };
+        const getIdentifierList = vi.fn(async () => {
+            if (options.fetchError) throw options.fetchError;
+            return list;
+        });
+        // The lookup of the verifier, with its claim checks mocked above.
+        const verifier = Object.assign(
+            Object.create(StatusListVerifierService.prototype),
+            { getIdentifierList },
+        );
+        const verifyRevocationListSignature = vi.fn(
+            async () => options.signatureValid !== false,
+        );
+        const service = Object.assign(
+            Object.create(WalletAttestationService.prototype),
+            {
+                logger: { warn: vi.fn(), debug: vi.fn() },
+                trustStoreService: { getTrustStore },
+                x509ValidationService: { matchAttestationSigner },
+                statusListVerifierService: verifier,
+                settings: { cryptoToleranceSeconds: 5 },
+                verifyRevocationListSignature,
+            },
+        ) as WalletAttestationService;
+        return {
+            service,
+            list,
+            getIdentifierList,
+            matchAttestationSigner,
+            verifyClaims,
+            verifyRevocationListSignature,
+        };
+    }
+
+    const read = (
+        service: WalletAttestationService,
+        ids: string[],
+        lists = trustLists,
+    ) =>
+        service.readWalletUnitIdentifierList(
+            "tenant",
+            ["leaf"],
+            uri,
+            ids,
+            lists,
+        );
+
+    it("verifies the list once against the matched provider and returns the listed ids", async () => {
+        const {
+            service,
+            list,
+            getIdentifierList,
+            matchAttestationSigner,
+            verifyClaims,
+            verifyRevocationListSignature,
+        } = createService({});
+
+        await expect(read(service, [listedId, unlistedId])).resolves.toEqual(
+            new Set([listedId]),
+        );
+        // As for status lists, the attestation's certificates are not
+        // checked again.
+        expect(matchAttestationSigner).toHaveBeenCalledWith(
+            ["leaf"],
+            [{ entityId: "wp" }],
+            { ignoreValidityPeriods: true },
+        );
+        expect(getIdentifierList).toHaveBeenCalledOnce();
+        expect(getIdentifierList).toHaveBeenCalledWith(uri, "tenant");
+        expect(verifyRevocationListSignature).toHaveBeenCalledOnce();
+        expect(verifyRevocationListSignature).toHaveBeenCalledWith(
+            { type: "identifierList", list },
+            provider,
+            expect.objectContaining({ entities: [{ entityId: "wp" }] }),
+        );
+        // `sub` must name the list the attestations name.
+        expect(verifyClaims).toHaveBeenCalledWith({ uri, skewSeconds: 5 });
+    });
+
+    it("refuses a list whose claims are wrong", async () => {
+        const { service } = createService({
+            claimsError: new Error("sub mismatch"),
+        });
+
+        await expect(read(service, [listedId])).rejects.toThrow(
+            "Identifier list token rejected: sub mismatch",
+        );
+    });
+
+    it("refuses a list that cannot be fetched", async () => {
+        const { service } = createService({
+            fetchError: new RevocationListUnavailableError("timeout"),
+        });
+
+        await expect(read(service, [listedId])).rejects.toThrow("timeout");
+    });
+
+    it("refuses a provider that is no longer trusted", async () => {
+        const { service, getIdentifierList } = createService({
+            matched: false,
+        });
+
+        await expect(read(service, [listedId])).rejects.toThrow(
+            "no longer in the wallet provider trust lists",
+        );
+        expect(getIdentifierList).not.toHaveBeenCalled();
+    });
+
+    it("refuses a list not signed by the provider", async () => {
+        const { service } = createService({ signatureValid: false });
+
+        await expect(read(service, [listedId])).rejects.toThrow(
+            "Identifier list signature verification failed",
+        );
+    });
+
+    it("refuses without wallet provider trust lists", async () => {
+        const { service } = createService({});
+
+        await expect(read(service, [listedId], [])).rejects.toThrow(
+            "No wallet provider trust lists are configured",
+        );
     });
 });

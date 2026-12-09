@@ -254,4 +254,27 @@ describe("attestationIdentifierListReferences", () => {
             ),
         ).toThrow(/^client_status\.status: .*no id/);
     });
+
+    it("skips malformed claims when asked, and keeps the others", () => {
+        expect(
+            attestationIdentifierListReferences(
+                {
+                    status: { identifier_list: { uri: TOP.uri } },
+                    client_status: { status: { identifier_list: TS3 } },
+                },
+                "wallet",
+                { skipMalformed: true },
+            ),
+        ).toEqual([ref(TS3)]);
+        expect(
+            attestationIdentifierListReferences(
+                {
+                    status: { identifier_list: TOP },
+                    client_status: "bad",
+                },
+                "wallet",
+                { skipMalformed: true },
+            ),
+        ).toEqual([ref(TOP)]);
+    });
 });

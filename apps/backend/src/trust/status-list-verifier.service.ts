@@ -275,17 +275,23 @@ export class StatusListVerifierService {
      * attestation, from the same claims as {@link getAttestationStatusEntries},
      * see {@link attestationIdentifierListReferences}.
      *
+     * @param options.skipMalformed Leave out malformed claims
      * @returns The references, the TS3 one first; empty if the attestation
      * has no `identifier_list` reference
      * @throws Error if the JWT cannot be decoded, and
      * MalformedStatusReferenceError if a status claim or `identifier_list`
-     * reference is malformed
+     * reference is malformed and `skipMalformed` is not set
      */
     getAttestationIdentifierListEntries(
         jwt: string,
         kind: AttestationKind,
+        options: { skipMalformed?: boolean } = {},
     ): IdentifierListReference[] {
-        return attestationIdentifierListReferences(decodeJwt(jwt), kind);
+        return attestationIdentifierListReferences(
+            decodeJwt(jwt),
+            kind,
+            options,
+        );
     }
 
     /**

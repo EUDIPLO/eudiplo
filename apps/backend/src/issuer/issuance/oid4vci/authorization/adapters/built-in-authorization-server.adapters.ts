@@ -14,7 +14,10 @@ import type {
     WalletAttestationStatusReference,
 } from "../../../../../trust/wallet-attestation.service.js";
 import type { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
-import { MAX_WALLET_UNIT_STATUS_INDEX } from "../../../../status-list/domain/wallet-unit-reference.js";
+import {
+    walletUnitReference,
+    withoutUnfitStatusList,
+} from "../../../../status-list/domain/wallet-unit-reference.js";
 import type { StatusListConfigService } from "../../../../status-list/status-list-config.service.js";
 import type { AccessTokenSigningKeys } from "../ports/access-token-signing-keys.js";
 import type { BuiltInAuthorizationServerConfiguration } from "../ports/built-in-authorization-server-configuration.js";
@@ -74,25 +77,20 @@ export class ConfiguredBuiltInAuthorizationServerConfiguration
 }
 
 /**
- * The status entry of an accepted wallet attestation as the session keeps
- * it, or undefined without one or with an index that cannot be recorded
- * (reachable only when the status check is disabled; the check rejects an
- * index outside the list).
+ * The status entries of an accepted wallet attestation as the session keeps
+ * them, or undefined without one. A status list index that cannot be
+ * recorded is left out (reachable only when the status check is disabled;
+ * the check rejects an index outside the list); an identifier list entry of
+ * the same attestation is still kept.
  */
 function toWalletInstanceStatus(
     reference: WalletAttestationStatusReference | undefined,
 ): WalletInstanceStatus | undefined {
-    if (!reference || reference.idx > MAX_WALLET_UNIT_STATUS_INDEX) {
-        return undefined;
-    }
-    return {
-        statusUri: reference.uri,
-        statusIdx: reference.idx,
-        certificates: reference.certificates,
-        ...(reference.maintainedUntil !== undefined && {
-            maintainedUntil: reference.maintainedUntil,
-        }),
-    };
+    if (!reference) return undefined;
+    return walletUnitReference(
+        withoutUnfitStatusList(reference),
+        reference.certificates,
+    );
 }
 
 /** Wallet attestation verification of the trust capability. */
