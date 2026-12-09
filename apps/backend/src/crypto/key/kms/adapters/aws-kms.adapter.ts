@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
     CreateKeyCommand,
     type DescribeKeyCommandOutput,
@@ -55,10 +56,12 @@ export interface AwsKmsAdapterConfig {
  * AWS KMS adapter.
  *
  * Generates ECC_NIST_P256, P384 or P521 SIGN_VERIFY keys directly inside AWS KMS;
- * private key material never leaves the HSM-backed service. Signing
- * goes through the KMS `Sign` API and the returned DER ECDSA-Sig-Value
- * is re-encoded as raw `r || s` so it is JWS-compatible. Import of
- * external key material is intentionally not supported.
+ * private key material never leaves the HSM-backed service. Signing hashes
+ * the input locally and sends the digest to the KMS `Sign` API
+ * (`MessageType: DIGEST`), because a `RAW` message may hold at most 4096
+ * bytes. The returned DER ECDSA-Sig-Value is re-encoded as raw `r || s` so
+ * it is JWS-compatible. Import of external key material is intentionally
+ * not supported.
  */
 export class AwsKmsAdapter implements KmsAdapter {
     private readonly logger = new Logger(AwsKmsAdapter.name);
@@ -141,13 +144,14 @@ export class AwsKmsAdapter implements KmsAdapter {
         }
         const signAlg = alg ?? ref.alg;
         assertKmsSigningAlg(signAlg, `AwsKmsAdapter[${this.providerId}]`);
+        const spec = signingAlgSpec(signAlg);
 
         const client = await this.client();
         const out = await client.send(
             new SignCommand({
                 KeyId: ref.externalKeyId,
-                Message: data,
-                MessageType: "RAW",
+                Message: createHash(spec.nodeHash).update(data).digest(),
+                MessageType: "DIGEST",
                 SigningAlgorithm: AWS_SIGNING_ALGORITHM[signAlg],
             }),
         );
@@ -156,10 +160,7 @@ export class AwsKmsAdapter implements KmsAdapter {
                 `AwsKmsAdapter[${this.providerId}]: Sign returned no signature`,
             );
         }
-        return derEcdsaToRaw(
-            out.Signature,
-            signingAlgSpec(signAlg).coordinateSize,
-        );
+        return derEcdsaToRaw(out.Signature, spec.coordinateSize);
     }
 
     async deleteKey(ref: KmsKeyRef): Promise<void> {
