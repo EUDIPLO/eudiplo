@@ -50,8 +50,8 @@ The current `custom.ini` includes:
 ## Accessing Grafana
 
 1. **URL**: http://localhost:3001
-2. **Username**: admin
-3. **Password**: admin
+2. **Username**: `GRAFANA_ADMIN_USER` from `monitor/.env` (default `admin`)
+3. **Password**: `GRAFANA_ADMIN_PASSWORD` from `monitor/.env`
 
 ## Applying Configuration Changes
 
@@ -59,16 +59,16 @@ To apply changes to `custom.ini`:
 
 ```bash
 # Stop services
-docker-compose down
+docker compose down
 
 # Make your changes to grafana/custom.ini
 # ...
 
 # Restart services
-docker-compose up -d
+docker compose up -d
 
 # Check logs
-docker-compose logs grafana
+docker compose logs grafana
 ```
 
 ## Available Dashboards
@@ -115,14 +115,14 @@ Dashboard provisioning and default settings.
 docker exec grafana cat /etc/grafana/grafana.ini | head -10
 
 # Check Grafana logs for config errors
-docker-compose logs grafana | grep -i error
+docker compose logs grafana | grep -i error
 ```
 
 ### Dashboard Provisioning Issues
 
 ```bash
 # Check provisioning logs
-docker-compose logs grafana | grep provisioning
+docker compose logs grafana | grep provisioning
 
 # Verify dashboard files exist
 ls -la grafana/dashboards/
@@ -160,10 +160,11 @@ client_secret = your_client_secret
 
 ## Security Notes
 
-- The current setup uses default admin credentials
-- For production, use strong passwords and proper authentication
+- The admin password comes from `GRAFANA_ADMIN_PASSWORD` in `monitor/.env`; the
+  stack does not start without it
+- Grafana is published on `127.0.0.1:3001`; serve it through a reverse proxy
+  with TLS on a server
 - Consider using OAuth or LDAP integration
-- Enable HTTPS in production environments
 
 ## References
 

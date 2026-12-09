@@ -41,8 +41,12 @@ Grafana; the datasource UIDs must match your Grafana setup.
 
 ## Run the bundled stack
 
+Grafana needs an admin password before the stack starts; Compose reads it from
+`monitor/.env`:
+
 ```bash
 cd monitor
+cp .env.example .env   # then set GRAFANA_ADMIN_PASSWORD in .env
 docker compose up -d
 ```
 
@@ -52,7 +56,14 @@ docker compose up -d
 | `prometheus`     | `prom/prometheus`                       | 9090                                     |
 | `tempo`          | `grafana/tempo`                         | 3200                                     |
 | `loki`           | `grafana/loki`                          | 3100                                     |
-| `grafana`        | `grafana/grafana`                       | 3001 (user `admin`, password `admin`)    |
+| `grafana`        | `grafana/grafana`                       | 3001 (user `GRAFANA_ADMIN_USER`, default `admin`, password `GRAFANA_ADMIN_PASSWORD`) |
+
+All ports are published on `127.0.0.1` only, so they are reachable from the
+machine the stack runs on. `.env.example` lists the variables that change this
+and the image versions are pinned in `docker-compose.yml`. Grafana applies the
+admin password only when it creates its database, on the first start with an
+empty `grafana_data` volume; change it later with
+`docker compose exec grafana grafana cli admin reset-admin-password '<new>'`.
 
 The services share the Compose network `monitoring`, which Docker names
 `monitor_monitoring` when started from the `monitor` folder. Inside a container,
@@ -122,6 +133,53 @@ dashboard from `monitor/grafana/dashboards/`.
 target as up, and after a few requests Grafana's **Explore > Loki** returns logs
 for `{service_name="eudiplo-backend"}`.
 
+## Run the stack on a server
+
+The stack has no repository of its own: its dashboards and alert rules query
+the metric names of the backend, so they are versioned with it. Clone only the
+`monitor` folder, at the tag of the EUDIPLO release you run (replace `vX.Y.Z`).
+Tags up to `v10.1.0` have the earlier stack without `.env.example`; with such a
+release, take the `monitor` folder of a later tag, since the stack reads only
+the backend's metric names:
+
+```bash
+git clone --filter=blob:none --sparse --branch vX.Y.Z https://github.com/EUDIPLO/eudiplo.git eudiplo-monitor
+cd eudiplo-monitor
+git sparse-checkout set monitor
+cd monitor
+cp .env.example .env   # set GRAFANA_ADMIN_PASSWORD and GRAFANA_ROOT_URL
+docker compose up -d
+```
+
+To upgrade, `git fetch --tags` and `git checkout` the new release's tag, then
+`docker compose up -d`. Keep settings of the server in `.env` and
+`docker-compose.override.yml` in the `monitor` folder: git ignores `.env`, and
+neither file is part of the repository, so a checkout does not touch them.
+
+The defaults keep every port on the loopback interface. Reach them as follows:
+
+- **Grafana:** put a reverse proxy with TLS on the same host in front of
+  `127.0.0.1:3001`, set `GRAFANA_ROOT_URL` to its public URL and
+  `GRAFANA_COOKIE_SECURE=true`, or use an SSH
+  tunnel (`ssh -L 3001:127.0.0.1:3001 <server>`). Setting
+  `GRAFANA_BIND_ADDRESS=0.0.0.0` publishes Grafana without TLS.
+- **OTLP from the backend:** a backend on the same host reaches the collector
+  over a shared Docker network, as described above, or at
+  `http://localhost:4318` when it runs directly on the host. The OTLP receiver
+  has no authentication: anyone who reaches it can write metrics, traces and
+  logs. Open it to backends on other hosts with `OTLP_BIND_ADDRESS` only on a
+  private network, or put a proxy with authentication in front of it.
+- **Prometheus, Tempo, Loki and the collector's Prometheus exporter (8889):**
+  they have no authentication and Grafana reaches them over the Compose
+  network. Leave `MONITOR_BIND_ADDRESS` at
+  `127.0.0.1`.
+
+Docker's published ports bypass host firewalls such as `ufw`, so a binding to
+`0.0.0.0` is reachable from the internet even when the firewall blocks the port.
+On Linux, Docker Engine before 28.0 also forwards packets that hosts on the same
+network send to a container's address, past a `127.0.0.1` binding; use Docker
+Engine 28.0 or later on a server.
+
 ## Metrics
 
 | Metric                                         | Type      | Labels                                                    | Meaning                                                    |
@@ -169,8 +227,7 @@ Add a contact point in Grafana (**Alerting > Contact points**) to receive it.
 
 ## Before production
 
-- Change the Grafana admin password and put Prometheus, Tempo and Loki behind
-  authentication; the bundled stack has none.
+- Serve Grafana through a reverse proxy with TLS and keep the other services on
+  the loopback interface ([Run the stack on a server](#run-the-stack-on-a-server)).
 - The stack stores data in local volumes; Prometheus keeps 200 hours. Use
   object storage and retention settings that fit your needs for Tempo and Loki.
-- Pin the image versions; most services use `latest`.
