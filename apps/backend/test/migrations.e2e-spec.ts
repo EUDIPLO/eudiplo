@@ -52,8 +52,9 @@ import { AddTenantStatusListPublication1788400000001 } from "../src/database/mig
 import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../src/database/migrations/1788500000000-AddSignedMetadataToIssuanceConfig.js";
 import { AddTenantSecret1788600000000 } from "../src/database/migrations/1788600000000-AddTenantSecret.js";
 import { AddTenantKmsProviders1788700000000 } from "../src/database/migrations/1788700000000-AddTenantKmsProviders.js";
-import { AddClientSecretRef1788900000000 } from "../src/database/migrations/1788900000000-AddClientSecretRef.js";
 import { AddTenantSecretSourceIdentity1788800000000 } from "../src/database/migrations/1788800000000-AddTenantSecretSourceIdentity.js";
+import { AddClientSecretRef1788900000000 } from "../src/database/migrations/1788900000000-AddClientSecretRef.js";
+import { FollowWalletUnitIdentifierLists1789000000000 } from "../src/database/migrations/1789000000000-FollowWalletUnitIdentifierLists.js";
 import { describeWithContainers } from "./container-runtime.js";
 import {
     addTokensValidAfterContract,
@@ -4668,8 +4669,12 @@ function describeNullableColumn(
 
                     await migration.up(queryRunner);
                     await migration.up(queryRunner);
-                    // The entity has the primary key column added later.
+                    // The entity has the primary key column and the
+                    // identifier list columns added later.
                     await new AddWalletInstanceRevocation1786800000000().up(
+                        queryRunner,
+                    );
+                    await new FollowWalletUnitIdentifierLists1789000000000().up(
                         queryRunner,
                     );
 
@@ -4792,6 +4797,140 @@ function describeNullableColumn(
                             await queryRunner.getTable("session")
                         )?.findColumnByName("walletInstanceStatus"),
                     ).toBeUndefined();
+                    await queryRunner.release();
+                });
+            });
+        });
+        describe("FollowWalletUnitIdentifierLists1789000000000", () => {
+            const migration =
+                new FollowWalletUnitIdentifierLists1789000000000();
+
+            describeWithContainers("PostgreSQL", () => {
+                let dataSource: DataSource;
+                let driftAfterSynchronize: string[];
+                let postgresContainer: StartedPostgreSqlContainer;
+                const drift = async () =>
+                    (
+                        await dataSource.driver.createSchemaBuilder().log()
+                    ).upQueries
+                        .map((query) => query.query)
+                        .sort();
+                const column = async (name: string) =>
+                    (
+                        await dataSource
+                            .createQueryRunner()
+                            .getTable("credential_wallet_unit")
+                    )?.findColumnByName(name);
+
+                beforeAll(async () => {
+                    const entities = await Promise.all([
+                        import(
+                            "../src/auth/tenant/entities/tenant.entity.js"
+                        ).then((m) => m.TenantEntity),
+                        import(
+                            "../src/auth/client/entities/client.entity.js"
+                        ).then((m) => m.ClientEntity),
+                        import(
+                            "../src/crypto/key/entities/key-chain.entity.js"
+                        ).then((m) => m.KeyChainEntity),
+                        import(
+                            "../src/issuer/status-list/entities/status-list.entity.js"
+                        ).then((m) => m.StatusListEntity),
+                        import(
+                            "../src/issuer/status-list/entities/credential-wallet-unit.entity.js"
+                        ).then((m) => m.CredentialWalletUnit),
+                    ]);
+                    postgresContainer = await new PostgreSqlContainer(
+                        "postgres:alpine",
+                    ).start();
+                    dataSource = new DataSource({
+                        type: "postgres",
+                        url: postgresContainer.getConnectionUri(),
+                        entities,
+                        synchronize: true,
+                        logging: false,
+                    });
+                    await dataSource.initialize();
+                    driftAfterSynchronize = await drift();
+                    const queryRunner = dataSource.createQueryRunner();
+                    await migration.down(queryRunner);
+                    // A record written by 10.x, before the columns existed.
+                    await queryRunner.query(
+                        `SET session_replication_role = replica`,
+                    );
+                    await queryRunner.query(
+                        `INSERT INTO "credential_wallet_unit" ("tenantId", "statusListId", "index", "attestationKind", "sessionId", "credentialConfigurationId", "walletUnitStatusUri", "walletUnitStatusIdx", "walletUnitCertificates") VALUES ('t', 'l', 4, 'key', 's', 'pid', 'https://wp.example/ka', 7, '["leaf"]')`,
+                    );
+                    await queryRunner.query(
+                        `SET session_replication_role = DEFAULT`,
+                    );
+                    await queryRunner.release();
+                }, 60_000);
+
+                afterAll(async () => {
+                    await dataSource?.destroy();
+                    await postgresContainer?.stop();
+                });
+
+                test("makes the status list entry optional and adds the identifier list entry idempotently, keeps records, matches the entities, and is reversible", async () => {
+                    const queryRunner = dataSource.createQueryRunner();
+                    expect(
+                        (await column("walletUnitStatusIdx"))?.isNullable,
+                    ).toBe(false);
+
+                    await migration.up(queryRunner);
+                    await migration.up(queryRunner);
+
+                    expect(await drift()).toEqual(driftAfterSynchronize);
+                    for (const name of [
+                        "walletUnitStatusUri",
+                        "walletUnitStatusIdx",
+                        "walletUnitIdentifierListUri",
+                        "walletUnitIdentifierListId",
+                    ]) {
+                        expect((await column(name))?.isNullable).toBe(true);
+                    }
+                    // The status list columns keep their type and data.
+                    expect((await column("walletUnitStatusIdx"))?.type).toBe(
+                        "integer",
+                    );
+                    expect(
+                        await queryRunner.query(
+                            `SELECT "index", "walletUnitStatusUri", "walletUnitStatusIdx", "walletUnitIdentifierListUri" FROM "credential_wallet_unit"`,
+                        ),
+                    ).toEqual([
+                        {
+                            index: 4,
+                            walletUnitStatusUri: "https://wp.example/ka",
+                            walletUnitStatusIdx: 7,
+                            walletUnitIdentifierListUri: null,
+                        },
+                    ]);
+
+                    // A record that follows an identifier list only.
+                    await queryRunner.query(
+                        `SET session_replication_role = replica`,
+                    );
+                    await queryRunner.query(
+                        `INSERT INTO "credential_wallet_unit" ("tenantId", "statusListId", "index", "attestationKind", "sessionId", "credentialConfigurationId", "walletUnitIdentifierListUri", "walletUnitIdentifierListId", "walletUnitCertificates") VALUES ('t', 'l', 5, 'key', 's', 'pid', 'https://wp.example/ids', 'AQI', '["leaf"]')`,
+                    );
+                    await queryRunner.query(
+                        `SET session_replication_role = DEFAULT`,
+                    );
+
+                    await migration.down(queryRunner);
+                    await migration.down(queryRunner);
+                    expect(
+                        (await column("walletUnitStatusUri"))?.isNullable,
+                    ).toBe(false);
+                    expect(
+                        await column("walletUnitIdentifierListUri"),
+                    ).toBeUndefined();
+                    expect(
+                        await queryRunner.query(
+                            `SELECT "index" FROM "credential_wallet_unit"`,
+                        ),
+                    ).toEqual([{ index: 4 }]);
                     await queryRunner.release();
                 });
             });

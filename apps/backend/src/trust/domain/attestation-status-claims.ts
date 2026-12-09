@@ -139,20 +139,26 @@ export function attestationStatusReferences(
  * EAA-6.2.10.1-14 lets a wallet provider revoke wallet and key attestations
  * with either mechanism, and EAA-6.2.10.1-16 requires PID and EAA providers
  * to check both. A claim that names both mechanisms gives an entry here and
- * one there, and both are checked.
+ * one there, and both are checked. The TS3 entry is the one revocation
+ * chaining follows, as for status lists.
  *
- * @throws MalformedStatusReferenceError if a claim is malformed
+ * @param payload The attestation's JWT payload
+ * @param options.skipMalformed Leave out a malformed claim instead of
+ * throwing, for a status check that is disabled
+ * @throws MalformedStatusReferenceError if a claim is malformed and
+ * `skipMalformed` is not set
  */
 export function attestationIdentifierListReferences(
     payload: Record<string, unknown>,
     kind: AttestationKind,
+    options: { skipMalformed?: boolean } = {},
 ): IdentifierListReference[] {
     return attestationReferences(
         payload,
         kind,
         parseIdentifierListReference,
         (a, b) => a.uri === b.uri && Buffer.from(a.id).equals(b.id),
-        {},
+        options,
     );
 }
 

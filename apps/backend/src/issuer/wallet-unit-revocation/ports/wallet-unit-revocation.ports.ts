@@ -25,23 +25,35 @@ export interface CredentialBoundToWalletUnit extends WalletUnitRecordKey {
     walletUnit: WalletUnitReference;
 }
 
+/**
+ * How a wallet unit attestation names its status: a Token Status List
+ * entry, or an identifier list entry (ETSI TS 119 472-1 EAA-6.2.10.1-14).
+ */
+export type WalletUnitListMechanism = "statusList" | "identifierList";
+
+/** A list of a wallet provider that records name, in one tenant. */
+export interface WalletUnitList {
+    tenantId: string;
+    mechanism: WalletUnitListMechanism;
+    uri: string;
+}
+
 /** The wallet unit attestations recorded with issued credentials. */
 export interface CredentialWalletUnitStore {
     /** Delete the records of credentials that expired before `now`. */
     deleteExpired(now: Date): Promise<void>;
     /**
-     * The wallet unit status lists named by records of credentials that have
-     * not expired, per tenant.
+     * The status lists and identifier lists named by records of credentials
+     * that have not expired, per tenant.
      */
-    listStatusLists(now: Date): Promise<{ tenantId: string; uri: string }[]>;
+    listLists(now: Date): Promise<WalletUnitList[]>;
     /**
-     * One page of the records of credentials that have not expired, of one
-     * list, in the order of their status entry and attestation kind, after
-     * the record `after`.
+     * One page of the records of credentials that have not expired that
+     * name one list, in the order of their status entry and attestation
+     * kind, after the record `after`.
      */
-    findByStatusList(
-        tenantId: string,
-        uri: string,
+    findByList(
+        list: WalletUnitList,
         now: Date,
         page: { after?: WalletUnitRecordKey; limit: number },
     ): Promise<CredentialBoundToWalletUnit[]>;
@@ -69,6 +81,22 @@ export interface WalletUnitStatusReader {
         indexes: number[],
         trustLists: TrustListRef[],
     ): Promise<Map<number, number>>;
+    /**
+     * Read which attestations of one provider an identifier list lists,
+     * verifying the list once. A listed attestation is revoked.
+     * @param certificates The `x5c` the attestations are signed under
+     * @param ids The `identifier_list.id` values, base64url
+     * @returns The ids of `ids` the list holds
+     * @throws Error when the provider is not trusted or the list cannot be
+     * fetched, verified or read
+     */
+    readIdentifierList(
+        tenantId: string,
+        uri: string,
+        certificates: string[],
+        ids: string[],
+        trustLists: TrustListRef[],
+    ): Promise<Set<string>>;
 }
 
 /** The status entries of the issued credentials. */

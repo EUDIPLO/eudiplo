@@ -106,9 +106,115 @@ describe("wallet unit storage", () => {
                 credentialConfigurationId: "pid",
                 walletUnitStatusUri: walletUnit.statusUri,
                 walletUnitStatusIdx: 7,
+                walletUnitIdentifierListUri: null,
+                walletUnitIdentifierListId: null,
                 walletUnitCertificates: ["leaf", "ca"],
                 credentialExpiresAt: expiresAt,
             },
+        ]);
+    });
+
+    test("records and finds an attestation by its identifier list, its status list, or both", async () => {
+        const now = new Date("2026-11-09T12:00:00Z");
+        const idList = { uri: "https://wp.example/wua-ids", id: "AQIDBA" };
+        const identifierOnly = await service.createEntry(
+            session,
+            "pid",
+            { statusManagement: true, revokeWithWalletUnit: true },
+            undefined,
+            { identifierList: idList, certificates: ["leaf"] },
+        );
+        const both = await service.createEntry(
+            session,
+            "pid",
+            { statusManagement: true, revokeWithWalletUnit: true },
+            undefined,
+            { ...walletUnit, identifierList: idList },
+        );
+
+        expect(
+            (await records()).map((record) => [
+                record.index,
+                record.walletUnitStatusUri,
+                record.walletUnitStatusIdx,
+                record.walletUnitIdentifierListUri,
+                record.walletUnitIdentifierListId,
+            ]),
+        ).toEqual(
+            expect.arrayContaining([
+                [
+                    identifierOnly.status.status_list.idx,
+                    null,
+                    null,
+                    idList.uri,
+                    idList.id,
+                ],
+                [
+                    both.status.status_list.idx,
+                    walletUnit.statusUri,
+                    7,
+                    idList.uri,
+                    idList.id,
+                ],
+            ]),
+        );
+
+        expect(
+            (await store.listLists(now)).sort((a, b) =>
+                a.mechanism.localeCompare(b.mechanism),
+            ),
+        ).toEqual([
+            {
+                tenantId: TENANT,
+                mechanism: "identifierList",
+                uri: idList.uri,
+            },
+            {
+                tenantId: TENANT,
+                mechanism: "statusList",
+                uri: walletUnit.statusUri,
+            },
+        ]);
+        const found = (
+            mechanism: "statusList" | "identifierList",
+            uri: string,
+        ) =>
+            store
+                .findByList({ tenantId: TENANT, mechanism, uri }, now, {
+                    limit: 10,
+                })
+                .then((records) =>
+                    records.map((record) => [record.index, record.walletUnit]),
+                );
+        expect(await found("identifierList", idList.uri)).toEqual(
+            expect.arrayContaining([
+                [
+                    identifierOnly.status.status_list.idx,
+                    { identifierList: idList, certificates: ["leaf"] },
+                ],
+                [
+                    both.status.status_list.idx,
+                    {
+                        statusUri: walletUnit.statusUri,
+                        statusIdx: 7,
+                        identifierList: idList,
+                        certificates: ["leaf", "ca"],
+                    },
+                ],
+            ]),
+        );
+        // A record without status list entry is not among those of the
+        // status list.
+        expect(await found("statusList", walletUnit.statusUri)).toEqual([
+            [
+                both.status.status_list.idx,
+                {
+                    statusUri: walletUnit.statusUri,
+                    statusIdx: 7,
+                    identifierList: idList,
+                    certificates: ["leaf", "ca"],
+                },
+            ],
         ]);
     });
 
@@ -204,10 +310,15 @@ describe("wallet unit storage", () => {
             attestationKind: "key" | "wallet";
         }) =>
             store
-                .findByStatusList(TENANT, walletUnit.statusUri, now, {
-                    after,
-                    limit: 1,
-                })
+                .findByList(
+                    {
+                        tenantId: TENANT,
+                        mechanism: "statusList",
+                        uri: walletUnit.statusUri,
+                    },
+                    now,
+                    { after, limit: 1 },
+                )
                 .then((found) => found.map((record) => record.attestationKind));
 
         expect(await page()).toEqual(["key"]);
@@ -331,8 +442,12 @@ describe("wallet unit storage", () => {
             });
         }
 
-        expect(await store.listStatusLists(now)).toEqual([
-            { tenantId: TENANT, uri: walletUnit.statusUri },
+        expect(await store.listLists(now)).toEqual([
+            {
+                tenantId: TENANT,
+                mechanism: "statusList",
+                uri: walletUnit.statusUri,
+            },
         ]);
         const page = (after?: {
             statusListId: string;
@@ -340,10 +455,15 @@ describe("wallet unit storage", () => {
             attestationKind: "key" | "wallet";
         }) =>
             store
-                .findByStatusList(TENANT, walletUnit.statusUri, now, {
-                    after,
-                    limit: 1,
-                })
+                .findByList(
+                    {
+                        tenantId: TENANT,
+                        mechanism: "statusList",
+                        uri: walletUnit.statusUri,
+                    },
+                    now,
+                    { after, limit: 1 },
+                )
                 .then((records) => records.map((record) => record.index));
         expect(await page()).toEqual([0]);
         expect(

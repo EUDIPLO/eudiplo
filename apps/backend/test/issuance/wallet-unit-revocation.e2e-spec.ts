@@ -10,6 +10,12 @@ import {
     type Openid4vciRetrieveCredentialsError,
 } from "@openid4vc/openid4vci";
 import { Jwk, type JwsSignerJwk } from "@owf/jose";
+import {
+    CoseKey,
+    IdentifierList,
+    IdentifierListCwt,
+    SignatureAlgorithm,
+} from "@owf/mdoc";
 import { StatusList } from "@owf/token-status-list";
 import { X509Certificate } from "@peculiar/x509";
 import {
@@ -38,6 +44,7 @@ import { CredentialWalletUnit } from "../../src/issuer/status-list/entities/cred
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { WalletUnitStatusCheckJob } from "../../src/issuer/wallet-unit-revocation/adapters/wallet-unit-status-check.job.js";
 import { StatusListVerifierService } from "../../src/trust/status-list-verifier.service.js";
+import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
 import { WebhookEventEntity } from "../../src/webhook/entities/webhook-event.entity.js";
 import {
     certificateFailure,
@@ -68,6 +75,37 @@ const STATUS_URI = `${HOST}${STATUS_PATH}`;
 const WALLET_UNIT_IDX = 5;
 /** Index of the wallet instance (WIA `client_status`) in the same list. */
 const WALLET_INSTANCE_IDX = 9;
+const IDS_PATH = "/wua-ids";
+const IDS_URI = `${HOST}${IDS_PATH}`;
+/** Identifier of the wallet unit's key storage in the identifier list. */
+const KEY_STORAGE_ID = new Uint8Array([1, 2, 3, 4]);
+/** Identifier of the wallet instance in the same identifier list. */
+const WALLET_INSTANCE_ID = new Uint8Array([5, 6, 7, 8]);
+
+/**
+ * Which mechanisms an attestation's status names: the provider's status
+ * list, its identifier list (ETSI TS 119 472-1 EAA-6.2.10.1-14), or both.
+ */
+type StatusMechanisms = "statusList" | "identifierList" | "both";
+
+/** The `status` of an attestation that names `mechanisms`. */
+function statusClaim(
+    mechanisms: StatusMechanisms,
+    idx: number,
+    id: Uint8Array,
+) {
+    return {
+        ...(mechanisms !== "identifierList" && {
+            status_list: { uri: STATUS_URI, idx },
+        }),
+        ...(mechanisms !== "statusList" && {
+            identifier_list: {
+                uri: IDS_URI,
+                id: Buffer.from(id).toString("base64url"),
+            },
+        }),
+    };
+}
 
 type Signer = { certificate: X509Certificate; privateKey: CryptoKey };
 
@@ -120,6 +158,42 @@ async function walletUnitStatusList(
 function serveStatusList(jwt: string) {
     nock(HOST).persist().get(STATUS_PATH).reply(200, jwt, {
         "Content-Type": "application/statuslist+jwt",
+    });
+}
+
+/**
+ * An identifier list of the wallet provider (EAA-6.2.10.1-09), signed with
+ * `signer` and with its certificate in the protected `x5chain` header, that
+ * lists `revoked`.
+ */
+async function walletUnitIdentifierList(signer: Signer, revoked: Uint8Array[]) {
+    const now = Math.floor(Date.now() / 1000);
+    const token = await new IdentifierListCwt({
+        payload: {
+            uri: IDS_URI,
+            issuedAt: new Date(now * 1000),
+            expirationTime: new Date((now + 3600) * 1000),
+            identifierList: IdentifierList.create({ identifiers: revoked }),
+        },
+        protectedHeaders: new Map<number, unknown>([
+            [1, SignatureAlgorithm.ES256],
+            [33, [new Uint8Array(signer.certificate.rawData)]],
+        ]),
+    }).signAndEncode(
+        {
+            signingKey: CoseKey.fromJwk(
+                (await exportJWK(signer.privateKey)) as Record<string, unknown>,
+            ),
+            algorithm: SignatureAlgorithm.ES256,
+        },
+        { sign: mdocContext.cose.sign1.sign },
+    );
+    return Buffer.from(token);
+}
+
+function serveIdentifierList(token: Buffer) {
+    nock(HOST).persist().get(IDS_PATH).reply(200, token, {
+        "Content-Type": "application/identifierlist+cwt",
     });
 }
 
@@ -233,6 +307,18 @@ describe("Issuance - revocation with the wallet unit", () => {
             keyMaintainedFor?: number;
             /** Webhook endpoint of the offer. */
             webhookEndpointId?: string;
+            /**
+             * What the key attestation's status names (default the status
+             * list entry {@link WALLET_UNIT_IDX}; the identifier list entry
+             * is {@link KEY_STORAGE_ID}).
+             */
+            keyStatus?: StatusMechanisms;
+            /**
+             * What the wallet attestation's `client_status.status` names
+             * (default the status list entry {@link WALLET_INSTANCE_IDX}; the
+             * identifier list entry is {@link WALLET_INSTANCE_ID}).
+             */
+            walletStatus?: StatusMechanisms;
         } = {},
     ): Promise<{ sessionId: string; credential: string }> {
         const offer = await request(app.getHttpServer())
@@ -279,12 +365,11 @@ describe("Issuance - revocation with the wallet unit", () => {
                 exp: now + 300,
                 cnf: { jwk: holderPublicJwk },
                 client_status: {
-                    status: {
-                        status_list: {
-                            uri: STATUS_URI,
-                            idx: WALLET_INSTANCE_IDX,
-                        },
-                    },
+                    status: statusClaim(
+                        options.walletStatus ?? "statusList",
+                        WALLET_INSTANCE_IDX,
+                        WALLET_INSTANCE_ID,
+                    ),
                     exp: now + (options.walletMaintainedFor ?? 31 * 86400),
                 },
             })
@@ -337,10 +422,12 @@ describe("Issuance - revocation with the wallet unit", () => {
             nonce: c_nonce,
         });
         // The wallet unit attestation: the key attestation with a status
-        // list entry and the provider's certificate.
-        const walletUnitStatus = {
-            status_list: { uri: STATUS_URI, idx: WALLET_UNIT_IDX },
-        };
+        // list or identifier list entry and the provider's certificate.
+        const walletUnitStatus = statusClaim(
+            options.keyStatus ?? "statusList",
+            WALLET_UNIT_IDX,
+            KEY_STORAGE_ID,
+        );
         const walletUnitAttestation = await new SignJWT({
             ...decodeJwt(attestation),
             ...(options.ts3
@@ -754,6 +841,170 @@ describe("Issuance - revocation with the wallet unit", () => {
         });
     });
 
+    describe("through identifier lists (ETSI TS 119 472-1 EAA-6.2.10.1-16)", () => {
+        const records = () =>
+            app.get(DataSource).getRepository(CredentialWalletUnit);
+
+        /**
+         * Serve the provider's lists before issuance: its status list, with
+         * nothing revoked, and its identifier list, listing `revoked`.
+         */
+        async function list(revoked: Uint8Array[]) {
+            serveStatusList(await walletUnitStatusList(provider, false));
+            serveIdentifierList(
+                await walletUnitIdentifierList(provider, revoked),
+            );
+        }
+
+        /**
+         * Serve the lists anew after issuance, when the trust list is no
+         * longer fetched.
+         */
+        async function relist(revoked: Uint8Array[]) {
+            nock.cleanAll();
+            app.get(StatusListVerifierService).clearCache();
+            await list(revoked);
+        }
+
+        test.each(["attestation", "jwt"] as const)(
+            "records a key attestation that names only an identifier list and revokes with it (%s)",
+            async (proofType) => {
+                await useTrustedProvider();
+                await list([]);
+                const { sessionId, credential } = await issue(
+                    proofType,
+                    configId,
+                    { ts3: true, keyStatus: "identifierList" },
+                );
+
+                expect(await records().findBy({ sessionId })).toEqual([
+                    expect.objectContaining({
+                        attestationKind: "key",
+                        walletUnitStatusUri: null,
+                        walletUnitStatusIdx: null,
+                        walletUnitIdentifierListUri: IDS_URI,
+                        walletUnitIdentifierListId:
+                            Buffer.from(KEY_STORAGE_ID).toString("base64url"),
+                    }),
+                ]);
+
+                // Another identifier is listed: nothing changes.
+                await relist([WALLET_INSTANCE_ID]);
+                await app.get(WalletUnitStatusCheckJob).run();
+                expect(await credentialStatus(credential)).toBe(0);
+
+                await relist([KEY_STORAGE_ID]);
+                let delivered: Record<string, unknown> | undefined;
+                nock(HOST)
+                    .post("/revoked", (body) => {
+                        delivered = body;
+                        return true;
+                    })
+                    .reply(200);
+
+                await app.get(WalletUnitStatusCheckJob).run();
+
+                expect(await credentialStatus(credential)).toBe(1);
+                await vi.waitFor(() => expect(delivered).toBeDefined());
+                expect(delivered).toMatchObject({
+                    reason: "wallet_unit_revoked",
+                    session: sessionId,
+                });
+                expect(await records().findBy({ sessionId })).toEqual([]);
+            },
+        );
+
+        test("revokes with a wallet attestation that names only an identifier list", async () => {
+            await useTrustedProvider();
+            await list([]);
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                {
+                    ts3: true,
+                    walletAttestation: true,
+                    walletStatus: "identifierList",
+                },
+            );
+
+            expect(
+                (await records().findBy({ sessionId }))
+                    .map((record) => [
+                        record.attestationKind,
+                        record.walletUnitStatusIdx,
+                        record.walletUnitIdentifierListId,
+                    ])
+                    .sort(),
+            ).toEqual([
+                ["key", WALLET_UNIT_IDX, null],
+                [
+                    "wallet",
+                    null,
+                    Buffer.from(WALLET_INSTANCE_ID).toString("base64url"),
+                ],
+            ]);
+
+            // Only the wallet instance is listed; the key storage's status
+            // list entry stays valid.
+            await relist([WALLET_INSTANCE_ID]);
+            nock(HOST).post("/revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(1);
+            expect(await records().findBy({ sessionId })).toEqual([]);
+        });
+
+        test("follows both mechanisms of an attestation that names both", async () => {
+            await useTrustedProvider();
+            await list([]);
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                { ts3: true, keyStatus: "both" },
+            );
+
+            expect(await records().findBy({ sessionId })).toEqual([
+                expect.objectContaining({
+                    walletUnitStatusUri: STATUS_URI,
+                    walletUnitStatusIdx: WALLET_UNIT_IDX,
+                    walletUnitIdentifierListUri: IDS_URI,
+                }),
+            ]);
+
+            // The status list entry stays valid; the identifier list lists it.
+            await relist([KEY_STORAGE_ID]);
+            nock(HOST).post("/revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(1);
+        });
+
+        test("revokes nothing from an identifier list not signed by the provider", async () => {
+            await useTrustedProvider();
+            await list([]);
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                { ts3: true, keyStatus: "identifierList" },
+            );
+
+            nock.cleanAll();
+            app.get(StatusListVerifierService).clearCache();
+            const other = await generateSelfSignedCertificate();
+            serveIdentifierList(
+                await walletUnitIdentifierList(other, [KEY_STORAGE_ID]),
+            );
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(0);
+            // Still followed: the next run tries again.
+            expect(await records().findBy({ sessionId })).toHaveLength(1);
+        });
+    });
+
     describe("bounded by the status maintenance period (TS3 1.5 section 2.4.3)", () => {
         const expOf = (credential: string) =>
             decodeJwt(credential.split("~")[0]).exp as number;
@@ -793,6 +1044,25 @@ describe("Issuance - revocation with the wallet unit", () => {
             const before = Math.floor(Date.now() / 1000);
             const { credential } = await issue("jwt", configId, {
                 ts3: true,
+                keyMaintainedFor: 2 * 86400,
+            });
+
+            const after = Math.floor(Date.now() / 1000);
+            expect(expOf(credential)).toBeLessThanOrEqual(
+                after + 2 * 86400 - 1,
+            );
+            expect(expOf(credential)).toBeGreaterThanOrEqual(
+                before + 2 * 86400 - 1,
+            );
+        });
+
+        test("ends the credential before key_storage_status.exp of an attestation that names only an identifier list", async () => {
+            await useTrustedProvider();
+            serveIdentifierList(await walletUnitIdentifierList(provider, []));
+            const before = Math.floor(Date.now() / 1000);
+            const { credential } = await issue("jwt", configId, {
+                ts3: true,
+                keyStatus: "identifierList",
                 keyMaintainedFor: 2 * 86400,
             });
 

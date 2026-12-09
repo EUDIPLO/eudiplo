@@ -59,8 +59,17 @@ export interface ClientAttestation {
     clientAttestationPopJwt?: string;
 }
 
-/** The status list entry of an accepted wallet or key attestation. */
-export interface AttestationStatusReference extends StatusListReference {
+/**
+ * The status entries of an accepted wallet or key attestation, to follow it
+ * after issuance: its `status_list` entry, its `identifier_list` entry, or
+ * both (ETSI TS 119 472-1 EAA-6.2.10.1-14 and -16). Each is the entry of
+ * its TS3 claim if it has one, else that of its top-level `status` claim.
+ */
+export interface AttestationStatusReference {
+    /** The `status_list` entry (uri and idx). */
+    statusList?: StatusListReference;
+    /** The `identifier_list` entry (uri and id). */
+    identifierList?: IdentifierListReference;
     /**
      * End of the provider's status maintenance period, epoch seconds
      * (`client_status.exp` or `key_storage_status.exp`, TS3 1.5), when the
@@ -70,25 +79,33 @@ export interface AttestationStatusReference extends StatusListReference {
 }
 
 /**
- * The status list entry of an accepted wallet attestation, to follow the
+ * The status entries of an accepted wallet attestation, to follow the
  * wallet instance after issuance (TS3 1.5 section 2.4.3).
  */
 export interface WalletAttestationStatusReference
     extends AttestationStatusReference {
     /**
      * `x5c` of the attestation, leaf first, to match its provider again and
-     * check who signs the status list.
+     * check who signs its status list or identifier list.
      */
     certificates: string[];
 }
 
-function withMaintenanceEnd(
-    entry: StatusListReference,
+/**
+ * The entries of an attestation to follow, or undefined when it names
+ * neither a status list nor an identifier list entry.
+ */
+function followedEntries(
+    statusList: StatusListReference | undefined,
+    identifierList: IdentifierListReference | undefined,
     maintainedUntil: number | undefined,
-): AttestationStatusReference {
-    return maintainedUntil === undefined
-        ? entry
-        : { ...entry, maintainedUntil };
+): AttestationStatusReference | undefined {
+    if (!statusList && !identifierList) return undefined;
+    return {
+        ...(statusList && { statusList }),
+        ...(identifierList && { identifierList }),
+        ...(maintainedUntil !== undefined && { maintainedUntil }),
+    };
 }
 
 /** Answer when the wallet-provider trust lists cannot be loaded. */
@@ -163,10 +180,10 @@ export class WalletAttestationService {
      * @param statusCheckMode How to handle the attestation's status list:
      * strict rejects on any status check failure, best_effort accepts when the
      * list cannot be fetched, disabled skips the check
-     * @returns The status list entry of the attestation
-     * (`client_status.status`, else `status`) with its `x5c`, also when the
-     * check is disabled or the list could not be fetched in best_effort;
-     * undefined without attestation or without entry
+     * @returns The status list and identifier list entries of the
+     * attestation (`client_status.status`, else `status`) with its `x5c`,
+     * also when the check is disabled or a list could not be fetched in
+     * best_effort; undefined without attestation or without entry
      * @throws UnauthorizedException if attestation is required but not provided, or if provided but invalid;
      * message and cause as the `ClientAttestationVerifier` port describes
      */
@@ -365,11 +382,12 @@ export class WalletAttestationService {
      * @param matchedEntity The trusted entity that signed the attestation
      * @param trustStore The trust store the entity was matched in
      * @param statusCheckMode strict, best_effort or disabled
-     * @returns The attestation's `status_list` reference to follow
-     * (`key_storage_status.status` if it has one, else `status`), also when
-     * the check is disabled or the list could not be fetched in best_effort;
-     * undefined when the attestation has none. When the check is disabled,
-     * a malformed claim is left out and the other claim, if valid, is used.
+     * @returns The attestation's `status_list` and `identifier_list`
+     * entries to follow (`key_storage_status.status` if it has one, else
+     * `status`), also when the check is disabled or a list could not be
+     * fetched in best_effort; undefined when the attestation has neither.
+     * When the check is disabled, a malformed claim is left out and the
+     * other claim, if valid, is used.
      * @throws AttestationStatusRejected if the attestation is revoked or
      * suspended, or if the status check failed and the mode does not
      * tolerate it; the message starts with "Key attestation" or names the
@@ -428,32 +446,11 @@ export class WalletAttestationService {
         indexes: number[],
         trustLists: TrustListRef[],
     ): Promise<Map<number, number>> {
-        const trustListRefs = normalizeTrustListRefs(trustLists);
-        if (trustListRefs.length === 0) {
-            throw new Error("No wallet provider trust lists are configured");
-        }
-        const trustStore = await this.trustStoreService.getTrustStore({
-            lotes: trustListRefs,
+        const { matchedEntity, trustStore } = await this.walletUnitProvider(
             tenantId,
-            acceptedServiceTypes: [...walletSolutionServiceTypes],
-        });
-        // The attestation's certificates were checked when it was presented.
-        // They expire while the provider keeps its status list; checking them
-        // here would stop the revocation of a wallet unit once they have. A
-        // provider without a revocation certificate signs its list under the
-        // attestation certificate, which the list check below then requires
-        // to be valid.
-        const matchedEntity =
-            await this.x509ValidationService.matchAttestationSigner(
-                certificates,
-                trustStore.entities,
-                { ignoreValidityPeriods: true },
-            );
-        if (!matchedEntity) {
-            throw new Error(
-                `The wallet provider is no longer in the wallet provider trust lists${discardedTrustListsNote(trustStore.discarded)}`,
-            );
-        }
+            certificates,
+            trustLists,
+        );
         const statusListJwt =
             await this.statusListVerifierService.getStatusListJwt(
                 uri,
@@ -495,6 +492,108 @@ export class WalletAttestationService {
     }
 
     /**
+     * Read which wallet unit attestations an identifier list lists, for
+     * credentials issued under them, with the checks of
+     * {@link readWalletUnitStatuses}: the provider is matched again in the
+     * current wallet-provider trust lists, and the list must be signed by it
+     * as at issuance, name `uri` as its `sub` and be within its validity
+     * period. A listed identifier is a revoked attestation
+     * (EAA-6.2.10.1-10.1); an identifier list has no other status.
+     * @param tenantId The tenant whose trust lists apply
+     * @param certificates The attestations' `x5c`, leaf first
+     * @param uri The `identifier_list.uri` the attestations name
+     * @param ids The `identifier_list.id` values they name, base64url
+     * @param trustLists The tenant's wallet-provider trust lists
+     * @returns The ids of `ids` that the list holds
+     * @throws Error when the provider is no longer trusted, or the list
+     * cannot be fetched, is not signed by the provider, is signed under a
+     * certificate path with a certificate outside its validity period, or
+     * must not be used; the caller then revokes nothing
+     */
+    async readWalletUnitIdentifierList(
+        tenantId: string,
+        certificates: string[],
+        uri: string,
+        ids: string[],
+        trustLists: TrustListRef[],
+    ): Promise<Set<string>> {
+        const { matchedEntity, trustStore } = await this.walletUnitProvider(
+            tenantId,
+            certificates,
+            trustLists,
+        );
+        const list = await this.statusListVerifierService.getIdentifierList(
+            uri,
+            tenantId,
+        );
+        // The list's certificates are checked, as for status lists.
+        const signatureFailure = await this.revocationListSignatureFailure(
+            { type: "identifierList", list },
+            matchedEntity,
+            trustStore,
+        );
+        if (signatureFailure) {
+            throw new Error(signatureFailure);
+        }
+        const listed = new Set<string>();
+        for (const id of ids) {
+            // A claim problem of the token throws and fails every id alike.
+            const { isValid } =
+                this.statusListVerifierService.getStatusFromIdentifierList(
+                    list,
+                    { uri, id: new Uint8Array(Buffer.from(id, "base64url")) },
+                    this.settings.cryptoToleranceSeconds,
+                );
+            if (!isValid) listed.add(id);
+        }
+        return listed;
+    }
+
+    /**
+     * The wallet provider of attestations a credential was issued under, as
+     * the current wallet-provider trust lists name it, to check who signs
+     * its status list or identifier list.
+     * @throws Error when no trust list is configured or the provider is no
+     * longer in them
+     */
+    private async walletUnitProvider(
+        tenantId: string,
+        certificates: string[],
+        trustLists: TrustListRef[],
+    ): Promise<{
+        matchedEntity: MatchedTrustedEntity;
+        trustStore: BuiltTrustStore;
+    }> {
+        const trustListRefs = normalizeTrustListRefs(trustLists);
+        if (trustListRefs.length === 0) {
+            throw new Error("No wallet provider trust lists are configured");
+        }
+        const trustStore = await this.trustStoreService.getTrustStore({
+            lotes: trustListRefs,
+            tenantId,
+            acceptedServiceTypes: [...walletSolutionServiceTypes],
+        });
+        // The attestation's certificates were checked when it was presented.
+        // They expire while the provider keeps its list; checking them here
+        // would stop the revocation of a wallet unit once they have. A
+        // provider without a revocation certificate signs its list under the
+        // attestation certificate, which the list check then requires to be
+        // valid.
+        const matchedEntity =
+            await this.x509ValidationService.matchAttestationSigner(
+                certificates,
+                trustStore.entities,
+                { ignoreValidityPeriods: true },
+            );
+        if (!matchedEntity) {
+            throw new Error(
+                `The wallet provider is no longer in the wallet provider trust lists${discardedTrustListsNote(trustStore.discarded)}`,
+            );
+        }
+        return { matchedEntity, trustStore };
+    }
+
+    /**
      * Validate the status of an attestation JWT if it names a status list
      * or identifier list entry: in its TS3 1.5 claim (`client_status.status`
      * for a wallet attestation, `key_storage_status.status` for a key
@@ -512,11 +611,11 @@ export class WalletAttestationService {
      * @param statusCheckMode strict, best_effort or disabled
      * @param kind Whether it is a wallet or a key attestation; decides the
      * TS3 claim that is read and how messages name the attestation
-     * @returns The `status_list` reference to follow for the attestation:
-     * that of its TS3 claim if it has one, else that of its `status` claim,
-     * with the end of its status maintenance period (`client_status.exp` or
-     * `key_storage_status.exp`) when the attestation has one. Identifier
-     * list entries are checked here but not followed after issuance.
+     * @returns The `status_list` and `identifier_list` entries to follow for
+     * the attestation: of each mechanism, that of its TS3 claim if it has
+     * one, else that of its `status` claim, with the end of its status
+     * maintenance period (`client_status.exp` or `key_storage_status.exp`)
+     * when the attestation has one
      * @throws UnauthorizedException if the attestation has been revoked or
      * suspended, or if the status check failed and the mode does not
      * tolerate it, including a TS3 `exp` that is not a NumericDate
@@ -537,10 +636,17 @@ export class WalletAttestationService {
                 `${label} status check disabled - skipping status check`,
             );
             // Malformed claims are accepted when the check is disabled.
-            let entry: StatusListReference | undefined;
+            let statusList: StatusListReference | undefined;
+            let identifierList: IdentifierListReference | undefined;
             try {
-                entry =
+                statusList =
                     this.statusListVerifierService.getAttestationStatusEntries(
+                        attestationJwt,
+                        kind,
+                        { skipMalformed: true },
+                    )[0];
+                identifierList =
+                    this.statusListVerifierService.getAttestationIdentifierListEntries(
                         attestationJwt,
                         kind,
                         { skipMalformed: true },
@@ -557,7 +663,7 @@ export class WalletAttestationService {
             } catch {
                 maintainedUntil = undefined;
             }
-            return entry && withMaintenanceEnd(entry, maintainedUntil);
+            return followedEntries(statusList, identifierList, maintainedUntil);
         }
 
         let statusEntries: StatusListReference[];
@@ -615,9 +721,10 @@ export class WalletAttestationService {
                 label,
             );
         }
-        return (
-            statusEntries[0] &&
-            withMaintenanceEnd(statusEntries[0], maintainedUntil)
+        return followedEntries(
+            statusEntries[0],
+            identifierListEntries[0],
+            maintainedUntil,
         );
     }
 

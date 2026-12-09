@@ -45,7 +45,7 @@ export const STATUS_LIST_VALIDATION_SCHEMA = Joi.object({
         .max(2_147_483)
         .default(3600)
         .description(
-            "Interval in seconds at which the status lists of wallet unit attestations are checked, for credential configurations with revokeWithWalletUnit. A credential is revoked once its wallet unit is. 0 turns the check off. A fetched status list is reused for its ttl (5 minutes without one), at most one hour and not past its exp.",
+            "Interval in seconds at which the status lists and identifier lists of wallet unit attestations are checked, for credential configurations with revokeWithWalletUnit. A credential is revoked once its wallet unit is. 0 turns the check off. A fetched list is reused for its ttl (5 minutes without one), at most one hour and not past its exp.",
         )
         .meta({ group: "status", order: 60 }),
     STATUS_CHANGE_REASONS: Joi.string()

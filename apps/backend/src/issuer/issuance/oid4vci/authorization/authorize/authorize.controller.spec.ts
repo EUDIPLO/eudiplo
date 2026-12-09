@@ -1368,8 +1368,7 @@ describe("Built-in authorization server token endpoint", () => {
 
         it("keeps the status entry of the accepted wallet attestation with the session", async () => {
             h.walletAttestation.verifyWalletAttestation.mockResolvedValue({
-                uri: "https://wp.example/wia",
-                idx: 1337,
+                statusList: { uri: "https://wp.example/wia", idx: 1337 },
                 certificates: ["wia-leaf"],
             });
             h.sessions.getByAuthorizationCode.mockResolvedValue(
@@ -1470,8 +1469,7 @@ describe("Built-in authorization server token endpoint", () => {
 
         it("replaces the wallet attestation entry of the session on a refresh", async () => {
             h.walletAttestation.verifyWalletAttestation.mockResolvedValue({
-                uri: "https://wp.example/wia",
-                idx: 42,
+                statusList: { uri: "https://wp.example/wia", idx: 42 },
                 certificates: ["wia-leaf"],
             });
             h.sessions.getByRefreshToken.mockResolvedValue(
