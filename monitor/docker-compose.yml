@@ -3,13 +3,15 @@ services:
   # Central hub for all telemetry signals (metrics, traces, logs).
   # The backend exports OTLP to this collector, which fans out to backends.
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    image: otel/opentelemetry-collector-contrib:0.166.0
     restart: always
     container_name: otel-collector
     ports:
-      - '4317:4317' # OTLP gRPC (for containerized services)
-      - '4318:4318' # OTLP HTTP (for local dev)
-      - '8889:8889' # Prometheus metrics (scraped by Prometheus)
+      # OTLP is unauthenticated: published on the loopback interface unless
+      # OTLP_BIND_ADDRESS opens it (see .env.example).
+      - '${OTLP_BIND_ADDRESS:-127.0.0.1}:4317:4317' # OTLP gRPC
+      - '${OTLP_BIND_ADDRESS:-127.0.0.1}:4318:4318' # OTLP HTTP (the backend's exporter)
+      - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:8889:8889' # Prometheus exporter (scraped by Prometheus)
     volumes:
       - ./otel-collector/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
     networks:
@@ -24,7 +26,7 @@ services:
     restart: always
     container_name: tempo
     ports:
-      - '3200:3200' # Tempo query API
+      - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:3200:3200' # Tempo query API
     volumes:
       - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
       - tempo_data:/var/tempo
@@ -34,11 +36,11 @@ services:
 
   # ── Loki (Logs) ───────────────────────────────────────────────────
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki:3.7.11
     restart: always
     container_name: loki
     ports:
-      - '3100:3100'
+      - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:3100:3100'
     volumes:
       - ./loki/loki.yml:/etc/loki/loki.yml:ro
       - loki_data:/loki
@@ -48,11 +50,11 @@ services:
 
   # ── Prometheus (Metrics) ──────────────────────────────────────────
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.16.0
     restart: always
     container_name: prometheus
     ports:
-      - '9090:9090'
+      - '${MONITOR_BIND_ADDRESS:-127.0.0.1}:9090:9090'
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules:/etc/prometheus/rules:ro
@@ -63,8 +65,7 @@ services:
       - '--web.console.libraries=/etc/prometheus/console_libraries'
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--storage.tsdb.retention.time=200h'
-      - '--web.enable-lifecycle'
-      - '--web.enable-admin-api'
+      # Tempo's metrics generator writes span metrics through remote write.
       - '--web.enable-remote-write-receiver'
     networks:
       - monitoring
@@ -73,14 +74,18 @@ services:
 
   # ── Grafana (Dashboards) ──────────────────────────────────────────
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.0
     restart: always
     container_name: grafana
     ports:
-      - '3001:3000'
+      - '${GRAFANA_BIND_ADDRESS:-127.0.0.1}:3001:3000'
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      # Applied when Grafana creates its database, that is on the first start
+      # with an empty grafana_data volume. Required: see .env.example.
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in monitor/.env, see monitor/.env.example}
+      - GF_SERVER_ROOT_URL=${GRAFANA_ROOT_URL:-http://localhost:3001}
+      - GF_SECURITY_COOKIE_SECURE=${GRAFANA_COOKIE_SECURE:-false}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana

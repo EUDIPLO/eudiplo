@@ -15,8 +15,9 @@ exporters:
   # Metrics: expose /metrics for Prometheus to scrape
   prometheus:
     endpoint: 0.0.0.0:8889
-    resource_to_telemetry_conversion:
-      enabled: true
+    # Every resource attribute (service.name, host.name, ...) becomes a label.
+    resource_constant_labels:
+      included: ['*']
 
   # Traces: forward to Tempo via OTLP gRPC
   otlp_grpc/tempo:

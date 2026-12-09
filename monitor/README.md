@@ -4,7 +4,7 @@ This folder contains a complete observability setup for EUDIPLO using
 OpenTelemetry, Prometheus, Tempo, Loki, and Grafana.
 
 > **Note**: For comprehensive documentation, see the
-> [Monitoring Guide](../apps/docs/docs/operate/monitoring.md).
+> [Monitoring Guide](https://docs.eudiplo.dev/operate/monitoring).
 
 ## Architecture
 
@@ -26,11 +26,18 @@ backends. Grafana provides unified visualization with cross-signal correlation
 
 ## Quick Start
 
-From this `monitor` directory, run:
+From this `monitor` directory, set the Grafana admin password and start the
+stack:
 
 ```bash
-docker-compose up -d
+cp .env.example .env   # then set GRAFANA_ADMIN_PASSWORD in .env
+docker compose up -d
 ```
+
+All ports are published on `127.0.0.1` only and the image versions are pinned.
+`.env.example` lists the variables that change the published interfaces. To run
+the stack on a server, see
+[Run the stack on a server](https://docs.eudiplo.dev/operate/monitoring#run-the-stack-on-a-server).
 
 This will start:
 
@@ -58,7 +65,7 @@ OTEL_SDK_DISABLED=true
 ```bash
 # Terminal 1: Start the monitoring stack
 cd monitor
-docker-compose up -d
+docker compose up -d
 
 # Terminal 2: Start EUDIPLO backend (from project root)
 pnpm --filter @eudiplo/backend dev
@@ -69,7 +76,7 @@ pnpm --filter @eudiplo/backend dev
 
 When the backend runs in a container, set the OTLP endpoint to the collector's
 container name and put the backend and the collector on a shared network; the
-[Monitoring Guide](../apps/docs/docs/operate/monitoring.md) shows how for
+[Monitoring Guide](https://docs.eudiplo.dev/operate/monitoring) shows how for
 Compose and for CLI-managed instances:
 
 ```bash
@@ -111,7 +118,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
 ### Grafana
 
 - URL: http://localhost:3001
-- Username: `admin` / Password: `admin`
+- Username: `GRAFANA_ADMIN_USER` (default `admin`) / Password: `GRAFANA_ADMIN_PASSWORD` from `.env`
 - Pre-configured datasources: Prometheus, Tempo, Loki
 - Cross-signal correlation enabled:
   - **Traces → Logs**: Jump from a span to its correlated log lines in Loki
@@ -153,32 +160,32 @@ Edit `otel-collector/otel-collector-config.yml` to:
 ### Add Custom Alerts
 
 1. Edit `prometheus/rules/eudiplo.yml`
-2. Restart Prometheus: `docker-compose restart prometheus`
+2. Restart Prometheus: `docker compose restart prometheus`
 
 ### Add Custom Dashboards
 
 1. Create JSON files in `grafana/dashboards/`
-2. Restart Grafana: `docker-compose restart grafana`
+2. Restart Grafana: `docker compose restart grafana`
 
 ## Management Commands
 
 ```bash
 # Start monitoring stack
-docker-compose up -d
+docker compose up -d
 
 # View logs
-docker-compose logs -f
+docker compose logs -f
 
 # Stop monitoring stack
-docker-compose down
+docker compose down
 
 # Stop and remove volumes (data loss!)
-docker-compose down -v
+docker compose down -v
 
 # Restart specific service
-docker-compose restart otel-collector
-docker-compose restart prometheus
-docker-compose restart grafana
+docker compose restart otel-collector
+docker compose restart prometheus
+docker compose restart grafana
 ```
 
 ## Data Persistence
@@ -194,7 +201,7 @@ docker-compose restart grafana
 
 ```bash
 # All services
-docker-compose ps
+docker compose ps
 
 # OTel Collector metrics (should show received/exported telemetry)
 curl http://localhost:8889/metrics
@@ -210,12 +217,12 @@ curl http://localhost:3001/api/health
 
 1. **No traces/metrics appearing**
    - Verify the backend has `OTEL_EXPORTER_OTLP_ENDPOINT` set correctly
-   - Check OTel Collector logs: `docker-compose logs otel-collector`
+   - Check OTel Collector logs: `docker compose logs otel-collector`
    - Ensure `OTEL_SDK_DISABLED` is not set to `true`
 
 2. **No logs in Loki**
    - Loki 3.x uses native OTLP ingestion — check collector config exports to `/otlp`
-   - Check Loki logs: `docker-compose logs loki`
+   - Check Loki logs: `docker compose logs loki`
 
 3. **No data in Grafana**
    - Check Prometheus targets are UP at http://localhost:9090/targets
@@ -227,8 +234,8 @@ curl http://localhost:3001/api/health
 
 ## Production Considerations
 
-- Change default Grafana password
-- Add authentication to Prometheus
+- Follow [Run the stack on a server](https://docs.eudiplo.dev/operate/monitoring#run-the-stack-on-a-server):
+  Grafana behind a TLS reverse proxy, the other services on loopback
 - Configure proper data retention policies
 - Use production-grade storage backends for Tempo and Loki (e.g., S3, GCS)
 - Set up external storage for long-term data

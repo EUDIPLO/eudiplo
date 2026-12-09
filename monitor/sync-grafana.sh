@@ -84,7 +84,7 @@ reload_grafana() {
 restart_grafana() {
     print_status "Restarting Grafana container..."
     
-    docker-compose -f "$COMPOSE_FILE" restart grafana
+    docker compose -f "$COMPOSE_FILE" restart grafana
     
     print_status "Grafana restarted"
 }

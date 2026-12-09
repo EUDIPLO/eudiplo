@@ -131,7 +131,7 @@
 - **Minimal local run**: `docker compose up -d` (from root)
 - **Dev backend only**: `pnpm --filter @eudiplo/backend dev`
 - **Dev client only**: `pnpm --filter @eudiplo/client start`
-- **Monitor stack**: `cd monitor && docker-compose up -d`
+- **Monitor stack**: `cd monitor && cp .env.example .env` (set `GRAFANA_ADMIN_PASSWORD`), then `docker compose up -d`
 
 ## Key Files & Directories
 - [apps/backend/](../apps/backend) — API, business logic, protocols

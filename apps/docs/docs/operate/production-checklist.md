@@ -25,8 +25,9 @@ again after major upgrades. Each item links to the guide that explains it.
       ([Tenants and access](tenants-and-access.md#built-in-oauth2-server)).
       With Keycloak, change it in the environment and restart.
 - [ ] No default or example credentials remain: database password, RustFS/S3
-      keys, Vault token `root`, Grafana `admin`/`admin`, the demo client
-      `root`/`root`.
+      keys, Vault token `root`, the demo client `root`/`root`, and a Grafana
+      admin password from before the monitoring stack required one
+      ([Monitoring](monitoring.md#run-the-bundled-stack)).
 - [ ] No demo tenant or bundled demo keys (`eudiplo demo`, `--demo-tenant`,
       `--template demo`) are deployed.
 - [ ] Secrets in tenant config files are not literal values: credentials of
