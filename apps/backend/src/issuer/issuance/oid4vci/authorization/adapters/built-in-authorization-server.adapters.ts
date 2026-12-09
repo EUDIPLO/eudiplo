@@ -15,8 +15,8 @@ import type {
 } from "../../../../../trust/wallet-attestation.service.js";
 import type { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
 import {
-    MAX_WALLET_UNIT_STATUS_INDEX,
     walletUnitReference,
+    withoutUnfitStatusList,
 } from "../../../../status-list/domain/wallet-unit-reference.js";
 import type { StatusListConfigService } from "../../../../status-list/status-list-config.service.js";
 import type { AccessTokenSigningKeys } from "../ports/access-token-signing-keys.js";
@@ -87,11 +87,8 @@ function toWalletInstanceStatus(
     reference: WalletAttestationStatusReference | undefined,
 ): WalletInstanceStatus | undefined {
     if (!reference) return undefined;
-    const { statusList, ...rest } = reference;
     return walletUnitReference(
-        statusList && statusList.idx > MAX_WALLET_UNIT_STATUS_INDEX
-            ? rest
-            : reference,
+        withoutUnfitStatusList(reference),
         reference.certificates,
     );
 }

@@ -5,6 +5,40 @@
  */
 export const MAX_WALLET_UNIT_STATUS_INDEX = 2_147_483_647;
 
+/** The status entries of an accepted wallet or key attestation. */
+export interface WalletUnitStatusEntries {
+    statusList?: { uri: string; idx: number };
+    identifierList?: { uri: string; id: Uint8Array };
+    maintainedUntil?: number;
+}
+
+/**
+ * Whether the attestation's status list entry, if it names one, can be
+ * recorded: its index is at most {@link MAX_WALLET_UNIT_STATUS_INDEX}. A
+ * larger index lies outside any status list EUDIPLO reads. It is reachable
+ * only when the status check is disabled; the check rejects an index outside
+ * the list.
+ */
+export function statusIndexFits(entries: WalletUnitStatusEntries): boolean {
+    return (
+        entries.statusList === undefined ||
+        entries.statusList.idx <= MAX_WALLET_UNIT_STATUS_INDEX
+    );
+}
+
+/**
+ * The entries without a status list entry that cannot be recorded (see
+ * {@link statusIndexFits}); an identifier list entry of the same attestation
+ * is kept.
+ */
+export function withoutUnfitStatusList<T extends WalletUnitStatusEntries>(
+    entries: T,
+): T {
+    if (statusIndexFits(entries)) return entries;
+    const { statusList: _statusList, ...rest } = entries;
+    return rest as T;
+}
+
 /** The `identifier_list` entry of a wallet unit attestation. */
 interface WalletUnitIdentifierListEntry {
     /** `identifier_list.uri` the attestation names. */
@@ -66,14 +100,10 @@ export interface WalletUnitReference {
  * names neither a status list nor an identifier list entry. The identifier
  * is kept as base64url, the way the attestation names it. The caller
  * handles a status list index above {@link MAX_WALLET_UNIT_STATUS_INDEX}
- * first.
+ * first, see {@link statusIndexFits} and {@link withoutUnfitStatusList}.
  */
 export function walletUnitReference(
-    entries: {
-        statusList?: { uri: string; idx: number };
-        identifierList?: { uri: string; id: Uint8Array };
-        maintainedUntil?: number;
-    },
+    entries: WalletUnitStatusEntries,
     certificates: string[],
 ): WalletUnitReference | undefined {
     const { statusList, identifierList, maintainedUntil } = entries;

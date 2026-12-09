@@ -8,11 +8,7 @@ import type {
 } from "../../../../trust/types.js";
 import type { WalletAttestationService } from "../../../../trust/wallet-attestation.service.js";
 import type { X509ValidationService } from "../../../../trust/x509-validation.service.js";
-import {
-    MAX_WALLET_UNIT_STATUS_INDEX,
-    type WalletUnitReference,
-    walletUnitReference,
-} from "../../../status-list/domain/wallet-unit-reference.js";
+import type { WalletUnitReference } from "../../../status-list/domain/wallet-unit-reference.js";
 import type { BuildIssuerMetadata } from "../application/build-issuer-metadata.js";
 import {
     type AttestationProofTrust,
@@ -24,6 +20,7 @@ import type {
     VerifiedCredentialProof,
     VerifiedKeyAttestation,
 } from "../domain/key-attestation-requirements.js";
+import { keyAttestationWalletUnit } from "../domain/key-attestation-wallet-unit.js";
 import type { Oid4vciSdkFactory } from "../oid4vci-sdk.factory.js";
 import type {
     CredentialProofVerifier,
@@ -159,15 +156,9 @@ export class OpenIdCredentialProofVerifier implements CredentialProofVerifier {
             }
             throw error;
         }
-        if (!entry) return undefined;
-        // Larger indexes do not fit the stored record; a list with that many
-        // entries also exceeds the size a status list may inflate to.
-        if ((entry.statusList?.idx ?? 0) > MAX_WALLET_UNIT_STATUS_INDEX) {
-            throw new InvalidCredentialProof(
-                "Key attestation status list index is too large",
-            );
-        }
-        return walletUnitReference(entry, provider.certificates);
+        return entry
+            ? keyAttestationWalletUnit(entry, provider.certificates)
+            : undefined;
     }
 }
 

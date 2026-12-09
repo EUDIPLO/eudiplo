@@ -114,8 +114,7 @@ describe("wallet unit storage", () => {
         ]);
     });
 
-    test("records and finds an attestation by its identifier list, its status list, or both", async () => {
-        const now = new Date("2026-11-09T12:00:00Z");
+    test("records an attestation by its identifier list, its status list, or both", async () => {
         const idList = { uri: "https://wp.example/wua-ids", id: "AQIDBA" };
         const identifierOnly = await service.createEntry(
             session,
@@ -139,6 +138,7 @@ describe("wallet unit storage", () => {
                 record.walletUnitStatusIdx,
                 record.walletUnitIdentifierListUri,
                 record.walletUnitIdentifierListId,
+                record.walletUnitCertificates,
             ]),
         ).toEqual(
             expect.arrayContaining([
@@ -148,6 +148,7 @@ describe("wallet unit storage", () => {
                     null,
                     idList.uri,
                     idList.id,
+                    ["leaf"],
                 ],
                 [
                     both.status.status_list.idx,
@@ -155,67 +156,14 @@ describe("wallet unit storage", () => {
                     7,
                     idList.uri,
                     idList.id,
+                    ["leaf", "ca"],
                 ],
             ]),
         );
 
-        expect(
-            (await store.listLists(now)).sort((a, b) =>
-                a.mechanism.localeCompare(b.mechanism),
-            ),
-        ).toEqual([
-            {
-                tenantId: TENANT,
-                mechanism: "identifierList",
-                uri: idList.uri,
-            },
-            {
-                tenantId: TENANT,
-                mechanism: "statusList",
-                uri: walletUnit.statusUri,
-            },
-        ]);
-        const found = (
-            mechanism: "statusList" | "identifierList",
-            uri: string,
-        ) =>
-            store
-                .findByList({ tenantId: TENANT, mechanism, uri }, now, {
-                    limit: 10,
-                })
-                .then((records) =>
-                    records.map((record) => [record.index, record.walletUnit]),
-                );
-        expect(await found("identifierList", idList.uri)).toEqual(
-            expect.arrayContaining([
-                [
-                    identifierOnly.status.status_list.idx,
-                    { identifierList: idList, certificates: ["leaf"] },
-                ],
-                [
-                    both.status.status_list.idx,
-                    {
-                        statusUri: walletUnit.statusUri,
-                        statusIdx: 7,
-                        identifierList: idList,
-                        certificates: ["leaf", "ca"],
-                    },
-                ],
-            ]),
-        );
-        // A record without status list entry is not among those of the
-        // status list.
-        expect(await found("statusList", walletUnit.statusUri)).toEqual([
-            [
-                both.status.status_list.idx,
-                {
-                    statusUri: walletUnit.statusUri,
-                    statusIdx: 7,
-                    identifierList: idList,
-                    certificates: ["leaf", "ca"],
-                },
-            ],
-        ]);
+        // The store's lookups by list are covered by
+        // test/issuer/wallet-unit-revocation/credential-wallet-unit-store.contract.ts on SQLite and
+        // PostgreSQL.
     });
 
     test("records the wallet attestation of the session next to the key attestation", async () => {
@@ -288,56 +236,6 @@ describe("wallet unit storage", () => {
         ]);
     });
 
-    test("pages through the records of one entry that follow two attestations in the same list", async () => {
-        const now = new Date("2026-11-09T12:00:00Z");
-        for (const attestationKind of ["key", "wallet"] as const) {
-            await dataSource.getRepository(CredentialWalletUnit).insert({
-                tenantId: TENANT,
-                statusListId: "list-1",
-                index: 0,
-                attestationKind,
-                sessionId: "session-1",
-                credentialConfigurationId: "pid",
-                walletUnitStatusUri: walletUnit.statusUri,
-                walletUnitStatusIdx: attestationKind === "key" ? 1 : 2,
-                walletUnitCertificates: ["leaf"],
-                credentialExpiresAt: null,
-            });
-        }
-        const page = (after?: {
-            statusListId: string;
-            index: number;
-            attestationKind: "key" | "wallet";
-        }) =>
-            store
-                .findByList(
-                    {
-                        tenantId: TENANT,
-                        mechanism: "statusList",
-                        uri: walletUnit.statusUri,
-                    },
-                    now,
-                    { after, limit: 1 },
-                )
-                .then((found) => found.map((record) => record.attestationKind));
-
-        expect(await page()).toEqual(["key"]);
-        expect(
-            await page({
-                statusListId: "list-1",
-                index: 0,
-                attestationKind: "key",
-            }),
-        ).toEqual(["wallet"]);
-        expect(
-            await page({
-                statusListId: "list-1",
-                index: 0,
-                attestationKind: "wallet",
-            }),
-        ).toEqual([]);
-    });
-
     test("records nothing when the configuration does not revoke with the wallet unit", async () => {
         await service.createEntry(
             session,
@@ -367,127 +265,6 @@ describe("wallet unit storage", () => {
         );
 
         expect(await records()).toEqual([]);
-    });
-
-    test("deletes every record of the given entries of the tenant, and nothing else", async () => {
-        await dataSource.getRepository(TenantEntity).save({
-            id: "tenant-2",
-            name: "Tenant 2",
-            status: "active",
-        });
-        await dataSource.getRepository(StatusListEntity).save({
-            id: "list-1",
-            tenantId: "tenant-2",
-            credentialConfigurationId: null,
-            bits: 1,
-            stack: [],
-            elements: [0, 0, 0, 0],
-        });
-        const row = (
-            tenantId: string,
-            index: number,
-            attestationKind: "key" | "wallet",
-        ) => ({
-            tenantId,
-            statusListId: "list-1",
-            index,
-            attestationKind,
-            sessionId: "session-1",
-            credentialConfigurationId: "pid",
-            walletUnitStatusUri: walletUnit.statusUri,
-            walletUnitStatusIdx: index,
-            walletUnitCertificates: ["leaf"],
-            credentialExpiresAt: null,
-        });
-        await dataSource
-            .getRepository(CredentialWalletUnit)
-            .insert([
-                row(TENANT, 0, "key"),
-                row(TENANT, 0, "wallet"),
-                row(TENANT, 1, "key"),
-                row(TENANT, 2, "wallet"),
-                row("tenant-2", 0, "key"),
-            ]);
-
-        await store.delete(TENANT, [
-            { statusListId: "list-1", index: 0 },
-            { statusListId: "list-1", index: 2 },
-        ]);
-
-        expect(
-            (await records())
-                .map((r) => `${r.tenantId}:${r.index}:${r.attestationKind}`)
-                .sort(),
-        ).toEqual(["tenant-1:1:key", "tenant-2:0:key"]);
-    });
-
-    test("finds the records of credentials that have not expired and deletes the others", async () => {
-        const now = new Date("2026-11-09T12:00:00Z");
-        for (const [index, expiresAt] of [
-            [0, null],
-            [1, new Date("2026-11-10T00:00:00Z")],
-            [2, new Date("2026-11-09T11:00:00Z")],
-        ] as const) {
-            await dataSource.getRepository(CredentialWalletUnit).insert({
-                tenantId: TENANT,
-                statusListId: "list-1",
-                index,
-                attestationKind: "key",
-                sessionId: "session-1",
-                credentialConfigurationId: "pid",
-                walletUnitStatusUri: walletUnit.statusUri,
-                walletUnitStatusIdx: index,
-                walletUnitCertificates: ["leaf"],
-                credentialExpiresAt: expiresAt,
-            });
-        }
-
-        expect(await store.listLists(now)).toEqual([
-            {
-                tenantId: TENANT,
-                mechanism: "statusList",
-                uri: walletUnit.statusUri,
-            },
-        ]);
-        const page = (after?: {
-            statusListId: string;
-            index: number;
-            attestationKind: "key" | "wallet";
-        }) =>
-            store
-                .findByList(
-                    {
-                        tenantId: TENANT,
-                        mechanism: "statusList",
-                        uri: walletUnit.statusUri,
-                    },
-                    now,
-                    { after, limit: 1 },
-                )
-                .then((records) => records.map((record) => record.index));
-        expect(await page()).toEqual([0]);
-        expect(
-            await page({
-                statusListId: "list-1",
-                index: 0,
-                attestationKind: "key",
-            }),
-        ).toEqual([1]);
-        expect(
-            await page({
-                statusListId: "list-1",
-                index: 1,
-                attestationKind: "key",
-            }),
-        ).toEqual([]);
-
-        await store.deleteExpired(now);
-        expect((await records()).map((record) => record.index).sort()).toEqual([
-            0, 1,
-        ]);
-
-        await store.delete(TENANT, [{ statusListId: "list-1", index: 0 }]);
-        expect((await records()).map((record) => record.index)).toEqual([1]);
     });
 
     test("revokes valid and suspended entries and leaves revoked ones", async () => {

@@ -1003,6 +1003,95 @@ describe("Issuance - revocation with the wallet unit", () => {
             // Still followed: the next run tries again.
             expect(await records().findBy({ sessionId })).toHaveLength(1);
         });
+
+        test("revokes nothing from an identifier list signed under an expired revocation certificate", async () => {
+            const current = await generateSelfSignedCertificate();
+            const expired = await generateSelfSignedCertificate(
+                periodsOutside.expired(),
+            );
+            await useTrustedProvider({
+                revocationCertificates: [
+                    current.certificate,
+                    expired.certificate,
+                ],
+            });
+            serveIdentifierList(await walletUnitIdentifierList(current, []));
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                { ts3: true, keyStatus: "identifierList" },
+            );
+
+            // The key storage is listed in a list signed with the expired key.
+            nock.cleanAll();
+            app.get(StatusListVerifierService).clearCache();
+            serveIdentifierList(
+                await walletUnitIdentifierList(expired, [KEY_STORAGE_ID]),
+            );
+            const webhook = nock(HOST).post("/revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(0);
+            expect(webhook.isDone()).toBe(false);
+            // Still followed: the next run reads the list again, and revokes
+            // once the provider signs it under its current certificate.
+            expect(await records().findBy({ sessionId })).toHaveLength(1);
+            nock.cleanAll();
+            app.get(StatusListVerifierService).clearCache();
+            serveIdentifierList(
+                await walletUnitIdentifierList(current, [KEY_STORAGE_ID]),
+            );
+            nock(HOST).post("/revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(1);
+        });
+
+        test("records the identifier list entry also when the status check is disabled, and revokes with it", async () => {
+            await useTrustedProvider();
+            const current = await request(app.getHttpServer())
+                .get("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .expect(200);
+            await request(app.getHttpServer())
+                .post("/issuer/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({
+                    ...current.body,
+                    walletAttestationStatusCheckMode: "disabled",
+                })
+                .expect(201);
+            // No list is served: issuance does not read it.
+            const { sessionId, credential } = await issue(
+                "attestation",
+                configId,
+                { ts3: true, keyStatus: "identifierList" },
+            );
+
+            expect(await records().findBy({ sessionId })).toEqual([
+                expect.objectContaining({
+                    attestationKind: "key",
+                    walletUnitStatusUri: null,
+                    walletUnitStatusIdx: null,
+                    walletUnitIdentifierListUri: IDS_URI,
+                    walletUnitIdentifierListId:
+                        Buffer.from(KEY_STORAGE_ID).toString("base64url"),
+                }),
+            ]);
+
+            // The background check follows the entry all the same.
+            await relist([KEY_STORAGE_ID]);
+            nock(HOST).post("/revoked").reply(200);
+
+            await app.get(WalletUnitStatusCheckJob).run();
+
+            expect(await credentialStatus(credential)).toBe(1);
+            expect(await records().findBy({ sessionId })).toEqual([]);
+        });
     });
 
     describe("bounded by the status maintenance period (TS3 1.5 section 2.4.3)", () => {

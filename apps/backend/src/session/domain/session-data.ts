@@ -4,6 +4,7 @@ import type {
 } from "@openid4vc/openid4vci";
 import type { VerificationResult } from "@sd-jwt/sd-jwt-vc";
 import type { JWK } from "jose";
+import type { WalletUnitReference } from "../../issuer/status-list/domain/wallet-unit-reference.js";
 import type { WebhookConfiguration } from "../../webhook/domain/webhook-configuration.js";
 import type { SessionOutcome } from "./session-outcome.js";
 import type { SessionCleanupMode } from "./session-retention.js";
@@ -97,27 +98,12 @@ interface SessionTenant {
  * The status entries of the wallet attestation (WIA) a token endpoint
  * accepted for the session: of `client_status.status` in TS3 1.5, else of
  * the top-level `status`, a status list entry, an identifier list entry or
- * both. Issued credentials are recorded with it, so that they are revoked
- * with the wallet instance (TS3 1.5 section 2.4.3).
+ * both, with its `x5c` and `client_status.exp`. Issued credentials are
+ * recorded with it, so that they are revoked with the wallet instance (TS3
+ * 1.5 section 2.4.3). The same shape as the key attestation a credential
+ * follows.
  */
-export interface WalletInstanceStatus {
-    /**
-     * `status_list.uri` the wallet attestation names; absent when it names
-     * only an identifier list.
-     */
-    statusUri?: string;
-    /** `status_list.idx` the wallet attestation names. */
-    statusIdx?: number;
-    /**
-     * `identifier_list` entry the wallet attestation names: its `uri`, and
-     * its `id` as base64url without padding.
-     */
-    identifierList?: { uri: string; id: string };
-    /** `x5c` of the wallet attestation, leaf first. */
-    certificates: string[];
-    /** `client_status.exp` of the wallet attestation, epoch seconds. */
-    maintainedUntil?: number;
-}
+export type WalletInstanceStatus = WalletUnitReference;
 
 /** Session data shared by issuance and verification, independent of persistence/DTOs. */
 export interface SessionData {
