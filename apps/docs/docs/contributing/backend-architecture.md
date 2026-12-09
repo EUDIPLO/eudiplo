@@ -136,7 +136,7 @@ Protocol endpoints (OID4VCI, OID4VP, ISO 18013-7, `.well-known`, public status a
 1. Change the entity, then create the migration from `apps/backend` with `pnpm migration:create src/database/migrations/<Name>` (commands: [Development setup](./development-setup.md#database-migrations)).
 2. Make it work on SQLite and PostgreSQL and idempotent: check with `queryRunner.getTable()` / `findColumnByName()` before changing a table, as the existing migrations do. Implement `down()` where possible.
 3. Export the class from `src/database/migrations/index.ts`; migrations are loaded from that index, not by file glob.
-4. Cover data changes with a spec (see `src/database/*-migration.spec.ts`) and run `test/migrations.e2e-spec.ts`.
+4. Cover data changes with a spec (see `src/database/*-migration.spec.ts`) and run the specs in `test/migrations/`, each of which shares one PostgreSQL container across its suites (`test/migrations/postgres.ts`). A migration that only adds one column goes in `nullable-columns.e2e-spec.ts` through `describeNullableColumn`; any other goes in the spec for its area, or in a new `<area>.e2e-spec.ts` that calls `useSharedPostgres()`.
 
 A pure source move of an entity needs no migration. Migrations run on startup, so a schema change in a release reaches every installation automatically.
 

@@ -42,7 +42,7 @@ Which suite
 - Use case or domain logic in `application/` or `domain/`: a `*.spec.ts` next to it with fake ports, no `TestingModule`.
 - Adapter with several implementations (repositories, storage, KMS): the shared `*.contract.ts` suite runs against every implementation, including the new one.
 - Controller, DI wiring, guard, interceptor, migration, persistence or a protocol flow: an E2E spec in `apps/backend/test/<area>/*.e2e-spec.ts`. Wallet-facing protocol changes also need the OIDF suite to still pass.
-- Data migration: a `src/database/*-migration.spec.ts` and coverage in `test/migrations.e2e-spec.ts`.
+- Data migration: a `src/database/*-migration.spec.ts` and coverage in `test/migrations/*.e2e-spec.ts`.
 - Configuration format step: tests in `packages/eudiplo-config-format` and `apps/cli/test/config-upgrade.test.ts`.
 - CLI command: `apps/cli/test/**/*.test.ts` or `src/**/*.spec.ts`.
 - Client component or service: `*.spec.ts` next to it; a new user flow gets a Playwright spec in `apps/client/e2e/` that creates its own resources (imported demo resources are read-only).
