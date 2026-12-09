@@ -55,10 +55,10 @@ A released image does not change on its own, so Debian and Alpine fixes publishe
 Every Monday, **Rebuild Release Images** (`.github/workflows/image-rebuild.yml`) checks the latest release:
 
 1. It checks that the release tag still points to the commit both release images were built from (their `org.opencontainers.image.revision` label), and fails otherwise.
-2. It scans the OS packages of both images with Trivy. A scan that fails fails the run.
-3. For each image with a HIGH or CRITICAL vulnerability that has a fixed package, it builds the image again from the release commit for `linux/amd64` and `linux/arm64`, without the build cache, so `apt-get upgrade` and `apk upgrade` install the fixed packages. The code, the version and the revision stay those of the release.
+2. It scans the OS packages of both images with Trivy, once for `linux/amd64` and once for `linux/arm64`. A scan that fails fails the run.
+3. For each image with a HIGH or CRITICAL vulnerability that has a fixed package on either platform, it builds the image again from the release commit for `linux/amd64` and `linux/arm64`, without the build cache, so `apt-get upgrade` and `apk upgrade` install the fixed packages. The code, the version and the revision stay those of the release.
 4. It starts each platform's image with `scripts/smoke-test-image.sh`, the script CI uses for new images, and waits for its `HEALTHCHECK` to pass.
-5. It scans both rebuilt platform images. A vulnerability the release image did not have fails the run. If a platform image has no fewer findings than the release, for example because Debian or Alpine has not shipped the fix yet, the run leaves a notice and moves no tag.
+5. It scans both rebuilt platform images and compares each with the release image of the same platform. A vulnerability the release image did not have fails the run. If a platform whose release image had findings has no fewer after the rebuild, for example because Debian or Alpine has not shipped the fix yet, the run leaves a notice and moves no tag.
 6. Otherwise it moves `:X.Y.Z`, `:X.Y`, `:X` and `:latest` to the rebuilt image, unless a newer release was published in the meantime.
 
 Run the workflow by hand on `main` to rebuild at once. `force` rebuilds even when Trivy finds nothing and tags a rebuild that has no fewer findings; a new vulnerability still stops it. `dry_run` builds, tests and scans, lists the rebuilt digests in the run summary and moves no tag. The workflow shares its concurrency group with **Versioned Release**, so the two never move the tags at the same time.

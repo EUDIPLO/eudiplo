@@ -8,8 +8,9 @@ name: Rebuild Release Images
 # version in their OS packages: the code stays the same, `apt-get upgrade` and
 # `apk upgrade` pick up the fixed packages. A rebuilt image is smoke-tested on
 # both platforms and scanned again. It replaces `:X.Y.Z`, `:X.Y`, `:X` and
-# `:latest` only when it has fewer such findings on both platforms and none the
-# release did not have.
+# `:latest` only when it has fewer such findings on every platform whose release
+# image had any (each platform compared with its own release image) and none
+# the release did not have.
 #
 # Only the latest release is rebuilt: older versions are not supported
 # (SECURITY.md), and moving `:X` or `:latest` back to an older release would be
@@ -100,9 +101,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts
 
+      # The release tag is an index with one image per platform, and Trivy
+      # scans the child for the runner's platform (amd64 here) unless a config
+      # file names another: Trivy 0.76.2 ignores TRIVY_PLATFORM and the action
+      # has no platform input. Each platform is scanned on its own, so the
+      # publish job compares each rebuilt image with the release image of the
+      # same platform.
+      - name: Write the Trivy platform configs
+        run: |
+          for ARCH in amd64 arm64; do
+            printf 'image:\n  platform: linux/%s\n' "$ARCH" > "${RUNNER_TEMP}/trivy-${ARCH}.yaml"
+          done
+
       # OS packages only: that is what a rebuild can fix. A scan that fails
       # fails the run instead of counting as a finding.
-      - name: Scan eudiplo
+      - name: Scan eudiplo (amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
@@ -113,9 +126,25 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL,HIGH
           format: json
-          output: eudiplo.json
+          output: eudiplo-amd64.json
+          trivy-config: ${{ runner.temp }}/trivy-amd64.yaml
 
-      - name: Scan eudiplo-client
+      - name: Scan eudiplo (arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/eudiplo:${{ steps.release.outputs.version }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: eudiplo-arm64.json
+          trivy-config: ${{ runner.temp }}/trivy-arm64.yaml
+          skip-setup-trivy: true
+
+      - name: Scan eudiplo-client (amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
@@ -126,7 +155,23 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL,HIGH
           format: json
-          output: eudiplo-client.json
+          output: eudiplo-client-amd64.json
+          trivy-config: ${{ runner.temp }}/trivy-amd64.yaml
+          skip-setup-trivy: true
+
+      - name: Scan eudiplo-client (arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ghcr.io/eudiplo/eudiplo-client:${{ steps.release.outputs.version }}
+          scanners: vuln
+          vuln-type: os
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+          format: json
+          output: eudiplo-client-arm64.json
+          trivy-config: ${{ runner.temp }}/trivy-arm64.yaml
           skip-setup-trivy: true
 
       - name: Choose the images to rebuild
@@ -140,9 +185,14 @@ jobs:
           # kind back to the image in their env.
           for ENTRY in eudiplo:backend eudiplo-client:client; do
             IFS=':' read -r IMAGE KIND <<< "$ENTRY"
-            FINDINGS=$(scripts/trivy-findings.sh "${IMAGE}.json")
-            echo "${IMAGE}: $(jq length <<< "$FINDINGS") fixable HIGH or CRITICAL OS vulnerabilities" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$FORCE" == 'true' || "$FINDINGS" != '[]' ]]; then
+            FINDINGS='{}'
+            for ARCH in amd64 arm64; do
+              FOUND=$(scripts/trivy-findings.sh "${IMAGE}-${ARCH}.json")
+              echo "${IMAGE} ${ARCH}: $(jq length <<< "$FOUND") fixable HIGH or CRITICAL OS vulnerabilities" >> "$GITHUB_STEP_SUMMARY"
+              FINDINGS=$(jq -c --arg a "$ARCH" --argjson f "$FOUND" '. + {($a): $f}' <<< "$FINDINGS")
+            done
+            # A finding on either platform rebuilds both: one tag names both.
+            if [[ "$FORCE" == 'true' || "$(jq '[.[][]] | length' <<< "$FINDINGS")" != '0' ]]; then
               IMAGES=$(jq -c --arg k "$KIND" --argjson f "$FINDINGS" \
                 '. + [{"kind": $k, "findings": $f}]' <<< "$IMAGES")
             fi
@@ -304,6 +354,15 @@ jobs:
             echo "${ARCH}=sha256:$(ls "${DIGESTS}/${NAME}-digest-${ARCH}")" >> "$GITHUB_OUTPUT"
           done
 
+      # Same platform configs as in the plan job: each digest is an index (the
+      # image and its provenance), and on this amd64 runner Trivy would look
+      # for an amd64 child in the arm64 digest.
+      - name: Write the Trivy platform configs
+        run: |
+          for ARCH in amd64 arm64; do
+            printf 'image:\n  platform: linux/%s\n' "$ARCH" > "${RUNNER_TEMP}/trivy-${ARCH}.yaml"
+          done
+
       - name: Scan the rebuilt amd64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -316,6 +375,7 @@ jobs:
           severity: CRITICAL,HIGH
           format: json
           output: rebuilt-amd64.json
+          trivy-config: ${{ runner.temp }}/trivy-amd64.yaml
 
       - name: Scan the rebuilt arm64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -329,10 +389,11 @@ jobs:
           severity: CRITICAL,HIGH
           format: json
           output: rebuilt-arm64.json
+          trivy-config: ${{ runner.temp }}/trivy-arm64.yaml
           skip-setup-trivy: true
 
       # A finding the release did not have stops the run. A rebuild that fixes
-      # nothing on one of the platforms moves no tag but is no failure: the
+      # nothing on a platform with findings moves no tag but is no failure: the
       # fix may not have reached Debian or Alpine yet.
       - name: Compare with the release
         id: compare
@@ -343,21 +404,25 @@ jobs:
           set -euo pipefail
           IMPROVED=true
           for ARCH in amd64 arm64; do
+            # The release findings of the same platform (plan job).
+            BEFORE_ARCH=$(jq -c --arg a "$ARCH" '.[$a]' <<< "$BEFORE")
             AFTER=$(scripts/trivy-findings.sh "rebuilt-${ARCH}.json")
-            ADDED=$(jq -c --argjson before "$BEFORE" '. - $before' <<< "$AFTER")
-            echo "${NAME} ${ARCH}: $(jq length <<< "$BEFORE") fixable HIGH or CRITICAL OS vulnerabilities before, $(jq length <<< "$AFTER") after the rebuild" >> "$GITHUB_STEP_SUMMARY"
+            ADDED=$(jq -c --argjson before "$BEFORE_ARCH" '. - $before' <<< "$AFTER")
+            echo "${NAME} ${ARCH}: $(jq length <<< "$BEFORE_ARCH") fixable HIGH or CRITICAL OS vulnerabilities before, $(jq length <<< "$AFTER") after the rebuild" >> "$GITHUB_STEP_SUMMARY"
             if [[ "$ADDED" != '[]' ]]; then
               echo "::error::The rebuilt ${ARCH} image has vulnerabilities the release does not have: $(jq -r 'join(", ")' <<< "$ADDED")"
               exit 1
             fi
-            if [[ "$(jq length <<< "$AFTER")" -ge "$(jq length <<< "$BEFORE")" ]]; then
+            # A platform without release findings cannot improve; it only must
+            # not get worse, which the check above covers.
+            if [[ "$BEFORE_ARCH" != '[]' && "$(jq length <<< "$AFTER")" -ge "$(jq length <<< "$BEFORE_ARCH")" ]]; then
               IMPROVED=false
             fi
           done
           if [[ "$IMPROVED" == 'true' || "$FORCE" == 'true' ]]; then
             echo "tag=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::The rebuild of ${NAME} fixed nothing on at least one platform; no tag moved."
+            echo "::notice::The rebuild of ${NAME} fixed nothing on a platform with findings; no tag moved."
             echo "tag=false" >> "$GITHUB_OUTPUT"
           fi
 
