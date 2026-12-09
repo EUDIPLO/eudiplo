@@ -72,12 +72,8 @@ overrides:
   smol-toml@<1.9.0: ^1.9.0
   brace-expansion@<1.1.21: ^1.1.21
   sharp@<0.35.4: ^0.35.4
-  dompurify@<3.4.9: ^3.4.9
-  dompurify@<=3.4.10: ^3.4.11
-  dompurify@<=3.4.11: ^3.4.12
-  dompurify@<=3.4.12: ^3.4.13
-  dompurify@<=3.4.15: ^3.4.16
-  dompurify@<=3.4.16: ^3.4.17
+  # monaco-editor pins dompurify exactly; 3.5.0 fixes GHSA-hrxw-jjj6-2g2j.
+  dompurify@<3.5.0: ^3.5.0
   multer@<2.3.0: ^2.3.0
   qs@>=2.2.5 <6.16.0: ^6.16.0
   qs@>=6.14.2 <=6.15.3: ^6.15.4
@@ -98,6 +94,7 @@ overrides:
   markdown-it@<14.3.3: ^14.3.3
   yaml@>=2.0.0 <2.8.3: ^2.8.3
   minimatch@>=9.0.0 <9.0.7: ^9.0.7
+  minimatch@>=11.0.0 <11.0.10: ^11.0.10
   body-parser@<1.20.9: ^1.20.9
   body-parser@>=2.0.0 <2.4.0: ^2.4.0
   fast-uri@>=3.0.0 <3.1.9: ^3.1.9
@@ -108,4 +105,6 @@ overrides:
   undici@>=8.0.0 <8.12.2: ^8.12.2
   zod@>=4.0.0 <4.6.6: ^4.6.6
   cross-spawn@>=7.0.0 <7.1.2: ^7.1.2
+  # Docusaurus dev server only (webpack-dev-server -> sockjs).
+  websocket-driver@<0.8.3: ^0.8.3
 
