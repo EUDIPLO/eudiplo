@@ -202,7 +202,10 @@ The encryption key for data at rest is a separate setting
 default credential chain (IAM role, IRSA); only a provider of the global
 `kms.json` can do this ([files and AWS credentials only in the catalogue](#files-and-aws-credentials-only-in-the-catalogue)). The backend calls `CreateKey` (with a
 tag, so `kms:TagResource` is needed as well), `GetPublicKey`, `Sign`,
-`ScheduleKeyDeletion` and, for the health check, `ListKeys`.
+`ScheduleKeyDeletion` and, for the health check, `ListKeys`. `Sign` receives
+the SHA-256, SHA-384 or SHA-512 digest of the data (`MessageType: DIGEST`),
+because a `RAW` message is limited to 4096 bytes. A key policy or IAM
+condition that allows only `RAW` for `kms:MessageType` denies signing.
 
 **PKCS#11.** Only the global `kms.json` holds `pkcs11` providers; assign one
 to the tenants that need it with `tenants`
