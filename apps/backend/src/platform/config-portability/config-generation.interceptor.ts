@@ -18,6 +18,7 @@ import { ConfigOwnershipService } from "./config-ownership.service.js";
 import {
     type ConfigResourceRouteMatch,
     ConfigResourceRouteService,
+    decodedPathSegment,
 } from "./config-resource-route.service.js";
 
 @Injectable()
@@ -44,15 +45,17 @@ export class ConfigGenerationInterceptor implements NestInterceptor {
             request.path,
             request.body as Record<string, unknown>,
         );
+        // Paths are read as Express routes them, without regard to case: a
+        // path a handler accepts must not get past the lock or the check.
         const assetUpload =
             request.method === "POST" &&
-            /^\/(?:api\/)?storage\/?$/.test(request.path);
+            /^\/(?:api\/)?storage\/?$/i.test(request.path);
         // An import without an ID names no resource yet, but binds a key of a
         // KMS provider to a key chain: it must not run while another request,
         // in any process, changes which provider that is.
         const keyImport =
             request.method === "POST" &&
-            /^\/(?:api\/)?key-chain\/import\/?$/.test(request.path);
+            /^\/(?:api\/)?key-chain\/import\/?$/i.test(request.path);
         // The operator moves a tenant's key chains to another KMS provider:
         // it must not run while a request of that tenant, in any process,
         // binds a key or changes the tenant's providers. The path names the
@@ -166,11 +169,5 @@ export function kmsProviderMoveTenant(path: string): string | undefined {
         /^\/(?:api\/)?tenant\/([^/]+)\/kms-providers\/[^/]+\/move\/?$/i.exec(
             path,
         );
-    if (!match) return undefined;
-    try {
-        return decodeURIComponent(match[1]);
-    } catch {
-        // Still under a lock: the handler answers 404 for no such tenant.
-        return match[1];
-    }
+    return match ? decodedPathSegment(match[1]) : undefined;
 }
