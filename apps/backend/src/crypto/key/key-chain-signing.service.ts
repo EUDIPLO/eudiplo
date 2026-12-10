@@ -13,6 +13,7 @@ import { Span } from "nestjs-otel";
 import { Repository } from "typeorm";
 import { signingAlgForJwk, signingAlgSpec } from "./domain/signing-algs.js";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
+import { externalKeyReference } from "./kms/external-key-reference.js";
 import type {
     KmsAdapter,
     KmsKeyRef,
@@ -230,7 +231,11 @@ export class KeyChainSigningService {
             return { privateJwk: storedJwk, publicJwk, alg };
         }
         return {
-            externalKeyId: externalKeyId ?? storedJwk.kid,
+            externalKeyId: externalKeyReference(
+                adapter,
+                storedJwk,
+                externalKeyId,
+            ),
             publicJwk: storedJwk,
             alg,
         };

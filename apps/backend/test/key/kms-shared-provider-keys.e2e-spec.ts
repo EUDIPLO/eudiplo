@@ -604,6 +604,52 @@ describe("Key Chain — keys of a KMS provider that tenants share (e2e)", () => 
         expect(after.body.tenantConfig).toEqual(stored.body.tenantConfig);
     });
 
+    test("a key held in the database is never looked up in the shared provider", async () => {
+        // A provider of the tenant's own with the shared provider's ID that
+        // keeps its keys in the database, as stored before 11.0. An import
+        // into it keeps the `kid` the request chose: the owner's key name.
+        await storeOwnProviders({
+            providers: [{ id: SHARED, type: "db" }],
+        } as KmsConfig);
+        let id: string;
+        try {
+            const imported = await api(otherToken)
+                .post("/key-chain/import")
+                .send({
+                    key: {
+                        ...generateKeyPairSync("ec", {
+                            namedCurve: "P-256",
+                        }).privateKey.export({ format: "jwk" }),
+                        kid: ownerKeyId(),
+                    },
+                    usageType: "access",
+                    kmsProvider: SHARED,
+                })
+                .expect(201);
+            id = imported.body.id as string;
+        } finally {
+            // Without the tenant's provider, the key chain's provider ID is
+            // the shared provider's.
+            await storeOwnProviders(null);
+        }
+        const signed = mockKms.signCount;
+        const keys = sharedKms.keyIds();
+
+        const csr = await api(otherToken)
+            .get(`/key-chain/${id}/csr`)
+            .expect(409);
+        expect(csr.body.message).toContain(
+            `KMS provider '${SHARED}' holds its keys outside the database`,
+        );
+        await api(otherToken).post(`/key-chain/${id}/rotate`).expect(409);
+        expect(mockKms.signCount).toBe(signed);
+        expect(sharedKms.keyIds()).toEqual(keys);
+
+        await api(otherToken).delete(`/key-chain/${id}`).expect(204);
+        expect(sharedKms.keyIds()).toEqual(keys);
+        await expectOwnerKeyUnchanged();
+    });
+
     test("the owner's key is untouched", async () => {
         await expectOwnerKeyUnchanged();
         const keyChain = await api(ownerToken)
