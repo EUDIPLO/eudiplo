@@ -7,7 +7,7 @@ This is chapter 2 of the **Issue and verify** cookbook. You create a tenant with
 
 ## What you will build
 
-A tenant `membership-demo` that issues an SD-JWT VC of type `urn:example:membership:1` with the claims `name: Max` and `member_id: M-001`, using a pre-authorized offer that the wallet scans as a QR code.
+A tenant `membership-demo` that issues an SD-JWT VC of type `urn:example:membership:1` with the claims `name: Max` and `member_id: M-001`, using a pre-authorized offer that the wallet scans as a QR code. A variant at the end lets the wallet request it from your issuer URL without an offer.
 
 ## Before you start
 
@@ -122,6 +122,20 @@ It keeps status lists out of the first run. [Revocable credentials](revocable-cr
 
 **Checkpoint:** the wallet shows a `Membership` credential with `Max` and `M-001`. Under **Sessions → All Sessions**, the issuance session has status `fetched` (the wallet received the credential) or `completed` (the wallet also confirmed it through the notification endpoint). A QR code alone does not mean that the wallet received the credential.
 
+## Variant: let the wallet start without an offer
+
+Instead of scanning an offer, the user enters your issuer URL in the wallet and requests `membership` there. This needs a wallet that accepts an issuer URL typed by the user. Of the [listed wallets](../reference/wallet-compatibility.md#manually-tested-wallets), only Multipaz has such a field, in its Test App (**Document Store → Provision a Document from an Issuer**). The EU Reference Implementation starts only from issuers compiled into its build, and Paradym only from offers. This flow has not been tested with EUDIPLO yet.
+
+The built-in authorization server issues authorization codes without a login, so **anyone who reaches the issuer URL gets the credential**. Keep this variant to demo values like `Max` and `M-001`. Creating offers does not prevent this while the built-in server is enabled; [Built-in](../issuance/authorization-servers.md#built-in) lists how to keep a credential with personal data out of this flow.
+
+1. Keep the issuer settings of step 3: the enabled built-in authorization server is all this flow needs. No offer is created.
+2. In the wallet, enter the issuer URL `https://YOUR-HTTPS-HOST/issuers/membership-demo` and start.
+3. The wallet lists the credentials of the issuer metadata. Choose `Membership` and accept it.
+
+EUDIPLO takes the claims from the static defaults of step 4, as no offer supplies any ([Claims](../issuance/claims.md)). An attribute provider on `membership` would answer instead, but without a login it learns nothing about the user: its `identity.sub` is only the new issuance session's ID.
+
+**Checkpoint:** the wallet shows a second `Membership` credential with `Max` and `M-001`, and **Credential Issuance → New Issuance** was not used. Delete one of the two before chapter 3, or the wallet asks which to present.
+
 ## Troubleshooting
 
 | Symptom                                        | Cause                                                              | Fix                                                                                                                                                                                                                                                                         |
@@ -130,6 +144,8 @@ It keeps status lists out of the first run. [Revocable credentials](revocable-cr
 | **Credential Issuance** is missing in the menu | The tenant client lacks `issuance:manage`                          | Open **Administration → API Clients**, add the role to `membership-demo-admin` and sign in again. Without `tenant:admin`, a client cannot add roles to itself: sign in with the root client, delete `membership-demo` under **Administration → Tenants** and repeat step 1. |
 | Wallet asks for an attestation                 | Proof type **Attestation** or required wallet attestation is set   | Use proof type **JWT** only and keep wallet attestation optional.                                                                                                                                                                                                           |
 | Wallet shows other claim values                | The offer overrode the defaults, or the credential is an older one | Generate a new offer with the default values; a wallet keeps the claims it was issued with.                                                                                                                                                                                 |
+| Variant: the wallet finds no issuer or lists no `Membership` | Wrong issuer URL, or `membership` is disabled                | Enter `https://YOUR-HTTPS-HOST/issuers/membership-demo` exactly; check that `https://YOUR-HTTPS-HOST/.well-known/openid-credential-issuer/issuers/membership-demo` lists `membership`. A disabled configuration is left out of the metadata. |
+| Variant: authorization fails with `invalid_authorization_details` | The wallet named a configuration the tenant does not have or has disabled | Pick `Membership` from the wallet's list instead of an older entry; enable `membership`. |
 
 Wallet connection, certificate and metadata errors are covered in [Troubleshooting](../troubleshooting.md).
 
