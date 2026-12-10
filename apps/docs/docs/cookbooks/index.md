@@ -33,7 +33,7 @@ Use verified credentials in your applications and decide whose credentials you a
 
 | Recipe                                                       | Outcome                                                                                                | Prerequisites                                                                     | Starts from                        | Time       |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
-| [Sign in with a wallet](sign-in-with-wallet.md)              | Members sign in to a Keycloak realm with the membership credential; Keycloak recognizes them on every sign-in | A Keycloak 26 realm you administer, `curl`                                         | Issue and verify                   | 30 min     |
+| [Sign in with a wallet](sign-in-with-wallet.md)              | Members sign in to a Keycloak realm with the membership credential; Keycloak recognizes them on every sign-in. Variant: your own Node.js app | A Keycloak 26 realm you administer (or Node.js 22+), `curl`                                         | Issue and verify                   | 30 min     |
 | [Accept only trusted issuers](trusted-issuers.md)            | A credential from an issuer outside your trust list is rejected, and verification works with a list published by someone else | `curl` and `jq`                                                                   | Issue and verify                   | 25 min     |
 
 ### Run in production

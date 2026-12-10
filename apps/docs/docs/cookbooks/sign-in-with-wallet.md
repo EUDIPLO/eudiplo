@@ -1,9 +1,9 @@
 ---
-title: "Cookbook: Sign in to Keycloak with a Wallet"
+title: "Cookbook: Sign in with a Wallet"
 sidebar_label: Sign in with a wallet
 ---
 
-Keycloak can use EUDIPLO as an external identity provider: the user chooses **Membership wallet** on the Keycloak login page, presents the membership credential, and Keycloak signs them in. Every application behind Keycloak gets wallet sign-in without code of its own.
+Keycloak can use EUDIPLO as an external identity provider: the user chooses **Membership wallet** on the Keycloak login page, presents the membership credential, and Keycloak signs them in. Every application behind Keycloak gets wallet sign-in without code of its own. Without Keycloak, any OpenID Connect client works the same way: the [variant](#variant-sign-in-to-your-own-app-without-keycloak) at the end connects a small Node.js app directly.
 
 ## What you will build
 
@@ -106,6 +106,123 @@ Sign out and sign in again with the wallet. Keycloak signs you in to the same ac
 
 To skip the Keycloak login page, send users straight to the wallet with `kc_idp_hint=membership-wallet` on your application's authorization request.
 
+## Variant: sign in to your own app without Keycloak
+
+EUDIPLO needs no identity broker: a Node.js app with the OpenID Connect library [openid-client](https://github.com/panva/openid-client) (version 6) registers as a client itself, redirects the user to EUDIPLO and shows the claims of the ID token. Of this recipe only [Before you start](#before-you-start) applies, with Node.js 22 or later instead of Keycloak.
+
+### Variant step 1: Register the app
+
+The app runs on your machine at `http://localhost:3001`; HTTP is accepted only for `localhost`, `127.0.0.1` and `[::1]`. Register it with the token from [Before you start](#before-you-start):
+
+```bash
+curl -X POST "https://YOUR-HTTPS-HOST/api/verifier/oidc-clients" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "name": "Membership portal",
+    "redirectUris": ["http://localhost:3001/callback"],
+    "scopes": [{ "scope": "membership", "presentationConfigId": "membership-check" }],
+    "claimsFrom": "membership"
+  }'
+```
+
+Unlike Keycloak, openid-client pushes its authorization request, so the client keeps the default profile `secure`. A client that also uses `membership-check` for Keycloak is no obstacle; several clients can share a configuration.
+
+**Checkpoint:** the response contains `id`, `clientSecret` and `issuer` `https://YOUR-HTTPS-HOST/verifiers/membership-demo/oidc`, with `profile` `secure`.
+
+### Variant step 2: Write the app
+
+In an empty folder, run `npm install openid-client` and save this as `app.mjs`:
+
+```js
+import { createServer } from "node:http";
+import * as client from "openid-client";
+
+const ISSUER = new URL("https://YOUR-HTTPS-HOST/verifiers/membership-demo/oidc");
+const REDIRECT_URI = "http://localhost:3001/callback";
+
+// Reads the discovery document: endpoints, JWKS and the ID token algorithm.
+const config = await client.discovery(
+  ISSUER,
+  process.env.CLIENT_ID,
+  undefined,
+  client.ClientSecretBasic(process.env.CLIENT_SECRET),
+);
+
+// Sign-ins in progress, by state. Kept in memory: enough for a demo.
+const pending = new Map();
+const escape = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const html = (res, status, body) => {
+  res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
+  res.end(body);
+};
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost:3001");
+  if (url.pathname === "/login") {
+    const state = client.randomState();
+    const nonce = client.randomNonce();
+    const verifier = client.randomPKCECodeVerifier();
+    pending.set(state, { verifier, nonce });
+    const authorizationUrl = await client.buildAuthorizationUrlWithPAR(config, {
+      redirect_uri: REDIRECT_URI,
+      scope: "openid membership",
+      code_challenge: await client.calculatePKCECodeChallenge(verifier),
+      code_challenge_method: "S256",
+      state,
+      nonce,
+    });
+    // The cookie ties the callback to the browser that started the sign-in.
+    res.writeHead(303, {
+      Location: authorizationUrl.href,
+      "Set-Cookie": `state=${state}; HttpOnly; SameSite=Lax; Path=/callback`,
+    });
+    res.end();
+  } else if (url.pathname === "/callback") {
+    const state = /(?:^|;\s*)state=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+    const checks = pending.get(state);
+    pending.delete(state);
+    if (!checks) return html(res, 400, "No sign-in in progress. <a href=\"/login\">Start again</a>");
+    try {
+      const tokens = await client.authorizationCodeGrant(config, url, {
+        pkceCodeVerifier: checks.verifier,
+        expectedState: state,
+        expectedNonce: checks.nonce,
+        idTokenExpected: true,
+      });
+      const claims = tokens.claims();
+      html(res, 200, `<h1>Welcome, ${escape(claims.name)}</h1>
+        <p>Member ID: ${escape(claims.member_id)}</p>
+        <pre>${escape(JSON.stringify(claims, null, 2))}</pre>`);
+    } catch (error) {
+      // EUDIPLO's reason, for example access_denied with its description.
+      html(res, 400, `Sign-in failed: ${escape(error.error_description ?? error.message)}`);
+    }
+  } else {
+    html(res, 200, '<a href="/login">Sign in with your membership wallet</a>');
+  }
+}).listen(3001);
+```
+
+- `buildAuthorizationUrlWithPAR` pushes the request with the client secret and returns the URL with `client_id` and `request_uri` that the browser opens.
+- `authorizationCodeGrant` checks `state` and `iss` in the callback, redeems the code with the PKCE verifier and verifies the ID token's signature, issuer, audience and nonce with the keys from `jwks_uri`.
+- `name` and `member_id` sit at the top level because of `claimsFrom`; without it, read them from `claims.credentials[0].values[0]`.
+
+Start it with the values from the previous step:
+
+```bash
+CLIENT_ID=<id> CLIENT_SECRET=<clientSecret> node app.mjs
+```
+
+**Checkpoint:** the app starts without an error, which means it read the discovery document.
+
+### Variant step 3: Sign in to the app
+
+Open `http://localhost:3001` and choose **Sign in with your membership wallet**. EUDIPLO shows the same sign-in page as in step 4: scan the QR code, or open the wallet on the same device, and share the credential.
+
+**Checkpoint:** the app shows "Welcome" with the name and member ID from the credential, and the ID token's claims: `iss` is the issuer from the registration, `acr` says whether the wallet was on the same device, and `credentials` holds the verified claims.
+
+Sign in again: `sub` changes, because EUDIPLO keeps no account of the user. Identify the member by `member_id`, or add `subject` to the client as in [step 1](#step-1-register-keycloak-as-a-client) for a `sub` that stays the same.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -117,6 +234,10 @@ To skip the Keycloak login page, send users straight to the wallet with `kc_idp_
 | Every sign-in creates a new Keycloak user | The client has no `subject` | `PATCH` the client with `subject` as in step 1 |
 | Keycloak fails after the sign-in with a userinfo error | **Disable user info** is off | Turn it on: EUDIPLO has no userinfo endpoint |
 | The sign-in ends with `access_denied` naming `member_id` | The presentation lacks the subject claim | Request `member_id` in `membership-check` |
+| Own app: `discovery` fails with "only requests to HTTPS are allowed" | EUDIPLO runs on plain HTTP, which openid-client refuses | Use EUDIPLO's HTTPS URL. For a local test only, pass `{ execute: [client.allowInsecureRequests] }` as the fifth argument of `discovery` |
+| Own app: `discovery` fails with 404 | The tenant in the issuer URL is wrong, or it has no client | Copy `issuer` from the registration response |
+| Own app: the callback says "No sign-in in progress" | The browser sent no `state` cookie, or the app restarted and lost its pending sign-ins | Start at `http://localhost:3001`, not `127.0.0.1`, and sign in again |
+| Own app: "Sign-in failed" with `access_denied` | The presentation failed or the sign-in expired after 15 minutes | The page shows EUDIPLO's `error_description`; [Errors](../presentation/openid-connect.md#errors) lists the causes |
 
 ## Next steps
 
