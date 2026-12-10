@@ -52,10 +52,8 @@ export function configRoute(route: string): RegExp {
                 ? "([^/]+)"
                 : segment.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`),
         );
-    return new RegExp(
-        String.raw`^\/(?:api\/)?${segments.join(String.raw`\/`)}\/?$`,
-        "i",
-    );
+    const path = segments.join(String.raw`\/`);
+    return new RegExp(String.raw`^\/(?:api\/)?${path}\/?$`, "i");
 }
 
 /** Bundle operations, which write no single config resource. */
