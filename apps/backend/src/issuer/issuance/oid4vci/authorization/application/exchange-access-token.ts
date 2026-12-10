@@ -20,6 +20,7 @@ import type { RecordFailedTxCodeAttempt } from "../../../../../session/applicati
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionData } from "../../../../../session/domain/session-data.js";
 import { disabledGrantDescription } from "../../domain/disabled-configuration-grant.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { Oid4vciSettings } from "../../oid4vci-settings.js";
 import {
     type DisabledCredentialConfigurations,
@@ -485,18 +486,20 @@ export class ExchangeAccessToken {
         // a token. Access tokens issued before stay valid.
         // The offer's configurations and those of the wallet's own
         // authorization_details, which the token would carry.
+        // The JWT bounds what the credential endpoint issues. Derived once,
+        // here, as it also refuses a request naming none of the offer's.
+        const authorizationDetails = authorizationDetailsForToken(session);
         const disabled = await this.disabledConfigurations.disabledAmong(
             tenantId,
             [
-                ...(session.credentialConfigurationIds ??
-                    session.credentialPayload?.credentialConfigurationIds ??
-                    []),
-                ...(authorizationDetailsForToken(session) ?? []).flatMap(
-                    (detail) =>
+                ...new Set([
+                    ...offeredConfigurationIds(session),
+                    ...(authorizationDetails ?? []).flatMap((detail) =>
                         typeof detail.credential_configuration_id === "string"
                             ? [detail.credential_configuration_id]
                             : [],
-                ),
+                    ),
+                ]),
             ],
         );
         if (disabled.length > 0) {
@@ -516,10 +519,9 @@ export class ExchangeAccessToken {
                 accessTokenSettings.signingKeyId,
             );
 
-        // The JWT bounds what the credential endpoint issues. The token
-        // response repeats it only where the wallet should request by
-        // credential_identifier (OID4VCI Sections 6.2 and 8.2).
-        const authorizationDetails = authorizationDetailsForToken(session);
+        // The token response repeats the JWT's authorization_details only
+        // where the wallet should request by credential_identifier (OID4VCI
+        // Sections 6.2 and 8.2).
         const responseAuthorizationDetails =
             authorizationDetailsForTokenResponse(session, authorizationDetails);
 

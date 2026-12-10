@@ -1,8 +1,9 @@
 /**
  * OAuth 2.0 error codes returned by the built-in authorization server:
  * RFC 6749 Section 5.2 (token), RFC 9126 Section 2.3 (PAR), RFC 9449 (DPoP),
- * OID4VCI Section 6.3 (`invalid_tx_code`) and RFC 9126 Section 4
- * (`invalid_request_uri` at the authorization endpoint).
+ * OID4VCI Section 6.3 (`invalid_tx_code`), RFC 9126 Section 4
+ * (`invalid_request_uri` at the authorization endpoint) and RFC 9396
+ * Section 5 (`invalid_authorization_details`).
  */
 export type OAuthErrorCode =
     | "invalid_request"
@@ -14,7 +15,8 @@ export type OAuthErrorCode =
     | "invalid_tx_code"
     | "invalid_dpop_proof"
     | "unsupported_response_type"
-    | "invalid_request_uri";
+    | "invalid_request_uri"
+    | "invalid_authorization_details";
 
 interface OAuthErrorOptions {
     /**

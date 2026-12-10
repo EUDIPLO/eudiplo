@@ -430,6 +430,45 @@ describe("ExchangeAccessToken", () => {
         });
     });
 
+    it("refuses a grant whose authorization request named none of the offer's configurations", async () => {
+        for (const [grant, overrides] of [
+            [preAuthorizedCodeRequest, {}],
+            [
+                refreshTokenRequest,
+                {
+                    consumed: true,
+                    refresh_token: hashRefreshToken("refresh"),
+                },
+            ],
+        ] as const) {
+            const { execute, server } = exchange(
+                {
+                    authorizationServers: [
+                        { type: "built-in", id: "built-in" },
+                    ],
+                },
+                grant,
+                issuanceSession({
+                    ...overrides,
+                    credentialConfigurationIds: ["pid"],
+                    auth_queries: {
+                        authorization_details: [
+                            {
+                                type: "openid_credential",
+                                credential_configuration_id: "mdl",
+                            },
+                        ],
+                    },
+                } as never),
+            );
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_grant",
+            });
+            expect(server.createAccessTokenResponse).not.toHaveBeenCalled();
+        }
+    });
+
     it("refuses to redeem an offer whose configuration was disabled after it was created", async () => {
         const { execute, server } = exchange(
             { authorizationServers: [{ type: "built-in", id: "built-in" }] },

@@ -420,19 +420,27 @@ describe("authorizationDetailsForToken", () => {
                 credentialPayload: offer,
             }),
         ).toEqual(details("pid"));
-        expect(
+    });
+
+    it("refuses a request that names no configuration of the offer instead of granting the offer", () => {
+        expect(() =>
             authorizationDetailsForToken({
                 auth_queries: {
                     authorization_details: [
                         {
                             type: "openid_credential",
-                            credential_configuration_id: "mdl",
+                            credential_configuration_id: "does-not-exist",
                         },
                     ],
                 },
-                credentialPayload: offer,
+                credentialPayload: { credentialConfigurationIds: ["pid"] },
             }),
-        ).toEqual(details("pid"));
+        ).toThrow(
+            expect.objectContaining({
+                name: "OAuthError",
+                code: "invalid_grant",
+            }),
+        );
     });
 
     it("uses the request as is without an offer", () => {
@@ -450,7 +458,7 @@ describe("authorizationDetailsForToken", () => {
         ).toEqual(details("mdl"));
     });
 
-    it("falls back to the offer for malformed, empty or unusable requests", () => {
+    it("falls back to the offer when the request names no configuration", () => {
         const offer = { credentialConfigurationIds: ["a"] };
         for (const authorization_details of [
             "{not json",
@@ -519,29 +527,6 @@ describe("authorizationDetailsForTokenResponse", () => {
                 ),
             ).toBe(details);
         }
-    });
-
-    it("returns the offer's when the request named only configurations outside it", () => {
-        const session = {
-            auth_queries: {
-                authorization_details: [
-                    {
-                        type: "openid_credential",
-                        credential_configuration_id: "mdl",
-                    },
-                ],
-            },
-            credentialPayload: {
-                flow: "authorization_code",
-                credentialConfigurationIds: ["pid"],
-            },
-        };
-        expect(
-            authorizationDetailsForTokenResponse(
-                session,
-                authorizationDetailsForToken(session),
-            ),
-        ).toEqual(details);
     });
 
     it("returns them for a pre-authorized code", () => {

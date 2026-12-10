@@ -8,12 +8,16 @@ import type { CreateSession } from "../../../../../session/application/create-se
 import { SessionNotFound } from "../../../../../session/application/session-errors.js";
 import type { SessionStore } from "../../../../../session/application/session-store.js";
 import type { SessionAuthorization } from "../../../../../session/domain/session-data.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
+import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
+import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import {
     assertValidPushedAuthorizationRequest,
     PAR_REQUEST_URI_LIFETIME_SECONDS,
+    pushedAuthorizationConfigurationIds,
 } from "../domain/pushed-authorization-request.js";
 import { oauthErrorFromLibrary } from "../domain/token-errors.js";
 import { findBuiltInAuthorizationServer } from "../domain/token-grant-rules.js";
@@ -39,8 +43,9 @@ export interface PushedAuthorizationRequest {
 /**
  * Pushed Authorization Request endpoint (RFC 9126): authenticates the client
  * attestation, validates the FAPI 2.0 parameters and the DPoP proof (required
- * when the built-in entry sets `requireDPoP`), and binds a short-lived
- * `request_uri` to the issuance session.
+ * when the built-in entry sets `requireDPoP`), refuses `authorization_details`
+ * that name an unknown configuration or one outside the offer (RFC 9396
+ * Section 5), and binds a short-lived `request_uri` to the issuance session.
  */
 export class PushAuthorizationRequest {
     constructor(
@@ -57,6 +62,7 @@ export class PushAuthorizationRequest {
         >,
         private readonly clientAttestation: ClientAttestationVerifier,
         private readonly dpopProofs: DpopProofReplayRegistry,
+        private readonly unknownConfigurations: UnknownCredentialConfigurations,
     ) {}
 
     async execute({
@@ -129,6 +135,24 @@ export class PushAuthorizationRequest {
             : undefined;
         if (offerSession) {
             assertOfferRedeemable(offerSession, new Date(), "invalid_request");
+        }
+
+        // The token covers the configurations named here, so a request that
+        // names one the wallet may not get is refused now, not narrowed or
+        // replaced by the offer later.
+        const requested = pushedAuthorizationConfigurationIds(
+            body.authorization_details,
+            offerSession ? offeredConfigurationIds(offerSession) : undefined,
+        );
+        const unknown = await this.unknownConfigurations.unknownAmong(
+            tenantId,
+            requested,
+        );
+        if (unknown.length > 0) {
+            throw new OAuthError(
+                "invalid_authorization_details",
+                `Unknown credential configuration: ${unknown.join(", ")}`,
+            );
         }
 
         const request_uri = `${pushedAuthorizationRequestUriPrefix}${randomUUID()}`;

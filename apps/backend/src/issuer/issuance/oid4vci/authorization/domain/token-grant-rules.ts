@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { preAuthorizedCodeGrantIdentifier } from "@openid4vc/oauth2";
 import { calculateJwkThumbprint, decodeJwt, type JWK } from "jose";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import { OAuthError } from "./oauth-error.js";
 import type { WalletAttestationPolicyConfig } from "./wallet-attestation-policy.js";
 
@@ -284,29 +285,29 @@ function toAuthorizationDetails(ids: string[]): Record<string, unknown>[] {
  *
  * - the configurations the authorization request asked for with
  *   `authorization_details`, limited to those of the offer if there is one,
- * - otherwise the `credential_configuration_ids` of the offer.
+ * - otherwise (a `scope` request) the `credential_configuration_ids` of the
+ *   offer.
  *
- * A request that names no offered configuration gets the offer's: a wallet
- * cannot widen a token beyond its offer. Each entry carries
- * `credential_identifiers` (OID4VCI Final Section 6.2). Returns `undefined`
- * when nothing can be derived (a wallet-initiated request without
+ * A wallet cannot widen a token beyond its offer. The pushed authorization
+ * request already refuses `authorization_details` that name a configuration
+ * outside the offer; one that still names none of the offer's is refused
+ * here rather than replaced by the offer (RFC 9396 Section 5). Each entry
+ * carries `credential_identifiers` (OID4VCI Final Section 6.2). Returns
+ * `undefined` when nothing can be derived (a wallet-initiated request without
  * `authorization_details`).
+ *
+ * @throws OAuthError `invalid_grant` when the request named configurations
+ * and none of them is in the offer.
  */
 export function authorizationDetailsForToken(session: {
     auth_queries?: { authorization_details?: unknown };
+    credentialConfigurationIds?: readonly string[] | null;
     credentialPayload?: unknown;
 }): Record<string, unknown>[] | undefined {
     const requested = requestedCredentialConfigurationIds(
         session.auth_queries?.authorization_details,
     );
-    const offerIdsRaw: unknown = (
-        session.credentialPayload as
-            | { credentialConfigurationIds?: unknown }
-            | undefined
-    )?.credentialConfigurationIds;
-    const offerIds = Array.isArray(offerIdsRaw)
-        ? offerIdsRaw.filter((id): id is string => typeof id === "string")
-        : [];
+    const offerIds = offeredConfigurationIds(session);
 
     const authorized =
         offerIds.length > 0
@@ -314,6 +315,12 @@ export function authorizationDetailsForToken(session: {
             : requested;
     if (authorized.length > 0) {
         return toAuthorizationDetails(authorized);
+    }
+    if (requested.length > 0) {
+        throw new OAuthError(
+            "invalid_grant",
+            "The authorization request names no credential configuration of the offer",
+        );
     }
     if (offerIds.length > 0) {
         return toAuthorizationDetails(offerIds);

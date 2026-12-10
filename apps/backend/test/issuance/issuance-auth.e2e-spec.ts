@@ -318,16 +318,11 @@ describe("Issuance - Authorization Code Flow", () => {
             const byScope = await redeem({ scope: "pid-no-key" });
             expect(byScope.authorization_details).toBeUndefined();
 
-            // A configuration outside the offer is dropped.
             const byDetails = await redeem({
                 authorization_details: JSON.stringify([
                     {
                         type: "openid_credential",
                         credential_configuration_id: "pid-no-key",
-                    },
-                    {
-                        type: "openid_credential",
-                        credential_configuration_id: "not-offered",
                     },
                 ]),
             });
@@ -338,6 +333,68 @@ describe("Issuance - Authorization Code Flow", () => {
                     credential_identifiers: ["pid-no-key"],
                 },
             ]);
+        });
+
+        test("refuses authorization_details naming a configuration that is unknown or outside the offer", async () => {
+            const par = (extra: Record<string, string>) =>
+                request(app.getHttpServer())
+                    .post("/issuers/root/authorize/par")
+                    .type("form")
+                    .send({
+                        response_type: "code",
+                        client_id: "wallet",
+                        redirect_uri: redirectUri,
+                        code_challenge: codeChallenge,
+                        code_challenge_method: "S256",
+                        ...extra,
+                    });
+            const details = (...ids: string[]) =>
+                JSON.stringify(
+                    ids.map((id) => ({
+                        type: "openid_credential",
+                        credential_configuration_id: id,
+                    })),
+                );
+
+            // Issue #1847: an unknown configuration alone must not turn
+            // into a token for the whole offer.
+            for (const authorization_details of [
+                details("does-not-exist"),
+                details("pid-no-key", "does-not-exist"),
+                JSON.stringify([{ type: "other" }]),
+            ]) {
+                const offerResponse = await createOffer("authorization_code");
+                const response = await par({
+                    issuer_state: issuerStateOf(offerResponse.body.uri),
+                    authorization_details,
+                }).expect(400);
+                expect(response.body.error).toBe(
+                    "invalid_authorization_details",
+                );
+            }
+
+            // A configuration that exists but is not offered.
+            const notOffered = await createOffer("authorization_code");
+            const outside = await par({
+                issuer_state: issuerStateOf(notOffered.body.uri),
+                authorization_details: details("pid"),
+            }).expect(400);
+            expect(outside.body.error_description).toContain(
+                "not in the credential offer",
+            );
+
+            // Without an offer, the configuration must exist.
+            await par({ authorization_details: details("pid-no-key") }).expect(
+                201,
+            );
+            const walletInitiated = await par({
+                authorization_details: details("does-not-exist"),
+            }).expect(400);
+            expect(walletInitiated.body).toEqual({
+                error: "invalid_authorization_details",
+                error_description:
+                    "Unknown credential configuration: does-not-exist",
+            });
         });
 
         test("rejects an authorization code redeemed with the pre-authorized_code grant", async () => {

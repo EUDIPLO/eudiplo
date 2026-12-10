@@ -5,17 +5,56 @@ import { PushAuthorizationRequest } from "./push-authorization-request.js";
 const ISSUER = "https://issuer.example/issuers/tenant-1";
 
 /** Built-in PAR endpoint with fake ports. */
-function pushAuthorizationRequest(issuanceConfig: Record<string, unknown>) {
+function pushAuthorizationRequest(
+    issuanceConfig: Record<string, unknown>,
+    options: {
+        body?: Record<string, unknown>;
+        offerConfigurationIds?: string[];
+        /** Keep the offer's IDs only in its offer request, as older sessions do. */
+        offerInPayloadOnly?: boolean;
+        knownConfigurationIds?: string[];
+    } = {},
+) {
     const server = {
         verifyPushedAuthorizationRequest: vi.fn().mockResolvedValue({}),
     };
     const clientAttestation = { verify: vi.fn().mockResolvedValue(undefined) };
+    const sessions = {
+        getIssuanceForWalletReference: vi.fn().mockResolvedValue(
+            options.offerConfigurationIds
+                ? {
+                      id: "offer-session",
+                      createdAt: new Date(),
+                      expiresAt: new Date(Date.now() + 60_000),
+                      ...(options.offerInPayloadOnly
+                          ? {
+                                credentialPayload: {
+                                    credentialConfigurationIds:
+                                        options.offerConfigurationIds,
+                                },
+                            }
+                          : {
+                                credentialConfigurationIds:
+                                    options.offerConfigurationIds,
+                            }),
+                  }
+                : undefined,
+        ),
+        updateForTenant: vi.fn().mockResolvedValue(1),
+    };
+    const createSession = { execute: vi.fn().mockResolvedValue(undefined) };
+    const known = options.knownConfigurationIds ?? [];
+    const unknownConfigurations = {
+        unknownAmong: vi.fn(async (_tenantId: string, ids: readonly string[]) =>
+            ids.filter((id) => !known.includes(id)),
+        ),
+    };
     const useCase = new PushAuthorizationRequest(
         {
             forTenant: () => server as unknown as Oauth2AuthorizationServer,
         },
-        { updateForTenant: vi.fn().mockResolvedValue(0) },
-        { execute: vi.fn().mockResolvedValue(undefined) },
+        sessions,
+        createSession,
         {
             issuanceConfiguration: vi.fn().mockResolvedValue(issuanceConfig),
             statusListAggregationEnabled: vi.fn().mockResolvedValue(false),
@@ -29,6 +68,7 @@ function pushAuthorizationRequest(issuanceConfig: Record<string, unknown>) {
         },
         clientAttestation,
         { register: vi.fn().mockResolvedValue(true) },
+        unknownConfigurations,
     );
     const execute = () =>
         useCase.execute({
@@ -39,6 +79,10 @@ function pushAuthorizationRequest(issuanceConfig: Record<string, unknown>) {
                 redirect_uri: "https://wallet.example/cb",
                 code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
                 code_challenge_method: "S256",
+                ...(options.offerConfigurationIds
+                    ? { issuer_state: "wallet-reference" }
+                    : {}),
+                ...options.body,
             },
             request: {
                 url: `${ISSUER}/authorize/par`,
@@ -48,7 +92,14 @@ function pushAuthorizationRequest(issuanceConfig: Record<string, unknown>) {
         });
     const dpopRequired = () =>
         server.verifyPushedAuthorizationRequest.mock.calls[0][0].dpop.required;
-    return { execute, dpopRequired, clientAttestation };
+    return {
+        execute,
+        dpopRequired,
+        clientAttestation,
+        sessions,
+        createSession,
+        unknownConfigurations,
+    };
 }
 
 describe("PushAuthorizationRequest DPoP", () => {
@@ -105,5 +156,138 @@ describe("PushAuthorizationRequest wallet attestation", () => {
         await execute();
 
         expect(clientAttestation.verify.mock.calls[0][5]).toBe("best_effort");
+    });
+});
+
+describe("PushAuthorizationRequest authorization_details", () => {
+    const builtIn = {
+        authorizationServers: [{ type: "built-in", id: "built-in" }],
+    };
+    const details = (...ids: string[]) =>
+        JSON.stringify(
+            ids.map((id) => ({
+                type: "openid_credential",
+                credential_configuration_id: id,
+            })),
+        );
+
+    it("refuses an existing configuration the offer does not contain", async () => {
+        for (const offerInPayloadOnly of [false, true]) {
+            const { execute, sessions } = pushAuthorizationRequest(builtIn, {
+                offerConfigurationIds: ["pid"],
+                offerInPayloadOnly,
+                knownConfigurationIds: ["pid", "mdl"],
+                body: { authorization_details: details("mdl") },
+            });
+
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_authorization_details",
+                description:
+                    "authorization_details names a credential configuration that is not in the credential offer: mdl",
+            });
+            expect(sessions.updateForTenant).not.toHaveBeenCalled();
+        }
+    });
+
+    it("refuses an offered configuration that no longer exists", async () => {
+        const { execute } = pushAuthorizationRequest(builtIn, {
+            offerConfigurationIds: ["pid"],
+            knownConfigurationIds: [],
+            body: { authorization_details: details("pid") },
+        });
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_authorization_details",
+            description: "Unknown credential configuration: pid",
+        });
+    });
+
+    it("accepts an existing configuration without an offer", async () => {
+        const { execute, createSession } = pushAuthorizationRequest(builtIn, {
+            knownConfigurationIds: ["pid"],
+            body: { authorization_details: details("pid") },
+        });
+
+        await expect(execute()).resolves.toMatchObject({ expires_in: 60 });
+        expect(createSession.execute).toHaveBeenCalled();
+    });
+
+    it("refuses an unknown configuration without an offer", async () => {
+        const { execute, createSession } = pushAuthorizationRequest(builtIn, {
+            knownConfigurationIds: ["pid"],
+            body: { authorization_details: details("pid", "does-not-exist") },
+        });
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_authorization_details",
+            description: "Unknown credential configuration: does-not-exist",
+        });
+        expect(createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("refuses malformed authorization_details", async () => {
+        for (const authorization_details of [
+            "{not json",
+            "null",
+            JSON.stringify([{ type: "other" }]),
+            JSON.stringify([{ type: "openid_credential" }]),
+        ]) {
+            const { execute } = pushAuthorizationRequest(builtIn, {
+                offerConfigurationIds: ["pid"],
+                knownConfigurationIds: ["pid"],
+                body: { authorization_details },
+            });
+            await expect(execute()).rejects.toMatchObject({
+                code: "invalid_authorization_details",
+            });
+        }
+    });
+
+    it("accepts as many entries as the limit allows", async () => {
+        const ids = Array.from({ length: 64 }, (_, i) => `config-${i}`);
+        const { execute } = pushAuthorizationRequest(builtIn, {
+            knownConfigurationIds: ids,
+            body: { authorization_details: details(...ids) },
+        });
+
+        await expect(execute()).resolves.toMatchObject({ expires_in: 60 });
+    });
+
+    it("refuses too many entries before looking any configuration up", async () => {
+        const ids = Array.from({ length: 65 }, (_, i) => `config-${i}`);
+        const { execute, unknownConfigurations } = pushAuthorizationRequest(
+            builtIn,
+            { body: { authorization_details: details(...ids) } },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_authorization_details",
+        });
+        expect(unknownConfigurations.unknownAmong).not.toHaveBeenCalled();
+    });
+
+    it("accepts offered configurations and requests without authorization_details", async () => {
+        for (const body of [
+            { authorization_details: details("pid") },
+            {
+                authorization_details: [
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "pid",
+                    },
+                ],
+            },
+            { scope: "pid" },
+        ]) {
+            const { execute, sessions } = pushAuthorizationRequest(builtIn, {
+                offerConfigurationIds: ["pid", "mdl"],
+                knownConfigurationIds: ["pid", "mdl"],
+                body,
+            });
+            await expect(execute()).resolves.toMatchObject({
+                expires_in: 60,
+            });
+            expect(sessions.updateForTenant).toHaveBeenCalled();
+        }
     });
 });

@@ -1,3 +1,5 @@
+import { offeredConfigurationIds } from "./offered-configuration-ids.js";
+
 /**
  * Whether a credential request for a disabled credential configuration is
  * refused. A disabled configuration is still issued to a session whose offer
@@ -13,9 +15,5 @@ export function disabledConfigurationRequestRefused(
     },
 ): boolean {
     if (!configuration?.disabled) return false;
-    const offered =
-        session.credentialConfigurationIds ??
-        session.credentialPayload?.credentialConfigurationIds ??
-        [];
-    return !offered.includes(configuration.id);
+    return !offeredConfigurationIds(session).includes(configuration.id);
 }
