@@ -38,8 +38,15 @@ function serviceWith(adapter: DbKmsAdapter) {
             Object.assign(rows.get(id)!, changes);
         },
     };
+    service.kmsKeyOwnership = {
+        singleKeyProviderTaken: async () => undefined,
+    };
     service.kmsRegistry = {
         resolve: () => adapter,
+        resolveWithTenantFile: async () => ({
+            adapter: adapter,
+            tenantFile: null,
+        }),
         resolveForKeyChain: () => adapter,
     };
     service.certBuilder = new CertificateBuilderService();

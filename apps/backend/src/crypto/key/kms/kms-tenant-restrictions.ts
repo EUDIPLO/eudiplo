@@ -127,6 +127,19 @@ export function kmsProviderAssignedOnlyTo(
     return provider?.tenants?.length === 1 && provider.tenants[0] === tenantId;
 }
 
+/**
+ * Whether providers of this type have one key for all their key chains. A
+ * `csc` provider creates no key: every key chain gets its credential, the
+ * configured one or the first the service lists, whatever key name was asked
+ * for. Providers of the other types create a key per key chain.
+ *
+ * By type and not an adapter capability: the startup report reads it from
+ * the configuration, without building an adapter and its credentials.
+ */
+export function kmsProviderHoldsOneKey(type: string): boolean {
+    return type === "csc";
+}
+
 /** Codes of the issues {@link findTenantKmsRestrictionIssues} reports. */
 export const KMS_TENANT_RESTRICTION_CODES: readonly string[] = [
     KMS_HOST_BOUND_SETTING,
