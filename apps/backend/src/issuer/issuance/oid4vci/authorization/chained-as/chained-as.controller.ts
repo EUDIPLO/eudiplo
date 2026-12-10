@@ -77,16 +77,6 @@ export class ChainedAsController {
         required: false,
         description: "Wallet attestation proof-of-possession JWT",
     })
-    @ApiHeader({
-        name: "OAuth-Client-Attestation",
-        required: false,
-        description: "Wallet attestation JWT",
-    })
-    @ApiHeader({
-        name: "OAuth-Client-Attestation-PoP",
-        required: false,
-        description: "Wallet attestation proof-of-possession JWT",
-    })
     @ApiResponse({
         status: 201,
         description: "PAR request accepted",

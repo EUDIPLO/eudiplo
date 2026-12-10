@@ -1146,6 +1146,76 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             },
         );
 
+        test("accepts authorization_details entries with further members such as claims", async () => {
+            const response = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .send({
+                    response_type: "code",
+                    client_id: "test-wallet",
+                    interaction_types_supported: "redirect_to_web",
+                    issuer_state: await offerBoth(),
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: "pid-no-key",
+                            claims: [{ path: ["given_name"] }],
+                        },
+                    ],
+                    ...pkce,
+                })
+                .expect(200);
+            expect(response.body.type).toBe("redirect_to_web");
+        });
+
+        test("refuses a JSON body whose entry has a non-string member before its own checks", async () => {
+            const response = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .send({
+                    response_type: "code",
+                    client_id: "test-wallet",
+                    interaction_types_supported: "redirect_to_web",
+                    issuer_state: await offerBoth(),
+                    authorization_details: [
+                        {
+                            type: "openid_credential",
+                            credential_configuration_id: 5,
+                        },
+                    ],
+                    ...pkce,
+                })
+                .expect(400);
+            // The request schema refuses it, not the authorization_details check.
+            expect(response.body.error).not.toBe(
+                "invalid_authorization_details",
+            );
+        });
+
+        test("refuses authorization_details naming a disabled configuration", async () => {
+            const issuerState = await offerBoth();
+            const setDisabled = (disabled: boolean) =>
+                request(app.getHttpServer())
+                    .patch("/issuer/credentials/pid-no-key")
+                    .trustLocalhost()
+                    .set("Authorization", `Bearer ${authToken}`)
+                    .send({ disabled })
+                    .expect(200);
+            await setDisabled(true);
+            try {
+                const response = await start(
+                    issuerState,
+                    ["pid-no-key"],
+                    "redirect_to_web",
+                ).expect(400);
+                expect(response.body).toEqual({
+                    error: "invalid_authorization_details",
+                    error_description:
+                        "Unknown credential configuration: pid-no-key",
+                });
+            } finally {
+                await setDisabled(false);
+            }
+        });
+
         test("refuses form-encoded authorization_details that are not JSON", async () => {
             const response = await request(app.getHttpServer())
                 .post(`/issuers/${tenantId}/authorize/interactive`)

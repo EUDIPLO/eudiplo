@@ -883,6 +883,35 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
         expect(authSessionRepository.create).not.toHaveBeenCalled();
     });
 
+    it("binds entries without the further members the wallet sent", async () => {
+        const { handle, authSessionRepository } = withOffer();
+
+        await handle({
+            ...initialRequest,
+            interaction_types_supported: "openid4vp_presentation",
+            code_challenge: CODE_CHALLENGE,
+            code_challenge_method: "S256",
+            authorization_details: [
+                {
+                    type: "openid_credential",
+                    credential_configuration_id: "B",
+                    claims: [{ path: ["given_name"] }],
+                },
+            ],
+        } as InteractiveAuthorizationRequestDto);
+
+        expect(authSessionRepository.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+                authorizationDetails: JSON.stringify([
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "B",
+                    },
+                ]),
+            }),
+        );
+    });
+
     it("combines the steps of the requested configurations without an offer", async () => {
         const { handle, authSessionRepository } = withOffer();
 
