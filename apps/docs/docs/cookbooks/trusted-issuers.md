@@ -3,11 +3,11 @@ title: "Cookbook: Accept Only Trusted Issuers"
 sidebar_label: Accept only trusted issuers
 ---
 
-In [chapter 3](first-presentation.md), `membership-check` accepts the membership credential only from issuers on the trust list `membership-issuers`. You now test it with a credential from an issuer that is not on the list, and then switch to a trust list published by someone else.
+In [chapter 3](first-presentation.md), `membership-check` accepts the membership credential only from issuers on the trust list `membership-issuers`. You now test it with a credential from an issuer that is not on the list, and then switch to a trust list published by someone else. A last variant turns trust around: EUDIPLO issues only to wallets of a trusted wallet provider.
 
 ## What you will build
 
-A second signing key acts as an untrusted issuer of the same credential type. `membership-check` rejects its credentials, either in the wallet or during verification.
+A second signing key acts as an untrusted issuer of the same credential type. `membership-check` rejects its credentials, either in the wallet or during verification. In the last variant, the issuer refuses wallets without a wallet attestation from a listed wallet provider.
 
 ```mermaid
 flowchart LR
@@ -69,6 +69,41 @@ Without verification material, EUDIPLO cannot check the list's signature, and ve
 
 **Checkpoint:** presenting `Membership` completes the session as in chapter 3, and `Untrusted membership` is rejected as in step 2.
 
+## Variant: issue only to genuine wallets
+
+Trust also works the other way round: EUDIPLO can issue `membership` only to wallets whose provider is on a wallet-provider trust list. The wallet proves this with a wallet attestation that it sends to the token endpoint ([Wallet and Key Attestation](../trust/attestation.md)).
+
+Of the [tested wallets](../reference/wallet-compatibility.md#feature-matrix), only the EU Reference Implementation is known to send wallet attestations, so this variant needs that wallet, set up for chapter 2 with the certificates it requires ([Wallet and registrar requirements](../trust/wallet-registrars.md#imported-certificate-path-eu-reference-implementation)). The European Commission lists its provider in a wallet-provider list for the Reference Implementation's test environment. A second wallet without attestation, such as Paradym Wallet or Multipaz, shows the refusal.
+
+1. Get the certificate that signs the list: the first certificate of its `x5c` header. Check that it chains to `PID Issuer CA 02`, which the Reference Implementation app ships:
+
+   ```bash
+   WP_LIST=https://trustedlist.serviceproviders.eudiw.dev/LOTE/json/WalletProviders.jwt
+   curl -s "$WP_LIST" | jq -Rr 'split(".")[0] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .x5c[0]' > wp-signer.b64
+   { echo "-----BEGIN CERTIFICATE-----"; fold -w 64 wp-signer.b64; echo "-----END CERTIFICATE-----"; } > wp-signer.pem
+   curl -s -o ri-ca.pem https://raw.githubusercontent.com/eu-digital-identity-wallet/eudi-app-android-wallet-ui/main/resources-logic/src/main/res/raw/pidissuerca02_eu.pem
+   openssl verify -CAfile ri-ca.pem wp-signer.pem
+   ```
+
+   The last command prints `wp-signer.pem: OK`.
+
+2. Open **Credential Issuance → Issuer Settings**, choose **Edit** and open the **Trust** tab. Under **Wallet Provider Trust and Defaults**, turn on **Require Wallet Attestation by Default**, choose **Add external trust list**, enter the list's URL as **Trust list URL** and the content of `wp-signer.pem` as **Trust list signer certificate**. Choose **Save settings**. The built-in authorization server follows this default while its **Wallet Attestation** on the **Wallet access** tab stays on **Use issuer default**. The issuer settings now contain:
+
+   ```json
+   {
+     "walletAttestationRequired": true,
+     "walletProviderTrustLists": [
+       { "url": "https://trustedlist.serviceproviders.eudiw.dev/LOTE/json/WalletProviders.jwt", "verifierX509Der": "MIIC..." }
+     ]
+   }
+   ```
+
+3. Send a pre-authorized offer for `membership` and accept it with the Reference Implementation. Send a second offer and scan it with the wallet without attestation.
+
+**Checkpoint:** the Reference Implementation holds a new `Membership` credential, and its session is `fetched` or `completed`. The other wallet reports an error, its session does not reach `fetched`, and `eudiplo logs --instance cookbook` shows `Client attestation validation failed for the token endpoint of tenant membership-demo: Wallet attestation is required but not provided`.
+
+To issue to other wallets again, turn **Require Wallet Attestation by Default** off, but keep the list: EUDIPLO checks every attestation a wallet sends, also when it is optional, so a wallet that sends one is refused while its provider is on no configured list. This list is for the Reference Implementation's test environment; in production, use the wallet-provider list of your ecosystem.
+
 ## Troubleshooting
 
 | Symptom                                               | Cause                                                                    | Fix                                                                                                    |
@@ -76,11 +111,15 @@ Without verification material, EUDIPLO cannot check the list's signature, and ve
 | The trusted credential is rejected too                | The entity lists a different issuer key chain                            | Edit the list and select `Membership credential signing` as **Issuer Key Chain**.                      |
 | The wallet offers no credential at all                | The wallet cannot match the `aki` values                                 | Test with `VP_REMOVE_TA=true`; report the wallet's behavior to its vendor.                             |
 | `trust_list_unavailable`                              | The list URL is unreachable, the list has no valid `NextUpdate` or one that has passed, it is numbered lower than a list accepted before ([Older versions of a list](../trust/trust-lists.md#older-versions-of-a-list)), or the verification material is missing or wrong | Open the URL; for external lists, check `verifierX509Der` (the signer's certificate without the PEM header and footer lines) or `verifierKey`. |
+| The Reference Implementation is refused with `Wallet provider certificate is not trusted ...` | Its provider signs under a certificate the list does not name, for example in another build of the wallet | Check the wallet version against the [compatibility record](../reference/wallet-compatibility.md#reference-implementation); compare the issuer of its attestation's `x5c` with the list. |
+| `Wallet provider trust lists could not be loaded` | The list URL is unreachable, or the list is now signed under another certificate | Repeat step 1 of the variant and enter the new certificate; the log line `Client attestation validation failed ...` names the reason. |
+| Another message about the wallet attestation | The attestation, its certificates or its status list failed a check | See the troubleshooting of [Wallet and Key Attestation](../trust/attestation.md#troubleshooting). |
 
 General problems are covered in [Troubleshooting](../troubleshooting.md).
 
 ## Next steps
 
 - [Trust lists](../trust/trust-lists.md): entity types, wallet provider lists and renewal.
+- [Wallet and Key Attestation](../trust/attestation.md): key attestations, status checks and revoking credentials with their wallet unit.
 - [DCQL](../presentation/dcql.md#accept-only-trusted-issuers): `trusted_authorities` together with other query options, and why accepting credentials without issuer trust is for tests only.
 - [Keys and certificates](../trust/keys-and-certificates.md): import issuer certificates from your PKI.
