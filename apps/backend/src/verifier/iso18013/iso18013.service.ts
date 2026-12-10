@@ -74,6 +74,7 @@ import {
     parseEncryptedResponse,
 } from "./cbor-request.js";
 import { Iso18013OfferResponse } from "./dto/iso18013-offer-response.dto.js";
+import { ISO18013_RESPONSE_DATA_MAX_LENGTH } from "./dto/iso18013-response.dto.js";
 import { hpkeOpen } from "./hpke.js";
 
 @Injectable()
@@ -417,12 +418,23 @@ export class Iso18013Service {
      * Process the HPKE-encrypted DeviceResponse returned by the wallet via DC API.
      *
      * @param walletNonce   The session's wallet nonce from the offer's `response_uri`
-     * @param encryptedB64  base64url-encoded HPKE output: enc(65B) || ciphertext
+     * @param encryptedB64  base64url-encoded CBOR EncryptedResponse
+     *                      (`["dcapi", { enc, cipherText }]`)
      */
     async processResponse(
         walletNonce: string,
         encryptedB64: string,
     ): Promise<Record<string, unknown>> {
+        // Also checked here, not only by the controller's DTO: Buffer.from
+        // reads any value with a `length` as array-like and would allocate
+        // that many bytes.
+        if (
+            typeof encryptedB64 !== "string" ||
+            encryptedB64.length > ISO18013_RESPONSE_DATA_MAX_LENGTH
+        ) {
+            throw new BadRequestException("Invalid EncryptedResponse");
+        }
+
         let session;
         try {
             session = await this.sessionStore.getIso18013(walletNonce);
