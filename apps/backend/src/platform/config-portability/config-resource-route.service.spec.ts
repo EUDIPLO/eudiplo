@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ConfigResourceRouteService } from "./config-resource-route.service.js";
+import {
+    ConfigResourceRouteService,
+    configRoute,
+} from "./config-resource-route.service.js";
 
 describe("ConfigResourceRouteService", () => {
     const service = new ConfigResourceRouteService();
@@ -408,6 +411,26 @@ describe("ConfigResourceRouteService", () => {
         },
     );
 
+    it.each(["", 7, 0, null])("names no resource by the body ID %j", (id) => {
+        expect(
+            service.match("POST", "/api/issuer/credentials", { id }),
+        ).toBeUndefined();
+        expect(service.match("POST", "/api/key-chain", { id })).toBeUndefined();
+        expect(service.match("POST", "/api/tenant", { id })).toBeUndefined();
+    });
+
+    it("names no resource by a body ID that is no text", () => {
+        expect(
+            service.match("POST", "/api/issuer/credentials", { id: { a: 1 } }),
+        ).toBeUndefined();
+        expect(
+            service.match("POST", "/api/tenant", { id: ["victim"] }),
+        ).toBeUndefined();
+        expect(
+            service.match("POST", "/api/key-chain/import", { id: {} }),
+        ).toBeUndefined();
+    });
+
     it("keeps the case of the ID, which names the resource", () => {
         expect(
             service.match("PATCH", "/api/Issuer/Credentials/PID-Card"),
@@ -443,5 +466,42 @@ describe("ConfigResourceRouteService", () => {
         expect(
             service.match("POST", "/api/Status-Lists/Reconcile"),
         ).toBeUndefined();
+    });
+});
+
+describe("configRoute", () => {
+    it("matches the whole path of the route, with or without the api prefix and a trailing slash", () => {
+        const route = configRoute("issuer/credentials/:id");
+        for (const path of [
+            "/api/issuer/credentials/pid",
+            "/issuer/credentials/pid",
+            "/api/issuer/credentials/pid/",
+            "/API/Issuer/Credentials/pid",
+        ]) {
+            expect(route.exec(path)?.[1]).toBe("pid");
+        }
+        for (const path of [
+            "/api/issuer/credentials",
+            "/api/issuer/credentials/pid/more",
+            "/api/other/issuer/credentials/pid",
+            "/elsewhere/api/issuer/credentials/pid",
+            "/api/issuer/credentials/pid//",
+        ]) {
+            expect(route.test(path)).toBe(false);
+        }
+    });
+
+    it("captures every parameter as written", () => {
+        expect(
+            configRoute("tenant/:id/kms-providers/:id/move")
+                .exec("/api/Tenant/Glo%20bex/kms-providers/hsm/move")
+                ?.slice(1),
+        ).toEqual(["Glo%20bex", "hsm"]);
+    });
+
+    it("takes the characters of a segment literally", () => {
+        const route = configRoute("status-lists/a.b");
+        expect(route.test("/api/status-lists/a.b")).toBe(true);
+        expect(route.test("/api/status-lists/aXb")).toBe(false);
     });
 });

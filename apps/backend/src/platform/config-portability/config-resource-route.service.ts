@@ -29,29 +29,175 @@ export function decodedPathSegment(segment: string): string {
 }
 
 /**
- * Routes under a config resource's path that write no config resource:
- * bundle operations, and reconciling, which changes status values, not a
- * status list's configuration.
+ * The pattern of a management route, read as Express routes it: the whole
+ * path from the optional `api` prefix on, without regard to case, with an
+ * optional trailing slash. `:id` stands for one path segment, which the
+ * pattern captures as written; see {@link decodedPathSegment}.
+ *
+ * Every route here goes through this function, so none can miss one of the
+ * three. The one exception is the prefix of the bundle operations
+ * ({@link BUNDLE_OPERATIONS}), which covers every path below it. A pattern that only looked at the end of a path would take a
+ * resource of another kind for its own (`DELETE /api/key-chain/tenant` is no
+ * request to the tenant route), and a case-sensitive one would not recognise
+ * `/api/Key-Chain/x`, which reaches the same handler.
+ *
+ * @param route segments separated by `/`, without a leading slash, for
+ * example `issuer/credentials/:id`
  */
+export function configRoute(route: string): RegExp {
+    const segments = route
+        .split("/")
+        .map((segment) =>
+            segment === ":id"
+                ? "([^/]+)"
+                : segment.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`),
+        );
+    return new RegExp(
+        String.raw`^\/(?:api\/)?${segments.join(String.raw`\/`)}\/?$`,
+        "i",
+    );
+}
+
+/** Bundle operations, which write no single config resource. */
+const BUNDLE_OPERATIONS = /^\/(?:api\/)?config-bundles(?:\/|$)/i;
+/** Reconciling changes status values, not a status list's configuration. */
+const RECONCILE = configRoute("status-lists/reconcile");
+const TENANT = configRoute("tenant");
+const TENANT_ITEM = configRoute("tenant/:id");
+const ROTATE_SECRET = configRoute("client/:id/rotate-secret");
+const KEY_IMPORT = configRoute("key-chain/import");
+
+/**
+ * Whether the request imports a key chain. Only POST reaches the import
+ * route; with another method the same path names a key chain whose ID is
+ * `import`.
+ */
+export function isKeyImport(method: string, path: string): boolean {
+    return method === "POST" && KEY_IMPORT.test(path);
+}
+
+const SINGLETON_ROUTES: ReadonlyArray<[RegExp, ConfigResourceKind, string]> = [
+    [configRoute("key-chain/providers/config"), "KmsConfig", "kms"],
+    [configRoute("key-chain/access/default"), "KeyChainDefaults", "defaults"],
+    [configRoute("issuer/config"), "IssuanceConfig", "issuance"],
+    [configRoute("session-config"), "Tenant", "tenant"],
+    [configRoute("status-list-config"), "Tenant", "tenant"],
+];
+
+/**
+ * The collection routes with the field of the body that names the resource.
+ * Each has an item route below it, with the ID as its last segment.
+ */
+const RESOURCE_ROUTES: ReadonlyArray<
+    [string, ConfigResourceKind, "id" | "clientId"]
+> = [
+    ["client", "Client", "clientId"],
+    ["issuer/credentials", "CredentialConfig", "id"],
+    ["issuer/policies", "IssuancePolicy", "id"],
+    ["verifier/config", "PresentationConfig", "id"],
+    ["issuer/attribute-providers", "AttributeProvider", "id"],
+    ["issuer/webhook-endpoints", "WebhookEndpoint", "id"],
+    ["key-chain", "KeyChain", "id"],
+    ["trust-list", "TrustList", "id"],
+    ["federation-trust-anchor", "FederationTrustAnchor", "id"],
+    ["status-lists", "StatusList", "id"],
+    // Only /secrets itself: the secrets of an OIDC client are below another
+    // path.
+    ["secrets", "Secret", "id"],
+];
+const ITEM_ROUTES = RESOURCE_ROUTES.map(
+    ([route, kind]) => [configRoute(`${route}/:id`), kind] as const,
+);
+const COLLECTION_ROUTES = RESOURCE_ROUTES.map(
+    ([route, kind, idField]) => [configRoute(route), kind, idField] as const,
+);
+
+/**
+ * An ID from a request body. The body is not validated yet when it is read
+ * here, and every schema of these routes takes a string as ID and coerces
+ * nothing. So only a non-empty string names a resource: with anything else
+ * the request is refused by validation before a handler runs.
+ */
+function idOf(value: unknown): string | undefined {
+    return typeof value === "string" && value ? value : undefined;
+}
+
+/** Bundle operations and reconciling write no config resource. */
 function isNotAConfigWrite(method: string, path: string): boolean {
     return (
-        /^\/(?:api\/)?config-bundles(?:\/|$)/i.test(path) ||
-        (method === "POST" &&
-            /^\/(?:api\/)?status-lists\/reconcile\/?$/i.test(path))
+        BUNDLE_OPERATIONS.test(path) ||
+        (method === "POST" && RECONCILE.test(path))
     );
+}
+
+function tenantMatch(
+    path: string,
+    body: Record<string, unknown> | undefined,
+): ConfigResourceRouteMatch | undefined {
+    const item = TENANT_ITEM.exec(path);
+    if (item) {
+        return {
+            kind: "Tenant",
+            id: "tenant",
+            create: false,
+            tenantId: decodedPathSegment(item[1]),
+        };
+    }
+    if (!TENANT.test(path)) return undefined;
+    const tenantId = idOf(body?.id);
+    return tenantId
+        ? { kind: "Tenant", id: "tenant", create: true, tenantId }
+        : undefined;
+}
+
+function singletonMatch(
+    method: string,
+    path: string,
+): ConfigResourceRouteMatch | undefined {
+    for (const [pattern, kind, id] of SINGLETON_ROUTES) {
+        if (pattern.test(path)) return { kind, id, create: method === "POST" };
+    }
+    return undefined;
+}
+
+function itemMatch(path: string): ConfigResourceRouteMatch | undefined {
+    const rotateSecret = ROTATE_SECRET.exec(path);
+    if (rotateSecret) {
+        return {
+            kind: "Client",
+            id: decodedPathSegment(rotateSecret[1]),
+            create: false,
+            crossTenant: true,
+        };
+    }
+    for (const [pattern, kind] of ITEM_ROUTES) {
+        const result = pattern.exec(path);
+        if (result) {
+            return { kind, id: decodedPathSegment(result[1]), create: false };
+        }
+    }
+    return undefined;
+}
+
+function collectionMatch(
+    path: string,
+    body: Record<string, unknown> | undefined,
+): ConfigResourceRouteMatch | undefined {
+    for (const [pattern, kind, idField] of COLLECTION_ROUTES) {
+        if (!pattern.test(path)) continue;
+        // The routes are disjoint: no other pattern matches this path.
+        const id = idOf(body?.[idField]);
+        return id ? { kind, id, create: true } : undefined;
+    }
+    return undefined;
 }
 
 /**
  * Tells which config resource a request writes, from its path. The path is
- * read as Express routes it: without regard to case, and with the ID decoded.
- * A path the handler accepts but this does not recognise would skip the
- * file-managed check and the tenant's configuration lock
+ * read as Express routes it ({@link configRoute}), and the ID as the handler
+ * receives it. A path the handler accepts but this does not recognise would
+ * skip the file-managed check and the tenant's configuration lock
  * (ConfigGenerationInterceptor).
- *
- * Every pattern covers the whole path of its route, from the optional `api`
- * prefix on. A pattern that only looked at the end of a path would take a
- * resource of another kind for its own: `DELETE /api/key-chain/tenant` is no
- * request to the tenant route, and its body names no tenant.
  */
 @Injectable()
 export class ConfigResourceRouteService {
@@ -61,140 +207,16 @@ export class ConfigResourceRouteService {
         body?: Record<string, unknown>,
     ): ConfigResourceRouteMatch | undefined {
         if (isNotAConfigWrite(method, path)) return undefined;
-
-        const tenantItem = /^\/(?:api\/)?tenant\/([^/]+)\/?$/i.exec(path);
-        if (tenantItem) {
-            return {
-                kind: "Tenant",
-                id: "tenant",
-                create: false,
-                tenantId: decodedPathSegment(tenantItem[1]),
-            };
+        // An import names its key chain in the body, if at all.
+        if (isKeyImport(method, path)) {
+            const id = idOf(body?.id);
+            return id ? { kind: "KeyChain", id, create: true } : undefined;
         }
-        if (/^\/(?:api\/)?tenant\/?$/i.test(path) && body?.id) {
-            return {
-                kind: "Tenant",
-                id: "tenant",
-                create: true,
-                tenantId: String(body.id),
-            };
-        }
-
-        const singletonRoutes: Array<[RegExp, ConfigResourceKind, string]> = [
-            [
-                /^\/(?:api\/)?key-chain\/providers\/config\/?$/i,
-                "KmsConfig",
-                "kms",
-            ],
-            [
-                /^\/(?:api\/)?key-chain\/access\/default\/?$/i,
-                "KeyChainDefaults",
-                "defaults",
-            ],
-            [/^\/(?:api\/)?issuer\/config\/?$/i, "IssuanceConfig", "issuance"],
-            [/^\/(?:api\/)?session-config\/?$/i, "Tenant", "tenant"],
-            [/^\/(?:api\/)?status-list-config\/?$/i, "Tenant", "tenant"],
-        ];
-        for (const [pattern, kind, id] of singletonRoutes) {
-            if (pattern.test(path))
-                return { kind, id, create: method === "POST" };
-        }
-
-        const rotateSecret =
-            /^\/(?:api\/)?client\/([^/]+)\/rotate-secret\/?$/i.exec(path);
-        if (rotateSecret) {
-            return {
-                kind: "Client",
-                id: decodedPathSegment(rotateSecret[1]),
-                create: false,
-                crossTenant: true,
-            };
-        }
-
-        // Only POST reaches the import route; with another method the same
-        // path names a key chain whose ID is "import", in any case.
-        if (
-            method === "POST" &&
-            /^\/(?:api\/)?key-chain\/import\/?$/i.test(path)
-        ) {
-            return body?.id
-                ? { kind: "KeyChain", id: String(body.id), create: true }
-                : undefined;
-        }
-
-        const itemRoutes: Array<[RegExp, ConfigResourceKind]> = [
-            [/^\/(?:api\/)?client\/([^/]+)\/?$/i, "Client"],
-            [
-                /^\/(?:api\/)?issuer\/credentials\/([^/]+)\/?$/i,
-                "CredentialConfig",
-            ],
-            [/^\/(?:api\/)?issuer\/policies\/([^/]+)\/?$/i, "IssuancePolicy"],
-            [
-                /^\/(?:api\/)?verifier\/config\/([^/]+)\/?$/i,
-                "PresentationConfig",
-            ],
-            [
-                /^\/(?:api\/)?issuer\/attribute-providers\/([^/]+)\/?$/i,
-                "AttributeProvider",
-            ],
-            [
-                /^\/(?:api\/)?issuer\/webhook-endpoints\/([^/]+)\/?$/i,
-                "WebhookEndpoint",
-            ],
-            [/^\/(?:api\/)?key-chain\/([^/]+)\/?$/i, "KeyChain"],
-            [/^\/(?:api\/)?trust-list\/([^/]+)\/?$/i, "TrustList"],
-            [
-                /^\/(?:api\/)?federation-trust-anchor\/([^/]+)\/?$/i,
-                "FederationTrustAnchor",
-            ],
-            [/^\/(?:api\/)?status-lists\/([^/]+)\/?$/i, "StatusList"],
-            // Only /secrets itself: the secrets of an OIDC client are below
-            // another path.
-            [/^\/(?:api\/)?secrets\/([^/]+)\/?$/i, "Secret"],
-        ];
-        for (const [pattern, kind] of itemRoutes) {
-            const result = pattern.exec(path);
-            if (result)
-                return {
-                    kind,
-                    id: decodedPathSegment(result[1]),
-                    create: false,
-                };
-        }
-
-        const collectionRoutes: Array<
-            [RegExp, ConfigResourceKind, "id" | "clientId"]
-        > = [
-            [/^\/(?:api\/)?client\/?$/i, "Client", "clientId"],
-            [/^\/(?:api\/)?issuer\/credentials\/?$/i, "CredentialConfig", "id"],
-            [/^\/(?:api\/)?issuer\/policies\/?$/i, "IssuancePolicy", "id"],
-            [/^\/(?:api\/)?verifier\/config\/?$/i, "PresentationConfig", "id"],
-            [
-                /^\/(?:api\/)?issuer\/attribute-providers\/?$/i,
-                "AttributeProvider",
-                "id",
-            ],
-            [
-                /^\/(?:api\/)?issuer\/webhook-endpoints\/?$/i,
-                "WebhookEndpoint",
-                "id",
-            ],
-            [/^\/(?:api\/)?key-chain\/?$/i, "KeyChain", "id"],
-            [/^\/(?:api\/)?trust-list\/?$/i, "TrustList", "id"],
-            [
-                /^\/(?:api\/)?federation-trust-anchor\/?$/i,
-                "FederationTrustAnchor",
-                "id",
-            ],
-            [/^\/(?:api\/)?status-lists\/?$/i, "StatusList", "id"],
-            [/^\/(?:api\/)?secrets\/?$/i, "Secret", "id"],
-        ];
-        for (const [pattern, kind, idField] of collectionRoutes) {
-            const id = body?.[idField];
-            if (pattern.test(path) && id) {
-                return { kind, id: String(id), create: true };
-            }
-        }
-        return undefined;
+        return (
+            tenantMatch(path, body) ??
+            singletonMatch(method, path) ??
+            itemMatch(path) ??
+            collectionMatch(path, body)
+        );
     }
 }

@@ -161,6 +161,36 @@ describe("File-managed resources and the spelling of the path (e2e)", () => {
         ).not.toContain("tenant");
     });
 
+    test.each([
+        ["a list", (id: string) => [id]],
+        ["an object", (id: string) => ({ id })],
+    ])(
+        "refuses an import whose ID is %s, which names no resource",
+        async (_name, id) => {
+            // Such a body passes the file-managed check unrecognised; validation
+            // must refuse it before anything is written.
+            const ownership = app.get(ConfigOwnershipService);
+            const before = await ownership.get(TENANT, "KeyChain", keyChainId);
+
+            await auth(api().post("/key-chain/import"))
+                .send({
+                    id: id(keyChainId),
+                    key: generateKeyPairSync("ec", {
+                        namedCurve: "P-256",
+                    }).privateKey.export({ format: "jwk" }),
+                    usageType: "access",
+                })
+                .expect(400);
+
+            await expect(
+                ownership.get(TENANT, "KeyChain", keyChainId),
+            ).resolves.toMatchObject({
+                ownership: before.ownership,
+                generation: before.generation,
+            });
+        },
+    );
+
     test("records a change through a path in another spelling for the resource", async () => {
         const ownership = app.get(ConfigOwnershipService);
         // A key chain of its own, so the refusals above do not depend on it.
