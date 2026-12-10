@@ -79,6 +79,7 @@ function service(
         sessionRepository as any,
         { getCallbackContext: vi.fn().mockReturnValue({}) } as any,
         { register: vi.fn().mockResolvedValue(true) },
+        { unknownAmong: vi.fn().mockResolvedValue([]) },
     );
     return { authorizationServers, sessionRepository, keyChainService };
 }
@@ -270,6 +271,7 @@ describe("AuthorizationServersService OID4VP callback", () => {
             sessionRepository as any,
             {} as any,
             { register: vi.fn().mockResolvedValue(true) },
+            { unknownAmong: vi.fn().mockResolvedValue([]) },
         );
         const call = (
             responseCode?: string,

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { preAuthorizedCodeGrantIdentifier } from "@openid4vc/oauth2";
 import { calculateJwkThumbprint, decodeJwt, type JWK } from "jose";
 import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
+import { grantedAuthorizationDetails } from "./authorization-details.js";
 import { OAuthError } from "./oauth-error.js";
 import type { WalletAttestationPolicyConfig } from "./wallet-attestation-policy.js";
 
@@ -271,14 +272,6 @@ function requestedCredentialConfigurationIds(raw: unknown): string[] {
         .filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
-function toAuthorizationDetails(ids: string[]): Record<string, unknown>[] {
-    return ids.map((id) => ({
-        type: "openid_credential",
-        credential_configuration_id: id,
-        credential_identifiers: [id],
-    }));
-}
-
 /**
  * Build the RFC 9396 `authorization_details` bound to the issued access token
  * (OID4VCI Sections 6 and 7). They bound what the credential endpoint issues:
@@ -314,7 +307,7 @@ export function authorizationDetailsForToken(session: {
             ? requested.filter((id) => offerIds.includes(id))
             : requested;
     if (authorized.length > 0) {
-        return toAuthorizationDetails(authorized);
+        return grantedAuthorizationDetails(authorized);
     }
     if (requested.length > 0) {
         throw new OAuthError(
@@ -323,7 +316,7 @@ export function authorizationDetailsForToken(session: {
         );
     }
     if (offerIds.length > 0) {
-        return toAuthorizationDetails(offerIds);
+        return grantedAuthorizationDetails(offerIds);
     }
     return undefined;
 }

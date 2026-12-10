@@ -30,8 +30,7 @@ import {
 } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
-import { RepositoryDisabledCredentialConfigurations } from "../adapters/repository-disabled-credential-configurations.js";
-import { RepositoryUnknownCredentialConfigurations } from "../adapters/repository-unknown-credential-configurations.js";
+import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { CredentialNonceModule } from "../credential-nonce.module.js";
 import { DpopProofModule } from "../dpop-proof.module.js";
 import { InteractiveAuthSessionEntity } from "../entities/interactive-auth-session.entity.js";
@@ -200,16 +199,18 @@ export const builtInAuthorizationServerProviders = [
             ),
     },
     {
-        provide: DISABLED_CREDENTIAL_CONFIGURATIONS,
+        provide: RepositoryCredentialConfigurationAvailability,
         inject: [CREDENTIAL_CONFIGURATION_REPOSITORY],
         useFactory: (configurations: CredentialConfigurationRepository) =>
-            new RepositoryDisabledCredentialConfigurations(configurations),
+            new RepositoryCredentialConfigurationAvailability(configurations),
+    },
+    {
+        provide: DISABLED_CREDENTIAL_CONFIGURATIONS,
+        useExisting: RepositoryCredentialConfigurationAvailability,
     },
     {
         provide: UNKNOWN_CREDENTIAL_CONFIGURATIONS,
-        inject: [CREDENTIAL_CONFIGURATION_REPOSITORY],
-        useFactory: (configurations: CredentialConfigurationRepository) =>
-            new RepositoryUnknownCredentialConfigurations(configurations),
+        useExisting: RepositoryCredentialConfigurationAvailability,
     },
     {
         provide: PushAuthorizationRequest,

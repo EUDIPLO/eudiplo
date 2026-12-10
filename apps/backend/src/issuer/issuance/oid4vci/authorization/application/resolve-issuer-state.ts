@@ -4,6 +4,7 @@ import {
     assertSessionUsable,
     SessionNotUsable,
 } from "../../../../../session/domain/session-usability.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 
 export class InvalidIssuerState extends Error {
     constructor(options?: ErrorOptions) {
@@ -13,9 +14,10 @@ export class InvalidIssuerState extends Error {
 }
 
 /**
- * The ID of the offer session that an authorization request's `issuer_state`
- * names. The `issuer_state` is the offer's wallet reference, never its
- * session ID; from here on the session ID stands for the offer.
+ * The offer session that an authorization request's `issuer_state` names:
+ * its ID and the credential configurations it offers. The `issuer_state` is
+ * the offer's wallet reference, never its session ID; from here on the
+ * session ID stands for the offer.
  * @throws InvalidIssuerState when no usable offer has this wallet reference
  */
 export class ResolveIssuerState {
@@ -30,14 +32,17 @@ export class ResolveIssuerState {
         tenantId: string,
         issuerState: string,
         now = new Date(),
-    ): Promise<string> {
+    ): Promise<{ id: string; configurationIds: string[] }> {
         try {
             const offer = await this.sessions.getIssuanceForWalletReference(
                 tenantId,
                 issuerState,
             );
             assertSessionUsable(offer, now);
-            return offer.id;
+            return {
+                id: offer.id,
+                configurationIds: offeredConfigurationIds(offer),
+            };
         } catch (error) {
             if (
                 error instanceof SessionNotFound ||

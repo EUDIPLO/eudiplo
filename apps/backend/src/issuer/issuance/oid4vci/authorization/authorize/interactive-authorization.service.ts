@@ -37,12 +37,17 @@ import {
     OID4VCI_SETTINGS,
     type Oid4vciSettings,
 } from "../../oid4vci-settings.js";
+import {
+    UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+    type UnknownCredentialConfigurations,
+} from "../../ports/unknown-credential-configurations.js";
 import type { Oid4vciRequestContext } from "../../request-context.js";
 import {
-    combineIaeSteps,
-    iaeAuthorizedConfigurations,
-    iaeBoundAuthorizationDetails,
-} from "../domain/iae-steps.js";
+    authorizedConfigurations,
+    boundAuthorizationDetails,
+    unknownConfigurationsDescription,
+} from "../domain/authorization-details.js";
+import { combineIaeSteps } from "../domain/iae-steps.js";
 import {
     type InteractiveAuthSession,
     InteractiveAuthSessionStatus,
@@ -78,7 +83,8 @@ interface InteractiveAuthInitialRequest {
     scope?: string;
     code_challenge?: string;
     code_challenge_method?: string;
-    authorization_details?: any[];
+    /** As sent: an array, or a JSON string when form-encoded. */
+    authorization_details?: unknown;
     state?: string;
     issuer_state?: string;
 }
@@ -134,6 +140,8 @@ export class InteractiveAuthorizationService {
         private readonly presentationConfigService: PresentationConfigService,
         @Inject(INTERACTIVE_AUTH_SESSION_REPOSITORY)
         private readonly authSessionRepository: InteractiveAuthSessionRepository,
+        @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
+        private readonly unknownConfigurations: UnknownCredentialConfigurations,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
@@ -218,30 +226,13 @@ export class InteractiveAuthorizationService {
                 scope: body.scope,
                 code_challenge: body.code_challenge,
                 code_challenge_method: body.code_challenge_method,
-                authorization_details: this.parseAuthorizationDetails(
-                    body.authorization_details,
-                ),
+                authorization_details: body.authorization_details,
                 state: body.state,
                 issuer_state: body.issuer_state,
             },
             dpop,
             clientAttestation,
         };
-    }
-
-    /**
-     * Parse authorization_details which can be a string or array.
-     */
-    private parseAuthorizationDetails(authDetails: any): any[] | undefined {
-        if (!authDetails) return undefined;
-        if (typeof authDetails === "string") {
-            try {
-                return JSON.parse(authDetails);
-            } catch {
-                return undefined;
-            }
-        }
-        return authDetails;
     }
 
     /**
@@ -302,7 +293,7 @@ export class InteractiveAuthorizationService {
      * Creates an auth session and returns the appropriate interaction response.
      *
      * The steps are the `iaeActions` of every credential configuration the
-     * issued code will authorize (see {@link iaeAuthorizedConfigurations}).
+     * issued code will authorize (see {@link authorizedConfigurations}).
      * If none of them has actions, one step is picked from the
      * wallet-supported interaction types.
      */
@@ -365,7 +356,7 @@ export class InteractiveAuthorizationService {
 
         // The code is redeemed for a token covering every configuration
         // computed here, so the steps of every one of them are required.
-        const authorized = iaeAuthorizedConfigurations(
+        const authorized = authorizedConfigurations(
             request.authorization_details,
             offerConfigurationIds,
         );
@@ -373,6 +364,18 @@ export class InteractiveAuthorizationService {
             return {
                 error: INVALID_AUTHORIZATION_DETAILS,
                 error_description: authorized.error,
+            };
+        }
+        // As at the PAR endpoints: a configuration the wallet names must
+        // exist and be enabled.
+        const unknown = await this.unknownConfigurations.unknownAmong(
+            tenantId,
+            authorized.requested,
+        );
+        if (unknown.length > 0) {
+            return {
+                error: INVALID_AUTHORIZATION_DETAILS,
+                error_description: unknownConfigurationsDescription(unknown),
             };
         }
         const actionLists: IaeAction[][] = [];
@@ -383,22 +386,16 @@ export class InteractiveAuthorizationService {
                     tenantId,
                 );
             if (!credentialConfig) {
-                // A configuration the wallet named must exist. One that only
-                // the offer names and that was deleted since has no steps;
-                // no credential can be issued for it.
-                if (authorized.requested.includes(credentialConfigId)) {
-                    return {
-                        error: INVALID_AUTHORIZATION_DETAILS,
-                        error_description: `Unknown credential configuration: ${credentialConfigId}`,
-                    };
-                }
+                // Only the offer names it (the requested ones were checked
+                // above) and it was deleted since: it has no steps, and no
+                // credential can be issued for it.
                 continue;
             }
             actionLists.push(credentialConfig.iaeActions ?? []);
         }
         const combinedActions = combineIaeSteps(actionLists);
         const iaeActions = combinedActions.length ? combinedActions : undefined;
-        const boundAuthorizationDetails = iaeBoundAuthorizationDetails(
+        const codeAuthorizationDetails = boundAuthorizationDetails(
             authorized.requested,
         );
         if (iaeActions) {
@@ -422,8 +419,8 @@ export class InteractiveAuthorizationService {
             codeChallengeMethod: request.code_challenge_method,
             issuerState: offerSessionId,
             state: request.state,
-            authorizationDetails: boundAuthorizationDetails
-                ? JSON.stringify(boundAuthorizationDetails)
+            authorizationDetails: codeAuthorizationDetails
+                ? JSON.stringify(codeAuthorizationDetails)
                 : undefined,
             interactionTypesSupported: request.interaction_types_supported,
             dpopJwk: dpop?.jwk ? JSON.stringify(dpop.jwk) : undefined,

@@ -99,6 +99,7 @@ function pushAuthorizationRequest(
         sessions,
         createSession,
         unknownConfigurations,
+        server,
     };
 }
 
@@ -187,6 +188,41 @@ describe("PushAuthorizationRequest authorization_details", () => {
             });
             expect(sessions.updateForTenant).not.toHaveBeenCalled();
         }
+    });
+
+    it("refuses before the DPoP proof is verified and its jti recorded", async () => {
+        const { execute, server, createSession } = pushAuthorizationRequest(
+            builtIn,
+            {
+                offerConfigurationIds: ["pid"],
+                knownConfigurationIds: ["pid", "mdl"],
+                body: { authorization_details: details("mdl") },
+            },
+        );
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_authorization_details",
+        });
+        expect(server.verifyPushedAuthorizationRequest).not.toHaveBeenCalled();
+        expect(createSession.execute).not.toHaveBeenCalled();
+    });
+
+    it("refuses an unusable issuer_state before the DPoP proof is verified", async () => {
+        const { execute, server, sessions } = pushAuthorizationRequest(
+            builtIn,
+            { offerConfigurationIds: ["pid"], knownConfigurationIds: ["pid"] },
+        );
+        sessions.getIssuanceForWalletReference.mockResolvedValue({
+            id: "offer-session",
+            createdAt: new Date(),
+            expiresAt: new Date(Date.now() - 1000),
+            credentialConfigurationIds: ["pid"],
+        });
+
+        await expect(execute()).rejects.toMatchObject({
+            code: "invalid_request",
+        });
+        expect(server.verifyPushedAuthorizationRequest).not.toHaveBeenCalled();
     });
 
     it("refuses an offered configuration that no longer exists", async () => {

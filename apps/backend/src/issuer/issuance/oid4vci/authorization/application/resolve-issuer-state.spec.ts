@@ -20,11 +20,11 @@ function fixture(session: Record<string, unknown> = {}) {
 }
 
 describe("ResolveIssuerState", () => {
-    it("answers the offer's session ID for its wallet reference", async () => {
-        const f = fixture();
-        await expect(f.useCase.execute("tenant", "wallet-ref")).resolves.toBe(
-            "session",
-        );
+    it("answers the offer's session ID and configurations for its wallet reference", async () => {
+        const f = fixture({ credentialConfigurationIds: ["pid"] });
+        await expect(
+            f.useCase.execute("tenant", "wallet-ref"),
+        ).resolves.toEqual({ id: "session", configurationIds: ["pid"] });
         expect(
             f.sessions.getIssuanceForWalletReference,
         ).toHaveBeenCalledExactlyOnceWith("tenant", "wallet-ref");

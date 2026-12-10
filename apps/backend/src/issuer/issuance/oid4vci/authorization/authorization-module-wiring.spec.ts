@@ -15,8 +15,9 @@ import { WalletAttestationService } from "../../../../trust/wallet-attestation.s
 import { CREDENTIAL_CONFIGURATION_REPOSITORY } from "../../../configuration/credentials/ports/credential-configuration.repository.js";
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
-import { RepositoryDisabledCredentialConfigurations } from "../adapters/repository-disabled-credential-configurations.js";
+import { RepositoryCredentialConfigurationAvailability } from "../adapters/repository-credential-configuration-availability.js";
 import { OID4VCI_SETTINGS } from "../oid4vci-settings.js";
+import { DISABLED_CREDENTIAL_CONFIGURATIONS } from "../ports/disabled-credential-configurations.js";
 import { DPOP_PROOF_REPLAY_REGISTRY } from "../ports/dpop-proof-replay-registry.js";
 import { AuthorizePushedRequest } from "./application/authorize-pushed-request.js";
 import { BuildBuiltInAuthorizationServerMetadata } from "./application/build-built-in-authorization-server-metadata.js";
@@ -90,7 +91,7 @@ describe("AuthorizationModule wiring", () => {
         // A refresh checks for disabled credential configurations.
         expect(moduleRef.get(ExchangeAccessToken)).toHaveProperty(
             "disabledConfigurations",
-            expect.any(RepositoryDisabledCredentialConfigurations),
+            expect.any(RepositoryCredentialConfigurationAvailability),
         );
         expect(moduleRef.get(PushAuthorizationRequest)).toBeInstanceOf(
             PushAuthorizationRequest,
@@ -103,6 +104,15 @@ describe("AuthorizationModule wiring", () => {
         expect(moduleRef.get(PushAuthorizationRequest)).toHaveProperty(
             "dpopProofs",
             dpopProofs,
+        );
+        // One lookup answers both which configurations are disabled and
+        // which IDs a PAR may not name.
+        expect(moduleRef.get(PushAuthorizationRequest)).toHaveProperty(
+            "unknownConfigurations",
+            moduleRef.get(RepositoryCredentialConfigurationAvailability),
+        );
+        expect(moduleRef.get(DISABLED_CREDENTIAL_CONFIGURATIONS)).toBe(
+            moduleRef.get(RepositoryCredentialConfigurationAvailability),
         );
         expect(moduleRef.get(AuthorizePushedRequest)).toBeInstanceOf(
             AuthorizePushedRequest,
