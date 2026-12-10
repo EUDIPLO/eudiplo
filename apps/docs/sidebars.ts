@@ -56,6 +56,7 @@ const sidebars: SidebarsConfig = {
             'cookbooks/eudi-hub-certificates',
             'cookbooks/secret-references',
             'cookbooks/manage-with-cli',
+            'cookbooks/multiple-organizations',
           ],
         },
         'troubleshooting',
