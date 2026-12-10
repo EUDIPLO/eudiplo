@@ -333,8 +333,15 @@ describe("KeyChainService creation of the authorization server key chain", () =>
             findOneByOrFail: vi.fn(async () => ({ id: "tenant", name: "t" })),
         };
         svc.configService = { getOrThrow: () => "https://issuer.example" };
+        svc.kmsKeyOwnership = {
+            singleKeyProviderTaken: async () => undefined,
+        };
         svc.kmsRegistry = {
             resolve: () => adapter,
+            resolveWithTenantFile: async () => ({
+                adapter: adapter,
+                tenantFile: null,
+            }),
             resolveForKeyChain: () => adapter,
         };
         svc.certBuilder = { createSelfSignedCert: vi.fn(async () => "PEM") };
@@ -387,5 +394,28 @@ describe("KeyChainService creation of the authorization server key chain", () =>
             expect.objectContaining({ externalKeyId: generated }),
         );
         expect(svc.keyChainRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("creates none on a provider with one key that another tenant uses", async () => {
+        const insert = vi.fn(async () => undefined);
+        const { service, adapter, svc } = withKms(insert);
+        svc.kmsKeyOwnership = {
+            singleKeyProviderTaken: async () =>
+                "KMS provider 'vault' has one key for all of its key chains",
+        };
+        svc.keyChainRepository.findOne.mockResolvedValue(null);
+
+        await expect(
+            service.resolveAuthorizationServerKeyChain("tenant"),
+        ).rejects.toThrow(
+            "The tenant's authorization server key chain is not available.",
+        );
+
+        expect(adapter.generateKey).not.toHaveBeenCalled();
+        expect(insert).not.toHaveBeenCalled();
+        // The reason is for the operator.
+        expect(svc.logger.error).toHaveBeenCalledWith(
+            expect.stringContaining("has one key for all of its key chains"),
+        );
     });
 });

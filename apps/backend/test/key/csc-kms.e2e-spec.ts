@@ -30,7 +30,7 @@ import { createAppValidationPipe } from "../../src/shared/common/zod/zod-schema.
 import { buildIsoMdocDcApiTranscript } from "../../src/verifier/iso18013/cbor-request.js";
 import { ResponseType } from "../../src/verifier/oid4vp/dto/presentation-request.dto.js";
 import { mdocContext } from "../../src/verifier/presentations/mdoc-context.js";
-import { getToken } from "../utils.js";
+import { getTenantAdminToken, getToken } from "../utils.js";
 import { createSelfSignedCa, expectCertificateSignedBy } from "../utils-ec.js";
 import {
     base64UrlOrBase64ToBuffer,
@@ -488,5 +488,48 @@ describe("Key Chain - CSC KMS adapter (e2e)", () => {
         ).toEqual([]);
         // Refused when the credential's key is read, before anything is signed.
         expect(p256SignRequests).toEqual([]);
+    });
+
+    test("a second tenant gets no key chain on a CSC provider another tenant uses", async () => {
+        const configService = app.get(ConfigService);
+        const otherToken = await getTenantAdminToken(
+            app,
+            configService.getOrThrow<string>("AUTH_CLIENT_ID"),
+            configService.getOrThrow<string>("AUTH_CLIENT_SECRET"),
+            "csc-second",
+        );
+        const create = (token: string) =>
+            request(app.getHttpServer())
+                .post("/key-chain")
+                .set("Authorization", `Bearer ${token}`)
+                .send({
+                    type: KeyChainType.Standalone,
+                    usageType: "access",
+                    kmsProvider: PROVIDER_ID,
+                });
+        // The first tenant has a key chain on the provider.
+        await create(authToken).expect(201);
+        p256SignRequests.length = 0;
+
+        // Every key chain on the provider gets its one credential.
+        const refused = await create(otherToken).expect(409);
+
+        expect(refused.body.message).toContain(
+            `KMS provider '${PROVIDER_ID}' has one key for all of its key chains`,
+        );
+        // Refused before anything is signed with the credential.
+        expect(p256SignRequests).toEqual([]);
+        const list = await request(app.getHttpServer())
+            .get("/key-chain")
+            .set("Authorization", `Bearer ${otherToken}`)
+            .expect(200);
+        expect(
+            list.body.filter(
+                (keyChain: { kmsProvider: string }) =>
+                    keyChain.kmsProvider === PROVIDER_ID,
+            ),
+        ).toEqual([]);
+        // The tenant that has key chains there still gets further ones.
+        await create(authToken).expect(201);
     });
 });
