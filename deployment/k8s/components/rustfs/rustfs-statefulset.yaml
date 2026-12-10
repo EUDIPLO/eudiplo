@@ -20,7 +20,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: rustfs
-          image: rustfs/rustfs:1.0.6
+          image: rustfs/rustfs:1.0.7
           imagePullPolicy: IfNotPresent
           args: ["/data"]
           securityContext:

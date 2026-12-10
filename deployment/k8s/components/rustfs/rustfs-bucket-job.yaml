@@ -23,7 +23,7 @@ spec:
               done
       containers:
         - name: aws-cli
-          image: amazon/aws-cli:2.42.4
+          image: amazon/aws-cli:2.43.2
           resources:
             requests:
               cpu: "50m"
