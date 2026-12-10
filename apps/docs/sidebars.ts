@@ -15,26 +15,49 @@ const sidebars: SidebarsConfig = {
       label: '🚀 Cookbooks',
       link: {type: 'doc', id: 'cookbooks/index'},
       items: [
+        // Grouped by goal; the overview page shows the same groups as tables.
         {
-          // One recipe in three chapters; the other cookbooks are single pages.
           type: 'category',
-          label: 'Issue and verify a credential',
+          label: 'Get started',
           collapsed: false,
           items: [
-            'cookbooks/foundation',
-            'cookbooks/first-credential',
-            'cookbooks/first-presentation',
+            {
+              // One recipe in three chapters; the other cookbooks are single pages.
+              type: 'category',
+              label: 'Issue and verify a credential',
+              collapsed: false,
+              items: [
+                'cookbooks/foundation',
+                'cookbooks/first-credential',
+                'cookbooks/first-presentation',
+              ],
+            },
+            'cookbooks/integrate-backend',
           ],
         },
-        'cookbooks/integrate-backend',
-        'cookbooks/issue-after-login',
-        'cookbooks/sign-in-with-wallet',
-        'cookbooks/revocable-credentials',
-        'cookbooks/trusted-issuers',
-        'cookbooks/eudi-hub-certificates',
-        'cookbooks/secret-references',
-        'cookbooks/production-vm',
-        'cookbooks/manage-with-cli',
+        {
+          type: 'category',
+          label: 'Issue credentials',
+          collapsed: false,
+          items: ['cookbooks/issue-after-login', 'cookbooks/revocable-credentials'],
+        },
+        {
+          type: 'category',
+          label: 'Verify credentials',
+          collapsed: false,
+          items: ['cookbooks/sign-in-with-wallet', 'cookbooks/trusted-issuers'],
+        },
+        {
+          type: 'category',
+          label: 'Run in production',
+          collapsed: false,
+          items: [
+            'cookbooks/production-vm',
+            'cookbooks/eudi-hub-certificates',
+            'cookbooks/secret-references',
+            'cookbooks/manage-with-cli',
+          ],
+        },
         'troubleshooting',
       ],
     },

@@ -192,8 +192,10 @@ no tenant folder in the validated folder.
 **Vault.** Only `vaultUrl` and `vaultToken` are supported; there is no AppRole
 login. Keys are created in the Transit engine mounted at `transit`, which the
 backend enables if it is missing; the mount path is not configurable. Give the
-token permissions on `transit/*` (and on `sys/mounts/transit` for the automatic
-mount). Since 9.0, Vault holds signing keys only through `kms.json`; the old
+token permissions on `transit/*` and `create` and `update` on
+`sys/mounts/transit`: the backend asks Vault to mount the engine before the
+first key it creates after each start, and fails on a refusal even when the
+engine is already mounted. Since 9.0, Vault holds signing keys only through `kms.json`; the old
 `KM_TYPE`, `VAULT_NAMESPACE` and `VAULT_MOUNT_PATH` variables have no effect.
 The encryption key for data at rest is a separate setting
 ([Encryption keys](encryption-keys.md#vault)).
@@ -223,6 +225,14 @@ the algorithm of that curve, for example `["ES384"]` for a P-384 credential.
 Creating a key chain with another algorithm fails. Without `hashAlgorithmOid`
 and `signAlgorithmOid`, the OIDs follow the algorithm (SHA-256/384/512 and
 ecdsa-with-SHA256/384/512).
+
+A CSC provider creates no key: every key chain on it gets the provider's
+credential (`credentialId`, else the first one the service lists) and so the
+same key. Give each tenant a CSC provider with a credential of its own, with
+`tenants` set to that tenant
+([one key, one tenant](#keys-of-a-provider-that-tenants-share)). The default
+provider takes no `tenants`, so do not make a CSC provider the
+`defaultProvider` of an instance with more than one tenant.
 
 **HTTP.** EUDIPLO calls your service for key generation, signing, deletion and
 health. Authenticate it with `auth` of type `bearer`, `oauth2-client-credentials`
@@ -851,6 +861,26 @@ On a shared provider, EUDIPLO keeps a tenant to its own keys:
   keys outside the database, the key chain signs nothing, cannot be rotated
   (`409`) and deleting it deletes no key there. The `kid` of its key is never
   looked up in that provider.
+- **A provider with one key serves one tenant.** On a `csc` provider that
+  tenants share, a tenant gets a new key chain only while no other tenant has
+  one there: the key chain would sign with the other tenant's key and could
+  carry its certificate. `POST /api/key-chain` then answers `409`; nothing
+  is signed, unless two tenants ask at the same moment, and then neither
+  keeps its key chain. A bundle or tenant folder that generates a key chain
+  there stops at it with `CONFIG_APPLY_FAILED` (`500` from the API; the
+  reason is in the log, and the plan does not report it;
+  [recovery](./configuration-as-code.md#plans-locks-and-recovery)). The
+  authorization server key chain EUDIPLO creates on the first token request
+  is not created, so the tenant's token requests fail with `500`. The
+  operator's move of a tenant's key chains to such a provider is refused
+  with `400`. What counts are the key chains stored, not `tenants`: after you
+  assign the provider to another tenant, that tenant gets key chains once the
+  former tenant's are deleted. If tenants already share such a provider,
+  none of them gets a further or regenerated key chain there; their key
+  chains keep signing and rotating, and EUDIPLO logs a warning at startup
+  that names the provider and the tenants. A key chain file in a tenant's
+  folder that attaches the credential as an `external-reference` is not
+  checked, as for the other rules here.
 - **EUDIPLO chooses the names of imported keys.** A private key that a
   request imports into a shared provider, with `POST /api/key-chain/import`
   or as a `private-jwk` key source of a bundle, is stored under the name
