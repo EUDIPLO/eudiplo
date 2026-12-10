@@ -56,6 +56,8 @@ describe("ConfigGenerationInterceptor", () => {
         "/api/key-chain/import",
         "/api/key-chain/import/",
         "/key-chain/import",
+        // Express matches routes without regard to case.
+        "/API/Key-Chain/Import",
     ])(
         "runs a key import without an ID under the tenant's configuration lock (%s)",
         async (path) => {
@@ -117,6 +119,54 @@ describe("ConfigGenerationInterceptor", () => {
             // No resource is named, so nothing is recorded as managed.
             expect(ownership.assertMutable).not.toHaveBeenCalled();
             expect(ownership.recordApiMutation).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        "/api/storage",
+        "/storage/",
+        // Express matches routes without regard to case.
+        "/API/Storage",
+    ])(
+        "runs an asset upload under the tenant's configuration lock (%s)",
+        async (path) => {
+            const ownership = {
+                assertMutable: vi.fn(),
+                recordApiMutation: vi.fn(),
+            };
+            const writes = journal();
+            const interceptor = new ConfigGenerationInterceptor(
+                ownership as any,
+                { match: vi.fn(() => undefined) } as any,
+                writes as any,
+                { getClientById: vi.fn() } as any,
+            );
+
+            await expect(
+                firstValueFrom(
+                    interceptor.intercept(
+                        context({
+                            method: "POST",
+                            path,
+                            body: {},
+                            user: { entity: { id: "tenant-a" } },
+                        }),
+                        { handle: () => of({ key: "uploaded" }) },
+                    ),
+                ),
+            ).resolves.toEqual({ key: "uploaded" });
+
+            expect(writes.run).toHaveBeenCalledWith(
+                "tenant-a",
+                "api",
+                expect.any(Function),
+            );
+            expect(writes.checkpoint).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    operations: [{ stage: "asset", status: "completed" }],
+                }),
+            );
+            expect(ownership.assertMutable).not.toHaveBeenCalled();
         },
     );
 
