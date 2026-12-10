@@ -44,10 +44,7 @@ import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
 } from "../ports/dpop-proof-replay-registry.js";
-import {
-    UNKNOWN_CREDENTIAL_CONFIGURATIONS,
-    type UnknownCredentialConfigurations,
-} from "../ports/unknown-credential-configurations.js";
+import { UNKNOWN_CREDENTIAL_CONFIGURATIONS } from "../ports/unknown-credential-configurations.js";
 import {
     ConfiguredBuiltInAuthorizationServerConfiguration,
     CryptoOAuthAuthorizationServerFactory,
@@ -226,26 +223,12 @@ export const builtInAuthorizationServerProviders = [
             DPOP_PROOF_REPLAY_REGISTRY,
             UNKNOWN_CREDENTIAL_CONFIGURATIONS,
         ],
+        // The inject list above names the constructor's arguments in order.
         useFactory: (
-            servers: OAuthAuthorizationServerFactory,
-            sessions: SessionStore,
-            createSession: CreateSession,
-            configuration: BuiltInAuthorizationServerConfiguration,
-            metadata: BuildBuiltInAuthorizationServerMetadata,
-            clientAttestation: ClientAttestationVerifier,
-            dpopProofs: DpopProofReplayRegistry,
-            unknownConfigurations: UnknownCredentialConfigurations,
-        ) =>
-            new PushAuthorizationRequest(
-                servers,
-                sessions,
-                createSession,
-                configuration,
-                metadata,
-                clientAttestation,
-                dpopProofs,
-                unknownConfigurations,
-            ),
+            ...dependencies: ConstructorParameters<
+                typeof PushAuthorizationRequest
+            >
+        ) => new PushAuthorizationRequest(...dependencies),
     },
     {
         provide: AuthorizePushedRequest,
