@@ -15,6 +15,7 @@ import {
     buildIsoMdocDcApiTranscript,
     parseEncryptedResponse,
 } from "./cbor-request.js";
+import { ISO18013_RESPONSE_DATA_MAX_LENGTH } from "./dto/iso18013-response.dto.js";
 import { hpkeOpen } from "./hpke.js";
 import { Iso18013Service } from "./iso18013.service.js";
 
@@ -484,6 +485,39 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
             "Credential queries without trusted_authorities",
         );
         expect(verify).toHaveBeenCalled();
+    });
+
+    it.each([
+        ["an array-like object", { length: 1_500_000_000 }],
+        ["an array", ["AAAA"]],
+        ["a number", 42],
+        [
+            "a string over the limit",
+            "A".repeat(ISO18013_RESPONSE_DATA_MAX_LENGTH + 1),
+        ],
+    ])("refuses %s as data before decoding it", async (_name, data) => {
+        const error = await service
+            .processResponse("wallet-nonce", data as any)
+            .catch((error) => error);
+
+        expect(error.getStatus()).toBe(400);
+        // Refused before the session lookup, so before anything decodes the
+        // value, and the session stays open for the wallet's answer.
+        expect(sessionStore.getIso18013).not.toHaveBeenCalled();
+        expect(sessionStore.updateIfUnconsumed).not.toHaveBeenCalled();
+    });
+
+    it("lets a string of the maximum length through to the session", async () => {
+        verify.mockResolvedValue({ verified: true, claims: {} });
+
+        await service
+            .processResponse(
+                "wallet-nonce",
+                "A".repeat(ISO18013_RESPONSE_DATA_MAX_LENGTH),
+            )
+            .catch(() => undefined);
+
+        expect(sessionStore.getIso18013).toHaveBeenCalledWith("wallet-nonce");
     });
 
     it("reports an undecryptable response as failed", async () => {
