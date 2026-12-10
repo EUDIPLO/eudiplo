@@ -31,6 +31,7 @@ import {
 import { IssuanceService } from "../../../configuration/issuance/issuance.service.js";
 import { StatusListConfigService } from "../../../status-list/status-list-config.service.js";
 import { RepositoryDisabledCredentialConfigurations } from "../adapters/repository-disabled-credential-configurations.js";
+import { RepositoryUnknownCredentialConfigurations } from "../adapters/repository-unknown-credential-configurations.js";
 import { CredentialNonceModule } from "../credential-nonce.module.js";
 import { DpopProofModule } from "../dpop-proof.module.js";
 import { InteractiveAuthSessionEntity } from "../entities/interactive-auth-session.entity.js";
@@ -43,6 +44,7 @@ import {
     DPOP_PROOF_REPLAY_REGISTRY,
     type DpopProofReplayRegistry,
 } from "../ports/dpop-proof-replay-registry.js";
+import { UNKNOWN_CREDENTIAL_CONFIGURATIONS } from "../ports/unknown-credential-configurations.js";
 import {
     ConfiguredBuiltInAuthorizationServerConfiguration,
     CryptoOAuthAuthorizationServerFactory,
@@ -204,6 +206,12 @@ export const builtInAuthorizationServerProviders = [
             new RepositoryDisabledCredentialConfigurations(configurations),
     },
     {
+        provide: UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+        inject: [CREDENTIAL_CONFIGURATION_REPOSITORY],
+        useFactory: (configurations: CredentialConfigurationRepository) =>
+            new RepositoryUnknownCredentialConfigurations(configurations),
+    },
+    {
         provide: PushAuthorizationRequest,
         inject: [
             OAUTH_AUTHORIZATION_SERVER_FACTORY,
@@ -213,25 +221,14 @@ export const builtInAuthorizationServerProviders = [
             BuildBuiltInAuthorizationServerMetadata,
             CLIENT_ATTESTATION_VERIFIER,
             DPOP_PROOF_REPLAY_REGISTRY,
+            UNKNOWN_CREDENTIAL_CONFIGURATIONS,
         ],
+        // The inject list above names the constructor's arguments in order.
         useFactory: (
-            servers: OAuthAuthorizationServerFactory,
-            sessions: SessionStore,
-            createSession: CreateSession,
-            configuration: BuiltInAuthorizationServerConfiguration,
-            metadata: BuildBuiltInAuthorizationServerMetadata,
-            clientAttestation: ClientAttestationVerifier,
-            dpopProofs: DpopProofReplayRegistry,
-        ) =>
-            new PushAuthorizationRequest(
-                servers,
-                sessions,
-                createSession,
-                configuration,
-                metadata,
-                clientAttestation,
-                dpopProofs,
-            ),
+            ...dependencies: ConstructorParameters<
+                typeof PushAuthorizationRequest
+            >
+        ) => new PushAuthorizationRequest(...dependencies),
     },
     {
         provide: AuthorizePushedRequest,

@@ -227,6 +227,7 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
             metadata,
             clientAttestation,
             dpopProofs,
+            { unknownAmong: async () => [] },
         ),
         new ExchangeAccessToken(
             servers,

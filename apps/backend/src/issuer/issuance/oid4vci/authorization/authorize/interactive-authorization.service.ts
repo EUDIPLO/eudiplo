@@ -32,6 +32,7 @@ import {
     IaeActionType,
 } from "../../../../configuration/credentials/entities/iae-action.dto.js";
 import { IssuanceService } from "../../../../configuration/issuance/issuance.service.js";
+import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.js";
 import {
     OID4VCI_SETTINGS,
     type Oid4vciSettings,
@@ -354,9 +355,7 @@ export class InteractiveAuthorizationService {
                 return redemption.error;
             }
             offerSessionId = redemption.offer.id;
-            offerConfigurationIds =
-                redemption.offer.credentialPayload
-                    ?.credentialConfigurationIds ?? [];
+            offerConfigurationIds = offeredConfigurationIds(redemption.offer);
         }
 
         // Parse supported interaction types
