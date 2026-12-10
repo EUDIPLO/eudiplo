@@ -7,17 +7,44 @@ Each cookbook ends in a working result and has a checkpoint after every step. St
 
 ## Recipes
 
+The recipes are grouped by goal, in the same order as in the sidebar.
+
+### Get started
+
+Start with **Issue and verify**: it sets up the instance, tenant and credential that the other recipes reuse. **Integrate into your backend** then moves the same flows into your own code.
+
 | Recipe                                                       | Outcome                                                                                                | Prerequisites                                                                     | Starts from                        | Time       |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
 | **Issue and verify**: [1. Install and connect](foundation.md), [2. Issue](first-credential.md), [3. Verify](first-presentation.md) | A membership credential in your phone's wallet, and a verified presentation of its claims from an issuer on your trust list | Docker or Podman, a wallet app on a phone, an HTTPS tunnel                         | Nothing                            | 70 min     |
 | [Integrate into your backend](integrate-backend.md)          | Your backend creates offers and requests through the API and receives the results by webhook           | `curl`, `jq`, Node.js 22+                                                         | Issue and verify                   | 45 min     |
+
+### Issue credentials
+
+Fill credentials from your own systems and keep control of them after issuance.
+
+| Recipe                                                       | Outcome                                                                                                | Prerequisites                                                                     | Starts from                        | Time       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
 | [Issue after login](issue-after-login.md)                    | The wallet user signs in at Keycloak; the credential carries claims from your attribute provider       | A Keycloak realm reachable over HTTPS, Node.js 22+                                | Issue and verify                   | 60 min     |
-| [Sign in with a wallet](sign-in-with-wallet.md)              | Members sign in to a Keycloak realm with the membership credential; Keycloak recognizes them on every sign-in | A Keycloak 26 realm you administer, `curl`                                         | Issue and verify                   | 30 min     |
 | [Revocable credentials](revocable-credentials.md)            | You revoke or suspend one issued credential and the next presentation fails                            | `curl` and `jq`                                                                   | Issue and verify                   | 30 min     |
+
+### Verify credentials
+
+Use verified credentials in your applications and decide whose credentials you accept.
+
+| Recipe                                                       | Outcome                                                                                                | Prerequisites                                                                     | Starts from                        | Time       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
+| [Sign in with a wallet](sign-in-with-wallet.md)              | Members sign in to a Keycloak realm with the membership credential; Keycloak recognizes them on every sign-in | A Keycloak 26 realm you administer, `curl`                                         | Issue and verify                   | 30 min     |
 | [Accept only trusted issuers](trusted-issuers.md)            | A credential from an issuer outside your trust list is rejected, and verification works with a list published by someone else | `curl` and `jq`                                                                   | Issue and verify                   | 25 min     |
+
+### Run in production
+
+Prepare an instance for real wallets: hosting, certificates from a registrar, secrets, and configuration kept in Git.
+
+| Recipe                                                       | Outcome                                                                                                | Prerequisites                                                                     | Starts from                        | Time       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
+| [Production on one VM](production-vm.md)                     | EUDIPLO on a Linux server behind a TLS reverse proxy, with backups and a strict health check           | A VM with a DNS name, ports 80 and 443 open                                        | Nothing                            | 60 min     |
 | [Certificates from the EUDI Hub](eudi-hub-certificates.md)  | Requests to `membership-check` are signed with an access certificate from the EUDI Hub sandbox and carry its registration certificate; the issuer metadata publishes one for the issuer | An organization in the EUDI Hub portal, `curl` and `jq` | Issue and verify | 30 min |
 | [Webhook API key from an environment variable](secret-references.md) | A webhook endpoint whose API key a secret of the tenant reads from the backend's environment; the API and exports never show the value | `curl`, `jq`, `openssl`, Node.js 22+ | Issue and verify, chapters 1 and 2 | 15 min |
-| [Production on one VM](production-vm.md)                     | EUDIPLO on a Linux server behind a TLS reverse proxy, with backups and a strict health check           | A VM with a DNS name, ports 80 and 443 open                                        | Nothing                            | 60 min     |
 | [Manage an instance with the CLI](manage-with-cli.md)        | A tenant kept as files in Git, validated in CI and applied on every start; edits in the Web Client are locked | Docker or Podman, `jq`, `openssl`, Git                                       | Install and connect, or nothing    | 30 min     |
 
 For a single task outside these recipes, go to the guides: [Issuance](../issuance/index.md), [Presentation](../presentation/index.md), [Trust](../trust/index.md) and [Operate](../operate/index.md). If a step fails, see [Troubleshooting](../troubleshooting.md).
