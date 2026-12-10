@@ -41,6 +41,7 @@ const sidebars: SidebarsConfig = {
           collapsed: false,
           items: [
             'cookbooks/issue-after-login',
+            'cookbooks/issue-after-pid',
             'cookbooks/revocable-credentials',
             'cookbooks/mdoc-credentials',
           ],
