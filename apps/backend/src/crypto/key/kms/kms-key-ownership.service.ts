@@ -94,13 +94,20 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
      * tenants sign with the same key; nothing is changed.
      */
     async reportSharedSingleKeyProviders(): Promise<void> {
-        for (const provider of this.kmsConfigService.getGlobalConfig()
-            .providers) {
-            if (!kmsProviderHoldsOneKey(provider.type)) continue;
-            const tenants = await this.tenantsSharing(provider.id);
+        const providers = this.kmsConfigService
+            .getGlobalConfig()
+            .providers.filter((provider) =>
+                kmsProviderHoldsOneKey(provider.type),
+            );
+        const sharing = await Promise.all(
+            providers.map((provider) => this.tenantsSharing(provider.id)),
+        );
+        for (const [index, provider] of providers.entries()) {
+            const tenants = sharing[index];
             if (tenants.length > 1) {
+                const names = tenants.map((id) => `'${id}'`).join(", ");
                 this.logger.warn(
-                    `KMS provider '${provider.id}' (${provider.type}) has one key for all of its key chains, and the tenants ${tenants.map((id) => `'${id}'`).join(", ")} have key chains on it: they sign with the same key, and each can attach another's certificate to it. Give every tenant a provider with a credential of its own and create its key chains again there.`,
+                    `KMS provider '${provider.id}' (${provider.type}) has one key for all of its key chains, and the tenants ${names} have key chains on it: they sign with the same key, and each can attach another's certificate to it. Give every tenant a provider with a credential of its own and create its key chains again there.`,
                 );
             }
         }
@@ -125,20 +132,16 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
             select: { tenantId: true },
             order: { tenantId: "ASC" },
         });
-        const sharing: string[] = [];
-        for (const tenantId of new Set(
-            keyChains.map((keyChain) => keyChain.tenantId),
-        )) {
-            if (
-                !tenantOwnsKmsProvider(
-                    await this.storedFile(tenantId),
-                    providerId,
-                )
-            ) {
-                sharing.push(tenantId);
-            }
-        }
-        return sharing;
+        const tenantIds = [
+            ...new Set(keyChains.map((keyChain) => keyChain.tenantId)),
+        ];
+        const files = await Promise.all(
+            tenantIds.map((tenantId) => this.storedFile(tenantId)),
+        );
+        return tenantIds.filter(
+            (_tenantId, index) =>
+                !tenantOwnsKmsProvider(files[index], providerId),
+        );
     }
 
     /**
