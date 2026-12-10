@@ -43,6 +43,7 @@ const sidebars: SidebarsConfig = {
             'cookbooks/issue-after-login',
             'cookbooks/issue-after-pid',
             'cookbooks/revocable-credentials',
+            'cookbooks/mdoc-credentials',
           ],
         },
         {
@@ -60,6 +61,7 @@ const sidebars: SidebarsConfig = {
             'cookbooks/eudi-hub-certificates',
             'cookbooks/secret-references',
             'cookbooks/manage-with-cli',
+            'cookbooks/multiple-organizations',
           ],
         },
         'troubleshooting',
