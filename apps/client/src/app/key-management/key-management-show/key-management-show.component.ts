@@ -43,6 +43,7 @@ import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { copyToClipboard } from '../../utils/copy-to-clipboard';
 import { keyUsages, type KeyUsageType } from '../key-usage';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-key-management-show',
@@ -59,6 +60,7 @@ import { keyUsages, type KeyUsageType } from '../key-usage';
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     KeyCertificateRequestComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './key-management-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

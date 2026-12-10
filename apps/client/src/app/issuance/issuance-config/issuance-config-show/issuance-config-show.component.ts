@@ -40,6 +40,7 @@ import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
 import { getApiKeySecretRef } from '../../../common/auth-display.util';
 import { SECRET_ROLES } from '../../../secrets/secret.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** How the show page names the upstream client secret of a chained server. */
 function upstreamClientSecret(server: {
@@ -101,6 +102,7 @@ interface AuthorizationServerRow {
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './issuance-config-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

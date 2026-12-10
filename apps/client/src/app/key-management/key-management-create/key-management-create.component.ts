@@ -32,6 +32,7 @@ import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.serv
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { ROTATION_DAYS_ERROR, rotationDaysValidators } from '../rotation-days';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-key-management-create',
@@ -53,6 +54,7 @@ import { ROTATION_DAYS_ERROR, rotationDaysValidators } from '../rotation-days';
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './key-management-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

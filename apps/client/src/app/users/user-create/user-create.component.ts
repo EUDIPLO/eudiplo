@@ -31,6 +31,7 @@ import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { RoleIncludesPipe } from '../../common/role-includes.pipe';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-user-create',
@@ -49,6 +50,7 @@ import { RoleIncludesPipe } from '../../common/role-includes.pipe';
     MatCheckboxModule,
     RoleLockNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './user-create.component.html',

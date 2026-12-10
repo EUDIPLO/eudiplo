@@ -11,6 +11,7 @@ import { FrontendConfigService } from '../../services/frontend-config.service';
 import { SignedInAccountService } from '../../services/signed-in-account.service';
 import { formatBuild, VersionService } from '../../services/version.service';
 import { copyToClipboard } from '../../utils/copy-to-clipboard';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-connection-settings',
@@ -23,6 +24,7 @@ import { copyToClipboard } from '../../utils/copy-to-clipboard';
     MatIconModule,
     MatTooltipModule,
     MatSnackBarModule,
+    DocsLinkComponent,
   ],
   templateUrl: './connection-settings.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

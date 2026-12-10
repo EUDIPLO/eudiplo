@@ -25,6 +25,7 @@ import { LoadErrorComponent } from '../../../common/load-error.component';
 import { confirmAndDelete } from '../../../common/confirm-delete';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-attribute-provider-show',
@@ -40,6 +41,7 @@ import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './attribute-provider-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

@@ -20,6 +20,7 @@ import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { hasHttpStatus } from '../../utils/error-message';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-status-list-list',
@@ -38,6 +39,7 @@ import { ISSUANCE_WRITE_ROLES } from '../../services/resource-roles';
     ConfigOwnershipDirective,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './status-list-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

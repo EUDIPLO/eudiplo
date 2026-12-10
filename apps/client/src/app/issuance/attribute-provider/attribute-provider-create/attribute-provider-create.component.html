@@ -25,17 +25,20 @@
         <p>A service that EUDIPLO asks for the claims of a credential while it issues it.</p>
       </div>
     </div>
-    <button
-      matButton="outlined"
-      type="button"
-      (click)="viewAsJson()"
-      [disabled]="!!jsonViewUnavailableReason"
-      disabledInteractive
-      [matTooltip]="jsonViewUnavailableReason || 'View/Edit as JSON'"
-    >
-      <mat-icon>code</mat-icon>
-      JSON View
-    </button>
+    <div class="header-actions">
+      <button
+        matButton="outlined"
+        type="button"
+        (click)="viewAsJson()"
+        [disabled]="!!jsonViewUnavailableReason"
+        disabledInteractive
+        [matTooltip]="jsonViewUnavailableReason || 'View/Edit as JSON'"
+      >
+        <mat-icon>code</mat-icon>
+        JSON View
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loadError) {

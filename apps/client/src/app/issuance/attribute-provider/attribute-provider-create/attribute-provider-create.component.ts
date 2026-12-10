@@ -17,6 +17,7 @@ import { LoadErrorComponent } from '../../../common/load-error.component';
 import { ConfigOwnershipDirective } from '../../../config-portability/config-ownership.directive';
 import { ConfigOwnershipNoticeComponent } from '../../../config-portability/config-ownership-notice.component';
 import { attributeProviderSchema } from '../../../utils/schemas';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-attribute-provider-create',
@@ -36,6 +37,7 @@ import { attributeProviderSchema } from '../../../utils/schemas';
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     ApiKeyValueFieldsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './attribute-provider-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

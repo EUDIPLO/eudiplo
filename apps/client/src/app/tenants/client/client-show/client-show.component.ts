@@ -32,6 +32,7 @@ import { copyToClipboard } from '../../../utils/copy-to-clipboard';
 import { ApiClientService } from '../api-client.service';
 import { groupRoles, type RoleGroup, uniqueRoles } from '../../../services/role-groups';
 import { SECRET_ROLES } from '../../../secrets/secret.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-client-show',
@@ -47,6 +48,7 @@ import { SECRET_ROLES } from '../../../secrets/secret.service';
     ConfigOwnershipNoticeComponent,
     RoleLockNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './client-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

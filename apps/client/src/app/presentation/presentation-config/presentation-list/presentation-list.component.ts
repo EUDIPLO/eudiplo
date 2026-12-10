@@ -30,6 +30,7 @@ import {
   issuerTrust,
   type IssuerTrustStatus,
 } from '../dcql-query-editor/simple-dcql';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-presentation-list',
@@ -47,6 +48,7 @@ import {
     RoleLockDirective,
     LoadErrorComponent,
     MatProgressSpinnerModule,
+    DocsLinkComponent,
   ],
   templateUrl: './presentation-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

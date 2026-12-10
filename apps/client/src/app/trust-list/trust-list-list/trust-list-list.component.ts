@@ -17,6 +17,7 @@ import { TrustListService } from '../trust-list.service';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-trust-list-list',
@@ -34,6 +35,7 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
     RoleLockDirective,
     LoadErrorComponent,
     MatProgressSpinnerModule,
+    DocsLinkComponent,
   ],
   templateUrl: './trust-list-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

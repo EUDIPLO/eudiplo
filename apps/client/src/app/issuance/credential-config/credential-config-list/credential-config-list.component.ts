@@ -17,6 +17,7 @@ import { LoadErrorComponent } from '../../../common/load-error.component';
 import { ItemRoutePipe } from '../../../common/item-route.pipe';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-credential-config-list',
@@ -33,6 +34,7 @@ import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
     RoleLockDirective,
     LoadErrorComponent,
     MatProgressSpinnerModule,
+    DocsLinkComponent,
   ],
   templateUrl: './credential-config-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

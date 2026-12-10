@@ -50,6 +50,7 @@ import {
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { IDENTIFIER_FIELDS, TRUST_LIST_PROFILE_OPTIONS } from '../trust-list-profile';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 interface EntityInfo {
   name: string;
@@ -107,6 +108,7 @@ type TrustListEntity = InternalEntity | ExternalEntity;
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './trust-list-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

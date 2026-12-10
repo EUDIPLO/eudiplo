@@ -95,6 +95,7 @@ import { LoadErrorComponent } from '../../../common/load-error.component';
 import { jsonViewUnavailableReason } from '../../../common/json-view';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
 import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /**
  * How many credentials a DCQL query in the editor asks for: 0 when it is
@@ -139,6 +140,7 @@ function dcqlCredentialCount(value: unknown): number | 'unreadable' {
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './presentation-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

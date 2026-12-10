@@ -35,8 +35,8 @@
           }
         </p>
       </div>
-      @if (transaction.awaitingApproval) {
-        <div class="hero-actions">
+      <div class="hero-actions">
+        @if (transaction.awaitingApproval) {
           <button
             matButton="filled"
             type="button"
@@ -49,8 +49,9 @@
             <mat-icon>check</mat-icon>
             Approve
           </button>
-        </div>
-      }
+        }
+        <app-docs-link compact />
+      </div>
     </mat-card>
 
     <div class="content-grid">

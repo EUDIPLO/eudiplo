@@ -79,6 +79,7 @@ import { fromFormQueryParams } from '../../common/return-to-form';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { JwtService } from '../../services/jwt.service';
 import { KEY_ADMIN_ROLE } from '../../key-management/key-chain.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** The message set of each electronic address control. */
 const ELECTRONIC_ADDRESS_FIELDS = {
@@ -193,6 +194,7 @@ const CREATED_KEY_CHAIN_NAMES: Record<TrustListKeyChainUsage, string> = {
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './trust-list-edit.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

@@ -18,6 +18,7 @@ import {
   DeferredIssuanceService,
   deferredStatusLabel,
 } from '../deferred-issuance.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /**
  * Deferred issuance transactions, by default those waiting for approval. Each row links to the
@@ -38,6 +39,7 @@ import {
     MatTableModule,
     RouterModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './deferred-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

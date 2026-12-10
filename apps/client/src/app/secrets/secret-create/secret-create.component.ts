@@ -80,6 +80,7 @@ import {
   valueRequirement,
 } from '../secret-form';
 import { SecretService } from '../secret.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** Longest stored value the backend accepts: a PEM key or a token fits, a file does not. */
 const MAX_VALUE_LENGTH = 16_384;
@@ -108,6 +109,7 @@ const SOURCE_FIELDS: Record<SecretSourceType, string[]> = {
     RouterModule,
     LoadErrorComponent,
     ReturnToFormComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './secret-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

@@ -19,18 +19,21 @@
         endpoint's page can be higher.
       </p>
     </div>
-    <button
-      matButton="outlined"
-      type="button"
-      (click)="reload()"
-      [disabled]="loading || endpointMissing"
-      disabledInteractive
-      [attr.aria-busy]="loading"
-      [matTooltip]="loading ? 'Loading webhook events…' : ''"
-    >
-      <mat-icon>refresh</mat-icon>
-      Reload
-    </button>
+    <div class="header-actions">
+      <button
+        matButton="outlined"
+        type="button"
+        (click)="reload()"
+        [disabled]="loading || endpointMissing"
+        disabledInteractive
+        [attr.aria-busy]="loading"
+        [matTooltip]="loading ? 'Loading webhook events…' : ''"
+      >
+        <mat-icon>refresh</mat-icon>
+        Reload
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (!endpointMissing) {

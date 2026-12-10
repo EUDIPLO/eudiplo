@@ -228,10 +228,15 @@ describe('SecretShowComponent', () => {
     const download = vi
       .spyOn(TestBed.inject(ConfigDocumentService), 'downloadWithFeedback')
       .mockResolvedValue();
-    const actions = [...page.querySelectorAll('.hero-actions > *')].map((action) =>
-      action.getAttribute('aria-label')
+    const actions = [...page.querySelectorAll('.hero-actions > *')].map(
+      (action) => action.getAttribute('aria-label') ?? action.tagName.toLowerCase()
     );
-    expect(actions).toEqual(['Edit secret', 'Download configuration', 'Delete secret']);
+    expect(actions).toEqual([
+      'Edit secret',
+      'Download configuration',
+      'app-docs-link',
+      'Delete secret',
+    ]);
 
     page.querySelector<HTMLButtonElement>('button[aria-label="Download configuration"]')!.click();
     fixture.detectChanges();

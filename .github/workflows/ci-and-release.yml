@@ -253,6 +253,9 @@ jobs:
       - name: Run client unit tests
         run: pnpm --filter @eudiplo/client test --watch=false
 
+      - name: Check the Web Client's documentation links
+        run: pnpm --filter @eudiplo/client check:docs-links
+
   build-doc:
     name: Build Documentation
     if: github.event_name != 'push'

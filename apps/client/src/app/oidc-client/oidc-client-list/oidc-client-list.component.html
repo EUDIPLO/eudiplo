@@ -7,10 +7,13 @@
         from the user's wallet.
       </p>
     </div>
-    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
-      <mat-icon>add</mat-icon>
-      Create OIDC client
-    </a>
+    <div class="header-actions">
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create OIDC client
+      </a>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

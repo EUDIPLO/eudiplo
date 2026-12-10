@@ -69,6 +69,7 @@ import {
 } from '../session-outcome';
 import { presentedCredentials, type PresentedCredential } from '../presented-claims';
 import { deletionProtectionLabel } from '../session-delete-question';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-session-management-show',
@@ -83,6 +84,7 @@ import { deletionProtectionLabel } from '../session-delete-question';
     UpperCasePipe,
     CredentialStatusCardComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './session-management-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

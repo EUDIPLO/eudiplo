@@ -99,6 +99,7 @@ import {
 } from '../../../federation-trust-anchor/federation-trust-anchor.service';
 import { issuanceConfigTrustAnchorIds } from '../../../federation-trust-anchor/federation-trust-anchor-reference';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** A managed list of this tenant, or an external list given by URL and signer certificate. */
 type WalletProviderTrustListMode = 'managed' | 'external';
@@ -137,6 +138,7 @@ type WalletProviderTrustListEntry = Omit<WalletProviderTrustListRefDto, 'verifie
     FederationTrustAnchorSelectComponent,
     LoadErrorComponent,
     ApiKeyValueFieldsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './issuance-config-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
