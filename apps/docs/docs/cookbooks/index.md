@@ -19,6 +19,7 @@ Each cookbook ends in a working result and has a checkpoint after every step. St
 | [Webhook API key from an environment variable](secret-references.md) | A webhook endpoint whose API key a secret of the tenant reads from the backend's environment; the API and exports never show the value | `curl`, `jq`, `openssl`, Node.js 22+ | Issue and verify, chapters 1 and 2 | 15 min |
 | [Production on one VM](production-vm.md)                     | EUDIPLO on a Linux server behind a TLS reverse proxy, with backups and a strict health check           | A VM with a DNS name, ports 80 and 443 open                                        | Nothing                            | 60 min     |
 | [Manage an instance with the CLI](manage-with-cli.md)        | A tenant kept as files in Git, validated in CI and applied on every start; edits in the Web Client are locked | Docker or Podman, `jq`, `openssl`, Git                                       | Install and connect, or nothing    | 30 min     |
+| [Serve several organizations](multiple-organizations.md) | Two organizations on one instance, each with its own tenant, admin client, backend client and staff sign-in; neither can see the other's sessions or clients | Docker or Podman, `curl`, `jq` | Install and connect, or nothing | 25 min |
 
 For a single task outside these recipes, go to the guides: [Issuance](../issuance/index.md), [Presentation](../presentation/index.md), [Trust](../trust/index.md) and [Operate](../operate/index.md). If a step fails, see [Troubleshooting](../troubleshooting.md).
 
@@ -38,6 +39,7 @@ All recipes use these values. Keep them unchanged so each recipe can reuse what 
 | `membership`               | Credential query ID inside the presentation request                   |
 | `cookbook`                 | CLI instance name of the local deployment                             |
 | `membership-files`         | Tenant ID of the tenant kept as files (CLI recipe)                    |
+| `club-north`, `club-south` | Tenant IDs of the two organizations (several organizations recipe)    |
 
 The credential configuration ID names what EUDIPLO issues. The VCT is the credential type the wallet must match. The presentation configuration ID names the reusable verification request.
 

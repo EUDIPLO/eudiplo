@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'cookbooks/secret-references',
         'cookbooks/production-vm',
         'cookbooks/manage-with-cli',
+        'cookbooks/multiple-organizations',
         'troubleshooting',
       ],
     },
