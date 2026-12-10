@@ -43,7 +43,9 @@ export function headingIds(source: string): Set<string> {
         }
         const text = heading[1]
             .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-            .replace(/<[^>]+>/g, "")
+            // Drop inline HTML tags, then any angle bracket left over.
+            .replace(/<[^<>]*>/g, "")
+            .replace(/[<>]/g, "")
             .replace(/[`*~]/g, "");
         const base = text
             .toLowerCase()

@@ -14,6 +14,7 @@ test("headingIds slugs headings, numbers repeats, takes explicit ids and skips c
         "## Manage status lists",
         "## 2. Define the claims",
         "### `x5c` and [links](https://example.com) *stay* text",
+        "## Status <code>list</code> <<b>>",
         "## Publish outside EUDIPLO {#publish}",
         "```bash",
         "# not a heading",
@@ -27,6 +28,7 @@ test("headingIds slugs headings, numbers repeats, takes explicit ids and skips c
             "manage-status-lists-1",
             "2-define-the-claims",
             "x5c-and-links-stay-text",
+            "status-list-",
             "publish",
         ],
     );
