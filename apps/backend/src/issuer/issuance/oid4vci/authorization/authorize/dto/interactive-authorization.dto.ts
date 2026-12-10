@@ -2,14 +2,15 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { createZodDto } from "nestjs-zod";
 import { z } from "zod";
 
-const AuthorizationDetailsSchema = z
-    .object({
-        type: z.string(),
-        format: z.string().optional(),
-        vct: z.string().optional(),
-        credential_configuration_id: z.string().optional(),
-    })
-    .strict();
+// Loose: RFC 9396 and OpenID4VCI allow further members such as `claims`.
+// Only `type` and `credential_configuration_id` are used; the code binds
+// entries built from those alone.
+const AuthorizationDetailsSchema = z.looseObject({
+    type: z.string(),
+    format: z.string().optional(),
+    vct: z.string().optional(),
+    credential_configuration_id: z.string().optional(),
+});
 
 const InteractiveAuthorizationRequestSchema = z
     .object({

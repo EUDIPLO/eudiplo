@@ -1652,6 +1652,23 @@ describe("Issuance - Chained AS Flow", () => {
                     .expect(400);
                 expect(par.body).toMatchObject(expected);
 
+                // A request failing both checks gets the attestation error:
+                // the attestation is checked before the DPoP proof.
+                const parWithBadDpop = await request(app.getHttpServer())
+                    .post(`${path}/par`)
+                    .trustLocalhost()
+                    .set("DPoP", "not-a-dpop-proof")
+                    .send({
+                        response_type: "code",
+                        client_id: "test-wallet",
+                        redirect_uri: "http://wallet.example.com/callback",
+                        code_challenge:
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        code_challenge_method: "S256",
+                    })
+                    .expect(400);
+                expect(parWithBadDpop.body).toMatchObject(expected);
+
                 const token = await request(app.getHttpServer())
                     .post(`${path}/token`)
                     .trustLocalhost()
