@@ -28,6 +28,7 @@ const sidebars: SidebarsConfig = {
         },
         'cookbooks/integrate-backend',
         'cookbooks/issue-after-login',
+        'cookbooks/issue-after-pid',
         'cookbooks/sign-in-with-wallet',
         'cookbooks/revocable-credentials',
         'cookbooks/trusted-issuers',

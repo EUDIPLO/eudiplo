@@ -98,7 +98,7 @@ pnpm --filter @eudiplo/backend build && pnpm --filter @eudiplo/client build
 E2E_USE_BUILD=true pnpm --filter @eudiplo/client e2e
 ```
 
-`e2e/cookbook.spec.ts` walks the [Issue and verify](../cookbooks/index.md) cookbook through the client, from tenant creation to the verified presentation. It signs in as root (`AUTH_CLIENT_ID` / `AUTH_CLIENT_SECRET`, `root`/`root` in build mode), creates a new tenant per run, and uses the headless wallet in `e2e/support/wallet.ts` in place of the phone.
+`e2e/cookbook.spec.ts` walks the [Issue and verify](../cookbooks/index.md) cookbook through the client, from tenant creation to the verified presentation. With `E2E_USE_BUILD=true` it continues with the Issue after a PID presentation cookbook, whose attribute provider needs the outbound URL settings of the build-mode backend. It signs in as root (`AUTH_CLIENT_ID` / `AUTH_CLIENT_SECRET`, `root`/`root` in build mode), creates a new tenant per run, and uses the headless wallet in `e2e/support/wallet.ts` in place of the phone.
 
 `PLAYWRIGHT_API_URL` and `PLAYWRIGHT_TEST_BASE_URL` move the backend and client off ports 3000 and 4200. CI uploads the HTML report as the `client-e2e-report` artifact.
 

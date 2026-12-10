@@ -15,7 +15,7 @@ Configure how wallets obtain the access token they present at the credential end
 | Refresh tokens, DPoP, wallet attestation | EUDIPLO | Your server | EUDIPLO | EUDIPLO |
 | Issuer URL | `/issuers/{tenant}` | Your `issuer` | `/issuers/{tenant}/chained-as` | `/issuers/{tenant}/authorization-servers/{id}` |
 
-Typical choices: `built-in` when your backend already knows the user and creates pre-authorized offers; `chained` to issue after a login at your identity provider ([cookbook](../cookbooks/issue-after-login.md)); `oid4vp` to issue after a PID presentation; `external` when your OAuth server already issues JWT access tokens and can carry the offer's `issuer_state`.
+Typical choices: `built-in` when your backend already knows the user and creates pre-authorized offers; `chained` to issue after a login at your identity provider ([cookbook](../cookbooks/issue-after-login.md)); `oid4vp` to issue after a PID presentation ([cookbook](../cookbooks/issue-after-pid.md)); `external` when your OAuth server already issues JWT access tokens and can carry the offer's `issuer_state`.
 
 ## Configure entries
 
