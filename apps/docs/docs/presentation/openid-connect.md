@@ -8,7 +8,7 @@ import SchemaReference from '@site/src/components/SchemaReference';
 
 EUDIPLO can act as an OpenID Provider, so an application that already speaks OpenID Connect can verify a credential from the user's wallet. The application redirects the user to EUDIPLO, the user presents a credential, and the application receives an ID token with the verified claims. Any OpenID Connect client library works; the application needs no wallet-specific code.
 
-For a complete setup with Keycloak as identity broker, see the cookbook [Sign in with a wallet](../cookbooks/sign-in-with-wallet.md). This is the opposite direction of [Other OIDC providers](../operate/oidc-provider.md), where EUDIPLO trusts an external provider for its own management API.
+For a complete setup with Keycloak as identity broker, or with your own Node.js app and openid-client, see the cookbook [Sign in with a wallet](../cookbooks/sign-in-with-wallet.md). This is the opposite direction of [Other OIDC providers](../operate/oidc-provider.md), where EUDIPLO trusts an external provider for its own management API.
 
 ## Before you start
 
@@ -54,7 +54,7 @@ The discovery document exists once the tenant has a client. Configure the librar
 | Scope | `openid` and exactly one scope of the client, for example `openid pid` |
 | PKCE | `S256`, always required |
 | Response type | `code` |
-| ID token algorithm | The one in `id_token_signing_alg_values_supported`, ES256 unless the key chain uses another curve. RS256 is not offered: set `id_token_signed_response_alg` in libraries that default to it, such as openid-client |
+| ID token algorithm | The one in `id_token_signing_alg_values_supported`, ES256 unless the key chain uses another curve. RS256 is not offered: a library that expects RS256 instead of reading this list, such as openid-client 5, needs `id_token_signed_response_alg` set to the offered algorithm |
 
 Every request must ask for `openid` and exactly one other scope. Many libraries request `openid profile email` by default, which EUDIPLO refuses with `invalid_scope`; set the scope explicitly. `prompt=none` fails with `login_required`, since every sign-in is a new presentation.
 
