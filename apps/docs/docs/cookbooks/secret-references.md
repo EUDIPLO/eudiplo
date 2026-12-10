@@ -7,7 +7,7 @@ You keep the API key of a webhook endpoint out of EUDIPLO's database: the backen
 
 ## What you will build
 
-An environment variable `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` of the backend, which belongs to tenant `membership-demo` by its name, a [secret of the tenant](../operate/secrets.md) `membership-webhook-key` that reads it and may be sent only to the receiver, and a webhook endpoint `membership-secret` whose API key names that secret. A cancelled offer sends a webhook to a small receiver that checks the key.
+An environment variable `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY` of the backend, which belongs to tenant `membership-demo` by its name, a [secret of the tenant](../operate/secrets.md) `membership-webhook-key` that reads it and may be sent only to the receiver, and a webhook endpoint `membership-secret` whose API key names that secret. A cancelled offer sends a webhook to a small receiver that checks the key. Step 2 uses the API; [the Web Client](#do-step-2-in-the-web-client) does the same, and [a tenant folder](#do-step-2-in-a-tenant-folder) does it for the file-managed tenant of [Manage an instance with the CLI](manage-with-cli.md).
 
 ## Before you start
 
@@ -132,6 +132,69 @@ curl -s "$EUDIPLO/api/config-bundles/export" -H "Authorization: Bearer $ADMIN_TO
 ```
 
 An export keeps the secret's source and the endpoint's `secretRef` as written, so set the variable on the target instance. A literal API key is exported as a new secret that reads one of the tenant's own variables ([exported secrets](../reference/config-bundle-format.md#exported-secrets)).
+
+## Do step 2 in the Web Client
+
+Instead of the two `POST` requests, you can create the secret and the endpoint in the Web Client. If you already ran step 2, delete the endpoint `membership-secret` and then the secret `membership-webhook-key` first, or pick other IDs here and in step 3.
+
+1. Sign in to the Web Client (`eudiplo open --instance cookbook`) with **Client ID** `membership-demo-admin` and its secret.
+2. Open **Administration → Secrets** and choose **Create secret**. Enter the **ID** `membership-webhook-key` and a **Description**. Under **Source**, choose **Environment variable** and enter `EUDIPLO_MEMBERSHIP_DEMO__WEBHOOK_KEY`. Under **Fields**, choose **Webhook endpoint: API key** in **Fields that may use it**. Under **Destinations**, keep **Only these origins**, choose **Add origin** and enter `http://host.docker.internal:8788` (or the host name for your container engine, as in step 2). Choose **Create**.
+3. Open **Integrations → Webhook Endpoints** and choose **Create webhook endpoint**. Enter the **ID** `membership-secret`, the **Name** `Membership secret` and the **URL** `http://host.docker.internal:8788/eudiplo`. Under **Authentication**, choose **API key**, enter the **Header name** `x-api-key`, choose **Use a secret** and pick `membership-webhook-key` in **Secret**. Choose **Create**.
+
+The **Secret** list offers only the secrets whose fields include the endpoint's API key; the hint below it names the origins the secret may be sent to. **Create a secret** opens the **Create Secret** form (item 2) in a new tab.
+
+**Checkpoint:** the same as in step 2: the third `curl` request of step 2 prints `{"secretRef":"membership-webhook-key"}`. Continue with step 3.
+
+## Do step 2 in a tenant folder
+
+A tenant whose configuration lives in files, such as `membership-files` from [Manage an instance with the CLI](manage-with-cli.md), keeps the secret and the endpoint as two more files. The backend applies secrets before webhook endpoints, so one folder can define a secret and name it ([secrets in files and bundles](../operate/secrets.md#secrets-in-files-and-bundles)). The variable now belongs to `membership-files`, so its name starts with `EUDIPLO_MEMBERSHIP_FILES__`. Add it to `.eudiplo.env` as in step 1:
+
+```bash
+WEBHOOK_KEY=$(openssl rand -hex 16)
+echo "EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY=$WEBHOOK_KEY" >> .eudiplo.env
+```
+
+`config/membership-files/secrets/membership-webhook-key.json`:
+
+```json
+{
+  "$schema": "https://eudiplo.dev/schemas/v1/SecretConfigFile.schema.json",
+  "metadata": { "generation": 1 },
+  "spec": {
+    "id": "membership-webhook-key",
+    "description": "API key of the membership webhook receiver",
+    "source": { "type": "env", "name": "EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY" },
+    "uses": ["WebhookEndpoint:auth.config.value"],
+    "destinations": ["http://host.docker.internal:8788"]
+  }
+}
+```
+
+`config/membership-files/webhook-endpoints/membership-secret.json`:
+
+```json
+{
+  "$schema": "https://eudiplo.dev/schemas/v3/WebhookEndpointConfigFile.schema.json",
+  "metadata": { "generation": 1 },
+  "spec": {
+    "id": "membership-secret",
+    "name": "Membership secret",
+    "url": "http://host.docker.internal:8788/eudiplo",
+    "auth": { "type": "apiKey", "config": { "headerName": "x-api-key", "value": { "secretRef": "membership-webhook-key" } } }
+  }
+}
+```
+
+Check the folder and recreate the backend, because `.eudiplo.env` changed. Stop the receiver from step 1 (`Ctrl+C`) and start it again with the new variable: `WEBHOOK_API_KEY=$(grep '^EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY=' .eudiplo.env | cut -d= -f2) node secret-receiver.mjs`.
+
+```bash
+eudiplo config tenant validate membership-files --instance cookbook
+eudiplo up --instance cookbook
+```
+
+**Checkpoint:** the validation prints `No errors found.`, and with a token of `membership-files-admin` (`$EUDIPLO_TOKEN` from that recipe), `GET /api/issuer/webhook-endpoints/membership-secret` returns `{"secretRef":"membership-webhook-key"}` in `.auth.config.value`. In the Web Client, the secret and the endpoint show **Managed by a configuration bundle**: change them in the files, not in the forms. Step 3 works the same with `$EUDIPLO_TOKEN` in place of `$ADMIN_TOKEN`; request a new token as in [that recipe's step 4](manage-with-cli.md#step-4-import-the-folder-on-every-start) when a call answers `401`. The export there prints `{"name":"EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY","type":"env"}`.
+
+Do not write the variable into the endpoint file as `${env:EUDIPLO_MEMBERSHIP_FILES__WEBHOOK_KEY}`: the import refuses a field that names a secret's source directly and names the secret to use instead.
 
 ## Use Vault instead
 
