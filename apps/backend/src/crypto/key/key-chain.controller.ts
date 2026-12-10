@@ -49,6 +49,7 @@ import { KmsProvidersResponseDto } from "./dto/kms-providers-response.dto.js";
 import { KmsTenantConfigResponseDto } from "./dto/kms-tenant-config-response.dto.js";
 import { ProviderHealthResponseDto } from "./dto/provider-health-response.dto.js";
 import { KeyChainService } from "./key-chain.service.js";
+import { KeyNotAtProviderErrorFilter } from "./key-not-at-provider-error.filter.js";
 import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsTenantConfigService } from "./kms/kms-tenant-config.service.js";
 import { KmsCredentialErrorFilter } from "./kms-credential-error.filter.js";
@@ -70,6 +71,10 @@ const KMS_PROVIDER_IN_USE =
 const KEYS_EXPORT_REQUIRED =
     "The caller lacks the `keys:export` role or a tenant context.";
 
+/** OpenAPI text for the 409 of {@link KeyNotAtProviderErrorFilter}. */
+const KEY_NOT_AT_PROVIDER =
+    "The key of the key chain is held in the database, but its KMS provider holds keys outside the database. Nothing is signed and no key is created at the provider.";
+
 /**
  * KeyChainController manages unified key chains.
  *
@@ -81,7 +86,7 @@ const KEYS_EXPORT_REQUIRED =
 @ApiTags("Key Chain")
 @Secured([Role.Keys])
 @Controller("key-chain")
-@UseFilters(KmsCredentialErrorFilter)
+@UseFilters(KmsCredentialErrorFilter, KeyNotAtProviderErrorFilter)
 export class KeyChainController {
     constructor(
         private readonly keyChainService: KeyChainService,
@@ -335,6 +340,7 @@ export class KeyChainController {
         description: "The subject is not a distinguished name",
     })
     @ApiResponse({ status: 404, description: "Key chain not found" })
+    @ApiResponse({ status: 409, description: KEY_NOT_AT_PROVIDER })
     async createCsr(
         @Token() token: TokenPayload,
         @Param("id") id: string,
@@ -517,6 +523,7 @@ export class KeyChainController {
     })
     @ApiResponse({ status: 204, description: "Key chain rotated successfully" })
     @ApiResponse({ status: 404, description: "Key chain not found" })
+    @ApiResponse({ status: 409, description: KEY_NOT_AT_PROVIDER })
     @HttpCode(204)
     async rotate(
         @Token() token: TokenPayload,

@@ -73,6 +73,11 @@ import { KmsProvidersResponseDto } from "./dto/kms-providers-response.dto.js";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
 import { KeyChainImportService } from "./key-chain-import.service.js";
 import { KeyChainSigningService } from "./key-chain-signing.service.js";
+import {
+    assertKeyAtProvider,
+    externalKeyReference,
+    keyHeldInDatabase,
+} from "./kms/external-key-reference.js";
 import type {
     KmsAdapter,
     KmsKeyRef,
@@ -1110,6 +1115,13 @@ export class KeyChainService {
         // Best-effort: ask the adapter to clean up external key material.
         try {
             const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+            // A key held in the database is no key of the provider.
+            if (
+                adapter.type !== "db" &&
+                keyHeldInDatabase(keyChain.activeJwk, keyChain.externalKeyId)
+            ) {
+                return;
+            }
             if (adapter.capabilities.canDelete) {
                 await adapter.deleteKey(this.refFromEntity(adapter, keyChain));
             }
@@ -1162,6 +1174,25 @@ export class KeyChainService {
         const previousCertificate = keyChain.activeCertificate;
 
         const adapter = await this.kmsRegistry.resolveForKeyChain(keyChain);
+        // Before a key is created: a key chain the provider has no key of is
+        // refused and leaves none there. Also a standalone one, which would
+        // sign with the new key only: its private key from the database
+        // would stay as the previous key of a key chain on a provider whose
+        // stored keys are public. The root key already lives in the
+        // adapter's backing store; it is referenced without re-importing
+        // (which would create a duplicate key in external KMS backends).
+        assertKeyAtProvider(
+            adapter,
+            keyChain.activeJwk,
+            keyChain.externalKeyId,
+        );
+        const caRef = keyChain.hasInternalCa()
+            ? this.refForStoredKey(
+                  adapter,
+                  keyChain.rootJwk!,
+                  keyChain.rootExternalKeyId ?? undefined,
+              )
+            : undefined;
         // Keep the curve: certificates, metadata and wallets expect it.
         const newMat = await adapter.generateKey({
             // Random, so key chains with the same ID in other tenants never
@@ -1171,15 +1202,7 @@ export class KeyChainService {
         });
 
         let newCertificate: string;
-        if (keyChain.hasInternalCa()) {
-            // The root key already lives in the adapter's backing store.
-            // Build a reference to it without re-importing (which would
-            // create a duplicate key in external KMS backends).
-            const caRef = this.refForStoredKey(
-                adapter,
-                keyChain.rootJwk!,
-                keyChain.rootExternalKeyId ?? undefined,
-            );
+        if (caRef) {
             const { chain } = await this.certBuilder.createCaSignedCert({
                 caAdapter: adapter,
                 caRef,
@@ -1472,8 +1495,8 @@ export class KeyChainService {
      *   public JWK from it.
      * - external providers: the stored JWK is the public JWK; the
      *   private key lives in the backend, identified by
-     *   `externalKeyId` (falling back to `storedJwk.kid` which is
-     *   what adapters use as the external key identifier).
+     *   `externalKeyId` (see {@link externalKeyReference} for rows without
+     *   one). A key held in the database is refused there.
      */
     private refForStoredKey(
         adapter: KmsAdapter,
@@ -1490,7 +1513,11 @@ export class KeyChainService {
             return { privateJwk: storedJwk, publicJwk, alg };
         }
         return {
-            externalKeyId: externalKeyId ?? storedJwk.kid,
+            externalKeyId: externalKeyReference(
+                adapter,
+                storedJwk,
+                externalKeyId,
+            ),
             publicJwk: storedJwk,
             alg,
         };

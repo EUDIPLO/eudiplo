@@ -63,13 +63,13 @@ prints the merged report to stdout, for example to attach it to a PR comment.
 
 | Agent | Scope | Model |
 | --- | --- | --- |
-| `security-reviewer` | Authorization and tenancy, outbound URL policy, OAuth/OID4VP binding, resource bounds, secrets | opus |
-| `spec-compliance-reviewer` | Conformance to the specifications on the protocols reference page (OIDF, IETF, ISO, ETSI); quotes the normative text | opus |
+| `security-reviewer` | Authorization and tenancy, outbound URL policy, OAuth/OID4VP binding, resource bounds, secrets | inherit |
+| `spec-compliance-reviewer` | Conformance to the specifications on the protocols reference page (OIDF, IETF, ISO, ETSI); quotes the normative text | inherit |
 | `docs-alignment-reviewer` | Code and `apps/docs` describe the same system | inherit |
 | `compat-reviewer` | Breaking-change classification, DB and config-format migration path, release follow-ups | inherit |
 | `quality-reviewer` | Untested behavior, tests that cannot fail, architecture boundaries and ratchet | inherit |
 | `ux-reviewer` | Angular client states, forms, destructive actions, consistency, accessibility, Playwright coverage | inherit |
-| `finding-verifier` | Tries to disprove one finding with independent evidence; CONFIRMED, REFUTED or UNVERIFIABLE | inherit (opus for security and spec findings in `/audit`) |
+| `finding-verifier` | Tries to disprove one finding with independent evidence; CONFIRMED, REFUTED or UNVERIFIABLE | inherit |
 
 Every reviewer accepts two targets: a change set (`/review`) or `audit <area>` with paths (`/audit`), described in its "Audit mode" section. You can also verify a single finding by hand: "Run the finding-verifier on finding 3 of the security review."
 
