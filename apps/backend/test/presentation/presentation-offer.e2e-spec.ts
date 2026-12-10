@@ -578,6 +578,60 @@ describe("Presentation - Offer Creation", () => {
             expect(answer.body.message).toMatch(/Invalid EncryptedResponse/);
         });
 
+        test.each([
+            ["an array-like object", { length: 1_500_000_000 }],
+            ["an array", ["AAAA"]],
+            // A string over the limit is covered by the DTO spec: this test
+            // app keeps the default 100 kB body limit and answers it 413.
+        ])(
+            "refuses %s as data and keeps the session open",
+            async (_name, data) => {
+                const { session, responseUri } = await isoOffer();
+
+                const answer = await request(app.getHttpServer())
+                    .post(responseUri.pathname)
+                    .trustLocalhost()
+                    .send({ data })
+                    .expect(400);
+
+                // Refused by the body schema, before anything decodes the value.
+                expect(answer.body.message).toBe("Validation failed");
+                expect(await statusOf(session)).toBe("active");
+            },
+        );
+
+        test.each([
+            ["no data", {}],
+            ["an empty data", { data: "" }],
+        ])(
+            "answers a body with %s itself and keeps the session open",
+            async (_name, body) => {
+                const { session, responseUri } = await isoOffer();
+
+                const answer = await request(app.getHttpServer())
+                    .post(responseUri.pathname)
+                    .trustLocalhost()
+                    .send(body)
+                    .expect(400);
+
+                expect(answer.body.message).toBe("Missing data field");
+                expect(await statusOf(session)).toBe("active");
+            },
+        );
+
+        test("refuses a request without a JSON object as body", async () => {
+            const { session, responseUri } = await isoOffer();
+
+            const answer = await request(app.getHttpServer())
+                .post(responseUri.pathname)
+                .trustLocalhost()
+                .send([])
+                .expect(400);
+
+            expect(answer.body.message).toBe("Validation failed");
+            expect(await statusOf(session)).toBe("active");
+        });
+
         test("does not accept the session ID the management API lists", async () => {
             const { session } = await isoOffer();
 
