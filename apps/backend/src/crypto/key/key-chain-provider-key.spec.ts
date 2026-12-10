@@ -36,8 +36,15 @@ function serviceWith(initial: KmsAdapter) {
             Object.assign(rows.get(id)!, changes);
         },
     };
+    service.kmsKeyOwnership = {
+        singleKeyProviderTaken: async () => undefined,
+    };
     service.kmsRegistry = {
         resolve: () => registry.adapter,
+        resolveWithTenantFile: async () => ({
+            adapter: registry.adapter,
+            tenantFile: null,
+        }),
         resolveForKeyChain: () => registry.adapter,
     };
     service.certBuilder = new CertificateBuilderService();

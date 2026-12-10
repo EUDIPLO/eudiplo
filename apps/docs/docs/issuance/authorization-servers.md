@@ -51,7 +51,7 @@ Entries of the types `built-in`, `chained` and `oid4vp` accept:
 
 ## Built-in
 
-EUDIPLO's own authorization server at `/issuers/{tenant}/authorize/*` (`par`, `authorize`, `token`, `interactive`), with metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}`. It redeems pre-authorized codes and issues authorization codes without a login step. Wallets may also start an authorization code flow without an offer; they then select credentials with `authorization_details`. The access token's `sub` is the issuance session ID.
+EUDIPLO's own authorization server at `/issuers/{tenant}/authorize/*` (`par`, `authorize`, `token`, `interactive`), with metadata at `/.well-known/oauth-authorization-server/issuers/{tenant}`. It redeems pre-authorized codes and issues authorization codes without a login step. Wallets may also start an authorization code flow without an offer; they then select credentials with `authorization_details` or by `scope`, and a `scope` request is limited to no configuration ([rules](../concepts/issuance.md#authorization-servers)). The access token's `sub` is the issuance session ID. While the built-in server is enabled, any wallet that reaches the issuer URL can therefore get every enabled configuration that no issuance policy limits, with claims from its static defaults or its attribute provider; offers do not prevent this. To keep a configuration out of this flow, require a presentation with an [issuance policy](issuance-policies.md) (`requiredPresentationConfigId`), let its attribute provider answer without claims for sessions it did not expect, or issue it only through a server that authenticates the user.
 
 ## External
 

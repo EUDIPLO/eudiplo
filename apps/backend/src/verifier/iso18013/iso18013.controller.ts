@@ -13,6 +13,7 @@ import {
     Post,
 } from "@nestjs/common";
 import { ApiParam, ApiTags } from "@nestjs/swagger";
+import { Iso18013ResponseDto } from "./dto/iso18013-response.dto.js";
 import { Iso18013Service } from "./iso18013.service.js";
 
 @ApiTags("ISO 18013-7")
@@ -28,13 +29,15 @@ export class Iso18013Controller {
 
     /**
      * Accept the HPKE-encrypted DeviceResponse from the wallet (via DC API + browser JS).
-     * Body: { data: string }  — base64url-encoded HPKE output (enc || ciphertext)
+     * Body: { data: string }, the base64url-encoded CBOR EncryptedResponse.
+     * The DTO makes the global pipe refuse a `data` that is not a string or
+     * is too long before the service decodes it.
      */
     @Post()
     @HttpCode(HttpStatus.OK)
     async handleResponse(
         @Param("walletNonce") walletNonce: string,
-        @Body() body: { data?: string },
+        @Body() body: Iso18013ResponseDto,
     ): Promise<Record<string, unknown>> {
         if (!body?.data) {
             throw new BadRequestException("Missing data field");
