@@ -16,6 +16,7 @@ Each cookbook ends in a working result and has a checkpoint after every step. St
 | [Revocable credentials](revocable-credentials.md)            | You revoke or suspend one issued credential and the next presentation fails                            | `curl` and `jq`                                                                   | Issue and verify                   | 30 min     |
 | [Accept only trusted issuers](trusted-issuers.md)            | A credential from an issuer outside your trust list is rejected, and verification works with a list published by someone else | `curl` and `jq`                                                                   | Issue and verify                   | 25 min     |
 | [Certificates from the EUDI Hub](eudi-hub-certificates.md)  | Requests to `membership-check` are signed with an access certificate from the EUDI Hub sandbox and carry its registration certificate; the issuer metadata publishes one for the issuer | An organization in the EUDI Hub portal, `curl` and `jq` | Issue and verify | 30 min |
+| [Issue and verify an mDOC](mdoc-credentials.md)             | The membership credential issued as an ISO/IEC 18013-5 mDOC and verified with an `mso_mdoc` DCQL query | A wallet that supports mDOC                                                       | Issue and verify                   | 25 min     |
 | [Webhook API key from an environment variable](secret-references.md) | A webhook endpoint whose API key a secret of the tenant reads from the backend's environment; the API and exports never show the value | `curl`, `jq`, `openssl`, Node.js 22+ | Issue and verify, chapters 1 and 2 | 15 min |
 | [Production on one VM](production-vm.md)                     | EUDIPLO on a Linux server behind a TLS reverse proxy, with backups and a strict health check           | A VM with a DNS name, ports 80 and 443 open                                        | Nothing                            | 60 min     |
 | [Manage an instance with the CLI](manage-with-cli.md)        | A tenant kept as files in Git, validated in CI and applied on every start; edits in the Web Client are locked | Docker or Podman, `jq`, `openssl`, Git                                       | Install and connect, or nothing    | 30 min     |
@@ -33,7 +34,10 @@ All recipes use these values. Keep them unchanged so each recipe can reuse what 
 | `urn:example:membership:1` | SD-JWT credential type (VCT), used for both issuance and verification |
 | `name`, `member_id`        | Claim paths                                                           |
 | `Max`, `M-001`             | Synthetic claim values                                                |
-| `membership-issuers`       | Trust list ID of the issuers that `membership-check` accepts          |
+| `membership-mdoc`          | Credential configuration ID of the mDOC (mDOC recipe)                 |
+| `org.example.membership.1` | mDOC document type and namespace (mDOC recipe)                        |
+| `membership-mdoc-check`    | Presentation configuration ID of the mDOC (mDOC recipe)               |
+| `membership-issuers`       | Trust list ID of the issuers that `membership-check` and `membership-mdoc-check` accept          |
 | `membership-check`         | Presentation configuration ID                                         |
 | `membership`               | Credential query ID inside the presentation request                   |
 | `cookbook`                 | CLI instance name of the local deployment                             |
