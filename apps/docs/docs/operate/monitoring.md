@@ -126,7 +126,7 @@ described in [Development setup](../contributing/development-setup.md).
 
 Grafana is provisioned from `monitor/grafana/provisioning/`: the datasources
 Prometheus (`prometheus`), Tempo (`tempo`) and Loki (`loki`) with trace-to-log
-and log-to-trace links, the alert rule below, and the **EUDIPLO overview**
+and log-to-trace links, the alert rule below, and the **EUDIPLO Overview**
 dashboard from `monitor/grafana/dashboards/`.
 
 **Checkpoint:** `http://localhost:9090/targets` shows the `otel-collector`
