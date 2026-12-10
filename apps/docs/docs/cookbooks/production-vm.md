@@ -144,6 +144,140 @@ The command shows the image changes, points to the upgrade guide when a major ve
 
 **Checkpoint:** `eudiplo doctor --strict` passes again after the upgrade.
 
+## Variant: keep signing keys in Vault
+
+The `db` provider keeps private keys in PostgreSQL, encrypted with `MASTER_SECRET`. In this variant, new key chains are created in the Transit engine of your HashiCorp Vault, which signs for EUDIPLO and never hands out the private key. Secrets such as webhook API keys are read from Vault with separate settings ([Use Vault instead](secret-references.md#use-vault-instead)). The key that encrypts data at rest can come from Vault too ([Encryption keys](../operate/encryption-keys.md#vault)); it uses the same `VAULT_ADDR` and `VAULT_TOKEN`, so the token then also needs read access to its path.
+
+**Starts from:** steps 1 to 6, plus a tenant `membership-demo` with issuer settings and the credential configuration `membership`, created on this instance as in steps 1 to 4 of [Issue a credential](first-credential.md). You also need:
+
+- A production Vault server that the VM reaches over HTTPS with a certificate from a public CA ([private CAs](../operate/production-checklist.md#network-and-tls)). The Vault of the CLI's `full` preset runs in development mode and loses its keys on every restart.
+- The Vault CLI, signed in with a token that may write policies and create tokens, and `jq` on the VM.
+
+### Create a token for EUDIPLO
+
+The backend creates its keys in the Transit engine mounted at `transit`. Before the first key after each start it asks Vault to mount the engine, so the token needs `sys/mounts/transit` even when the engine is already mounted ([Provider notes](../operate/kms.md#provider-notes)). The mount path cannot be changed and the policy covers every key under it, so use a Vault (or namespace) whose `transit` mount no other application uses:
+
+```bash
+vault policy write eudiplo-transit - <<'EOF'
+path "sys/mounts/transit" { capabilities = ["create", "update"] }
+path "transit/keys/*"     { capabilities = ["create", "read", "update", "delete"] }
+path "transit/sign/*"     { capabilities = ["update"] }
+EOF
+vault token create -orphan -policy=eudiplo-transit -period=768h -display-name=eudiplo -field=token
+```
+
+EUDIPLO only takes a token (no AppRole login) and does not renew it. `-orphan` keeps the token valid when your own token expires; creating it needs `sudo` on `auth/token/create-orphan`. A periodic token stays valid as long as it is renewed within its period, so renew it regularly. Keep the token out of command lines and crontabs: put the line `X-Vault-Token: <token>` into a file only you can read (`chmod 600`), and run `curl -fsS -X POST -H @<file> https://vault.example.com:8200/v1/auth/token/renew-self`, for example from a weekly cron job.
+
+**Checkpoint:** after `read -rs VAULT_TOKEN && export VAULT_TOKEN` with the new token, `vault token capabilities transit/sign/test` prints `update`.
+
+### Make Vault the default provider
+
+On the VM, add the server and the token to `.eudiplo.env`, add a `vault` provider to `config/kms.json` and make it the default, then recreate the backend:
+
+```bash
+cd ~/eudiplo
+read -rs VAULT_TOKEN
+printf 'VAULT_ADDR=https://vault.example.com:8200\nVAULT_TOKEN=%s\n' "$VAULT_TOKEN" >> .eudiplo.env
+jq '.spec.defaultProvider = "vault" | .spec.providers += [{"id": "vault", "type": "vault", "description": "Production Vault", "vaultUrl": "${VAULT_ADDR}", "vaultToken": "${VAULT_TOKEN}"}]' \
+  config/kms.json > kms.json.new && mv kms.json.new config/kms.json
+eudiplo up
+```
+
+The single quotes keep `${…}` for the backend, which reads `vaultUrl` at startup and `vaultToken` on each use ([Configure `kms.json`](../operate/kms.md#configure-kmsjson)). New key chains of every tenant now go to Vault unless their creator picks another provider. Existing key chains stay with `db`: their keys cannot move from `db` to `vault`.
+
+**Checkpoint:** with the tenant client, `eudiplo doctor --strict` reports the KMS providers `db` and `vault` as healthy:
+
+```bash
+export EUDIPLO_CLIENT_ID=membership-demo-admin
+read -rs EUDIPLO_CLIENT_SECRET && export EUDIPLO_CLIENT_SECRET
+eudiplo doctor --strict
+```
+
+The health check calls Vault's unauthenticated `sys/health`, so it shows that Vault is reachable, not that the token works. The next step shows that.
+
+### Sign credentials with a key in Vault
+
+Sign in to the Web Client as `membership-demo-admin` and create a key chain as in [step 2 of Issue a credential](first-credential.md#step-2-create-the-signing-and-access-keys): **Credential Signing (Attestation)**, **Key Chain with Root CA**, description `Membership credential signing (Vault)`. **KMS Provider** now shows `vault (vault)`. Open the credential configuration `membership`, choose **Edit**, select the new key chain in **Signing Key Chain** under **Settings** and choose **Save Configuration**. Then send an offer to your wallet as in [step 5](first-credential.md#step-5-send-an-offer-to-the-wallet), and copy the session ID from **Sessions → All Sessions**.
+
+**Checkpoint:** `vault list transit/keys` lists `<key chain ID>-root` and `<key chain ID>-active`, with the ID shown on the key chain's page. The event register records which provider signed the credential; this prints `{"kmsProvider":"vault","keyChainId":"<key chain ID>"}`:
+
+```bash
+TOKEN=$(printf %s "$EUDIPLO_CLIENT_SECRET" | curl -s -X POST https://eudiplo.example.com/api/oauth2/token \
+  -d grant_type=client_credentials -d client_id=membership-demo-admin \
+  --data-urlencode client_secret@- | jq -r .access_token)
+curl -s "https://eudiplo.example.com/api/events?type=credential.signed&sessionId=<session ID>" \
+  -H "Authorization: Bearer $TOKEN" | jq -c '.[].details | {kmsProvider, keyChainId}'
+```
+
+Back up Vault from now on, as its documentation describes for your storage backend: the PostgreSQL dump of step 7 holds only references to these keys.
+
+## Variant: monitor with Grafana
+
+The backend pushes metrics, traces and logs over OTLP. In this variant, the bundled OpenTelemetry stack ([Monitoring](../operate/monitoring.md)) runs next to EUDIPLO on the same VM: the collector joins the instance's Docker network, and every port of the stack stays on `127.0.0.1`.
+
+**Starts from:** steps 1 to 6. To see an issuance, also a tenant with a credential configuration, as for the Vault variant.
+
+### Start the monitoring stack
+
+Clone only the `monitor` folder at the tag of the release you run. Tags before `v11.0.0` have an older stack without a required Grafana password and loopback ports; with such a release, use `v11.0.0`.
+
+```bash
+git clone --filter=blob:none --sparse --branch v11.0.0 https://github.com/EUDIPLO/eudiplo.git ~/eudiplo-monitor
+cd ~/eudiplo-monitor && git sparse-checkout set monitor && cd monitor
+cp .env.example .env
+docker network ls --filter name=eudiplo-network
+```
+
+In `.env`, set `GRAFANA_ADMIN_PASSWORD` to a long random password in single quotes. Save the following as `docker-compose.override.yml` in the same folder, with the network name the last command printed (`eudiplo_eudiplo-network` for a project in `~/eudiplo`):
+
+```yaml title="~/eudiplo-monitor/monitor/docker-compose.override.yml"
+services:
+    otel-collector:
+        networks:
+            - monitoring
+            - eudiplo
+
+networks:
+    eudiplo:
+        name: eudiplo_eudiplo-network
+        external: true
+```
+
+Then start the stack and point the backend at the collector:
+
+```bash
+docker compose up -d
+echo 'OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318' >> ~/eudiplo/.eudiplo.env
+cd ~/eudiplo && eudiplo up
+```
+
+**Checkpoint:** call `curl -s http://127.0.0.1:3000/health` and wait a minute: the backend pushes metrics every 30 seconds and Prometheus scrapes the collector every 30 seconds. Then this prints a number greater than `0`:
+
+```bash
+curl -s 'http://127.0.0.1:9090/api/v1/query?query=http_server_request_duration_seconds_count' | jq '.data.result | length'
+```
+
+### Reach Grafana
+
+Grafana listens on `127.0.0.1:3001` only. Pick one way in:
+
+- **SSH tunnel**, nothing published: run `ssh -L 3001:127.0.0.1:3001 <user>@<VM>` on your computer and open `http://localhost:3001`.
+- **Caddy**, for a team: add a DNS record `grafana.example.com`, add `grafana.example.com { reverse_proxy 127.0.0.1:3001 }` to the Caddyfile and reload Caddy. In `.env`, set `GRAFANA_ROOT_URL=https://grafana.example.com` and `GRAFANA_COOKIE_SECURE=true`, then run `docker compose up -d` again. Grafana's own login protects it; the firewall stays at ports 22, 80 and 443.
+
+To let the Web Client link sessions to their traces and logs, append `GRAFANA_URL=` with the address you open Grafana at (`http://localhost:3001` or `https://grafana.example.com`) to `~/eudiplo/.eudiplo.env` and run `eudiplo up`.
+
+**Checkpoint:** you sign in to Grafana as `admin` with your password, and **Dashboards** lists **EUDIPLO Overview**.
+
+### Follow an issuance
+
+Create an offer in the tenant (**Credential Issuance → New Issuance**, as in [step 5 of Issue a credential](first-credential.md#step-5-send-an-offer-to-the-wallet)); a wallet is not needed. Within two minutes, the three signals arrive (the session count can lag up to 90 seconds):
+
+- **Metrics:** **Explore > Prometheus** with `sessions{session_type="issuance"}` shows the offer as `active` for the tenant, and **EUDIPLO Overview** shows the request rate.
+- **Traces:** **Traces** on the session's page in the Web Client opens Tempo with `{span.session.id="<session ID>"}`; without `GRAFANA_URL`, run that query in **Explore > Tempo**.
+- **Logs:** **Explore > Loki** with `{service_name="eudiplo-backend"}` returns the backend's log lines.
+
+**Checkpoint:** all three queries return data. Alert rules, the metrics and production hints are listed in [Monitoring](../operate/monitoring.md#alerts).
+
 ## Troubleshooting
 
 | Symptom                                           | Cause                                                              | Fix                                                                                                         |
@@ -153,6 +287,14 @@ The command shows the image changes, points to the upgrade guide when a major ve
 | Web Client login fails with a CORS error          | `CORS_ORIGINS` does not match the console origin exactly           | Correct the value in `.eudiplo.env`, then run `eudiplo up`. Compose recreates the backend.                  |
 | `doctor --strict` fails on authentication         | `EUDIPLO_CLIENT_ID` or `EUDIPLO_CLIENT_SECRET` is not exported     | Export both in the shell that runs `doctor`.                                                                |
 | RustFS answers on port 9000 from the Internet     | The VM firewall does not block it                                  | Allow only ports 22, 80 and 443 in the firewall in front of the VM.                                         |
+| Vault: the backend does not start after `kms.json` changed | `VAULT_ADDR` is missing in `.eudiplo.env`, or the file is no longer valid JSON | Read the reason with `eudiplo logs --service eudiplo --tail 100`, correct the file, then run `eudiplo up`. |
+| Vault: `doctor` reports `vault` unhealthy         | The VM does not reach Vault, or the backend does not trust its certificate | Run `curl https://vault.example.com:8200/v1/sys/health` on the VM; trust a private CA as the [production checklist](../operate/production-checklist.md#network-and-tls) describes. |
+| Vault: creating the key chain fails, the backend log shows `403` | The token lacks a path of the policy, `sys/mounts/transit` included, has expired, or was revoked with its parent token (created without `-orphan`) | Check the token with `vault token lookup` and `vault token capabilities`, create a new one, replace `VAULT_TOKEN` in `.eudiplo.env` and run `eudiplo up`. |
+| Vault: `kmsProvider` in the event is `db`         | The credential configuration still names the earlier key chain     | Select the Vault key chain in **Signing Key Chain** and send a new offer.                                   |
+| Grafana: `docker compose up` stops with "Set GRAFANA_ADMIN_PASSWORD" | `.env` has no password                                  | Set `GRAFANA_ADMIN_PASSWORD` in `~/eudiplo-monitor/monitor/.env`.                                           |
+| Grafana: `docker compose up` reports the network as not found | The network name in the override file is wrong, or EUDIPLO is not running | Start EUDIPLO first and copy the name from `docker network ls`.                                  |
+| Grafana: Prometheus has no EUDIPLO metrics        | `OTEL_EXPORTER_OTLP_ENDPOINT` is not set in the backend, or the collector is not on its network | Check `.eudiplo.env`, run `eudiplo up`, and look for export errors in `eudiplo logs --service eudiplo --tail 100`. |
+| Grafana rejects the password from `.env`         | Grafana applies it only on its first start; it was changed afterwards | Run `docker compose exec grafana grafana cli admin reset-admin-password '<new>'` in the `monitor` folder.   |
 
 More symptoms are listed in [Troubleshooting](../troubleshooting.md).
 

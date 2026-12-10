@@ -192,8 +192,10 @@ no tenant folder in the validated folder.
 **Vault.** Only `vaultUrl` and `vaultToken` are supported; there is no AppRole
 login. Keys are created in the Transit engine mounted at `transit`, which the
 backend enables if it is missing; the mount path is not configurable. Give the
-token permissions on `transit/*` (and on `sys/mounts/transit` for the automatic
-mount). Since 9.0, Vault holds signing keys only through `kms.json`; the old
+token permissions on `transit/*` and `create` and `update` on
+`sys/mounts/transit`: the backend asks Vault to mount the engine before the
+first key it creates after each start, and fails on a refusal even when the
+engine is already mounted. Since 9.0, Vault holds signing keys only through `kms.json`; the old
 `KM_TYPE`, `VAULT_NAMESPACE` and `VAULT_MOUNT_PATH` variables have no effect.
 The encryption key for data at rest is a separate setting
 ([Encryption keys](encryption-keys.md#vault)).
