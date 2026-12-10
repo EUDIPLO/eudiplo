@@ -34,12 +34,12 @@ The tables below are maintained by hand. They record wallets tested before Walle
 
 ### Feature matrix
 
-| Wallet                      | Auth | Pre | IAE | DPoP | Att | DC API | Annex C | SD-JWT | mdoc |
-| --------------------------- | ---- | --- | --- | ---- | --- | ------ | ------- | ------ | ---- |
-| Reference Implementation    | ✅   | ✅  | n/a | ✅   | ✅  | n/a    | —       | ✅     | ✅   |
-| Paradym Wallet              | ✅   | ✅  | n/a | ✅   | n/a | ✅     | —       | ✅     | ✅   |
-| Multipaz                    | ✅   | ✅  | n/a | ✅   | n/a | ✅     | —       | ✅     | ✅   |
-| AV Reference Implementation | —    | ✅  | n/a | —    | —   | —      | ✅      | n/a    | ✅   |
+| Wallet                      | Auth | Pre | IAE | DPoP | Att | Def | DC API | Annex C | SD-JWT | mdoc |
+| --------------------------- | ---- | --- | --- | ---- | --- | --- | ------ | ------- | ------ | ---- |
+| Reference Implementation    | ✅   | ✅  | n/a | ✅   | ✅  | —   | n/a    | —       | ✅     | ✅   |
+| Paradym Wallet              | ✅   | ✅  | n/a | ✅   | n/a | —   | ✅     | —       | ✅     | ✅   |
+| Multipaz                    | ✅   | ✅  | n/a | ✅   | n/a | —   | ✅     | —       | ✅     | ✅   |
+| AV Reference Implementation | —    | ✅  | n/a | —    | —   | —   | —      | ✅      | n/a    | ✅   |
 
 | Column  | Meaning                                                                                   |
 | ------- | ----------------------------------------------------------------------------------------- |
@@ -48,6 +48,7 @@ The tables below are maintained by hand. They record wallets tested before Walle
 | IAE     | OID4VCI interactive authorization endpoint                                                |
 | DPoP    | DPoP-bound access tokens                                                                  |
 | Att     | Wallet attestation (OAuth client attestation)                                             |
+| Def     | OID4VCI deferred issuance: the wallet polls the deferred credential endpoint              |
 | DC API  | OID4VP over the Digital Credentials API                                                   |
 | Annex C | ISO 18013-7 Annex C (`org-iso-mdoc`) over the Digital Credentials API                     |
 | SD-JWT  | SD-JWT VC credentials (`dc+sd-jwt`)                                                       |
@@ -58,14 +59,14 @@ The tables below are maintained by hand. They record wallets tested before Walle
 
 - **Version tested:** 2026.02.26-Demo
 - **Last verified:** February 26, 2026
-- **Notes:** requires wallet attestation.
+- **Notes:** requires wallet attestation. Implements deferred issuance (wallet core lists "Deferred issuing"; the app polls pending documents in the background), not yet tested with EUDIPLO.
 - **Logs:** in the app, **Settings → Retrieve Logs**.
 
 ### Paradym Wallet
 
 - **Version tested:** 1.20.2
 - **Last verified:** September 21, 2026
-- **Notes:** the status list and the credential must be signed with the same certificate. The wallet cannot yet handle differing `trusted_authorities` in a DCQL query; such queries result in no match.
+- **Notes:** the status list and the credential must be signed with the same certificate. The wallet cannot yet handle differing `trusted_authorities` in a DCQL query; such queries result in no match. Implements deferred issuance (pending cards in the inbox, fetched when due), not yet tested with EUDIPLO.
 - **Logs:** in the app, **Settings → Export Logs**.
 
 ### Multipaz

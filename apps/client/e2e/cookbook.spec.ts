@@ -2,8 +2,16 @@ import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
+import { createKeyChain as createKeyChainByApi } from './support/key-chains';
 import { loginWithClientCredentials } from './support/login';
-import { acceptCredentialOffer, type HolderCredential, presentCredential } from './support/wallet';
+import { createTenant, tenantRequest } from './support/tenants';
+import {
+  acceptCredentialOffer,
+  type HolderCredential,
+  presentCredential,
+  type DeferredIssuance,
+  startDeferredIssuance,
+} from './support/wallet';
 import { fillTrustListScheme } from './support/trust-lists';
 
 // Walks the "Issue and verify" cookbook in the Web Client: chapter 2
@@ -328,5 +336,197 @@ test('issue and verify cookbook', async ({ page }) => {
     await expect(presented.getByRole('heading', { name: /membership/ })).toBeVisible();
     await expect(presented.getByRole('row', { name: 'name Max' })).toBeVisible();
     await expect(presented.getByRole('row', { name: 'member_id M-001' })).toBeVisible();
+  });
+});
+
+// Walks "Issue a credential after a review" (apps/docs/docs/cookbooks/issue-after-review.md).
+// The tenant and configuration of "Issue and verify" chapters 1 and 2 come from the API.
+test('issue after review cookbook', async ({ page }) => {
+  test.skip(
+    !hasRootCredentials,
+    'Set AUTH_CLIENT_ID and AUTH_CLIENT_SECRET of the backend to create a tenant.'
+  );
+  test.setTimeout(120_000);
+
+  const tenant = await createTenant('membership-demo', 'Membership Demo', ['tenant:admin']);
+  const issuer = await tenantRequest(tenant, 'POST', '/issuer/config', {
+    display: [{ name: 'Membership Demo', locale: 'en' }],
+  });
+  expect(issuer.ok, await issuer.clone().text()).toBe(true);
+  const signing = await createKeyChainByApi(
+    tenant.token,
+    'attestation',
+    'Membership credential signing'
+  );
+  const config = await tenantRequest(tenant, 'POST', '/issuer/credentials', {
+    id: 'membership',
+    vct,
+    keyChainId: signing,
+    keyBinding: true,
+    config: {
+      format: 'dc+sd-jwt',
+      display: [{ name: 'Membership', description: 'Example membership card', locale: 'en' }],
+    },
+    fields: [
+      { path: ['name'], type: 'string', defaultValue: 'Max' },
+      { path: ['member_id'], type: 'string', defaultValue: 'M-001' },
+    ],
+  });
+  expect(config.status, await config.clone().text()).toBe(201);
+  const approverId = `${tenant.id}-approver`;
+  let approverSecret = '';
+
+  const switchTo = async (clientId: string, clientSecret: string) => {
+    await page.getByRole('button', { name: 'Account menu' }).click();
+    await page.getByRole('menuitem', { name: /Logout/ }).click();
+    await expect(page).toHaveURL(/\/login/);
+    await loginWithClientCredentials(page, clientId, clientSecret);
+  };
+  const sendOffer = async () => {
+    await openNav(page, 'New Issuance');
+    await page.getByRole('radio', { name: /Pre-Authorized Code/ }).check();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(
+      page
+        .getByRole('grid', { name: 'Selected credential configs' })
+        .getByRole('row', { name: 'membership' })
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await page.getByRole('button', { name: 'Use Pre-configured Default Values' }).click();
+    await expect(page.getByRole('textbox', { name: 'member_id' })).toHaveValue('M-001');
+    await page.getByRole('button', { name: 'Generate Offer' }).click();
+    await expect(page.getByText('Issuance Offer QR Code')).toBeVisible();
+    return startDeferredIssuance(await scanQrCode(page));
+  };
+  const openTransaction = async (transactionId: string) => {
+    await openNav(page, 'Deferred Issuance');
+    const row = page.getByRole('row').filter({ hasText: transactionId });
+    await expect(row).toContainText('Waiting for approval');
+    await expect(row).toContainText('0 of 1');
+    await row.getByRole('link').click();
+  };
+
+  await test.step('step 1: require approval', async () => {
+    await loginWithClientCredentials(page, tenant.clientId, tenant.clientSecret);
+    await openNav(page, 'Credential Configs');
+    await page.getByRole('link', { name: 'membership', exact: true }).click();
+    const edit = page.getByRole('button', { name: 'Edit', exact: true });
+    await expect(edit).not.toHaveAttribute('aria-busy', 'true');
+    await edit.click();
+    await expect(page).toHaveURL(/\/credential-config\/membership\/edit$/);
+    await page.getByRole('tab', { name: /Settings/ }).click();
+    await page.getByRole('button', { name: 'Credential Features' }).click();
+    const approval = page.getByRole('switch', { name: /^Require Approval/ });
+    await approval.click();
+    await expect(approval).toBeChecked();
+    await expect(page.getByRole('switch', { name: /^Four Eyes/ })).not.toBeChecked();
+    await page.getByRole('button', { name: 'Save Configuration' }).click();
+    await expect(page).toHaveURL(/\/credential-config\/membership$/);
+    await page.getByRole('tab', { name: 'Business Logic' }).click();
+    await expect(
+      page.getByText('A person approves every credential before it is issued')
+    ).toBeVisible();
+  });
+
+  await test.step("step 2: create the reviewer's client", async () => {
+    await openNav(page, 'API Clients');
+    await page.getByRole('link', { name: 'Create client' }).first().click();
+    await page.getByRole('textbox', { name: 'Client ID' }).fill(approverId);
+    await expect(page.getByRole('radio', { name: 'Generate a secret' })).toBeChecked();
+    await page.getByRole('combobox', { name: 'Roles' }).click();
+    await page.getByRole('option', { name: 'issuance:approve', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const create = page.getByRole('button', { name: 'Create Client' });
+    await expect(create).not.toHaveAttribute('aria-busy', 'true');
+    await create.click();
+    const dialog = page.getByRole('dialog', { name: 'Client Secret Generated' });
+    approverSecret = (await dialog.locator('code.secret').textContent())!.trim();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByRole('row').filter({ hasText: approverId })).toContainText(
+      'issuance:approve'
+    );
+  });
+
+  let wallet: DeferredIssuance;
+  await test.step('step 3: send an offer and accept it', async () => {
+    wallet = await sendOffer();
+    expect(await wallet.poll()).toEqual({ status: 'pending' });
+    await openTransaction(wallet.transactionId);
+  });
+
+  await test.step('step 4: review and approve', async () => {
+    await switchTo(approverId, approverSecret);
+    const nav = page.locator('mat-sidenav');
+    await expect(nav.getByText('Deferred Issuance', { exact: true })).toBeVisible();
+    await expect(nav.getByText('New Issuance', { exact: true })).toHaveCount(0);
+    await openTransaction(wallet.transactionId);
+    await expect(page.getByTestId('deferred-claims')).toContainText('"name": "Max"');
+    await expect(page.getByTestId('deferred-claims')).toContainText('"member_id": "M-001"');
+    await expect(page.getByTestId('deferred-digest')).not.toBeEmpty();
+    for (const [check, outcome] of [
+      ['Key proof', 'Verified'],
+      ['Key attestation', 'None'],
+      ['Wallet attestation', 'None'],
+      ['Presentation (for example a PID)', 'None'],
+    ]) {
+      await expect(
+        page.locator('.detail').filter({ has: page.getByText(check, { exact: true }) })
+      ).toContainText(outcome);
+    }
+    await expect(page.getByText('One person approves')).toBeVisible();
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByTestId('deferred-status')).toHaveText('Issued, not yet fetched');
+    await expect(page.getByRole('list', { name: 'Approvals given' })).toContainText(
+      `API client ${approverId} approved on`
+    );
+  });
+
+  await test.step('step 5: receive the credential', async () => {
+    const result = await wallet.poll();
+    expect(result.status).toBe('issued');
+    expect(result.status === 'issued' && result.claims).toMatchObject({
+      vct,
+      name: 'Max',
+      member_id: 'M-001',
+    });
+    await page.reload();
+    await expect(page.getByTestId('deferred-status')).toHaveText('Fetched by the wallet');
+    expect(await wallet.poll()).toMatchObject({
+      status: 'denied',
+      error: 'invalid_transaction_id',
+    });
+  });
+
+  await test.step('step 6: reject a request', async () => {
+    await switchTo(tenant.clientId, tenant.clientSecret);
+    const second = await sendOffer();
+    await switchTo(approverId, approverSecret);
+    await openTransaction(second.transactionId);
+    await page.getByRole('combobox', { name: 'Reason for rejecting' }).click();
+    await page.getByRole('option', { name: 'Attributes not verified' }).click();
+    await page
+      .getByLabel('Explanation (optional)')
+      .fill('Membership number not found in the register');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Reject' }).click();
+    await expect(page.getByTestId('deferred-status')).toHaveText('Rejected');
+    await expect(page.getByTestId('deferred-rejection-reason')).toHaveText(
+      'Attributes not verified'
+    );
+    await expect(page.getByText('Membership number not found in the register')).toBeVisible();
+
+    expect(await second.poll()).toEqual({
+      status: 'denied',
+      error: 'credential_request_denied',
+      description: 'The attributes could not be verified',
+    });
+
+    await page.getByRole('link', { name: 'Back to Deferred Issuance' }).click();
+    await page.getByRole('combobox', { name: 'Show' }).click();
+    await page.getByRole('option', { name: 'Rejected' }).click();
+    await expect(page.getByRole('row').filter({ hasText: second.transactionId })).toContainText(
+      'Rejected'
+    );
   });
 });
