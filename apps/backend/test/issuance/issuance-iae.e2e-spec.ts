@@ -1146,6 +1146,28 @@ describe("Interactive Authorization Endpoint (IAE)", () => {
             },
         );
 
+        test("refuses form-encoded authorization_details that are not JSON", async () => {
+            const response = await request(app.getHttpServer())
+                .post(`/issuers/${tenantId}/authorize/interactive`)
+                .type("form")
+                .send({
+                    response_type: "code",
+                    client_id: "test-wallet",
+                    interaction_types_supported: "redirect_to_web",
+                    issuer_state: await offerBoth(),
+                    authorization_details: "not json",
+                    ...pkce,
+                })
+                .expect(400);
+
+            // Before, the value counted as absent and the code covered the
+            // whole offer.
+            expect(response.body).toEqual({
+                error: "invalid_authorization_details",
+                error_description: "authorization_details must be a JSON array",
+            });
+        });
+
         test("a token from the generic step of pid-no-key does not cover citizen", async () => {
             const initial = await start(
                 await offerBoth(),

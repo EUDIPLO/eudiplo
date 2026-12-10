@@ -16,6 +16,7 @@ function interactiveAuthorization(
         createSession?: Record<string, unknown>;
         presentationConfigService?: Record<string, unknown>;
         credentialsService?: Record<string, unknown>;
+        unknownConfigurations?: Record<string, unknown>;
     } = {},
 ) {
     const authSessionRepository = {
@@ -50,6 +51,9 @@ function interactiveAuthorization(
         (ports.oid4vpService ?? {}) as any,
         (ports.presentationConfigService ?? {}) as any,
         authSessionRepository,
+        (ports.unknownConfigurations ?? {
+            unknownAmong: async () => [],
+        }) as any,
     );
     const handle = (body: InteractiveAuthorizationRequestDto) =>
         service.handleRequest(
@@ -678,10 +682,14 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
         label: "KYC",
     };
     /** Offer with A (no actions) and B (a presentation action). */
-    const configs: Record<string, { iaeActions?: unknown[] }> = {
+    const configs: Record<
+        string,
+        { iaeActions?: unknown[]; disabled?: boolean }
+    > = {
         A: {},
         B: { iaeActions: [presentationAction] },
         Z: {},
+        off: { disabled: true },
     };
 
     function withOffer(offerIds = ["A", "B"]) {
@@ -704,6 +712,11 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
             credentialsService: {
                 getCredentialConfig: vi.fn((id: string) =>
                     Promise.resolve(configs[id] ?? null),
+                ),
+            },
+            unknownConfigurations: {
+                unknownAmong: vi.fn(async (_tenant: string, ids: string[]) =>
+                    ids.filter((id) => !configs[id] || configs[id].disabled),
                 ),
             },
             createSession: { execute: vi.fn().mockResolvedValue(undefined) },
@@ -814,6 +827,34 @@ describe("InteractiveAuthorizationService steps of several configurations", () =
         await expect(start(handle, ["gone"])).resolves.toEqual({
             error: "invalid_authorization_details",
             error_description: "Unknown credential configuration: gone",
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a disabled credential configuration the wallet names", async () => {
+        const { handle, authSessionRepository } = withOffer(["A", "off"]);
+
+        await expect(start(handle, ["off"])).resolves.toEqual({
+            error: "invalid_authorization_details",
+            error_description: "Unknown credential configuration: off",
+        });
+        expect(authSessionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses authorization_details that are not JSON", async () => {
+        const { handle, authSessionRepository } = withOffer();
+
+        await expect(
+            handle({
+                ...initialRequest,
+                issuer_state: "wallet-reference",
+                code_challenge: CODE_CHALLENGE,
+                code_challenge_method: "S256",
+                authorization_details: "not json",
+            } as InteractiveAuthorizationRequestDto),
+        ).resolves.toEqual({
+            error: "invalid_authorization_details",
+            error_description: "authorization_details must be a JSON array",
         });
         expect(authSessionRepository.create).not.toHaveBeenCalled();
     });

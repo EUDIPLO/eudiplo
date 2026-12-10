@@ -12,12 +12,10 @@ import { offeredConfigurationIds } from "../../domain/offered-configuration-ids.
 import type { DpopProofReplayRegistry } from "../../ports/dpop-proof-replay-registry.js";
 import type { UnknownCredentialConfigurations } from "../../ports/unknown-credential-configurations.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
-import { OAuthError } from "../domain/oauth-error.js";
 import { assertOfferRedeemable } from "../domain/offer-redemption.js";
 import {
     assertValidPushedAuthorizationRequest,
     PAR_REQUEST_URI_LIFETIME_SECONDS,
-    pushedAuthorizationConfigurationIds,
 } from "../domain/pushed-authorization-request.js";
 import { oauthErrorFromLibrary } from "../domain/token-errors.js";
 import { findBuiltInAuthorizationServer } from "../domain/token-grant-rules.js";
@@ -30,6 +28,7 @@ import type {
 import type { OAuthAuthorizationServerFactory } from "../ports/oauth-authorization-server-factory.js";
 import { dpopProofVerification } from "../shared/dpop.util.js";
 import type { BuildBuiltInAuthorizationServerMetadata } from "./build-built-in-authorization-server-metadata.js";
+import { requestedCredentialConfigurations } from "./requested-credential-configurations.js";
 
 export interface PushedAuthorizationRequest {
     tenantId: string;
@@ -101,6 +100,31 @@ export class PushAuthorizationRequest {
 
         assertValidPushedAuthorizationRequest(body);
 
+        // An issuer_state names the offer this request redeems.
+        const offerSession = body.issuer_state
+            ? await this.sessions
+                  .getIssuanceForWalletReference(tenantId, body.issuer_state)
+                  .catch((error: unknown) => {
+                      if (error instanceof SessionNotFound) return undefined;
+                      throw error;
+                  })
+            : undefined;
+        if (offerSession) {
+            assertOfferRedeemable(offerSession, new Date(), "invalid_request");
+        }
+
+        // The token covers the configurations named here, so a request that
+        // names one the wallet may not get is refused now, not narrowed or
+        // replaced by the offer later. Both checks come before the DPoP proof
+        // is verified, which records its jti: a refused request leaves the
+        // proof unused.
+        await requestedCredentialConfigurations(
+            this.unknownConfigurations,
+            tenantId,
+            body.authorization_details,
+            offerSession ? offeredConfigurationIds(offerSession) : undefined,
+        );
+
         const { dpop } = await this.servers
             .forTenant(tenantId)
             .verifyPushedAuthorizationRequest({
@@ -123,37 +147,6 @@ export class PushAuthorizationRequest {
             .catch((err) => {
                 throw oauthErrorFromLibrary(err);
             });
-
-        // An issuer_state names the offer this request redeems.
-        const offerSession = body.issuer_state
-            ? await this.sessions
-                  .getIssuanceForWalletReference(tenantId, body.issuer_state)
-                  .catch((error: unknown) => {
-                      if (error instanceof SessionNotFound) return undefined;
-                      throw error;
-                  })
-            : undefined;
-        if (offerSession) {
-            assertOfferRedeemable(offerSession, new Date(), "invalid_request");
-        }
-
-        // The token covers the configurations named here, so a request that
-        // names one the wallet may not get is refused now, not narrowed or
-        // replaced by the offer later.
-        const requested = pushedAuthorizationConfigurationIds(
-            body.authorization_details,
-            offerSession ? offeredConfigurationIds(offerSession) : undefined,
-        );
-        const unknown = await this.unknownConfigurations.unknownAmong(
-            tenantId,
-            requested,
-        );
-        if (unknown.length > 0) {
-            throw new OAuthError(
-                "invalid_authorization_details",
-                `Unknown credential configuration: ${unknown.join(", ")}`,
-            );
-        }
 
         const request_uri = `${pushedAuthorizationRequestUriPrefix}${randomUUID()}`;
         const parValues = {

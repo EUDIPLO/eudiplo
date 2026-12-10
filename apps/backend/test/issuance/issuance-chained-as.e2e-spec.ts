@@ -34,6 +34,11 @@ import { Role } from "../../src/auth/roles/role.enum.js";
 import { KeyChainImportDto } from "../../src/crypto/key/dto/key-chain-import.dto.js";
 import { CredentialConfigCreate } from "../../src/issuer/configuration/credentials/dto/credential-config-create.dto.js";
 import { IssuanceDto } from "../../src/issuer/configuration/issuance/dto/issuance.dto.js";
+import { ChainedAsSessionStatus } from "../../src/issuer/issuance/oid4vci/authorization/domain/chained-as-session.js";
+import {
+    CHAINED_AS_SESSION_REPOSITORY,
+    type ChainedAsSessionRepository,
+} from "../../src/issuer/issuance/oid4vci/authorization/ports/chained-as-session.repository.js";
 import { CreateSession } from "../../src/session/application/create-session.js";
 import { SessionStore } from "../../src/session/application/session-store.js";
 import { SessionStatus } from "../../src/session/domain/session-state.js";
@@ -507,6 +512,220 @@ describe("Issuance - Chained AS Flow", () => {
         expect(decodeJwt(tokenResponse.body.access_token).cnf).toEqual({
             jkt: await calculateJwkThumbprint(key.publicJwk, "sha256"),
         });
+    });
+
+    test("the chained and OID4VP authorization servers refuse authorization_details naming a configuration the wallet may not get", async () => {
+        // The presentation configuration of the OID4VP server is imported by
+        // the test before; import it only when this test runs alone.
+        const presentation = await request(app.getHttpServer())
+            .get("/verifier/config/pid-no-hook")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`);
+        if (presentation.status === 404) {
+            await request(app.getHttpServer())
+                .post("/verifier/config")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send(
+                    readConfig<PresentationConfigCreateDto>(
+                        join(
+                            resolve(__dirname + "/../fixtures"),
+                            "haip/presentation/pid-no-hook.json",
+                        ),
+                    ),
+                )
+                .expect(201);
+        }
+        const currentConfig = await request(app.getHttpServer())
+            .get("/issuer/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .expect(200);
+        await request(app.getHttpServer())
+            .post("/issuer/config")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${authToken}`)
+            .send({
+                ...currentConfig.body,
+                authorizationServers: [
+                    {
+                        id: "chained-auth",
+                        type: "chained",
+                        upstream: {
+                            issuer: UPSTREAM_ISSUER,
+                            clientId: UPSTREAM_CLIENT_ID,
+                            clientSecret: UPSTREAM_CLIENT_SECRET,
+                            scopes: ["openid"],
+                        },
+                        token: { lifetimeSeconds: 3600 },
+                        requireDPoP: false,
+                    },
+                    {
+                        id: "vp-as",
+                        type: "oid4vp",
+                        presentationConfigId: "pid-no-hook",
+                        token: { lifetimeSeconds: 3600 },
+                        requireDPoP: false,
+                    },
+                ],
+            })
+            .expect(201);
+        const walletNonce = randomUUID();
+        await app.get(CreateSession).execute({
+            id: randomUUID(),
+            walletNonce,
+            tenantId: "haip",
+            status: SessionStatus.Active,
+            credentialConfigurationIds: ["pid-no-key"],
+        });
+        const details = (id: string) => [
+            { type: "openid_credential", credential_configuration_id: id },
+        ];
+
+        for (const path of [
+            "/issuers/haip/chained-as",
+            "/issuers/haip/authorization-servers/vp-as",
+        ]) {
+            const par = (body: Record<string, unknown>) =>
+                request(app.getHttpServer())
+                    .post(`${path}/par`)
+                    .trustLocalhost()
+                    .send({
+                        response_type: "code",
+                        client_id: "test-wallet",
+                        redirect_uri: "http://wallet.example.com/callback",
+                        code_challenge:
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        code_challenge_method: "S256",
+                        ...body,
+                    });
+
+            const outsideOffer = await par({
+                issuer_state: walletNonce,
+                authorization_details: details("does-not-exist"),
+            }).expect(400);
+            expect(outsideOffer.body).toMatchObject({
+                error: "invalid_authorization_details",
+                error_description:
+                    "authorization_details names a credential configuration that is not in the credential offer: does-not-exist",
+            });
+            const unknown = await par({
+                authorization_details: details("does-not-exist"),
+            }).expect(400);
+            expect(unknown.body).toMatchObject({
+                error: "invalid_authorization_details",
+                error_description:
+                    "Unknown credential configuration: does-not-exist",
+            });
+
+            await par({
+                issuer_state: walletNonce,
+                authorization_details: details("pid-no-key"),
+            }).expect(201);
+            await par({
+                authorization_details: details("pid-no-key"),
+            }).expect(201);
+            await par({ issuer_state: walletNonce }).expect(201);
+
+            // Form-encoded (RFC 9126), the value is a JSON string: checked
+            // like the array, and stored as normalized entries.
+            const form = (authorizationDetails: string) =>
+                request(app.getHttpServer())
+                    .post(`${path}/par`)
+                    .trustLocalhost()
+                    .type("form")
+                    .send({
+                        response_type: "code",
+                        client_id: "test-wallet",
+                        redirect_uri: "http://wallet.example.com/callback",
+                        code_challenge:
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        code_challenge_method: "S256",
+                        issuer_state: walletNonce,
+                        authorization_details: authorizationDetails,
+                    });
+            const otherType = await form(
+                JSON.stringify([{ type: "other" }]),
+            ).expect(400);
+            expect(otherType.body).toMatchObject({
+                error: "invalid_authorization_details",
+            });
+            const formParResponse = await form(
+                JSON.stringify([
+                    ...details("pid-no-key"),
+                    ...details("pid-no-key"),
+                ]),
+            ).expect(201);
+            const stored = await app
+                .get<ChainedAsSessionRepository>(CHAINED_AS_SESSION_REPOSITORY)
+                .findForTenant(
+                    "haip",
+                    formParResponse.body.request_uri.replace(
+                        "urn:ietf:params:oauth:request_uri:",
+                        "",
+                    ),
+                    ChainedAsSessionStatus.PENDING_AUTHORIZE,
+                );
+            expect(stored?.authorizationDetails).toEqual([
+                {
+                    ...details("pid-no-key")[0],
+                    credential_identifiers: ["pid-no-key"],
+                },
+            ]);
+
+            // A refused request leaves its DPoP proof unused.
+            const key = await holderKey();
+            const proof = await dpopProof(key, `${publicUrl}${path}/par`);
+            await par({
+                issuer_state: walletNonce,
+                authorization_details: details("does-not-exist"),
+            })
+                .set("DPoP", proof)
+                .expect(400);
+            await par({ issuer_state: "no-such-offer" })
+                .set("DPoP", proof)
+                .expect(400);
+            await par({ issuer_state: walletNonce })
+                .set("DPoP", proof)
+                .expect(201);
+        }
+
+        // A disabled configuration is refused like an unknown one.
+        const setDisabled = (disabled: boolean) =>
+            request(app.getHttpServer())
+                .patch("/issuer/credentials/pid-no-key")
+                .trustLocalhost()
+                .set("Authorization", `Bearer ${authToken}`)
+                .send({ disabled })
+                .expect(200);
+        await setDisabled(true);
+        try {
+            for (const path of [
+                "/issuers/haip/chained-as",
+                "/issuers/haip/authorization-servers/vp-as",
+            ]) {
+                const disabled = await request(app.getHttpServer())
+                    .post(`${path}/par`)
+                    .trustLocalhost()
+                    .send({
+                        response_type: "code",
+                        client_id: "test-wallet",
+                        redirect_uri: "http://wallet.example.com/callback",
+                        code_challenge:
+                            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                        code_challenge_method: "S256",
+                        authorization_details: details("pid-no-key"),
+                    })
+                    .expect(400);
+                expect(disabled.body).toMatchObject({
+                    error: "invalid_authorization_details",
+                    error_description:
+                        "Unknown credential configuration: pid-no-key",
+                });
+            }
+        } finally {
+            await setDisabled(false);
+        }
     });
 
     test("token endpoint supports refresh_token grant in Chained AS flow", async () => {
@@ -1080,6 +1299,77 @@ describe("Issuance - Chained AS Flow", () => {
                     keyChain.activePublicKey.kid,
             ),
         ).toContain(kid);
+    });
+
+    test("a form-encoded authorization_details reaches the token response with credential_identifiers", async () => {
+        setupUpstreamOidcMocks();
+        mockUpstreamTokenResponse({ sub: "form-user" });
+        await configureChainedAs();
+
+        const parResponse = await request(app.getHttpServer())
+            .post("/issuers/haip/chained-as/par")
+            .trustLocalhost()
+            .type("form")
+            .send({
+                response_type: "code",
+                client_id: "test-wallet",
+                redirect_uri: "http://wallet.example.com/callback",
+                code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                code_challenge_method: "S256",
+                authorization_details: JSON.stringify([
+                    {
+                        type: "openid_credential",
+                        credential_configuration_id: "pid-no-key",
+                    },
+                ]),
+            })
+            .expect(201);
+        const authorizeResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/authorize")
+            .query({
+                client_id: "test-wallet",
+                request_uri: parResponse.body.request_uri,
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const callbackResponse = await request(app.getHttpServer())
+            .get("/issuers/haip/chained-as/callback")
+            .query({
+                code: "upstream-auth-code",
+                state: new URL(
+                    authorizeResponse.headers.location,
+                ).searchParams.get("state")!,
+            })
+            .trustLocalhost()
+            .redirects(0)
+            .expect(302);
+        const tokenResponse = await request(app.getHttpServer())
+            .post("/issuers/haip/chained-as/token")
+            .trustLocalhost()
+            .send({
+                grant_type: "authorization_code",
+                code: new URL(
+                    callbackResponse.headers.location,
+                ).searchParams.get("code"),
+                redirect_uri: "http://wallet.example.com/callback",
+                code_verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            })
+            .expect(200);
+
+        // OID4VCI 1.0 Section 6.2: required once the request used
+        // authorization_details, with the identifiers for Section 8.2.
+        const granted = [
+            {
+                type: "openid_credential",
+                credential_configuration_id: "pid-no-key",
+                credential_identifiers: ["pid-no-key"],
+            },
+        ];
+        expect(tokenResponse.body.authorization_details).toEqual(granted);
+        expect(
+            decodeJwt(tokenResponse.body.access_token).authorization_details,
+        ).toEqual(granted);
     });
 
     test("an offer's issuer_state links the token to the offer session, its session ID does not", async () => {

@@ -47,9 +47,11 @@ import {
     type DpopProofReplayRegistry,
 } from "../../ports/dpop-proof-replay-registry.js";
 import {
-    InvalidIssuerState,
-    ResolveIssuerState,
-} from "../application/resolve-issuer-state.js";
+    UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+    type UnknownCredentialConfigurations,
+} from "../../ports/unknown-credential-configurations.js";
+import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
+import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import { OAuthError } from "../domain/oauth-error.js";
 import {
@@ -157,6 +159,8 @@ export class ChainedAsService {
         private readonly dpopProofs: DpopProofReplayRegistry,
         @Inject(SECRET_FIELD_VALUES)
         private readonly secrets: SecretFieldValues,
+        @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
+        private readonly unknownConfigurations: UnknownCredentialConfigurations,
         @Optional() private readonly metricService?: MetricService,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
@@ -412,16 +416,6 @@ export class ChainedAsService {
             request.code_challenge_method,
         );
 
-        // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
-        const dpopJkt = await verifyChainedAsDpopProof(
-            this.dpopVerification(tenantId),
-            "par",
-            dpopJwt,
-        );
-        if (config.requireDPoP && !dpopJkt) {
-            throw new BadRequestException("DPoP is required");
-        }
-
         // Verify wallet attestation if provided or required
         const chainedAsUrl = this.getChainedAsBaseUrl(tenantId);
         const walletAttestationPolicy = resolveWalletAttestationPolicy(
@@ -446,20 +440,35 @@ export class ChainedAsService {
         });
 
         // The offer's session ID correlates the authorization with the offer.
-        let issuerState: string;
-        if (request.issuer_state) {
-            try {
-                issuerState = await new ResolveIssuerState(
-                    this.sessionStore,
-                ).execute(tenantId, request.issuer_state);
-            } catch (error) {
-                if (error instanceof InvalidIssuerState)
-                    throw new BadRequestException(error.message);
-                throw error;
-            }
-        } else {
-            // Generate a new issuer_state if not provided
-            issuerState = v4();
+        // The token covers the configurations named here, so one the wallet
+        // may not get is refused now. Checked before the DPoP proof, whose
+        // verification records its jti: a refused request leaves it unused.
+        let checked: Awaited<
+            ReturnType<typeof checkedPushedAuthorizationOffer>
+        >;
+        try {
+            checked = await checkedPushedAuthorizationOffer(
+                this.sessionStore,
+                this.unknownConfigurations,
+                tenantId,
+                request,
+            );
+        } catch (error) {
+            if (error instanceof InvalidIssuerState)
+                throw new BadRequestException(error.message);
+            throw toOAuthHttpError(error, this.logger);
+        }
+        // A wallet-initiated request gets an issuer_state of its own.
+        const issuerState = checked.offerId ?? v4();
+
+        // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
+        const dpopJkt = await verifyChainedAsDpopProof(
+            this.dpopVerification(tenantId),
+            "par",
+            dpopJwt,
+        );
+        if (config.requireDPoP && !dpopJkt) {
+            throw new BadRequestException("DPoP is required");
         }
 
         // Create the session
@@ -479,7 +488,7 @@ export class ChainedAsService {
             codeChallengeMethod: request.code_challenge_method,
             walletState: request.state,
             scope: request.scope,
-            authorizationDetails: request.authorization_details,
+            authorizationDetails: checked.authorizationDetails,
             dpopJkt,
             expiresAt,
         });

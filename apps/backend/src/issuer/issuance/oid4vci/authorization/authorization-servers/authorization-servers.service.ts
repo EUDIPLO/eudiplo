@@ -38,9 +38,11 @@ import {
     type DpopProofReplayRegistry,
 } from "../../ports/dpop-proof-replay-registry.js";
 import {
-    InvalidIssuerState,
-    ResolveIssuerState,
-} from "../application/resolve-issuer-state.js";
+    UNKNOWN_CREDENTIAL_CONFIGURATIONS,
+    type UnknownCredentialConfigurations,
+} from "../../ports/unknown-credential-configurations.js";
+import { checkedPushedAuthorizationOffer } from "../application/requested-credential-configurations.js";
+import { InvalidIssuerState } from "../application/resolve-issuer-state.js";
 import { verifyClientAttestation } from "../domain/client-attestation.js";
 import {
     hashAuthorizationCode,
@@ -129,6 +131,8 @@ export class AuthorizationServersService {
         private readonly cryptoService: CryptoService,
         @Inject(DPOP_PROOF_REPLAY_REGISTRY)
         private readonly dpopProofs: DpopProofReplayRegistry,
+        @Inject(UNKNOWN_CREDENTIAL_CONFIGURATIONS)
+        private readonly unknownConfigurations: UnknownCredentialConfigurations,
         @Inject(EVENT_RECORDER)
         private readonly events: EventRecorder = NO_EVENTS,
     ) {}
@@ -300,16 +304,6 @@ export class AuthorizationServersService {
             request.code_challenge_method,
         );
 
-        // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
-        const dpopJkt = await verifyChainedAsDpopProof(
-            this.dpopVerification(tenantId, authorizationServerId),
-            "par",
-            dpopJwt,
-        );
-        if (config.requireDPoP && !dpopJkt) {
-            throw new BadRequestException("DPoP is required");
-        }
-
         const walletAttestationPolicy = resolveWalletAttestationPolicy(
             issuanceConfig,
             config,
@@ -335,19 +329,35 @@ export class AuthorizationServersService {
         });
 
         // The offer's session ID correlates the authorization with the offer.
-        let issuerState: string;
-        if (request.issuer_state) {
-            try {
-                issuerState = await new ResolveIssuerState(
-                    this.sessionStore,
-                ).execute(tenantId, request.issuer_state);
-            } catch (error) {
-                if (error instanceof InvalidIssuerState)
-                    throw new BadRequestException(error.message);
-                throw error;
-            }
-        } else {
-            issuerState = v4();
+        // The token covers the configurations named here, so one the wallet
+        // may not get is refused now. Checked before the DPoP proof, whose
+        // verification records its jti: a refused request leaves it unused.
+        let checked: Awaited<
+            ReturnType<typeof checkedPushedAuthorizationOffer>
+        >;
+        try {
+            checked = await checkedPushedAuthorizationOffer(
+                this.sessionStore,
+                this.unknownConfigurations,
+                tenantId,
+                request,
+            );
+        } catch (error) {
+            if (error instanceof InvalidIssuerState)
+                throw new BadRequestException(error.message);
+            throw toOAuthHttpError(error, this.logger);
+        }
+        // A wallet-initiated request gets an issuer_state of its own.
+        const issuerState = checked.offerId ?? v4();
+
+        // RFC 9449 Section 10: a valid DPoP proof binds the code to its key.
+        const dpopJkt = await verifyChainedAsDpopProof(
+            this.dpopVerification(tenantId, authorizationServerId),
+            "par",
+            dpopJwt,
+        );
+        if (config.requireDPoP && !dpopJkt) {
+            throw new BadRequestException("DPoP is required");
         }
 
         const sessionId = v4();
@@ -366,7 +376,7 @@ export class AuthorizationServersService {
             codeChallengeMethod: request.code_challenge_method,
             walletState: request.state,
             scope: request.scope,
-            authorizationDetails: request.authorization_details,
+            authorizationDetails: checked.authorizationDetails,
             dpopJkt,
             expiresAt,
             vpPresentationConfigId: config.presentationConfigId,
