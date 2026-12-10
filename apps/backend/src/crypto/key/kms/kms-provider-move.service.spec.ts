@@ -78,6 +78,9 @@ function setup({
         exclusive: vi.fn((_tenant: string, task: () => Promise<unknown>) =>
             task(),
         ),
+        singleKeyProviderTaken: vi.fn(
+            async (): Promise<string | undefined> => undefined,
+        ),
     };
     const service = new KmsProviderMoveService(
         dataSource as any,
@@ -162,6 +165,25 @@ describe("KmsProviderMoveService", () => {
         await expect(
             service.move("globex", "hsm", "hsm-shared"),
         ).rejects.toBeInstanceOf(BadRequestException);
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(rows[0].kmsProvider).toBe("hsm");
+    });
+
+    it("refuses a target with one key that another tenant still has key chains on", async () => {
+        const { service, rows, dataSource, ownership } = setup();
+        ownership.singleKeyProviderTaken.mockResolvedValue(
+            "KMS provider 'hsm-globex' has one key for all of its key chains",
+        );
+
+        await expect(
+            service.move("globex", "hsm", "hsm-globex"),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        expect(ownership.singleKeyProviderTaken).toHaveBeenCalledWith(
+            "globex",
+            { providerId: "hsm-globex", type: "pkcs11" },
+            null,
+        );
         expect(dataSource.transaction).not.toHaveBeenCalled();
         expect(rows[0].kmsProvider).toBe("hsm");
     });

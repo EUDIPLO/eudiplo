@@ -80,6 +80,14 @@ export class KmsProviderMoveService {
                 own,
             );
             if (refusal) throw new BadRequestException(refusal);
+            // Assigned to this tenant alone now, but key chains of a tenant
+            // it was assigned to before may still be on it.
+            const taken = await this.ownership.singleKeyProviderTaken(
+                tenantId,
+                { providerId: to, type: source.type },
+                null,
+            );
+            if (taken) throw new BadRequestException(taken);
 
             const keyChains = await this.dataSource.transaction(
                 async (manager) => {

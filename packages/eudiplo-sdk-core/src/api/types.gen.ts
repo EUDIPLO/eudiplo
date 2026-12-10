@@ -9761,6 +9761,13 @@ export type KeyChainControllerCreateData = {
     url: '/api/key-chain';
 };
 
+export type KeyChainControllerCreateErrors = {
+    /**
+     * The KMS provider has one key for all of its key chains (`csc`) and a key chain of another tenant already uses it.
+     */
+    409: unknown;
+};
+
 export type KeyChainControllerCreateResponses = {
     /**
      * Key chain created successfully

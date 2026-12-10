@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { escapeConfigPlaceholders } from "@eudiplo/config-format/config-values.js";
 import {
     BadRequestException,
+    ConflictException,
     ForbiddenException,
     Injectable,
     InternalServerErrorException,
@@ -77,6 +78,7 @@ import type {
     KmsKeyRef,
     KmsSigningAlg,
 } from "./kms/kms-adapter.js";
+import { KmsKeyOwnershipService } from "./kms/kms-key-ownership.service.js";
 import { KmsProviderRegistry } from "./kms/kms-provider.registry.js";
 import { KeyUsageType } from "./types/key-usage-type.js";
 
@@ -125,6 +127,7 @@ export class KeyChainService {
         private readonly signingService: KeyChainSigningService,
         private readonly importService: KeyChainImportService,
         private readonly references: KeyChainReferences,
+        private readonly kmsKeyOwnership: KmsKeyOwnershipService,
     ) {}
 
     /** Return registered KMS providers (delegated to the registry). */
@@ -214,10 +217,19 @@ export class KeyChainService {
             now.getTime() + certValidityDays * 24 * 60 * 60 * 1000,
         );
 
-        const adapter = await this.kmsRegistry.resolve(
-            dto.kmsProvider,
+        const { adapter, tenantFile } =
+            await this.kmsRegistry.resolveWithTenantFile(
+                dto.kmsProvider,
+                tenantId,
+            );
+        // Before the provider is asked for a key: it would be the key of
+        // another tenant.
+        const taken = await this.kmsKeyOwnership.singleKeyProviderTaken(
             tenantId,
+            adapter,
+            tenantFile,
         );
+        if (taken) throw new ConflictException(taken);
         const alg = this.algForNewKeyChain(adapter, dto.alg);
 
         let keyChain: Partial<KeyChainEntity>;
@@ -269,6 +281,22 @@ export class KeyChainService {
             }
         } else {
             await this.keyChainRepository.save(entity);
+        }
+        // Another tenant that asked at the same time saw no key chain of
+        // this tenant either. Each then withdraws its own, so that none
+        // signs with a key another tenant holds.
+        const takenMeanwhile =
+            await this.kmsKeyOwnership.singleKeyProviderTaken(
+                tenantId,
+                adapter,
+                tenantFile,
+            );
+        if (takenMeanwhile) {
+            // The row only: the key at the provider is the other tenant's
+            // too. `id` is new here, since a tenant that has key chains on
+            // the provider keeps every other tenant out.
+            await this.keyChainRepository.delete({ tenantId, id });
+            throw new ConflictException(takenMeanwhile);
         }
 
         this.logger.log(

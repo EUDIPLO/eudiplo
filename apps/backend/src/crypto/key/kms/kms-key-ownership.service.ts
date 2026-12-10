@@ -6,12 +6,13 @@ import {
     OnApplicationBootstrap,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository } from "typeorm";
+import { In, Not, Repository } from "typeorm";
 import { KeyChainEntity } from "../entities/key-chain.entity.js";
 import type { KmsConfig } from "../schemas/kms-config.schema.js";
 import { KmsConfigService } from "./kms-config.service.js";
 import {
     kmsProviderAssignedOnlyTo,
+    kmsProviderHoldsOneKey,
     kmsProviderNotAssignedMessage,
     tenantOwnsKmsProvider,
 } from "./kms-tenant-restrictions.js";
@@ -47,6 +48,97 @@ export class KmsKeyOwnershipService implements OnApplicationBootstrap {
 
     async onApplicationBootstrap(): Promise<void> {
         await this.reportUnassignedKeyChains();
+        await this.reportSharedSingleKeyProviders();
+    }
+
+    /**
+     * Why the tenant may not create a key chain on this provider, or
+     * undefined. A provider with one key for all its key chains ({@link
+     * kmsProviderHoldsOneKey}) hands that key to every tenant that creates a
+     * key chain on it: the second tenant would sign with the first one's
+     * key, and could attach the first one's certificate to it. So on a
+     * provider tenants share, a tenant gets a key chain only while no other
+     * tenant has one there. Only a provider the tenant alone can act as
+     * (tenantOwnsKmsProvider) is its own matter. One of its configuration
+     * that acts with a placeholder or a secret reference is not: with a
+     * server and a credential ID of its choice it could record another
+     * tenant's credential, and its key chains fall to the provider of the
+     * global `kms.json` with that ID once it is removed.
+     *
+     * Callers ask again once the key chain is stored: two tenants that ask
+     * at the same time both see no other.
+     *
+     * @param tenantFile the tenant's own configuration the adapter was
+     * resolved with
+     */
+    async singleKeyProviderTaken(
+        tenantId: string,
+        adapter: { providerId: string; type: string },
+        tenantFile: TenantKmsFile,
+    ): Promise<string | undefined> {
+        if (!kmsProviderHoldsOneKey(adapter.type)) return undefined;
+        if (tenantOwnsKmsProvider(tenantFile, adapter.providerId)) {
+            return undefined;
+        }
+        const others = await this.tenantsSharing(adapter.providerId, tenantId);
+        if (others.length === 0) return undefined;
+        // Names no tenant: who else uses the instance is not the caller's
+        // to learn.
+        return `KMS provider '${adapter.providerId}' has one key for all of its key chains, and a key chain of another tenant already uses it: a key chain of this tenant would sign with the same key. A provider of this kind serves one tenant. The operator adds a provider with a credential of its own for this tenant to the global kms.json.`;
+    }
+
+    /**
+     * Log every provider of the global `kms.json` with one key for all its
+     * key chains on which more than one tenant has key chains, as stored
+     * before {@link singleKeyProviderTaken} refused the second tenant. Those
+     * tenants sign with the same key; nothing is changed.
+     */
+    async reportSharedSingleKeyProviders(): Promise<void> {
+        for (const provider of this.kmsConfigService.getGlobalConfig()
+            .providers) {
+            if (!kmsProviderHoldsOneKey(provider.type)) continue;
+            const tenants = await this.tenantsSharing(provider.id);
+            if (tenants.length > 1) {
+                this.logger.warn(
+                    `KMS provider '${provider.id}' (${provider.type}) has one key for all of its key chains, and the tenants ${tenants.map((id) => `'${id}'`).join(", ")} have key chains on it: they sign with the same key, and each can attach another's certificate to it. Give every tenant a provider with a credential of its own and create its key chains again there.`,
+                );
+            }
+        }
+    }
+
+    /**
+     * The tenants with key chains on a shared provider of this ID, without
+     * `except` and without tenants for which the ID is a provider only they
+     * can act as. This errs on the side of refusing: a tenant whose provider
+     * of that ID acts with a placeholder or a reference counts, although it
+     * may reach another service.
+     */
+    private async tenantsSharing(
+        providerId: string,
+        except?: string,
+    ): Promise<string[]> {
+        const keyChains = await this.keyChains.find({
+            where: {
+                kmsProvider: providerId,
+                ...(except === undefined ? {} : { tenantId: Not(except) }),
+            },
+            select: { tenantId: true },
+            order: { tenantId: "ASC" },
+        });
+        const sharing: string[] = [];
+        for (const tenantId of new Set(
+            keyChains.map((keyChain) => keyChain.tenantId),
+        )) {
+            if (
+                !tenantOwnsKmsProvider(
+                    await this.storedFile(tenantId),
+                    providerId,
+                )
+            ) {
+                sharing.push(tenantId);
+            }
+        }
+        return sharing;
     }
 
     /**

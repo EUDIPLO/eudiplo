@@ -371,6 +371,11 @@ export class KeyChainController {
         description: "Key chain created successfully",
         type: KeyChainIdResponseDto,
     })
+    @ApiResponse({
+        status: 409,
+        description:
+            "The KMS provider has one key for all of its key chains (`csc`) and a key chain of another tenant already uses it.",
+    })
     async create(
         @Token() token: TokenPayload,
         @Body() body: KeyChainCreateDto,
