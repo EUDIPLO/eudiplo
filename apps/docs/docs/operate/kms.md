@@ -846,7 +846,11 @@ On a shared provider, EUDIPLO keeps a tenant to its own keys:
   names the tenant chose in its own provider would be looked up in a shared
   provider with the same `id`: a global one its own provider hid, or one you
   add later. `db` providers are not concerned,
-  on either side.
+  on either side: a key chain whose key is held in the database names no key
+  of a provider. If its provider `id` later belongs to a provider that holds
+  keys outside the database, the key chain signs nothing, cannot be rotated
+  (`409`) and deleting it deletes no key there. The `kid` of its key is never
+  looked up in that provider.
 - **EUDIPLO chooses the names of imported keys.** A private key that a
   request imports into a shared provider, with `POST /api/key-chain/import`
   or as a `private-jwk` key source of a bundle, is stored under the name

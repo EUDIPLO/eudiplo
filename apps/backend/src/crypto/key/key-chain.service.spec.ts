@@ -1035,11 +1035,22 @@ describe("KeyChainService.deleteUnreferenced", () => {
     function serviceWith(found: KeyChainReference[], entity?: KeyChainEntity) {
         const service = Object.create(KeyChainService.prototype) as any;
         service.keyChainRepository = {
-            findOne: vi.fn().mockResolvedValue(entity ?? keyChain({})),
+            findOne: vi.fn().mockResolvedValue(
+                entity ??
+                    keyChain({
+                        kmsProvider: "vault",
+                        externalKeyId: "key-active",
+                    }),
+            ),
             delete: vi.fn().mockResolvedValue(undefined),
         };
         const deleteKey = vi.fn();
-        const adapter = { capabilities: { canDelete: true }, deleteKey };
+        const adapter = {
+            providerId: "vault",
+            type: "vault",
+            capabilities: { canDelete: true },
+            deleteKey,
+        };
         service.kmsRegistry = {
             resolve: () => adapter,
             resolveForKeyChain: () => adapter,
@@ -1073,6 +1084,38 @@ describe("KeyChainService.deleteUnreferenced", () => {
             id: "key",
         });
         expect(deleteKey).toHaveBeenCalled();
+        expect(repository.delete).toHaveBeenCalledWith({
+            tenantId: "tenant",
+            id: "key",
+        });
+    });
+
+    it("deletes the key the key chain recorded at its provider", async () => {
+        const { service, deleteKey } = serviceWith([]);
+
+        await service.deleteUnreferenced("tenant", "key");
+
+        expect(deleteKey).toHaveBeenCalledWith(
+            expect.objectContaining({ externalKeyId: "key-active" }),
+        );
+    });
+
+    it("deletes no provider key for a key chain that holds its key in the database", async () => {
+        // Its `kid` was chosen by the caller and could name another
+        // tenant's key at a provider the tenants share.
+        const { service, repository, deleteKey } = serviceWith(
+            [],
+            keyChain({
+                kmsProvider: "vault",
+                activeJwk: { ...privateJwk, kid: "key-of-another-tenant" },
+            }),
+        );
+
+        await service.deleteUnreferenced("tenant", "key");
+
+        expect(deleteKey).not.toHaveBeenCalled();
+        // An expected state, not a failed deletion.
+        expect((service as any).logger.warn).not.toHaveBeenCalled();
         expect(repository.delete).toHaveBeenCalledWith({
             tenantId: "tenant",
             id: "key",
