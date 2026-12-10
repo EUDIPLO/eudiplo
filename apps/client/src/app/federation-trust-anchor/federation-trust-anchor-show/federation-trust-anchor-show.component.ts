@@ -29,6 +29,7 @@ import {
 import { FederationTrustAnchorReferences } from '../federation-trust-anchor-references';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** The members of a pinned key the page lists; the full key is in the JWK set below. */
 interface PinnedKey {
@@ -53,6 +54,7 @@ interface PinnedKey {
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './federation-trust-anchor-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

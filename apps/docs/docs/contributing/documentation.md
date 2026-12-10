@@ -19,7 +19,7 @@ pnpm --filter @eudiplo/docs start              # live reload on http://127.0.0.1
 | `pnpm --filter @eudiplo/docs build` | Runs `prebuild`, then a production build. Broken links and anchors fail the build. |
 | `pnpm --filter @eudiplo/docs serve` | Serves the last build on port 3003 |
 | `pnpm --filter @eudiplo/docs lint` | markdownlint (`apps/docs/.markdownlint.json`); `lint:fix` fixes what it can |
-| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema, roles and adopters generator tests and the Wallet QA results model tests |
+| `pnpm --filter @eudiplo/docs test` | Sidebar orphan check, the schema, roles and adopters generator tests, the docs page and anchor tests and the Wallet QA results model tests |
 | `pnpm --filter @eudiplo/docs typecheck:scripts` | Type-checks the generator scripts |
 
 The search widget reads `ALGOLIA_APP_ID`, `ALGOLIA_SEARCH_API_KEY`, `ALGOLIA_INDEX_NAME` and `DOCSEARCH_AGENT_ID`; local builds work without them.
@@ -57,7 +57,7 @@ Rules for every page:
 - **Short.** Lead with the task; at most three sentences of introduction; aim for under 250 lines and split a page that serves two tasks. No marketing, no textbook material, no "future work" or TODOs.
 - Use mermaid only where a flow really needs it, and give every code block a language (markdownlint MD040).
 - Every published page must be listed in `apps/docs/sidebars.ts`. Files and folders starting with `_` are not published; use them for partials and generated content.
-- When you move or delete a page, add a client redirect in `docusaurus.config.ts` and point existing redirects at the final target (no chains).
+- When you move or delete a page, add a client redirect in `docusaurus.config.ts` and point existing redirects at the final target (no chains). The Web Client links to pages and headings by their path (`DOCS_PAGES` in `apps/client/src/app/docs/docs-pages.ts` and a few links in its templates) and does not follow redirects: when you move a page or reword a heading it links to, update the client link too.
 
 ## Generated content
 
@@ -82,7 +82,8 @@ Generate other references that can be derived from code too, instead of writing 
 CI runs on every pull request:
 
 - `pnpm --filter @eudiplo/docs lint` (markdownlint) in the Lint job,
-- `pnpm --filter @eudiplo/docs test`, `typecheck:scripts` and `build` in the Build Documentation job.
+- `pnpm --filter @eudiplo/docs test`, `typecheck:scripts` and `build` in the Build Documentation job,
+- `pnpm --filter @eudiplo/client check:docs-links` in the Build Client job, which fails when a page or heading that the Web Client links to no longer exists.
 
 The build is configured with `onBrokenLinks: 'throw'` and `onBrokenAnchors: 'throw'`, so a link to a missing page or heading fails it. The sidebar orphan check (`scripts/check-sidebar-orphans.ts`) fails when a page is missing from `sidebars.ts` or the sidebar references a page that does not exist.
 

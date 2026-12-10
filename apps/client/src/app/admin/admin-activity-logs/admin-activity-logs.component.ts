@@ -52,6 +52,7 @@ import {
   titleCase,
 } from './activity-log-labels';
 import { type ActivityLogQuery, ActivityLogService } from './activity-log.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** Entries of one day, newest first. */
 interface DayGroup {
@@ -162,6 +163,7 @@ function endsAfterStart(control: AbstractControl): ValidationErrors | null {
     MatTooltipModule,
     MatSnackBarModule,
     MatPaginatorModule,
+    DocsLinkComponent,
   ],
   templateUrl: './admin-activity-logs.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

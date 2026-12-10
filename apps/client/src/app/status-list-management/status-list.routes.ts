@@ -1,4 +1,5 @@
 import type { Routes } from '@angular/router';
+import { DOCS_PAGES } from '../docs/docs-pages';
 import { unsavedChangesGuard } from '../guards/unsaved-changes.guard';
 import { ISSUANCE_WRITE_ROLES, requireRole } from '../services/resource-roles';
 
@@ -20,6 +21,7 @@ export const statusListRoutes: Routes = [
   },
   {
     path: 'publication',
+    data: { docs: DOCS_PAGES.statusListPublication },
     loadComponent: () =>
       import('../status-list-config/status-list-publication/status-list-publication.component').then(
         (m) => m.StatusListPublicationComponent

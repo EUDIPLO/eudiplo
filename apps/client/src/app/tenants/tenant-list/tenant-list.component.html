@@ -4,16 +4,19 @@
       <h1>Tenants</h1>
       <p>Each tenant has its own configuration, keys, clients and sessions.</p>
     </div>
-    <!-- The cookbook and its E2E test name this button by its tooltip. -->
-    <button
-      matButton="filled"
-      [routerLink]="['create']"
-      matTooltip="Create New Tenant"
-      aria-label="Create tenant"
-    >
-      <mat-icon>add</mat-icon>
-      Create tenant
-    </button>
+    <div class="header-actions">
+      <!-- The cookbook and its E2E test name this button by its tooltip. -->
+      <button
+        matButton="filled"
+        [routerLink]="['create']"
+        matTooltip="Create New Tenant"
+        aria-label="Create tenant"
+      >
+        <mat-icon>add</mat-icon>
+        Create tenant
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

@@ -8,17 +8,20 @@
         verification configs trust a federation only through a trust anchor registered here.
       </p>
     </div>
-    <!-- The list tests name this button by its tooltip and accessible name. -->
-    <button
-      matButton="filled"
-      [appRequiresRole]="writeRoles"
-      [routerLink]="['create']"
-      matTooltip="Register a trust anchor"
-      aria-label="Register a trust anchor"
-    >
-      <mat-icon>add</mat-icon>
-      Register a trust anchor
-    </button>
+    <div class="header-actions">
+      <!-- The list tests name this button by its tooltip and accessible name. -->
+      <button
+        matButton="filled"
+        [appRequiresRole]="writeRoles"
+        [routerLink]="['create']"
+        matTooltip="Register a trust anchor"
+        aria-label="Register a trust anchor"
+      >
+        <mat-icon>add</mat-icon>
+        Register a trust anchor
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

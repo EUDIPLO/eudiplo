@@ -68,47 +68,46 @@
           <span>Created {{ formatDate(session.createdAt) }}</span>
         </p>
       </div>
-      @if (grafanaEnabled || canCancel() || canRecreateOffer()) {
-        <div class="hero-actions">
-          @if (canRecreateOffer()) {
-            <button matButton="tonal" (click)="recreateOffer()" [matTooltip]="recreateTooltip()">
-              <mat-icon>replay</mat-icon>
-              {{ isIssuanceSession() ? 'Recreate Offer' : 'Recreate Request' }}
-            </button>
-          }
-          @if (canCancel()) {
-            <button
-              matButton="outlined"
-              class="danger"
-              (click)="cancelSession()"
-              [disabled]="cancelling"
-              disabledInteractive
-              [matTooltip]="cancelTooltip"
-            >
-              <mat-icon>cancel</mat-icon>
-              {{ isIssuanceSession() ? 'Cancel Offer' : 'Cancel Request' }}
-            </button>
-          }
-          @if (grafanaEnabled) {
-            <button
-              matButton
-              (click)="openGrafanaLogs()"
-              matTooltip="View related logs in Grafana Loki"
-            >
-              <mat-icon>description</mat-icon>
-              Logs
-            </button>
-            <button
-              matButton
-              (click)="openGrafanaTraces()"
-              matTooltip="View related traces in Grafana Tempo"
-            >
-              <mat-icon>timeline</mat-icon>
-              Traces
-            </button>
-          }
-        </div>
-      }
+      <div class="hero-actions">
+        @if (canRecreateOffer()) {
+          <button matButton="tonal" (click)="recreateOffer()" [matTooltip]="recreateTooltip()">
+            <mat-icon>replay</mat-icon>
+            {{ isIssuanceSession() ? 'Recreate Offer' : 'Recreate Request' }}
+          </button>
+        }
+        @if (canCancel()) {
+          <button
+            matButton="outlined"
+            class="danger"
+            (click)="cancelSession()"
+            [disabled]="cancelling"
+            disabledInteractive
+            [matTooltip]="cancelTooltip"
+          >
+            <mat-icon>cancel</mat-icon>
+            {{ isIssuanceSession() ? 'Cancel Offer' : 'Cancel Request' }}
+          </button>
+        }
+        @if (grafanaEnabled) {
+          <button
+            matButton
+            (click)="openGrafanaLogs()"
+            matTooltip="View related logs in Grafana Loki"
+          >
+            <mat-icon>description</mat-icon>
+            Logs
+          </button>
+          <button
+            matButton
+            (click)="openGrafanaTraces()"
+            matTooltip="View related traces in Grafana Tempo"
+          >
+            <mat-icon>timeline</mat-icon>
+            Traces
+          </button>
+        }
+        <app-docs-link compact />
+      </div>
     </mat-card>
 
     <!-- How the session ended; announced when polling picks up the change -->

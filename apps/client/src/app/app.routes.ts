@@ -3,6 +3,7 @@ import { unsavedChangesGuard } from './guards/unsaved-changes.guard';
 import { AuthGuard } from './guards/auth.guard';
 import { getRole, TENANT_ADMIN_ROLES } from './services/jwt.service';
 import { RoleGuard } from './guards/roles.guard';
+import { DOCS_PAGES } from './docs/docs-pages';
 
 // Feature route imports
 import {
@@ -42,12 +43,14 @@ export const routes: Routes = [
   },
   {
     path: 'dashboard',
+    data: { docs: DOCS_PAGES.overview },
     loadComponent: () =>
       import('./dashboard/dashboard.component').then((m) => m.DashboardComponent),
     canActivate: [AuthGuard],
   },
   {
     path: 'settings/connection',
+    data: { docs: DOCS_PAGES.connection },
     loadComponent: () =>
       import('./settings/connection-settings/connection-settings.component').then(
         (m) => m.ConnectionSettingsComponent
@@ -62,7 +65,7 @@ export const routes: Routes = [
       ),
     canDeactivate: [unsavedChangesGuard],
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: TENANT_ADMIN_ROLES },
+    data: { docs: DOCS_PAGES.configurationAsCode, role: TENANT_ADMIN_ROLES },
   },
   { path: '', redirectTo: '/dashboard', pathMatch: 'full' },
   // Pages of the removed sandbox registrar integration; old bookmarks land on the dashboard.
@@ -74,19 +77,19 @@ export const routes: Routes = [
   {
     path: 'clients',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: getRole('clients:manage') },
+    data: { docs: DOCS_PAGES.apiClients, role: getRole('clients:manage') },
     children: clientRoutes,
   },
   {
     path: 'users',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: getRole('users:manage') },
+    data: { docs: DOCS_PAGES.users, role: getRole('users:manage') },
     children: userRoutes,
   },
   {
     path: 'tenants',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: getRole('tenants:manage') },
+    data: { docs: DOCS_PAGES.tenants, role: getRole('tenants:manage') },
     children: tenantRoutes,
   },
 
@@ -94,7 +97,7 @@ export const routes: Routes = [
     // Every secrets endpoint needs secrets:manage, so the forms need no role of their own.
     path: 'secrets',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: SECRET_ROLES },
+    data: { docs: DOCS_PAGES.secrets, role: SECRET_ROLES },
     children: secretRoutes,
   },
 
@@ -102,7 +105,7 @@ export const routes: Routes = [
   {
     path: 'admin/activity-logs',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: getRole('audit:read') },
+    data: { docs: DOCS_PAGES.activityLogs, role: getRole('audit:read') },
     loadComponent: () =>
       import('./admin/admin-activity-logs/admin-activity-logs.component').then(
         (m) => m.AdminActivityLogsComponent
@@ -117,13 +120,13 @@ export const routes: Routes = [
       {
         path: 'issuance',
         canActivate: [RoleGuard],
-        data: { role: getRole('issuance:offer') },
+        data: { docs: DOCS_PAGES.issuanceOffers, role: getRole('issuance:offer') },
         children: issuanceOfferRoutes,
       },
       {
         path: 'presentation',
         canActivate: [RoleGuard],
-        data: { role: getRole('presentation:request') },
+        data: { docs: DOCS_PAGES.presentationRequests, role: getRole('presentation:request') },
         children: presentationOfferRoutes,
       },
     ],
@@ -134,37 +137,37 @@ export const routes: Routes = [
     // Pending deferred issuance: approvers decide, integrations that complete it read
     path: 'deferred-issuance',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ['issuance:approve', 'issuance:offer'] },
+    data: { docs: DOCS_PAGES.deferredIssuance, role: ['issuance:approve', 'issuance:offer'] },
     children: deferredIssuanceRoutes,
   },
   {
     path: 'issuance-config',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.issuanceConfiguration, role: ISSUANCE_READ_ROLES },
     children: issuanceConfigRoutes,
   },
   {
     path: 'credential-config',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.credentialConfiguration, role: ISSUANCE_READ_ROLES },
     children: credentialConfigRoutes,
   },
   {
     path: 'issuance-policies',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.issuancePolicies, role: ISSUANCE_READ_ROLES },
     children: issuancePolicyRoutes,
   },
   {
     path: 'attribute-providers',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.attributeProviders, role: ISSUANCE_READ_ROLES },
     children: attributeProviderRoutes,
   },
   {
     path: 'webhook-endpoints',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: SHARED_READ_ROLES },
+    data: { docs: DOCS_PAGES.webhooks, role: SHARED_READ_ROLES },
     children: webhookEndpointRoutes,
   },
 
@@ -172,13 +175,13 @@ export const routes: Routes = [
   {
     path: 'keys',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: KEY_CHAIN_ROLES },
+    data: { docs: DOCS_PAGES.keys, role: KEY_CHAIN_ROLES },
     children: keyManagementRoutes,
   },
   {
     path: 'kms',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: KEY_CHAIN_ROLES },
+    data: { docs: DOCS_PAGES.kms, role: KEY_CHAIN_ROLES },
     loadComponent: () =>
       import('./key-management/key-management-providers/key-management-providers.component').then(
         (m) => m.KeyManagementProvidersComponent
@@ -189,13 +192,13 @@ export const routes: Routes = [
   {
     path: 'status-lists',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.statusLists, role: ISSUANCE_READ_ROLES },
     children: statusListRoutes,
   },
   {
     path: 'status-list-config',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: ISSUANCE_READ_ROLES },
+    data: { docs: DOCS_PAGES.statusLists, role: ISSUANCE_READ_ROLES },
     loadComponent: () =>
       import('./status-list-config/status-list-config.component').then(
         (m) => m.StatusListConfigComponent
@@ -206,6 +209,7 @@ export const routes: Routes = [
   // Session management routes
   {
     path: 'session-management',
+    data: { docs: DOCS_PAGES.sessions },
     canActivate: [AuthGuard],
     children: sessionManagementRoutes,
   },
@@ -214,7 +218,7 @@ export const routes: Routes = [
   {
     path: 'presentation-config',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: PRESENTATION_READ_ROLES },
+    data: { docs: DOCS_PAGES.verificationConfigs, role: PRESENTATION_READ_ROLES },
     children: presentationConfigRoutes,
   },
 
@@ -222,7 +226,7 @@ export const routes: Routes = [
   {
     path: 'oidc-clients',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: PRESENTATION_READ_ROLES },
+    data: { docs: DOCS_PAGES.oidcClients, role: PRESENTATION_READ_ROLES },
     children: oidcClientRoutes,
   },
 
@@ -230,7 +234,7 @@ export const routes: Routes = [
   {
     path: 'trust-list',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: SHARED_READ_ROLES },
+    data: { docs: DOCS_PAGES.trustLists, role: SHARED_READ_ROLES },
     children: trustListRoutes,
   },
 
@@ -238,7 +242,7 @@ export const routes: Routes = [
   {
     path: 'federation-trust-anchor',
     canActivate: [AuthGuard, RoleGuard],
-    data: { role: SHARED_READ_ROLES },
+    data: { docs: DOCS_PAGES.federation, role: SHARED_READ_ROLES },
     children: federationTrustAnchorRoutes,
   },
 

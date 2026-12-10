@@ -53,6 +53,7 @@ import {
   ISSUER_TRUST_LABELS,
   issuerTrust,
 } from '../dcql-query-editor/simple-dcql';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-presentation-show',
@@ -72,6 +73,7 @@ import {
     RoleLockDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './presentation-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

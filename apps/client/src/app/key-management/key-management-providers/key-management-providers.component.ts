@@ -32,6 +32,7 @@ import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { SECRET_ROLES } from '../../secrets/secret.service';
 import { secretFieldLabel } from '../../secrets/secret-form';
 import { kmsSecretRefs, type KmsNamedSecret } from '../kms-named-secrets';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 interface ProviderHealthItem {
   providerId: string;
@@ -71,6 +72,7 @@ interface ProviderRow {
     RouterModule,
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './key-management-providers.component.html',
   styleUrl: './key-management-providers.component.scss',

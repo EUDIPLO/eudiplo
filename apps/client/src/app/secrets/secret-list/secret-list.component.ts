@@ -24,6 +24,7 @@ import {
   type Secret,
 } from '../secret-form';
 import { SECRET_ROLES, SecretService } from '../secret.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-secret-list',
@@ -40,6 +41,7 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
     FormsModule,
     RouterModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './secret-list.component.html',
   styleUrl: './secret-list.component.scss',

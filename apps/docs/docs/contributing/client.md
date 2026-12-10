@@ -75,6 +75,8 @@ apps/client/src/
 
 Features follow a list / show / create pattern (`*-list/`, `*-show/`, `*-create/`) with routes in a `*.routes.ts` file and a feature service that wraps the SDK calls. Forms use Reactive Forms.
 
+Every page links to the documentation page that explains it. The route names that page with `data: { docs: DOCS_PAGES.… }` (`src/app/docs/docs-pages.ts`), usually on the feature's top-level route in `app.routes.ts`, and child routes inherit it or name another one. The page header shows it with `<app-docs-link />` as its last action (on a detail page `<app-docs-link compact />`, before Delete or the More actions menu, so those stay last), and **Help for this page** in the toolbar's help menu opens the same page. `docs-routes.spec.ts` fails for a route whose page names no documentation page (it checks the route data, not the template, so add the button yourself), and `pnpm --filter @eudiplo/client check:docs-links` fails in CI when a linked docs page or heading no longer exists, so rename a docs page or heading together with its entry in `DOCS_PAGES`. A route that spreads `...requireRole(…)` gets its `data` from that helper: a later `data: { docs }` on the same route replaces the role, so name the page on the parent route instead.
+
 ## Tests
 
 **Unit tests** use Vitest through the `@angular/build:unit-test` builder (`angular.json`: runner `vitest`, `isolate: true`, setup file `src/test-setup.ts`). Spec files sit next to the component as `*.spec.ts`. CI runs them in the Build Client job:

@@ -41,6 +41,7 @@ import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { RoleIncludesPipe } from '../../common/role-includes.pipe';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-tenant-create',
@@ -58,6 +59,7 @@ import { RoleIncludesPipe } from '../../common/role-includes.pipe';
     MatTooltipModule,
     MatDialogModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './tenant-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

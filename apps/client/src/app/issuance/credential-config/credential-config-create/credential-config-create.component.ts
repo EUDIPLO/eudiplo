@@ -103,6 +103,7 @@ import { jsonViewUnavailableReason } from '../../../common/json-view';
 import { formatLifetime } from '../../../utils/duration';
 import type { PageWithUnsavedChanges } from '../../../services/unsaved-changes.service';
 import { leavesOutWebhookEvent } from '../../../webhook-endpoint/webhook-events';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** The sources of the options of the form's selects. */
 type CredentialConfigSource =
@@ -141,6 +142,7 @@ type CredentialConfigSource =
     DragDropModule,
     LoadErrorComponent,
     ReturnToFormComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './credential-config-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

@@ -37,6 +37,7 @@ import {
   type SecretUse,
 } from '../secret-form';
 import { SECRET_ROLES, SecretService } from '../secret.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-secret-show',
@@ -52,6 +53,7 @@ import { SECRET_ROLES, SecretService } from '../secret.service';
     RouterModule,
     LoadErrorComponent,
     ConfigOwnershipNoticeComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './secret-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

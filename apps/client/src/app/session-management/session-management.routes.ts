@@ -1,4 +1,5 @@
 import type { Routes } from '@angular/router';
+import { DOCS_PAGES } from '../docs/docs-pages';
 import { unsavedChangesGuard } from '../guards/unsaved-changes.guard';
 import { RoleGuard } from '../guards/roles.guard';
 import { SHARED_READ_ROLES } from '../services/resource-roles';
@@ -17,7 +18,7 @@ export const sessionManagementRoutes: Routes = [
   {
     path: 'config',
     canActivate: [RoleGuard],
-    data: { role: SHARED_READ_ROLES },
+    data: { docs: DOCS_PAGES.sessionSettings, role: SHARED_READ_ROLES },
     loadComponent: () =>
       import('../session-config/session-config.component').then((m) => m.SessionConfigComponent),
     canDeactivate: [unsavedChangesGuard],

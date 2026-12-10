@@ -4,11 +4,12 @@
       <h1 #pageHeading tabindex="-1">Sessions</h1>
       <p>Offers to issue credentials and requests for presentations, and how wallets answered.</p>
     </div>
-    @if (canOfferIssuance || canRequestPresentation) {
-      <div class="header-actions">
+    <div class="header-actions">
+      @if (canOfferIssuance || canRequestPresentation) {
         <ng-container [ngTemplateOutlet]="createActions" />
-      </div>
-    }
+      }
+      <app-docs-link />
+    </div>
   </header>
 
   @if (hidesOpenSessions) {

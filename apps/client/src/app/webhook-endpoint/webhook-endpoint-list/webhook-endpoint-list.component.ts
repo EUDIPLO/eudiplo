@@ -27,6 +27,7 @@ import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-webhook-endpoint-list',
@@ -43,6 +44,7 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
     ConfigOwnershipDirective,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './webhook-endpoint-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

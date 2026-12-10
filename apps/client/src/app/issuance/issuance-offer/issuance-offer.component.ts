@@ -66,6 +66,7 @@ import {
   showFieldsToFix,
 } from '../../common/field-to-fix.util';
 import { JwtService } from '../../services/jwt.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /**
  * Custom validator to check that array has at least one element
@@ -102,6 +103,7 @@ function arrayNotEmpty(control: AbstractControl): ValidationErrors | null {
     MatRadioModule,
     MatStepperModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   providers: [
     {

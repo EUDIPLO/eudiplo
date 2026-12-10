@@ -50,6 +50,7 @@ import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { fieldErrorMessage, showIssuesAtFields } from '../../utils/form-errors';
 import { StatusListConfigService } from '../status-list-config.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** What the backend shows for a stored secret, and what keeps it when sent back. */
 const REDACTED = '<redacted>';
@@ -130,6 +131,7 @@ function keyPrefix(control: AbstractControl): ValidationErrors | null {
     ReadOnlyNoticeComponent,
     RoleLockDirective,
     ApiKeyValueFieldsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './status-list-publication.component.html',
   styleUrl: './status-list-publication.component.scss',

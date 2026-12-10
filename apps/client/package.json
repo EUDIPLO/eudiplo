@@ -12,6 +12,7 @@
     "watch": "ng build --watch --configuration development",
     "pretest": "pnpm --dir ../.. gen:api",
     "test": "ng test",
+    "check:docs-links": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-docs-links.mts",
     "api": "openapi-ts",
     "lint": "ng lint",
     "lint:fix": "ng lint --fix",

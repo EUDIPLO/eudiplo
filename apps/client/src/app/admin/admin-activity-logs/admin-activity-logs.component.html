@@ -10,16 +10,19 @@
         </p>
       }
     </div>
-    <button
-      matButton="outlined"
-      (click)="refresh()"
-      [disabled]="loading"
-      disabledInteractive
-      [matTooltip]="loading ? 'Loading the activity log…' : 'Load the newest entries'"
-    >
-      <mat-icon>refresh</mat-icon>
-      Refresh
-    </button>
+    <div class="header-actions">
+      <button
+        matButton="outlined"
+        (click)="refresh()"
+        [disabled]="loading"
+        disabledInteractive
+        [matTooltip]="loading ? 'Loading the activity log…' : 'Load the newest entries'"
+      >
+        <mat-icon>refresh</mat-icon>
+        Refresh
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (!loaded && loading) {

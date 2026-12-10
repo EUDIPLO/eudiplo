@@ -52,6 +52,7 @@ import {
   POLICY_OID_PATTERN,
 } from '../issuance-policy-rules';
 import { type IssuancePolicy, IssuancePolicyService } from '../issuance-policy.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** The sources of the options of the form's selects. */
 type PolicySource = 'presentationConfigs' | 'trustLists';
@@ -97,6 +98,7 @@ function canonical(value: unknown): string {
     ConfigOwnershipDirective,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './issuance-policy-edit.component.html',
   styleUrl: './issuance-policy-edit.component.scss',

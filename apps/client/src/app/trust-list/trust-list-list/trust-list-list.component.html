@@ -5,17 +5,20 @@
       <h2 #listHeading tabindex="-1" class="page-title">Trust lists</h2>
       <p>Signed lists of the issuers and wallet providers that verifiers and wallets trust.</p>
     </div>
-    <!-- The cookbook and its E2E test name this button by its tooltip. -->
-    <button
-      matButton="filled"
-      [appRequiresRole]="writeRoles"
-      [routerLink]="['create']"
-      matTooltip="Create new Trust List"
-      aria-label="Create new Trust List"
-    >
-      <mat-icon>add</mat-icon>
-      Create new Trust List
-    </button>
+    <div class="header-actions">
+      <!-- The cookbook and its E2E test name this button by its tooltip. -->
+      <button
+        matButton="filled"
+        [appRequiresRole]="writeRoles"
+        [routerLink]="['create']"
+        matTooltip="Create new Trust List"
+        aria-label="Create new Trust List"
+      >
+        <mat-icon>add</mat-icon>
+        Create new Trust List
+      </button>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

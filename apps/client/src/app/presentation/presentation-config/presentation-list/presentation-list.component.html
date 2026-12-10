@@ -4,10 +4,13 @@
       <h1 #listHeading tabindex="-1">Verification Configs</h1>
       <p>Reusable requests that say which credentials and claims a wallet presents.</p>
     </div>
-    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
-      <mat-icon>add</mat-icon>
-      Create config
-    </a>
+    <div class="header-actions">
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create config
+      </a>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loadError) {

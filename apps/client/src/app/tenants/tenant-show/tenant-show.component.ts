@@ -22,6 +22,7 @@ import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { confirmTenantDelete } from '../tenant-delete-confirmation';
 import { FrontendConfigService } from '../../services/frontend-config.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** One setting of the tenant; without a value of its own, the instance's default applies. */
 interface Setting {
@@ -51,6 +52,7 @@ interface SettingGroup {
     MatProgressSpinnerModule,
     MatSnackBarModule,
     MatTooltipModule,
+    DocsLinkComponent,
   ],
   templateUrl: './tenant-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

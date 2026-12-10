@@ -43,6 +43,7 @@ import { isConfigDocument, singleDocumentBundle } from './config-document-bundle
 import { LoadErrorComponent } from '../common/load-error.component';
 import { focusIfFocusWasLost } from '../common/focus-if-lost.util';
 import type { PageWithUnsavedChanges } from '../services/unsaved-changes.service';
+import { DocsLinkComponent } from '../docs/docs-link.component';
 
 /**
  * How one side of a field change reads in the plan: a value, a word naming what is not shown,
@@ -92,6 +93,7 @@ const resourceCount = (count: number) => `${count} ${count === 1 ? 'resource' : 
     MatSnackBarModule,
     MatTableModule,
     MatTooltipModule,
+    DocsLinkComponent,
   ],
   templateUrl: './config-portability.component.html',
   styleUrl: './config-portability.component.scss',

@@ -17,6 +17,7 @@ import {
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-federation-trust-anchor-list',
@@ -32,6 +33,7 @@ import { SHARED_WRITE_ROLES } from '../../services/resource-roles';
     ConfigOwnershipDirective,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './federation-trust-anchor-list.component.html',
   styleUrl: './federation-trust-anchor-list.component.scss',

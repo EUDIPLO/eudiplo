@@ -16,6 +16,7 @@ import { OidcClientService } from '../oidc-client.service';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { PRESENTATION_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-oidc-client-list',
@@ -31,6 +32,7 @@ import { PRESENTATION_WRITE_ROLES } from '../../services/resource-roles';
     FormsModule,
     RouterModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './oidc-client-list.component.html',
   styleUrl: './oidc-client-list.component.scss',

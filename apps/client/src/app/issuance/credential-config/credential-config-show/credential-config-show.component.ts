@@ -35,6 +35,7 @@ import { confirmAndDelete } from '../../../common/confirm-delete';
 import { RoleLockDirective } from '../../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
 import { CredentialConfigVersionsComponent } from '../credential-config-versions/credential-config-versions.component';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 interface ClaimFieldRow {
   key: string;
@@ -74,6 +75,7 @@ interface SchemaPathInfo {
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     CredentialConfigVersionsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './credential-config-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

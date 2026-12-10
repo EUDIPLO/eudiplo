@@ -24,6 +24,7 @@ import { LoadErrorComponent } from '../../common/load-error.component';
 import { getApiErrorMessage } from '../../utils/error-message';
 import { openErrorSnackBar } from '../../utils/error-snackbar';
 import { UserService } from '../user.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-user-show',
@@ -37,6 +38,7 @@ import { UserService } from '../user.service';
     MatTooltipModule,
     RoleLockNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './user-show.component.html',

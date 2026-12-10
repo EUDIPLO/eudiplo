@@ -8,15 +8,7 @@
       </div>
     </div>
     <div class="header-actions">
-      <a
-        matButton="outlined"
-        href="https://docs.eudiplo.dev/trust/keys-and-certificates"
-        target="_blank"
-        rel="noopener"
-      >
-        <mat-icon>open_in_new</mat-icon>
-        Documentation
-      </a>
+      <app-docs-link />
       @if (!createdForForm) {
         <button
           matIconButton

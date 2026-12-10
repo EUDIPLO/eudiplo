@@ -17,6 +17,7 @@ import { UnavailableCardComponent } from '../../common/unavailable-card.componen
 import { LoadErrorComponent } from '../../common/load-error.component';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { UserService } from '../user.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-user-list',
@@ -32,6 +33,7 @@ import { UserService } from '../user.service';
     MatTooltipModule,
     LoadErrorComponent,
     UnavailableCardComponent,
+    DocsLinkComponent,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './user-list.component.html',

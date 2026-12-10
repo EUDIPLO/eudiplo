@@ -16,6 +16,7 @@ import { ConfigOwnershipDirective } from '../../../config-portability/config-own
 import { ISSUANCE_WRITE_ROLES } from '../../../services/resource-roles';
 import { describeRules } from '../issuance-policy-rules';
 import { type IssuancePolicy, IssuancePolicyService } from '../issuance-policy.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-issuance-policy-list',
@@ -32,6 +33,7 @@ import { type IssuancePolicy, IssuancePolicyService } from '../issuance-policy.s
     ConfigOwnershipDirective,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './issuance-policy-list.component.html',
   styleUrl: './issuance-policy-list.component.scss',
