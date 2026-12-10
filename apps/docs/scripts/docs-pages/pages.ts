@@ -25,6 +25,21 @@ export function frontMatter(source: string, key: string): string | undefined {
 }
 
 /**
+ * The text of a heading without its inline HTML tags: everything from a `<` up to the next `>`
+ * goes. Only used to compute anchors, which keep letters, digits, `_` and `-` alone.
+ */
+function withoutTags(text: string): string {
+    let result = "";
+    let inTag = false;
+    for (const char of text) {
+        if (char === "<") inTag = true;
+        else if (char === ">") inTag = false;
+        else if (!inTag) result += char;
+    }
+    return result;
+}
+
+/**
  * The anchors Docusaurus gives the headings of a page: an explicit `{#id}`, or the heading text
  * slugged like github-slugger, with `-1`, `-2` for repeated headings. Skips code fences.
  */
@@ -41,11 +56,8 @@ export function headingIds(source: string): Set<string> {
             ids.add(explicit[1]);
             continue;
         }
-        const text = heading[1]
+        const text = withoutTags(heading[1])
             .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-            // Drop inline HTML tags, then any angle bracket left over.
-            .replace(/<[^<>]*>/g, "")
-            .replace(/[<>]/g, "")
             .replace(/[`*~]/g, "");
         const base = text
             .toLowerCase()
