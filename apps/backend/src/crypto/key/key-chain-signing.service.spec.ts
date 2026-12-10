@@ -2,6 +2,7 @@ import { NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { KeyChainEntity, KeyUsage } from "./entities/key-chain.entity.js";
 import { KeyChainSigningService } from "./key-chain-signing.service.js";
+import { KeyNotAtProviderError } from "./kms/external-key-reference.js";
 import { KeyUsageType } from "./types/key-usage-type.js";
 
 describe("KeyChainSigningService", () => {
@@ -79,5 +80,46 @@ describe("KeyChainSigningService", () => {
             Buffer.from(jwt.split(".")[0], "base64url").toString(),
         );
         expect(header.kid).toBe("token-chain");
+    });
+
+    it("does not sign with a provider key when the key chain holds its key in the database", async () => {
+        // Imported on a database provider with a name the caller chose; the
+        // provider ID now resolves to a provider other tenants use.
+        const keyChain = Object.assign(new KeyChainEntity(), {
+            id: "imported",
+            tenantId: "tenant",
+            usageType: KeyUsageType.Attestation,
+            usage: KeyUsage.Sign,
+            kmsProvider: "vault",
+            activeJwk: {
+                kty: "EC",
+                crv: "P-256",
+                x: "pmn8SKQKZ0t2zFlrUXzJaJwwQ0WnQxcSYoS_D6ZSGho",
+                y: "rMd9JTAovcOI_OvOXWCWZ1yVZieVYK2UgvB2IPuSk2o",
+                d: "rqv47L1jWkbFAGMCK8TORQ1FknBUYGY6OLU1dYHNDqU",
+                kid: "key-of-another-tenant",
+            },
+        });
+        const service = Object.create(KeyChainSigningService.prototype) as any;
+        service.keyChainRepository = { findOne: async () => keyChain };
+        const adapter = { providerId: "vault", type: "vault", sign: vi.fn() };
+        service.kmsRegistry = {
+            resolve: () => adapter,
+            resolveForKeyChain: () => adapter,
+        };
+
+        await expect(
+            service.signBytes(new Uint8Array([1]), "tenant", "imported"),
+        ).rejects.toThrow(KeyNotAtProviderError);
+        await expect(service.signer("tenant", "imported")).rejects.toThrow(
+            KeyNotAtProviderError,
+        );
+        await expect(
+            service.signJWT({}, {}, "tenant", "imported"),
+        ).rejects.toThrow(KeyNotAtProviderError);
+        await expect(
+            service.createCertificateSigningRequest("tenant", "imported"),
+        ).rejects.toThrow(KeyNotAtProviderError);
+        expect(adapter.sign).not.toHaveBeenCalled();
     });
 });

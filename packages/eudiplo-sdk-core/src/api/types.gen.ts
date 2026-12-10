@@ -9907,6 +9907,10 @@ export type KeyChainControllerCreateCsrErrors = {
      * Key chain not found
      */
     404: unknown;
+    /**
+     * The key of the key chain is held in the database, but its KMS provider holds keys outside the database. Nothing is signed and no key is created at the provider.
+     */
+    409: unknown;
 };
 
 export type KeyChainControllerCreateCsrResponses = {
@@ -9964,6 +9968,10 @@ export type KeyChainControllerRotateErrors = {
      * Key chain not found
      */
     404: unknown;
+    /**
+     * The key of the key chain is held in the database, but its KMS provider holds keys outside the database. Nothing is signed and no key is created at the provider.
+     */
+    409: unknown;
 };
 
 export type KeyChainControllerRotateResponses = {
