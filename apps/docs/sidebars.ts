@@ -39,7 +39,11 @@ const sidebars: SidebarsConfig = {
           type: 'category',
           label: 'Issue credentials',
           collapsed: false,
-          items: ['cookbooks/issue-after-login', 'cookbooks/revocable-credentials'],
+          items: [
+            'cookbooks/issue-after-login',
+            'cookbooks/revocable-credentials',
+            'cookbooks/mdoc-credentials',
+          ],
         },
         {
           type: 'category',

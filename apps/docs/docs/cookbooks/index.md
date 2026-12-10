@@ -26,6 +26,7 @@ Fill credentials from your own systems and keep control of them after issuance.
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------- | ---------- |
 | [Issue after login](issue-after-login.md)                    | The wallet user signs in at Keycloak; the credential carries claims from your attribute provider       | A Keycloak realm reachable over HTTPS, Node.js 22+                                | Issue and verify                   | 60 min     |
 | [Revocable credentials](revocable-credentials.md)            | You revoke or suspend one issued credential and the next presentation fails                            | `curl` and `jq`                                                                   | Issue and verify                   | 30 min     |
+| [Issue and verify an mDOC](mdoc-credentials.md)             | The membership credential issued as an ISO/IEC 18013-5 mDOC and verified with an `mso_mdoc` DCQL query | A wallet that supports mDOC                                                       | Issue and verify                   | 25 min     |
 
 ### Verify credentials
 
@@ -61,7 +62,10 @@ All recipes use these values. Keep them unchanged so each recipe can reuse what 
 | `urn:example:membership:1` | SD-JWT credential type (VCT), used for both issuance and verification |
 | `name`, `member_id`        | Claim paths                                                           |
 | `Max`, `M-001`             | Synthetic claim values                                                |
-| `membership-issuers`       | Trust list ID of the issuers that `membership-check` accepts          |
+| `membership-mdoc`          | Credential configuration ID of the mDOC (mDOC recipe)                 |
+| `org.example.membership.1` | mDOC document type and namespace (mDOC recipe)                        |
+| `membership-mdoc-check`    | Presentation configuration ID of the mDOC (mDOC recipe)               |
+| `membership-issuers`       | Trust list ID of the issuers that `membership-check` and `membership-mdoc-check` accept          |
 | `membership-check`         | Presentation configuration ID                                         |
 | `membership`               | Credential query ID inside the presentation request                   |
 | `cookbook`                 | CLI instance name of the local deployment                             |
