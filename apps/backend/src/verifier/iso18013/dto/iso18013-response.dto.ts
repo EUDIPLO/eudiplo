@@ -16,7 +16,7 @@ export const ISO18013_RESPONSE_DATA_MAX_LENGTH = 1_048_576;
  * `data` stays optional so the handler keeps its own answer for a body
  * without it; further members are dropped.
  */
-export const Iso18013ResponseSchema = z
+const Iso18013ResponseSchema = z
     .object({
         data: z
             .string()
