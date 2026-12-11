@@ -43,6 +43,130 @@ describe("checkRegistrationCertificate", () => {
         expect(result.payload?.exp).toBe(now + 10);
     });
 
+    it("accepts a request for fewer claims than the certificate authorizes", () => {
+        expect(
+            check(
+                certificate([["birth_date"], ["family_name"], ["given_name"]]),
+            ).problem,
+        ).toBeUndefined();
+    });
+
+    it("refuses a requested claim the certificate does not authorize, even next to authorized ones", () => {
+        const result = check(
+            certificate([["given_name"], ["birth_date"], ["nationality"]]),
+        );
+        expect(result.problem?.code).toBe("OVERASKING");
+        expect(result.problem?.unauthorizedCredentialIds).toEqual(["pid"]);
+    });
+
+    it("refuses a request whose format or meta differs from every authorized credential", () => {
+        const claims = [{ path: ["given_name"] }];
+        const query = (credential: object) => ({
+            credentials: [{ id: "pid", ...pid, claims, ...credential }],
+        });
+        const result = (credential: object) =>
+            checkRegistrationCertificate(
+                certificate([["given_name"], ["family_name"]]),
+                query(credential),
+                { allowOverasking: false, now },
+            ).problem?.code;
+        expect(result({})).toBeUndefined();
+        expect(result({ format: "mso_mdoc" })).toBe("OVERASKING");
+        expect(result({ meta: { vct_values: ["urn:other"] } })).toBe(
+            "OVERASKING",
+        );
+    });
+
+    it("needs one authorized credential to cover all claims of a credential query", () => {
+        const twoEntries = unsignedJwt({
+            credentials: [
+                { ...pid, claim: [{ path: ["given_name"] }] },
+                { ...pid, claim: [{ path: ["family_name"] }] },
+            ],
+        });
+        // Split across two entries: not covered.
+        expect(check(twoEntries).problem?.code).toBe("OVERASKING");
+        // Covered by the second entry alone.
+        const query = {
+            credentials: [
+                { id: "pid", ...pid, claims: [{ path: ["family_name"] }] },
+            ],
+        };
+        expect(
+            checkRegistrationCertificate(twoEntries, query, {
+                allowOverasking: false,
+                now,
+            }).problem,
+        ).toBeUndefined();
+    });
+
+    it("ignores query fields and claim IDs, values and intent_to_retain", () => {
+        const query = {
+            credentials: [
+                {
+                    id: "pid",
+                    ...pid,
+                    trusted_authorities: [{ type: "aki", values: ["abc"] }],
+                    claims: [
+                        {
+                            id: "a",
+                            path: ["given_name"],
+                            values: ["Erika"],
+                            intent_to_retain: true,
+                        },
+                    ],
+                },
+            ],
+        };
+        expect(
+            checkRegistrationCertificate(
+                certificate([["given_name"], ["family_name"]]),
+                query,
+                { allowOverasking: false, now },
+            ).problem,
+        ).toBeUndefined();
+    });
+
+    it("compares whole claim paths, not prefixes", () => {
+        const result = (authorized: string[][], requested: string[]) =>
+            checkRegistrationCertificate(
+                certificate(authorized),
+                {
+                    credentials: [
+                        { id: "pid", ...pid, claims: [{ path: requested }] },
+                    ],
+                },
+                { allowOverasking: false, now },
+            ).problem?.code;
+        expect(result([["address"]], ["address", "locality"])).toBe(
+            "OVERASKING",
+        );
+        expect(result([["address", "locality"]], ["address"])).toBe(
+            "OVERASKING",
+        );
+        expect(
+            result([["address", "locality"]], ["address", "locality"]),
+        ).toBeUndefined();
+    });
+
+    it("treats a DCQL credential without claims as requesting none", () => {
+        const { claims: _claims, ...withoutClaims } = dcqlQuery.credentials[0];
+        const result = (jwt: string) =>
+            checkRegistrationCertificate(
+                jwt,
+                { credentials: [withoutClaims] },
+                { allowOverasking: false, now },
+            ).problem;
+        // An empty claim list, no claim list, or authorized claims all cover it.
+        expect(result(certificate([]))).toBeUndefined();
+        expect(
+            result(unsignedJwt({ credentials: [{ ...pid }] })),
+        ).toBeUndefined();
+        expect(result(certificate([["given_name"]]))).toBeUndefined();
+        // A certificate without claims does not cover a request for claims.
+        expect(check(certificate([])).problem?.code).toBe("OVERASKING");
+    });
+
     it("refuses a value that is not a JWT", () => {
         expect(check("not-a-jwt").problem).toEqual({
             code: "INVALID_JWT",

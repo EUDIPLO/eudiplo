@@ -24,7 +24,8 @@ export type HubCredentialsMapping =
  * registration certificate it issues passes EUDIPLO's overasking check for
  * this DCQL query. The EUDI Hub writes `type` into the certificate as
  * `meta.vct_values: [type]` or `meta.doctype_value`, and the claim paths as
- * they are; the check compares format, meta and claim paths exactly. So each
+ * they are; the check compares format and meta exactly and needs every
+ * requested claim path among the authorized ones. So each
  * credential query needs exactly one `vct` or `docType` as its only meta,
  * and claims whose paths are strings only, as the EUDI Hub accepts no array
  * indexes or wildcards.
