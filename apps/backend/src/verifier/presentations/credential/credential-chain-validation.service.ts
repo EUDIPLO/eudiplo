@@ -295,11 +295,14 @@ export class CredentialChainValidationService {
         const revoked = results.find(({ result }) => result.revokedAt);
         if (revoked) {
             const { cert, result } = revoked;
+            const reasonSuffix = result.reason
+                ? `, reason=${result.reason}`
+                : "";
             return {
                 verified: false,
                 matchedEntity: null,
                 error: "certificate_revoked",
-                errorDetails: `Certificate revoked: subject="${cert.subject}", serialNumber=${cert.serialNumber}, revokedAt=${result.revokedAt!.toISOString()}${result.reason ? `, reason=${result.reason}` : ""}`,
+                errorDetails: `Certificate revoked: subject="${cert.subject}", serialNumber=${cert.serialNumber}, revokedAt=${result.revokedAt!.toISOString()}${reasonSuffix}`,
             };
         }
 

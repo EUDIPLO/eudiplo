@@ -349,22 +349,10 @@ export class CrlValidationService {
         }
 
         try {
-            // Parsed by @peculiar/x509: the URIs of every distribution point
+            // Parsed by @peculiar/x509: the URIs of every distribution point.
+            // No fallback here that could pick up a cRLIssuer URI.
             if (cdpExtension instanceof x509.CRLDistributionPointsExtension) {
-                for (const point of cdpExtension.distributionPoints) {
-                    for (const name of point.distributionPoint?.fullName ??
-                        []) {
-                        const uri = name.uniformResourceIdentifier;
-                        if (
-                            uri?.startsWith("http://") ||
-                            uri?.startsWith("https://")
-                        ) {
-                            urls.push(uri);
-                        }
-                    }
-                }
-                // Parsed: no fallback that could pick up a cRLIssuer URI
-                return urls;
+                return this.extractHttpUrlsFromParsedCdp(cdpExtension);
             }
 
             // The extension value is ASN.1 encoded
@@ -387,6 +375,25 @@ export class CrlValidationService {
             );
         }
 
+        return urls;
+    }
+
+    /**
+     * Collect the http(s) URIs of every distribution point of a CDP extension
+     * parsed by @peculiar/x509.
+     */
+    private extractHttpUrlsFromParsedCdp(
+        cdpExtension: x509.CRLDistributionPointsExtension,
+    ): string[] {
+        const urls: string[] = [];
+        for (const point of cdpExtension.distributionPoints) {
+            for (const name of point.distributionPoint?.fullName ?? []) {
+                const uri = name.uniformResourceIdentifier;
+                if (uri?.startsWith("http://") || uri?.startsWith("https://")) {
+                    urls.push(uri);
+                }
+            }
+        }
         return urls;
     }
 
