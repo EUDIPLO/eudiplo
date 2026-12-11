@@ -507,6 +507,31 @@ describe("MdocverifierService status list fetch", () => {
             );
         });
 
+        it("fails closed on the issuer chain's CRLs by default", async () => {
+            const service = verifier(policy(), loopbackIp);
+            const { vp, sessionTranscript } = await presentation(
+                statusListAt(`${loopbackIp}/status/1`),
+            );
+
+            await service.verify(
+                vp,
+                { protocol: "iso-18013-7", sessionTranscript },
+                {
+                    trustListSource: { lotes: [], tenantId: "tenant-a" },
+                    policy: {},
+                } as never,
+                [[namespace, "given_name"]],
+            );
+
+            expect(chainCheck(service)).toHaveBeenCalledWith(
+                expect.any(Array),
+                expect.anything(),
+                expect.objectContaining({
+                    revocation: { enabled: true, failClosed: true },
+                }),
+            );
+        });
+
         it("rejects an mDOC whose issuer certificate is revoked with certificate_revoked", async () => {
             const service = verifier(policy(), loopbackIp);
             chainCheck(service).mockResolvedValue({

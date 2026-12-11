@@ -21,6 +21,7 @@ import { StatusListVerifierService } from "../../../../trust/status-list-verifie
 import {
     ServiceTypeIdentifiers,
     type VerifierOptions,
+    type VerifyPolicy,
 } from "../../../../trust/types.js";
 import { X509ValidationService } from "../../../../trust/x509-validation.service.js";
 import { ResolverService } from "../../../resolver/resolver.service.js";
@@ -260,9 +261,13 @@ async function setupX509(
         logger as any,
     );
     const now = Math.floor(Date.now() / 1000);
+    /** `revocation: null` leaves the revocation policy unset. */
     const verify = async (
         claims: Record<string, unknown>,
-        revocation = { enabled: true, failClosed: true },
+        revocation: VerifyPolicy["revocation"] | null = {
+            enabled: true,
+            failClosed: true,
+        },
         disclosures: string[] = [],
     ) =>
         service.verify(
@@ -270,7 +275,10 @@ async function setupX509(
                 disclosures.map((d) => `${d}~`).join(""),
             {
                 trustListSource: { lotes: [], tenantId: "tenant-a" },
-                policy: { requireX5c: true, revocation },
+                policy: {
+                    requireX5c: true,
+                    ...(revocation ? { revocation } : {}),
+                },
             } as VerifierOptions,
         );
     return { verify, now, logger, chainValidation };
@@ -778,6 +786,22 @@ describe("SdjwtvcverifierService issuer certificate revocation", () => {
             ["AA"],
             expect.anything(),
             expect.objectContaining({ revocation: bestEffort }),
+        );
+    });
+
+    it("fails closed on the issuer chain's CRLs by default", async () => {
+        const { verify, now, chainValidation } = await setupX509(
+            ServiceTypeIdentifiers.EaaIssuance,
+        );
+
+        await verify({ exp: now + 60 }, null);
+
+        expect(chainValidation.validateChain).toHaveBeenCalledWith(
+            ["AA"],
+            expect.anything(),
+            expect.objectContaining({
+                revocation: { enabled: true, failClosed: true },
+            }),
         );
     });
 

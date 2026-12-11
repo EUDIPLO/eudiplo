@@ -2043,6 +2043,95 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
         });
         expect(getFollowingRedirects).not.toHaveBeenCalled();
     });
+    it("fetches no CRL for a chain that matches no trusted entity", async () => {
+        const untrusted = await rootCa("Untrusted Root CA");
+        const signer = await issuedBy(untrusted, "Untrusted Signer", {
+            crlUrl: CRL_URL,
+        });
+        const { service, getFollowingRedirects } = serviceListing(root, {});
+
+        await expect(
+            service.validateChain(
+                [b64(signer), b64(untrusted)],
+                LOTE_SOURCE,
+                strict,
+            ),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "no_trusted_entity_match",
+        });
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+
+    it("fetches no CRL for a path with an expired certificate", async () => {
+        const signer = await issuedBy(root, "Expired PID Signer", {
+            crlUrl: CRL_URL,
+            notAfter: new Date(Date.now() - 3_600_000),
+        });
+        const { service, getFollowingRedirects } = serviceListing(root, {});
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_expired",
+        });
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+
+    it("reports a revoked certificate before an unavailable CRL", async () => {
+        const intermediate = await issuedBy(root, "PID Intermediate CA", {
+            crlUrl: CRL_URL,
+            ca: true,
+        });
+        // The signing certificate's CRL cannot be fetched.
+        const signer = await issuedBy(intermediate, "PID Signer", {
+            crlUrl: INTERMEDIATE_CRL_URL,
+        });
+        const { service } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [intermediate]),
+        });
+
+        await expect(
+            service.validateChain(
+                [b64(signer), b64(intermediate)],
+                LOTE_SOURCE,
+                strict,
+            ),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_revoked",
+            errorDetails: expect.stringContaining(
+                'subject="CN=PID Intermediate CA"',
+            ),
+        });
+    });
+
+    it("leaves a certificate pinned as path end to the trust list", async () => {
+        // A pinned certificate is no CA, so a path that ends at it after
+        // other certificates breaks the path constraints; it is the only
+        // certificate of the path, and no CRL is fetched.
+        const pinned = await issuedBy(root, "Pinned PID Signer", {
+            crlUrl: CRL_URL,
+        });
+        const { service, getFollowingRedirects } = serviceListing(pinned, {
+            [CRL_URL]: await crlOf(root, [pinned]),
+        });
+
+        await expect(
+            service.validateChain([b64(pinned)], LOTE_SOURCE, {
+                ...strict,
+                pinnedCertMode: "pathEnd",
+            }),
+        ).resolves.toMatchObject({
+            verified: true,
+            matchedEntity: expect.objectContaining({
+                matchMode: "pathEnd-pinned",
+            }),
+        });
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+
     it.each([
         [
             "a delta CRL",
