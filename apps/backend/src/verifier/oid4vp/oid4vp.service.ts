@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
     BadRequestException,
     ConflictException,
@@ -88,6 +88,9 @@ import {
     ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED,
     VerifierMetadataService,
 } from "./verifier-metadata.service.js";
+
+/** Random bytes in the OID4VP request `nonce` (256 bits, base64url-encoded). */
+const VP_NONCE_BYTES = 32;
 
 @Injectable()
 export class Oid4vpService {
@@ -329,7 +332,9 @@ export class Oid4vpService {
                 session.requestId!,
             );
 
-            const nonce = randomUUID();
+            // A fresh, cryptographically random nonce per request. A UUID
+            // carries only 122 random bits, below the usual 128-bit minimum.
+            const nonce = randomBytes(VP_NONCE_BYTES).toString("base64url");
             await this.sessionStore.updateForTenant(
                 session.tenantId,
                 session.id,

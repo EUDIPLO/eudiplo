@@ -50,7 +50,7 @@ The request object is a JWT with `typ: oauth-authz-req+jwt`, signed with the alg
     "client_id": "x509_hash:<hash of the access certificate>",
     "response_uri": "https://eudiplo.example.com/presentations/<walletNonce>/oid4vp",
     "state": "<walletNonce>",
-    "nonce": "<random UUID>",
+    "nonce": "<256 random bits, base64url>",
     "dcql_query": { "credentials": [{ "id": "membership", "format": "dc+sd-jwt", "meta": { "vct_values": ["urn:example:membership:1"] } }] },
     "client_metadata": {
         "jwks": { "keys": ["<ephemeral ECDH-ES public key>"] },

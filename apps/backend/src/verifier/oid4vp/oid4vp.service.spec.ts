@@ -1466,6 +1466,31 @@ describe("OID4VP request object signing key", () => {
     const federationClientId =
         "openid_federation:https://verifier.example/issuers/tenant";
 
+    it("sends and stores a fresh 256-bit base64url nonce per request", async () => {
+        const { service, signJWT } = createService({});
+        const update = (
+            service as unknown as {
+                sessionStore: { updateForTenant: ReturnType<typeof vi.fn> };
+            }
+        ).sessionStore.updateForTenant;
+
+        await service.createAuthorizationRequest("session");
+        await service.createAuthorizationRequest("session");
+
+        const [first, second] = signJWT.mock.calls.map(
+            ([payload]) => payload.nonce as string,
+        );
+        expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(Buffer.from(first, "base64url")).toHaveLength(32);
+        expect(second).not.toBe(first);
+        expect(update).toHaveBeenCalledWith("tenant", "session", {
+            vp_nonce: first,
+        });
+        expect(update).toHaveBeenCalledWith("tenant", "session", {
+            vp_nonce: second,
+        });
+    });
+
     it("does not match the registration certificate of a federation request with an access certificate", async () => {
         const { service, forRequest } = createService(
             { clientId: federationClientId, accessKeyChainId: "access-a" },
