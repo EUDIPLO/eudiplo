@@ -11,6 +11,40 @@ const CRL_MAX_BYTES = 20 * 1024 * 1024;
 const CRL_MAX_REDIRECTS = 5;
 
 /**
+ * CRL distribution point URLs tried per certificate. The certificate names
+ * them, and a credential presented to the verifier can come from any CA on
+ * a trust list, so each URL tried costs a download of up to the fetch
+ * timeout that the presenter chooses.
+ */
+export const CRL_MAX_URLS_PER_CERTIFICATE = 3;
+
+/** deltaCRLIndicator (RFC 5280, section 5.2.4). */
+const DELTA_CRL_INDICATOR = "2.5.29.27";
+/** issuingDistributionPoint (RFC 5280, section 5.2.5). */
+const ISSUING_DISTRIBUTION_POINT = "2.5.29.28";
+
+/**
+ * Critical CRL extensions the service can process: their content is not
+ * needed to use the CRL as a complete CRL for every certificate of its
+ * issuer. Authority key identifier and CRL number (RFC 5280, sections
+ * 5.2.1 and 5.2.3) are non-critical in conforming CRLs.
+ */
+const PROCESSED_CRL_EXTENSIONS = new Set([
+    "2.5.29.35", // authorityKeyIdentifier
+    "2.5.29.20", // cRLNumber
+]);
+
+/**
+ * Critical CRL entry extensions the service can process: the reason code
+ * and the invalidity date (RFC 5280, sections 5.3.1 and 5.3.2). Not the
+ * certificate issuer of an indirect CRL (section 5.3.3).
+ */
+const PROCESSED_CRL_ENTRY_EXTENSIONS = new Set([
+    "2.5.29.21", // reasonCode
+    "2.5.29.24", // invalidityDate
+]);
+
+/**
  * Bounds of the caches. The service is shared by every tenant, and a tenant
  * chooses the CRL distribution points of the certificates it uploads, so
  * the caches must not grow with what a tenant asks for.
@@ -108,8 +142,10 @@ export interface CrlValidationResult {
  *
  * CRLs are usually served over plain HTTP, so a CRL counts only if its
  * issuer name matches the certificate's issuer and its signature verifies
- * with the issuing CA's key. A CRL that fails these checks is treated like
- * an unreachable one.
+ * with the issuing CA's key. Only complete CRLs count: not a delta CRL, a
+ * CRL with an issuing distribution point or one with a critical extension
+ * the service cannot process. A CRL that fails these checks is treated
+ * like an unreachable one.
  */
 @Injectable()
 export class CrlValidationService {
@@ -172,6 +208,8 @@ export class CrlValidationService {
      * inconclusive (`isValid: false` without `revokedAt`).
      *
      * A self-signed certificate is not checked: no CA could have revoked it.
+     * Of the certificate's CRL distribution points, the first
+     * {@link CRL_MAX_URLS_PER_CERTIFICATE} are tried in turn.
      *
      * @param certPem - PEM-encoded certificate to check
      * @param chainPems - PEM-encoded certificates that may include the issuing CA
@@ -239,8 +277,15 @@ export class CrlValidationService {
                 return noIssuerResult;
             }
 
+            if (crlUrls.length > CRL_MAX_URLS_PER_CERTIFICATE) {
+                this.logger.warn(
+                    `Certificate ${cert.subject} names ${crlUrls.length} CRL distribution points; trying the first ${CRL_MAX_URLS_PER_CERTIFICATE} only`,
+                );
+            }
+            const tried = crlUrls.slice(0, CRL_MAX_URLS_PER_CERTIFICATE);
+
             // Try each CRL URL until we get a successful check
-            for (const url of crlUrls) {
+            for (const url of tried) {
                 try {
                     const result = await this.checkAgainstCrl(
                         cert,
@@ -261,7 +306,7 @@ export class CrlValidationService {
             // All CRL URLs failed
             const failResult: CrlValidationResult = {
                 isValid: false,
-                error: `Failed to validate against any CRL: ${crlUrls.join(", ")}`,
+                error: `Failed to validate against any CRL: ${tried.join(", ")}`,
             };
             this.rememberResult(cacheKey, failResult);
             return failResult;
@@ -302,6 +347,23 @@ export class CrlValidationService {
         }
 
         try {
+            // Parsed by @peculiar/x509: the URIs of every distribution point
+            if (cdpExtension instanceof x509.CRLDistributionPointsExtension) {
+                for (const point of cdpExtension.distributionPoints) {
+                    for (const name of point.distributionPoint?.fullName ??
+                        []) {
+                        const uri = name.uniformResourceIdentifier;
+                        if (
+                            uri?.startsWith("http://") ||
+                            uri?.startsWith("https://")
+                        ) {
+                            urls.push(uri);
+                        }
+                    }
+                }
+                if (urls.length > 0) return urls;
+            }
+
             // The extension value is ASN.1 encoded
             // CRLDistributionPoints ::= SEQUENCE SIZE (1..MAX) OF DistributionPoint
             // We need to parse the raw value to extract URLs
@@ -471,6 +533,7 @@ export class CrlValidationService {
 
         const { crl, bytes } = await this.fetchShared(url);
         await this.verifyCrl(crl, cert, issuer);
+        this.assertCompleteCrl(crl, url);
         const stale = this.staleness(url, crl);
         // A stale CRL is used for this check only, never kept.
         if (stale) return { crl, fromCache: false, stale };
@@ -580,6 +643,49 @@ export class CrlValidationService {
             throw new Error(
                 `CRL signature does not verify with the key of ${issuer.subject}`,
             );
+        }
+    }
+
+    /**
+     * Throw unless `crl` can be used as a complete CRL for every certificate
+     * of its issuer. A delta CRL (deltaCRLIndicator) lists only the changes
+     * since a base CRL, and a CRL with an issuingDistributionPoint may cover
+     * only part of the issuer's certificates; a certificate either does not
+     * list is not shown to be unrevoked. RFC 5280, sections 5.2 and 5.3: a
+     * CRL with a critical CRL or CRL entry extension the application cannot
+     * process must not be used to determine the status of any certificate.
+     * Such a CRL is treated like one that does not verify, and is not cached.
+     */
+    private assertCompleteCrl(crl: x509.X509Crl, url: string): void {
+        for (const extension of crl.extensions) {
+            if (
+                extension.type === DELTA_CRL_INDICATOR ||
+                extension.type === ISSUING_DISTRIBUTION_POINT
+            ) {
+                throw new Error(
+                    `CRL at ${url} is a ${extension.type === DELTA_CRL_INDICATOR ? "delta CRL" : "CRL with an issuing distribution point"}, which is not supported`,
+                );
+            }
+            if (
+                extension.critical &&
+                !PROCESSED_CRL_EXTENSIONS.has(extension.type)
+            ) {
+                throw new Error(
+                    `CRL at ${url} has the critical extension ${extension.type}, which cannot be processed`,
+                );
+            }
+        }
+        for (const entry of crl.entries) {
+            const unprocessed = entry.extensions.find(
+                (extension) =>
+                    extension.critical &&
+                    !PROCESSED_CRL_ENTRY_EXTENSIONS.has(extension.type),
+            );
+            if (unprocessed) {
+                throw new Error(
+                    `CRL at ${url} has an entry with the critical extension ${unprocessed.type}, which cannot be processed`,
+                );
+            }
         }
     }
 

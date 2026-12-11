@@ -1,7 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { PinoLogger } from "nestjs-pino";
-import { CrlValidationService } from "../../../crypto/key/cert/crl-validation.service.js";
+import {
+    CrlValidationResult,
+    CrlValidationService,
+} from "../../../crypto/key/cert/crl-validation.service.js";
 import { CertificateChainTooLong } from "../../../shared/utils/certificate-chain-length.util.js";
 import { CertificatePathLimitExceeded } from "../../../shared/utils/certificate-path.util.js";
 import {
@@ -47,6 +50,15 @@ class TrustListUnavailableError extends Error {
         this.name = "TrustListUnavailableError";
     }
 }
+
+/**
+ * How long the CRL check of a presented issuer path may take in all. The
+ * issuer's CA chooses the CRL distribution points, and each download has
+ * its own timeout, so the response to the wallet waits at most this long.
+ * A certificate whose check has not finished by then counts as one whose
+ * CRL cannot be fetched.
+ */
+export const PATH_REVOCATION_DEADLINE_MS = 15_000;
 
 /**
  * Error-detail line naming the lists left out of the store as outdated, or as
@@ -235,7 +247,8 @@ export class CredentialChainValidationService {
      *
      * A revoked certificate rejects the credential in every mode. A CRL that
      * cannot be fetched, is outdated or does not verify rejects it only with
-     * `failClosed`, as an unavailable status list does.
+     * `failClosed`, as an unavailable status list does. So does a check that
+     * has not finished after {@link PATH_REVOCATION_DEADLINE_MS}.
      *
      * @returns the failure, or `undefined` if the credential passes
      */
@@ -245,15 +258,32 @@ export class CredentialChainValidationService {
         failClosed: boolean,
     ): Promise<ChainValidationResult | undefined> {
         const checked = matchMode === "leaf-pinned" ? [] : path.slice(0, -1);
-        const results = await Promise.all(
-            checked.map(async (cert, index) => ({
-                cert,
-                result: await this.crl.checkCertificateRevocation(
-                    cert.toString("base64"),
-                    [path[index + 1].toString("base64")],
-                ),
-            })),
-        );
+        if (checked.length === 0) {
+            return undefined;
+        }
+        const finished: Array<CrlValidationResult | undefined> = [];
+        let deadline: NodeJS.Timeout | undefined;
+        await Promise.race([
+            Promise.all(
+                checked.map(async (cert, index) => {
+                    finished[index] = await this.crl.checkCertificateRevocation(
+                        cert.toString("base64"),
+                        [path[index + 1].toString("base64")],
+                    );
+                }),
+            ),
+            new Promise<void>((resolve) => {
+                deadline = setTimeout(resolve, PATH_REVOCATION_DEADLINE_MS);
+            }),
+        ]);
+        clearTimeout(deadline);
+        const results = checked.map((cert, index) => ({
+            cert,
+            result: finished[index] ?? {
+                isValid: false,
+                error: `CRL check did not finish within ${PATH_REVOCATION_DEADLINE_MS / 1000} s`,
+            },
+        }));
 
         const revoked = results.find(({ result }) => result.revokedAt);
         if (revoked) {

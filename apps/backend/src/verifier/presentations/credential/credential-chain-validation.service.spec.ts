@@ -16,6 +16,7 @@ import { X509ValidationService } from "../../../trust/x509-validation.service.js
 import {
     ChainValidationPolicy,
     CredentialChainValidationService,
+    PATH_REVOCATION_DEADLINE_MS,
 } from "./credential-chain-validation.service.js";
 
 /** Never called: tests without `policy.revocation` check no CRL. */
@@ -1792,7 +1793,11 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
     async function issuedBy(
         issuer: Cert,
         name: string,
-        { crlUrl, ca = false }: { crlUrl?: string; ca?: boolean } = {},
+        {
+            crlUrl,
+            ca = false,
+            notAfter = new Date(Date.now() + 3_600_000),
+        }: { crlUrl?: string; ca?: boolean; notAfter?: Date } = {},
     ): Promise<Cert> {
         const keys = await generateKeys();
         const extensions: x509.Extension[] = [];
@@ -1808,8 +1813,8 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             serialNumber: String(serial++).padStart(2, "0"),
             subject: `CN=${name}`,
             issuer: issuer.cert.subject,
-            notBefore: new Date(Date.now() - 60_000),
-            notAfter: new Date(Date.now() + 3_600_000),
+            notBefore: new Date(Date.now() - 7_200_000),
+            notAfter,
             publicKey: keys.publicKey,
             signingKey: issuer.keys.privateKey,
             signingAlgorithm: algorithm,
@@ -1818,12 +1823,17 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
         return { cert, keys };
     }
 
-    /** A current CRL of `issuer` that revokes `revoked`. */
-    async function crlOf(issuer: Cert, revoked: Cert[] = []) {
+    /** A current CRL of `issuer` with `extensions` that revokes `revoked`. */
+    async function crlOf(
+        issuer: Cert,
+        revoked: Cert[] = [],
+        extensions: x509.Extension[] = [],
+    ) {
         const crl = await x509.X509CrlGenerator.create({
             issuer: issuer.cert.subject,
             thisUpdate: new Date(Date.now() - 1_000),
             nextUpdate: new Date(Date.now() + 3_600_000),
+            extensions,
             entries: revoked.map(({ cert }) => ({
                 serialNumber: cert.serialNumber,
                 revocationDate: new Date(Date.now() - 1_000),
@@ -2032,5 +2042,73 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             }),
         });
         expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+    it.each([
+        [
+            "a delta CRL",
+            new x509.Extension(
+                "2.5.29.27",
+                true,
+                new Uint8Array([0x02, 0x01, 0x01]),
+            ),
+        ],
+        [
+            "a CRL with an issuing distribution point",
+            new x509.Extension(
+                "2.5.29.28",
+                true,
+                new Uint8Array([0x30, 0x03, 0x81, 0x01, 0xff]),
+            ),
+        ],
+    ])("treats %s as unavailable", async (_, extension) => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+        // Neither CRL lists the signing certificate.
+        const { service } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [], [extension]),
+        });
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_revocation_unavailable",
+        });
+    });
+
+    describe(`deadline of ${PATH_REVOCATION_DEADLINE_MS / 1000} s`, () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("treats a CRL check that has not finished as unavailable", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const signer = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const { service, getFollowingRedirects } = serviceListing(root, {});
+            let fetching!: () => void;
+            const fetched = new Promise<void>((resolve) => {
+                fetching = resolve;
+            });
+            // A CRL host that never answers within the fetch timeout.
+            getFollowingRedirects.mockImplementation(() => {
+                fetching();
+                return new Promise(() => {});
+            });
+
+            const result = service.validateChain(
+                [b64(signer)],
+                LOTE_SOURCE,
+                strict,
+            );
+            await fetched;
+            await vi.advanceTimersByTimeAsync(PATH_REVOCATION_DEADLINE_MS);
+
+            await expect(result).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_revocation_unavailable",
+                errorDetails: expect.stringContaining("did not finish"),
+            });
+        });
     });
 });
