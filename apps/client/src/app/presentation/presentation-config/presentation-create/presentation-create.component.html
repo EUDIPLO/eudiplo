@@ -448,9 +448,10 @@
                       </mat-hint>
                     } @else {
                       <mat-hint>
-                        It must be valid and authorize every credential the DCQL query requests;
-                        otherwise saving fails. After you change the query, remove the JWT, save,
-                        and request a new certificate on the Security tab.
+                        It must be valid and authorize every credential and claim the DCQL query
+                        requests; it may authorize more. Otherwise saving fails: when a changed
+                        query asks for anything the certificate does not authorize, remove the JWT,
+                        save, and request a new certificate on the Security tab.
                       </mat-hint>
                     }
                   </mat-form-field>

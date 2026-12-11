@@ -8389,7 +8389,7 @@ export const PresentationConfigSchema = {
         },
         allowOverasking: {
             type: 'boolean',
-            description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.',
+            description: 'Attach a registration certificate (registration_cert.jwt) that does not authorize every credential and claim the DCQL query requests: the overasking check is skipped, the certificate\'s other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.',
             default: false
         },
         id: {
