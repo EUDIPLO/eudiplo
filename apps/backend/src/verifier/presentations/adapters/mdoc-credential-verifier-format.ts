@@ -28,7 +28,8 @@ const REASON_BY_FAILURE_TYPE: Record<VerificationFailureType, string> = {
     no_trust_chain_to_root: "no trust chain to a trusted root could be built",
     trust_chain_not_trusted:
         "certificate chain does not match any trusted entity",
-    trust_list_unavailable: "the configured trust list could not be loaded",
+    trust_list_unavailable:
+        "the configured trust list, a status list or a certificate revocation list could not be loaded",
     certificate_expired: "the issuer certificate is expired or not yet valid",
     certificate_revoked: "an issuer certificate has been revoked",
     x5c_missing: "credential does not include an x5c chain but it is required",

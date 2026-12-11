@@ -73,8 +73,10 @@ export function mapChainErrorToFailureType(
             return "certificate_expired";
         case "certificate_revoked":
             return "certificate_revoked";
-        // A CRL that cannot be fetched under a strict status check, as an
-        // unavailable status list.
+        // A CRL of the issuer's certificate path that cannot be fetched,
+        // used or verified, or not within the deadline, under a strict
+        // status check. Reported like an unavailable trust or status list:
+        // a verifier-side problem, not a fault of the credential.
         case "certificate_revocation_unavailable":
             return "trust_list_unavailable";
         default:
@@ -99,7 +101,7 @@ export function shortVerificationMessage(
         case "trust_chain_not_trusted":
             return "The credential issuer is not in the trusted list.";
         case "trust_list_unavailable":
-            return "The trusted list could not be loaded, so the credential could not be validated.";
+            return "The trusted list, a status list or a certificate revocation list could not be loaded, so the credential could not be validated.";
         case "certificate_expired":
             return "The credential issuer certificate is expired or not yet valid.";
         case "certificate_revoked":
