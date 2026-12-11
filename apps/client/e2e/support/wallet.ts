@@ -12,7 +12,7 @@ import {
   setGlobalConfig,
 } from '@openid4vc/oauth2';
 import { type Jwk, type JwsSignerJwk } from '@owf/jose';
-import { Openid4vciClient } from '@openid4vc/openid4vci';
+import { Openid4vciClient, Openid4vciRetrieveCredentialsError } from '@openid4vc/openid4vci';
 import { Openid4vpClient } from '@openid4vc/openid4vp';
 import { SdJwtVcInstance } from '@sd-jwt/sd-jwt-vc';
 import {
@@ -164,11 +164,24 @@ export async function acceptCredentialOffer(offerUri: string): Promise<HolderCre
   return { credential, claims, holderPrivateKey: privateKey };
 }
 
+/** The outcome of one poll of the deferred credential endpoint. */
+export type DeferredPoll =
+  | { status: 'pending' }
+  | { status: 'issued'; credential: string; claims: Record<string, unknown> }
+  | { status: 'denied'; error: string; description?: string };
+
+export interface DeferredIssuance {
+  /** The transaction ID the issuer answered the credential request with. */
+  transactionId: string;
+  /** Polls the deferred credential endpoint once, as a wallet does at its next interval. */
+  poll(): Promise<DeferredPoll>;
+}
+
 /**
  * Requests the credential of a pre-authorized offer whose issuance is deferred, for example
- * until it is approved, and returns the transaction ID the issuer answers with.
+ * until it is approved, and keeps the access token to poll for it.
  */
-export async function requestDeferredCredential(offerUri: string): Promise<string> {
+export async function startDeferredIssuance(offerUri: string): Promise<DeferredIssuance> {
   const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
   const signer: JwsSignerJwk = {
     method: 'jwk',
@@ -201,6 +214,7 @@ export async function requestDeferredCredential(offerUri: string): Promise<strin
     issuerMetadata,
     dpop: usesDpop ? { signer } : undefined,
   });
+  const accessToken = token.accessTokenResponse.access_token;
   const { c_nonce } = await client.requestNonce({ issuerMetadata });
   const { jwt } = await client.createCredentialRequestJwtProof({
     issuerMetadata,
@@ -209,17 +223,60 @@ export async function requestDeferredCredential(offerUri: string): Promise<strin
     credentialConfigurationId,
     nonce: c_nonce,
   });
-  const { credentialResponse } = await client.retrieveCredentials({
+  const { credentialResponse, dpop } = await client.retrieveCredentials({
     issuerMetadata,
-    accessToken: token.accessTokenResponse.access_token,
+    accessToken,
     credentialConfigurationId,
     proofs: { jwt: [jwt] },
     dpop: token.dpop,
   });
-  if (!credentialResponse.transaction_id) {
+  const transactionId = credentialResponse.transaction_id;
+  if (!transactionId) {
     throw new Error(`Expected a deferred response, got ${JSON.stringify(credentialResponse)}`);
   }
-  return credentialResponse.transaction_id;
+  // The issuer may send a new DPoP nonce with every response.
+  let dpopState = token.dpop && { ...token.dpop, ...dpop };
+
+  return {
+    transactionId,
+    async poll() {
+      try {
+        const result = await client.retrieveDeferredCredentials({
+          issuerMetadata,
+          accessToken,
+          transactionId,
+          dpop: dpopState,
+        });
+        dpopState = dpopState && { ...dpopState, ...result.dpop };
+        const [entry] = result.deferredCredentialResponse.credentials ?? [];
+        if (!entry) return { status: 'pending' };
+        const credential =
+          typeof entry === 'object' && 'credential' in entry ? entry.credential : entry;
+        if (typeof credential !== 'string') {
+          throw new Error(`Expected one SD-JWT VC, got ${JSON.stringify(entry)}`);
+        }
+        const claims = await new SdJwtVcInstance({ hasher: sha256 }).getClaims(credential);
+        return { status: 'issued', credential, claims: claims as Record<string, unknown> };
+      } catch (error) {
+        // The deferred request keeps its parsed error response in its own field.
+        const parsed =
+          error instanceof Openid4vciRetrieveCredentialsError
+            ? (
+                error.response as {
+                  deferredCredentialErrorResponseResult?: typeof error.response.credentialErrorResponseResult;
+                }
+              ).deferredCredentialErrorResponseResult
+            : undefined;
+        const errorResponse = parsed?.success ? parsed.data : undefined;
+        if (!errorResponse) throw error;
+        return {
+          status: 'denied',
+          error: errorResponse.error,
+          description: errorResponse.error_description,
+        };
+      }
+    },
+  };
 }
 
 /**

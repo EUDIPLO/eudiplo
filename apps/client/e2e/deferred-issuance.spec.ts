@@ -3,7 +3,7 @@ import { hasRootCredentials } from './support/e2e-config';
 import { createKeyChain } from './support/key-chains';
 import { loginWithClientCredentials } from './support/login';
 import { createTenant, type TestTenant, tenantRequest } from './support/tenants';
-import { requestDeferredCredential } from './support/wallet';
+import { startDeferredIssuance } from './support/wallet';
 
 // Deferred issuance with approval (#1748): a credential configuration with `approval` defers
 // every credential; an approver reviews the data on the Deferred Issuance screen and approves
@@ -24,7 +24,7 @@ async function deferredRequest(town: string, configId = 'membership'): Promise<s
   });
   expect(offer.ok, await offer.clone().text()).toBe(true);
   const { uri } = (await offer.json()) as { uri: string };
-  return requestDeferredCredential(uri);
+  return (await startDeferredIssuance(uri)).transactionId;
 }
 
 test.beforeAll(async () => {
