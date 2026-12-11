@@ -145,7 +145,7 @@ For other credentials, **Import from Issuer** fills in the types and claim paths
 
 On **3. Settings**:
 
-1. Keep **Lifetime of the request** at `300` seconds and **Status List Check Mode** at **Strict**. The cookbook credential has no status entry, so there is nothing to check yet.
+1. Keep **Lifetime of the request** at `300` seconds and **Status and revocation check mode** at **Strict**. The cookbook credential has no status entry, so there is nothing to check yet.
 2. Under **Request and verification options**, select `Membership verifier access` in **Access Key Chain (optional)**. Do not select the credential signing key.
 3. Leave the registration certificate empty unless your wallet requires one.
 4. Leave redirect URI, webhook and the other options empty.

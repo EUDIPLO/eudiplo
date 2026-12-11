@@ -253,7 +253,7 @@
                   </mat-form-field>
 
                   <mat-form-field>
-                    <mat-label>Status List Check Mode</mat-label>
+                    <mat-label>Status and revocation check mode</mat-label>
                     <mat-select formControlName="statusCheckMode">
                       <mat-select-trigger>{{ selectedStatusCheckModeLabel }}</mat-select-trigger>
                       @for (mode of statusCheckModeOptions; track mode.value) {
@@ -269,8 +269,8 @@
                     </mat-select>
                     <mat-icon matSuffix>rule</mat-icon>
                     <mat-hint>
-                      Controls revocation/status checks during presentation verification for both
-                      SD-JWT and mDOC credentials.
+                      Controls the status list and issuer certificate CRL checks during presentation
+                      verification for both SD-JWT and mDOC credentials.
                     </mat-hint>
                   </mat-form-field>
 

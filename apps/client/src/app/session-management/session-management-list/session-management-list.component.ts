@@ -102,6 +102,7 @@ type UpdatedFilter = '' | UpdatedWithin | 'custom';
 const KNOWN_FAILURE_CODES = [
   'access_denied',
   'certificate_expired',
+  'certificate_revoked',
   'credential_deleted',
   'credential_failure',
   'credential_revoked',

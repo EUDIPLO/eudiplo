@@ -155,17 +155,17 @@ export class PresentationCreateComponent implements OnInit, PageWithUnsavedChang
     {
       value: 'strict',
       label: 'Strict',
-      hint: 'Always check status list; fail verification when unavailable.',
+      hint: 'Check status lists and issuer certificate CRLs; fail verification when one is unavailable.',
     },
     {
       value: 'best_effort',
       label: 'Best effort',
-      hint: 'Try status list check, continue when temporarily unavailable.',
+      hint: 'Check status lists and issuer certificate CRLs; continue when one is unavailable. A revoked issuer certificate still fails.',
     },
     {
       value: 'disabled',
       label: 'Disabled',
-      hint: 'Do not perform status list checks.',
+      hint: 'Check neither status lists nor issuer certificate CRLs.',
     },
   ];
 

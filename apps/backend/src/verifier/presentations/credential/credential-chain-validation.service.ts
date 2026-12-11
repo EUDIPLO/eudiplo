@@ -1,6 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { PinoLogger } from "nestjs-pino";
+import {
+    CrlValidationResult,
+    CrlValidationService,
+} from "../../../crypto/key/cert/crl-validation.service.js";
 import { CertificateChainTooLong } from "../../../shared/utils/certificate-chain-length.util.js";
 import { CertificatePathLimitExceeded } from "../../../shared/utils/certificate-path.util.js";
 import {
@@ -46,6 +50,15 @@ class TrustListUnavailableError extends Error {
         this.name = "TrustListUnavailableError";
     }
 }
+
+/**
+ * How long the CRL check of a presented issuer path may take in all. The
+ * issuer's CA chooses the CRL distribution points, and each download has
+ * its own timeout, so the response to the wallet waits at most this long.
+ * A certificate whose check has not finished by then counts as one whose
+ * CRL cannot be fetched.
+ */
+export const PATH_REVOCATION_DEADLINE_MS = 15_000;
 
 /**
  * Error-detail line naming the lists left out of the store as outdated, or as
@@ -101,6 +114,13 @@ export interface ChainValidationPolicy {
     pinnedCertMode?: "leaf" | "pathEnd";
     /** Whether to verify status list (revocation) */
     verifyStatusList?: boolean;
+    /**
+     * Whether to check the certificates of the issuer's path against the
+     * CRLs their CRL distribution points name, and whether a CRL that
+     * cannot be fetched or verified rejects the credential. Unset: no CRL
+     * check. See {@link CredentialChainValidationService.validateChain}.
+     */
+    revocation?: { enabled: boolean; failClosed: boolean };
 }
 
 /**
@@ -165,6 +185,7 @@ export class CredentialChainValidationService {
         private readonly trustStore: TrustStoreService,
         private readonly x509v: X509ValidationService,
         private readonly logger: PinoLogger,
+        private readonly crl: CrlValidationService,
     ) {
         this.logger.setContext(CredentialChainValidationService.name);
     }
@@ -176,6 +197,10 @@ export class CredentialChainValidationService {
      * qualified QEAA service of a Trusted List, never, for example, the
      * `WalletSolution/Issuance` service of the same entity.
      *
+     * With `policy.revocation` enabled, the certificates of a matched path
+     * below the listed certificate are then checked against their CRLs
+     * ({@link pathRevocationFailure}).
+     *
      * @param x5c The x5c chain from the credential (base64 DER encoded)
      * @param trustListSource The trust list source configuration
      * @param policy Validation policy options
@@ -186,13 +211,123 @@ export class CredentialChainValidationService {
         trustListSource: TrustListSource | undefined,
         policy: ChainValidationPolicy = {},
     ): Promise<ChainValidationResult> {
-        return this.validateChainPreferring(
+        const result = await this.validateChainPreferring(
             x5c,
             trustListSource,
             policy,
             credentialIssuerServiceTypes,
             [],
         );
+        if (
+            !policy.revocation?.enabled ||
+            !result.verified ||
+            !result.path ||
+            !result.matchedEntity
+        ) {
+            return result;
+        }
+        return (
+            (await this.pathRevocationFailure(
+                result.path,
+                result.matchedEntity.matchMode,
+                policy.revocation.failClosed,
+            )) ?? result
+        );
+    }
+
+    /**
+     * Checks the certificates of a matched `path` below the certificate the
+     * trust list lists against the CRLs their CRL distribution points name
+     * (RFC 5280, section 6.3). The listed certificate is vouched for by the
+     * trust list, which drops it to revoke it; with `leaf-pinned` that is the
+     * signing certificate itself, and nothing is checked. A certificate
+     * without a CRL distribution point is not checked. Each CRL must be
+     * signed by the next certificate of the path, the one that issued the
+     * checked certificate ({@link CrlValidationService}).
+     *
+     * A revoked certificate rejects the credential in every mode. A CRL that
+     * cannot be fetched, is outdated or does not verify rejects it only with
+     * `failClosed`, as an unavailable status list does. So does a check that
+     * has not finished after {@link PATH_REVOCATION_DEADLINE_MS}.
+     *
+     * @returns the failure, or `undefined` if the credential passes
+     */
+    private async pathRevocationFailure(
+        path: x509.X509Certificate[],
+        matchMode: MatchedTrustedEntity["matchMode"],
+        failClosed: boolean,
+    ): Promise<ChainValidationResult | undefined> {
+        const checked = matchMode === "leaf-pinned" ? [] : path.slice(0, -1);
+        if (checked.length === 0) {
+            return undefined;
+        }
+        const finished: Array<CrlValidationResult | undefined> = [];
+        let deadline: NodeJS.Timeout | undefined;
+        try {
+            await Promise.race([
+                Promise.all(
+                    checked.map(async (cert, index) => {
+                        finished[index] =
+                            await this.crl.checkCertificateRevocation(
+                                cert.toString("base64"),
+                                [path[index + 1].toString("base64")],
+                            );
+                    }),
+                ),
+                new Promise<void>((resolve) => {
+                    deadline = setTimeout(
+                        resolve,
+                        PATH_REVOCATION_DEADLINE_MS,
+                    ).unref();
+                }),
+            ]);
+        } finally {
+            clearTimeout(deadline);
+        }
+        const results = checked.map((cert, index) => ({
+            cert,
+            result: finished[index] ?? {
+                isValid: false,
+                error: `CRL check did not finish within ${PATH_REVOCATION_DEADLINE_MS / 1000} s`,
+            },
+        }));
+
+        const revoked = results.find(({ result }) => result.revokedAt);
+        if (revoked) {
+            const { cert, result } = revoked;
+            const reasonSuffix = result.reason
+                ? `, reason=${result.reason}`
+                : "";
+            return {
+                verified: false,
+                matchedEntity: null,
+                error: "certificate_revoked",
+                errorDetails: `Certificate revoked: subject="${cert.subject}", serialNumber=${cert.serialNumber}, revokedAt=${result.revokedAt!.toISOString()}${reasonSuffix}`,
+            };
+        }
+
+        const unchecked = results.filter(({ result }) => !result.isValid);
+        if (unchecked.length === 0) {
+            return undefined;
+        }
+        const errorDetails = `Revocation of the issuer certificate path could not be checked: ${unchecked
+            .map(
+                ({ cert, result }) =>
+                    `subject="${cert.subject}": ${result.error ?? "no CRL could be checked"}`,
+            )
+            .join("; ")}`;
+        if (failClosed) {
+            return {
+                verified: false,
+                matchedEntity: null,
+                error: "certificate_revocation_unavailable",
+                errorDetails,
+            };
+        }
+        this.logger.warn(
+            `${errorDetails}; accepting the credential in best-effort mode`,
+        );
+        return undefined;
     }
 
     /**

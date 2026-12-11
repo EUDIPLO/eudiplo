@@ -13,6 +13,7 @@ import {
 } from "vitest";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 import {
+    CRL_MAX_URLS_PER_CERTIFICATE,
     type CrlCacheLimits,
     CrlValidationService,
 } from "./crl-validation.service.js";
@@ -60,9 +61,9 @@ describe("CrlValidationService", () => {
         return cert.toString("pem");
     }
 
-    /** Leaf certificate with serial `0a` whose CRL distribution point is `crlUrl`. */
+    /** Leaf certificate with serial `0a` whose CRL distribution points are `crlUrl`. */
     async function leafWithCrl(
-        crlUrl: string,
+        crlUrl: string | string[],
         issuer: { name: string; keys: CryptoKeyPair } = {
             name: caName,
             keys: caKeys,
@@ -79,14 +80,19 @@ describe("CrlValidationService", () => {
                 publicKey: keys.publicKey,
                 signingKey: issuer.keys.privateKey,
                 signingAlgorithm: algorithm,
-                extensions: [new x509.CRLDistributionPointsExtension([crlUrl])],
+                extensions: [
+                    new x509.CRLDistributionPointsExtension([crlUrl].flat()),
+                ],
             },
             crypto,
         );
         return cert.toString("pem");
     }
 
-    /** CRL by `issuer`, signed with `signingKey`, that revokes `serials`. */
+    /**
+     * CRL by `issuer`, signed with `signingKey`, that revokes `serials`,
+     * with `extensions` and `entryExtensions` on each of its entries.
+     */
     async function crl(
         signingKey: CryptoKey,
         {
@@ -94,11 +100,15 @@ describe("CrlValidationService", () => {
             serials = ["0a"],
             thisUpdate = new Date(),
             nextUpdate = new Date(Date.now() + 3_600_000),
+            extensions = [],
+            entryExtensions = [],
         }: {
             issuer?: string;
             serials?: string[];
             thisUpdate?: Date;
             nextUpdate?: Date;
+            extensions?: x509.Extension[];
+            entryExtensions?: x509.Extension[];
         } = {},
     ): Promise<ArrayBuffer> {
         return (
@@ -107,10 +117,12 @@ describe("CrlValidationService", () => {
                     issuer,
                     thisUpdate,
                     nextUpdate,
+                    extensions,
                     entries: serials.map((serialNumber) => ({
                         serialNumber,
                         revocationDate: new Date(),
                         reason: x509.X509CrlReason.keyCompromise,
+                        extensions: entryExtensions,
                     })),
                     signingAlgorithm: algorithm,
                     signingKey,
@@ -231,6 +243,150 @@ describe("CrlValidationService", () => {
                 "Failed to validate against any CRL",
             );
         });
+    });
+
+    describe("CRLs that are not complete", () => {
+        /** DER INTEGER 1, a CRL number. */
+        const crlNumberOne = new Uint8Array([0x02, 0x01, 0x01]);
+
+        /**
+         * Serves at `/<name>.crl` a CRL with `options` that does not list
+         * the checked leaf, and checks the leaf against it.
+         */
+        async function checkAgainst(
+            name: string,
+            options: Parameters<typeof crl>[1],
+        ) {
+            crls[`/${name}.crl`] = await crl(caKeys.privateKey, {
+                serials: ["0b"],
+                ...options,
+            });
+            const crlService = service(allowPrivate);
+            const result = await check(crlService, name);
+            return { result, crlService };
+        }
+
+        it.each([
+            [
+                "a delta CRL",
+                "delta",
+                new x509.Extension("2.5.29.27", true, crlNumberOne),
+            ],
+            [
+                "a CRL with an issuing distribution point",
+                "idp",
+                // IssuingDistributionPoint { onlyContainsUserCerts TRUE }
+                new x509.Extension(
+                    "2.5.29.28",
+                    true,
+                    new Uint8Array([0x30, 0x03, 0x81, 0x01, 0xff]),
+                ),
+            ],
+            [
+                "a CRL with an unknown critical extension",
+                "critical",
+                new x509.Extension(
+                    "1.3.6.1.4.1.55555.1.2",
+                    true,
+                    new Uint8Array([0x05, 0x00]),
+                ),
+            ],
+        ])(
+            "does not count %s as showing the certificate unrevoked",
+            async (_, name, extension) => {
+                const { result, crlService } = await checkAgainst(name, {
+                    extensions: [extension],
+                });
+
+                expect(result.isValid).toBe(false);
+                expect(result.revokedAt).toBeUndefined();
+                expect(result.error).toContain(
+                    "Failed to validate against any CRL",
+                );
+                expect(crlService.getCacheStats().size).toBe(0);
+            },
+        );
+
+        it("does not count a CRL with an unknown critical entry extension", async () => {
+            const { result } = await checkAgainst("critical-entry", {
+                entryExtensions: [
+                    new x509.Extension(
+                        "1.3.6.1.4.1.55555.1.3",
+                        true,
+                        new Uint8Array([0x05, 0x00]),
+                    ),
+                ],
+            });
+
+            expect(result.isValid).toBe(false);
+            expect(result.revokedAt).toBeUndefined();
+        });
+
+        it("counts a CRL with a critical CRL number and authority key identifier", async () => {
+            const { result } = await checkAgainst("critical-known", {
+                extensions: [
+                    new x509.Extension("2.5.29.20", true, crlNumberOne),
+                    await x509.AuthorityKeyIdentifierExtension.create(
+                        caKeys.publicKey,
+                        true,
+                        crypto,
+                    ),
+                ],
+            });
+
+            expect(result).toMatchObject({ isValid: true });
+        });
+
+        it("counts a CRL whose unknown extensions are not critical", async () => {
+            const { result } = await checkAgainst("non-critical", {
+                extensions: [
+                    new x509.Extension("2.5.29.20", false, crlNumberOne),
+                    new x509.Extension(
+                        "1.3.6.1.4.1.55555.1.2",
+                        false,
+                        new Uint8Array([0x05, 0x00]),
+                    ),
+                ],
+                entryExtensions: [
+                    new x509.Extension(
+                        "1.3.6.1.4.1.55555.1.3",
+                        false,
+                        new Uint8Array([0x05, 0x00]),
+                    ),
+                ],
+            });
+
+            expect(result).toMatchObject({ isValid: true });
+        });
+    });
+
+    it("tries the next distribution point when one cannot be fetched", async () => {
+        const cert = await leafWithCrl([
+            `http://localhost:${port}/missing.crl`,
+            `http://localhost:${port}/ca.crl`,
+        ]);
+
+        const result = await service().checkCertificateRevocation(cert, [
+            caPem,
+        ]);
+
+        expect(result.revokedAt).toBeInstanceOf(Date);
+        expect(requests).toEqual(["/missing.crl", "/ca.crl"]);
+    });
+
+    it(`tries at most ${CRL_MAX_URLS_PER_CERTIFICATE} distribution points of a certificate`, async () => {
+        const names = ["a", "b", "c", "d"];
+        const cert = await leafWithCrl(
+            names.map((name) => `http://localhost:${port}/${name}.crl`),
+        );
+
+        const result = await service().checkCertificateRevocation(cert, [
+            caPem,
+        ]);
+
+        expect(result.isValid).toBe(false);
+        expect(result.revokedAt).toBeUndefined();
+        expect(requests).toEqual(["/a.crl", "/b.crl", "/c.crl"]);
     });
 
     describe("remembered CRL issue times", () => {

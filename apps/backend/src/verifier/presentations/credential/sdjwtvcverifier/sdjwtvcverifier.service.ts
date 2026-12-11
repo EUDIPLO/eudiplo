@@ -480,6 +480,7 @@ export class SdjwtvcverifierService {
                 {
                     requireX5c: options?.policy.requireX5c,
                     pinnedCertMode: options?.policy.pinnedCertMode ?? "leaf",
+                    revocation: resolveRevocationPolicy(options),
                 },
             );
 

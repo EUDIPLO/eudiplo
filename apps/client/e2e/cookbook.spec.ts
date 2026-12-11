@@ -307,9 +307,9 @@ test('issue and verify cookbook', async ({ page }) => {
     await expect(page.getByRole('spinbutton', { name: 'Lifetime of the request' })).toHaveValue(
       '300'
     );
-    await expect(page.getByRole('combobox', { name: 'Status List Check Mode' })).toHaveText(
-      /Strict/
-    );
+    await expect(
+      page.getByRole('combobox', { name: 'Status and revocation check mode' })
+    ).toHaveText(/Strict/);
     await selectOption(page, 'Access Key Chain (optional)', /Membership verifier access/);
     await page.getByRole('button', { name: 'Continue' }).click();
 

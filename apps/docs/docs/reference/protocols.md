@@ -78,7 +78,7 @@ This page lists every standard and feature EUDIPLO implements, grouped by area, 
 | Token Status List (publish) | ✅     | Served as JWT or CWT depending on the `Accept` header; status values 1 = revoked, 2 = suspended. Optionally also pushed to object storage, with one URI per format there ([publication target](../issuance/revocation.md#publish-status-lists-outside-eudiplo)) | [Revocation](../issuance/revocation.md)     |
 | Status list aggregation     | ✅     | Enabled by default (`STATUS_ENABLE_AGGREGATION`)                                           | [Revocation](../issuance/revocation.md)     |
 | Token Status List (verify)  | ✅     | Checked for presented credentials according to `statusCheckMode`                          | [Configure verification](../presentation/configure-verification.md) |
-| CRL or OCSP for presented certificates | ❌ | Credential revocation relies on status lists                                           |                                             |
+| CRL for presented certificates | ✅ | The issuer's certificate path below the listed certificate, according to `statusCheckMode`; OCSP is not supported | [Trust lists](../trust/trust-lists.md#how-a-trust-list-is-used) |
 
 ## Trust
 

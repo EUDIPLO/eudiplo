@@ -20,6 +20,7 @@ export type VerificationFailureType =
     | "trust_chain_not_trusted"
     | "trust_list_unavailable"
     | "certificate_expired"
+    | "certificate_revoked"
     | "x5c_missing"
     | "credential_revoked"
     | "credential_suspended"
@@ -70,6 +71,14 @@ export function mapChainErrorToFailureType(
             return "trust_list_unavailable";
         case "certificate_expired":
             return "certificate_expired";
+        case "certificate_revoked":
+            return "certificate_revoked";
+        // A CRL of the issuer's certificate path that cannot be fetched,
+        // used or verified, or not within the deadline, under a strict
+        // status check. Reported like an unavailable trust or status list:
+        // a verifier-side problem, not a fault of the credential.
+        case "certificate_revocation_unavailable":
+            return "trust_list_unavailable";
         default:
             return "verification_error";
     }
@@ -92,9 +101,11 @@ export function shortVerificationMessage(
         case "trust_chain_not_trusted":
             return "The credential issuer is not in the trusted list.";
         case "trust_list_unavailable":
-            return "The trusted list could not be loaded, so the credential could not be validated.";
+            return "The trusted list, a status list or a certificate revocation list could not be loaded, so the credential could not be validated.";
         case "certificate_expired":
             return "The credential issuer certificate is expired or not yet valid.";
+        case "certificate_revoked":
+            return "The credential issuer certificate has been revoked.";
         case "x5c_missing":
             return "The credential is missing its issuer certificate chain.";
         case "credential_revoked":
