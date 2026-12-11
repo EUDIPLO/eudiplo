@@ -263,20 +263,27 @@ export class CredentialChainValidationService {
         }
         const finished: Array<CrlValidationResult | undefined> = [];
         let deadline: NodeJS.Timeout | undefined;
-        await Promise.race([
-            Promise.all(
-                checked.map(async (cert, index) => {
-                    finished[index] = await this.crl.checkCertificateRevocation(
-                        cert.toString("base64"),
-                        [path[index + 1].toString("base64")],
-                    );
+        try {
+            await Promise.race([
+                Promise.all(
+                    checked.map(async (cert, index) => {
+                        finished[index] =
+                            await this.crl.checkCertificateRevocation(
+                                cert.toString("base64"),
+                                [path[index + 1].toString("base64")],
+                            );
+                    }),
+                ),
+                new Promise<void>((resolve) => {
+                    deadline = setTimeout(
+                        resolve,
+                        PATH_REVOCATION_DEADLINE_MS,
+                    ).unref();
                 }),
-            ),
-            new Promise<void>((resolve) => {
-                deadline = setTimeout(resolve, PATH_REVOCATION_DEADLINE_MS);
-            }),
-        ]);
-        clearTimeout(deadline);
+            ]);
+        } finally {
+            clearTimeout(deadline);
+        }
         const results = checked.map((cert, index) => ({
             cert,
             result: finished[index] ?? {

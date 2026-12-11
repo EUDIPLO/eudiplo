@@ -349,7 +349,7 @@ describe("Presentation - CRL of the issuer's certificate path", () => {
                 "C=DE, CN=CRL-PP strict signer",
                 `${CRL_HOST}${path}`,
             );
-            nock(CRL_HOST)
+            const crl = nock(CRL_HOST)
                 .get(path)
                 .replyWithError({ code: "ECONNREFUSED", message: "down" });
 
@@ -363,6 +363,8 @@ describe("Presentation - CRL of the issuer's certificate path", () => {
             expect(status).toBe(400);
             expect(session.status).toBe("failed");
             expect(session.failureCode).toBe("trust_list_unavailable");
+            // The CRL, not the trust list, was unavailable.
+            expect(crl.isDone()).toBe(true);
         });
 
         test("accepts the presentation under best_effort when the CRL host is down", async () => {

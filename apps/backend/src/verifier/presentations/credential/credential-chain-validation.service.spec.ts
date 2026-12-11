@@ -2199,5 +2199,66 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
                 errorDetails: expect.stringContaining("did not finish"),
             });
         });
+
+        it("still reports a revocation found before the deadline", async () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                crlUrl: CRL_URL,
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const { service, getFollowingRedirects } = serviceListing(root, {
+                [CRL_URL]: await crlOf(root, [intermediate]),
+            });
+            const answer = getFollowingRedirects.getMockImplementation()!;
+            let fetching!: () => void;
+            const fetched = new Promise<void>((resolve) => {
+                fetching = resolve;
+            });
+            // The signing certificate's CRL host never answers.
+            getFollowingRedirects.mockImplementation((url, options) => {
+                if (url !== INTERMEDIATE_CRL_URL) return answer(url, options);
+                fetching();
+                return new Promise(() => {});
+            });
+
+            // The CRL checks of the path, to wait for the one that ends.
+            const checks: Promise<unknown>[] = [];
+            const check =
+                CrlValidationService.prototype.checkCertificateRevocation;
+            const spy = vi
+                .spyOn(
+                    CrlValidationService.prototype,
+                    "checkCertificateRevocation",
+                )
+                .mockImplementation(function (
+                    this: CrlValidationService,
+                    ...args
+                ) {
+                    const pending = check.apply(this, args);
+                    checks.push(pending);
+                    return pending;
+                });
+
+            const result = service.validateChain(
+                [b64(signer), b64(intermediate)],
+                LOTE_SOURCE,
+                strict,
+            );
+            await fetched;
+            await Promise.race(checks);
+            await vi.advanceTimersByTimeAsync(PATH_REVOCATION_DEADLINE_MS);
+            spy.mockRestore();
+
+            await expect(result).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_revoked",
+                errorDetails: expect.stringContaining(
+                    'subject="CN=PID Intermediate CA"',
+                ),
+            });
+        });
     });
 });

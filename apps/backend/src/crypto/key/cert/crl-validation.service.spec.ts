@@ -322,6 +322,21 @@ describe("CrlValidationService", () => {
             expect(result.revokedAt).toBeUndefined();
         });
 
+        it("counts a CRL with a critical CRL number and authority key identifier", async () => {
+            const { result } = await checkAgainst("critical-known", {
+                extensions: [
+                    new x509.Extension("2.5.29.20", true, crlNumberOne),
+                    await x509.AuthorityKeyIdentifierExtension.create(
+                        caKeys.publicKey,
+                        true,
+                        crypto,
+                    ),
+                ],
+            });
+
+            expect(result).toMatchObject({ isValid: true });
+        });
+
         it("counts a CRL whose unknown extensions are not critical", async () => {
             const { result } = await checkAgainst("non-critical", {
                 extensions: [

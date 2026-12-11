@@ -63,6 +63,13 @@ describe("OutboundUrlPolicyService outbound requests", () => {
                 response.end();
                 return;
             }
+            if (request.url === "/drip") {
+                // Sends a byte every 50 ms, so the socket never idles.
+                response.writeHead(200);
+                const drip = setInterval(() => response.write("x"), 50);
+                response.on("close", () => clearInterval(drip));
+                return;
+            }
             if (request.url === "/large") {
                 response.end("x".repeat(2048));
                 return;
@@ -163,6 +170,22 @@ describe("OutboundUrlPolicyService outbound requests", () => {
             "http://169.254.169.254/latest/meta-data",
             expect.anything(),
         );
+    });
+
+    it("aborts a response that keeps the socket busy when the signal fires", async () => {
+        const started = Date.now();
+
+        await expect(
+            policy({
+                OUTBOUND_URL_ALLOW_HTTP: true,
+                OUTBOUND_URL_ALLOW_PRIVATE_NETWORK: true,
+            }).get(`${baseUrl}/drip`, {
+                timeoutMs: 5_000,
+                maxBytes: 1024,
+                signal: AbortSignal.timeout(300),
+            }),
+        ).rejects.toThrow("was aborted");
+        expect(Date.now() - started).toBeLessThan(3_000);
     });
 
     it("aborts responses larger than the limit", async () => {

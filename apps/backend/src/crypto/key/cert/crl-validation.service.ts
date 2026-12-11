@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { AsnConvert } from "@peculiar/asn1-schema";
+import { CertificateList } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
@@ -361,7 +363,8 @@ export class CrlValidationService {
                         }
                     }
                 }
-                if (urls.length > 0) return urls;
+                // Parsed: no fallback that could pick up a cRLIssuer URI
+                return urls;
             }
 
             // The extension value is ASN.1 encoded
@@ -675,15 +678,21 @@ export class CrlValidationService {
                 );
             }
         }
-        for (const entry of crl.entries) {
-            const unprocessed = entry.extensions.find(
+        // The ASN.1 entries, not crl.entries, which builds and keeps an
+        // object per revoked certificate on the cached CRL.
+        const { revokedCertificates = [] } = AsnConvert.parse(
+            crl.rawData,
+            CertificateList,
+        ).tbsCertList;
+        for (const entry of revokedCertificates) {
+            const unprocessed = entry.crlEntryExtensions?.find(
                 (extension) =>
                     extension.critical &&
-                    !PROCESSED_CRL_ENTRY_EXTENSIONS.has(extension.type),
+                    !PROCESSED_CRL_ENTRY_EXTENSIONS.has(extension.extnID),
             );
             if (unprocessed) {
                 throw new Error(
-                    `CRL at ${url} has an entry with the critical extension ${unprocessed.type}, which cannot be processed`,
+                    `CRL at ${url} has an entry with the critical extension ${unprocessed.extnID}, which cannot be processed`,
                 );
             }
         }
@@ -702,6 +711,9 @@ export class CrlValidationService {
                 url,
                 {
                     timeoutMs: this.fetchTimeoutMs,
+                    // The socket timeout restarts with every byte; this
+                    // bounds the whole download, redirects included.
+                    signal: AbortSignal.timeout(this.fetchTimeoutMs),
                     maxBytes: CRL_MAX_BYTES,
                     maxRedirects: CRL_MAX_REDIRECTS,
                     headers: {

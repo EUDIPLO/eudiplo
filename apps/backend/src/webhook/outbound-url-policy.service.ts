@@ -24,7 +24,14 @@ export interface OutboundFinalResponse extends OutboundResponse {
 }
 
 interface OutboundGetOptions {
+    /** Idle time of the socket after which a request fails. */
     timeoutMs: number;
+    /**
+     * Aborts the request, whatever its progress, for example
+     * `AbortSignal.timeout(ms)` to bound the total time of a download that
+     * keeps the socket busy. Applies to every redirect hop.
+     */
+    signal?: AbortSignal;
     maxBytes: number;
     headers?: Record<string, string>;
     /** Allow `http:` targets even when `OUTBOUND_URL_ALLOW_HTTP` is off. */
@@ -157,6 +164,16 @@ export class OutboundUrlPolicyService {
                 ),
             );
             request.on("error", fail);
+            const { signal } = options;
+            if (signal) {
+                const abort = () =>
+                    fail(new Error(`Outbound request to ${url} was aborted`));
+                if (signal.aborted) abort();
+                signal.addEventListener("abort", abort, { once: true });
+                request.on("close", () =>
+                    signal.removeEventListener("abort", abort),
+                );
+            }
             request.end();
         });
     }
