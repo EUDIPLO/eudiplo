@@ -183,6 +183,123 @@ describe("MdocverifierService failure classification", () => {
         expect(result.failureReason).toBe("No issuer chain to trusted root");
     });
 
+    it.each([
+        ["no_trusted_entity_match", "trust_chain_not_trusted"],
+        ["certificate_expired", "certificate_expired"],
+        ["x5c_required", "x5c_missing"],
+    ])(
+        "overrides signature_invalid when the chain probe fails with %s",
+        async (error, failureType) => {
+            vi.spyOn(DeviceResponse, "decode").mockReturnValue({
+                documents: [{}],
+            } as any);
+            vi.spyOn(service as any, "extractErrorDetails").mockResolvedValue({
+                docType: "org.iso.18013.5.1.mDL",
+                issuerCertInfo: "issuer",
+                issuerThumbprint: "thumb",
+                issuerValidity: "validity",
+                trustedCertsSummary: "none",
+            });
+            vi.spyOn(
+                service as any,
+                "validateIssuerCertificateChain",
+            ).mockResolvedValue({
+                verified: false,
+                matchedEntity: null,
+                error,
+                errorDetails: `Chain failed with ${error}`,
+            });
+
+            const result = await (service as any).handleVerificationError(
+                "AA",
+                new Error("Issuer auth signature is invalid"),
+                { trustListSource: { lotes: [] }, policy: {} },
+            );
+
+            expect(result).toMatchObject({
+                failureType,
+                failureReason: `Chain failed with ${error}`,
+            });
+        },
+    );
+
+    it("probes the chain without checking its CRLs", async () => {
+        vi.spyOn(DeviceResponse, "decode").mockReturnValue({
+            documents: [
+                {
+                    issuerSigned: {
+                        issuerAuth: { x5chain: [new Uint8Array([1])] },
+                    },
+                },
+            ],
+        } as any);
+        vi.spyOn(service as any, "extractErrorDetails").mockResolvedValue({
+            docType: "org.iso.18013.5.1.mDL",
+            issuerCertInfo: "issuer",
+            issuerThumbprint: "thumb",
+            issuerValidity: "validity",
+            trustedCertsSummary: "none",
+        });
+        const validateChain = vi
+            .fn()
+            .mockResolvedValue({ verified: true, matchedEntity: null });
+        (chainValidation as any).validateChain = validateChain;
+
+        const result = await (service as any).handleVerificationError(
+            "AA",
+            new Error("Issuer auth signature is invalid"),
+            {
+                trustListSource: { lotes: [] },
+                policy: { revocation: { enabled: true, failClosed: true } },
+            },
+        );
+
+        expect(result.failureType).toBe("signature_invalid");
+        expect(validateChain).toHaveBeenCalledTimes(1);
+        expect(validateChain.mock.calls[0][2].revocation).toBeUndefined();
+    });
+
+    it.each([
+        "certificate_revoked",
+        "certificate_revocation_unavailable",
+        "trust_list_unavailable",
+        "federation_not_supported",
+    ])(
+        "keeps signature_invalid when the chain probe fails with %s",
+        async (error) => {
+            vi.spyOn(DeviceResponse, "decode").mockReturnValue({
+                documents: [{}],
+            } as any);
+            vi.spyOn(service as any, "extractErrorDetails").mockResolvedValue({
+                docType: "org.iso.18013.5.1.mDL",
+                issuerCertInfo: "issuer",
+                issuerThumbprint: "thumb",
+                issuerValidity: "validity",
+                trustedCertsSummary: "none",
+            });
+            vi.spyOn(
+                service as any,
+                "validateIssuerCertificateChain",
+            ).mockResolvedValue({
+                verified: false,
+                matchedEntity: null,
+                error,
+                errorDetails: `Chain failed with ${error}`,
+            });
+
+            const result = await (service as any).handleVerificationError(
+                "AA",
+                new Error("Issuer auth signature is invalid"),
+                { trustListSource: { lotes: [] }, policy: {} },
+            );
+
+            expect(result).toMatchObject({
+                failureType: "signature_invalid",
+                failureReason: "Issuer auth signature is invalid",
+            });
+        },
+    );
+
     it("names discarded lists once when the chain probe already did", async () => {
         const detail =
             "Discarded outdated trust lists (their issuers are not trusted): https://trust.example/old (NextUpdate null)";

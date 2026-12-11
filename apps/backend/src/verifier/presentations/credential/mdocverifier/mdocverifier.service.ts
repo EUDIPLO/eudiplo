@@ -115,6 +115,21 @@ interface MdocErrorDetails {
     trustedCertsSummary: string;
 }
 
+/**
+ * Failure types of the issuer chain that replace `signature_invalid` after
+ * the chain probe in {@link MdocverifierService.handleVerificationError}: the
+ * chain is missing, leads to no trusted certificate or is outside its validity
+ * period. A revoked chain, or a trust list or CRL that cannot be loaded, is no
+ * reason to give for a document whose signature does not verify.
+ */
+const SIGNATURE_PROBE_FAILURE_TYPES: ReadonlySet<VerificationFailureType> =
+    new Set([
+        "x5c_missing",
+        "trust_chain_not_trusted",
+        "no_trust_chain_to_root",
+        "certificate_expired",
+    ]);
+
 @Injectable()
 export class MdocverifierService {
     constructor(
@@ -498,10 +513,14 @@ export class MdocverifierService {
      * Validates the issuer certificate chain from the mDOC's IssuerAuth.
      * Extracts x5chain from the COSE Sign1 structure and validates it using
      * the shared CredentialChainValidationService.
+     *
+     * @param checkRevocation Whether the path is checked against its CRLs
+     * under the revocation policy of `options`; `false` checks no CRL
      */
     private async validateIssuerCertificateChain(
         mdocDocument: any,
         options: VerifierOptions,
+        { checkRevocation = true }: { checkRevocation?: boolean } = {},
     ): Promise<ChainValidationResult> {
         // An mDOC names no issuer entity, so OpenID Federation cannot bind
         // its signing key to trusted federation metadata.
@@ -546,7 +565,9 @@ export class MdocverifierService {
             {
                 requireX5c: options.policy?.requireX5c,
                 pinnedCertMode: options.policy?.pinnedCertMode ?? "leaf",
-                revocation: resolveRevocationPolicy(options),
+                revocation: checkRevocation
+                    ? resolveRevocationPolicy(options)
+                    : undefined,
             },
         );
     }
@@ -583,6 +604,9 @@ export class MdocverifierService {
         // In some failing cases the mDOC library throws a signature-related error first,
         // even though the underlying trust chain is also not valid for the configured trust list.
         // Probe chain validation here to return a more actionable trust-specific reason.
+        // Anyone can copy a trusted x5chain into a document with a broken
+        // signature, so the probe fetches none of its CRLs and reports only
+        // SIGNATURE_PROBE_FAILURE_TYPES.
         if (failureType === "signature_invalid") {
             try {
                 const uint8Array = Buffer.from(vp, "base64url");
@@ -594,12 +618,17 @@ export class MdocverifierService {
                         await this.validateIssuerCertificateChain(
                             mdocDocument,
                             options,
+                            { checkRevocation: false },
                         );
+                    const chainFailureType = this.mapChainErrorToFailureType(
+                        chainResult.error,
+                    );
 
-                    if (!chainResult.verified) {
-                        failureType = this.mapChainErrorToFailureType(
-                            chainResult.error,
-                        );
+                    if (
+                        !chainResult.verified &&
+                        SIGNATURE_PROBE_FAILURE_TYPES.has(chainFailureType)
+                    ) {
+                        failureType = chainFailureType;
                         failureReason =
                             chainResult.errorDetails ||
                             chainResult.error ||
