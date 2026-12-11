@@ -82,7 +82,7 @@ unset variable is accepted.
 | Removed variable        | Set instead, per presentation configuration                                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `SKIP_TRUST_AUTHORITY`  | `allowUntrustedIssuers`: accept credential queries without trusted authorities ([DCQL](../presentation/dcql.md#accept-only-trusted-issuers)). |
-| `SKIP_OVERASKING_CHECK` | `allowOverasking`: attach a registration certificate that does not authorize every requested credential ([Overasking check](../trust/registration-certificates.md#overasking-check)). |
+| `SKIP_OVERASKING_CHECK` | `allowOverasking`: attach a registration certificate that does not authorize every requested credential and claim ([Overasking check](../trust/registration-certificates.md#overasking-check)). |
 
 ## Status
 

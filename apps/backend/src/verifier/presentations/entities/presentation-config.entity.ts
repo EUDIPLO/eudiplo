@@ -487,14 +487,15 @@ export class PresentationConfig {
 
     /**
      * Attach a registration certificate that does not authorize every
-     * credential the DCQL query requests: the overasking check is skipped.
+     * credential and claim the DCQL query requests: the overasking check is
+     * skipped.
      * The certificate's other checks still apply, and a configuration
      * without a registration certificate is not affected. For development
      * and interoperability tests only. Defaults to `false`.
      */
     @ApiPropertyOptional({
         description:
-            "Attach a registration certificate (registration_cert.jwt) that does not authorize every credential the DCQL query requests: the overasking check is skipped, the certificate's other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.",
+            "Attach a registration certificate (registration_cert.jwt) that does not authorize every credential and claim the DCQL query requests: the overasking check is skipped, the certificate's other checks still apply. Without a registration certificate it has no effect. For development and interoperability tests only. Defaults to false.",
         default: false,
     })
     @Column("boolean", { default: false })

@@ -10,7 +10,7 @@ const REMOVED_SKIP_FLAGS: Record<string, string> = {
     SKIP_TRUST_AUTHORITY:
         "SKIP_TRUST_AUTHORITY was removed in EUDIPLO 11.0. Set allowUntrustedIssuers to true in each presentation configuration whose credential queries have no trusted_authorities instead (development and interoperability tests only), and unset SKIP_TRUST_AUTHORITY.",
     SKIP_OVERASKING_CHECK:
-        "SKIP_OVERASKING_CHECK was removed in EUDIPLO 11.0. Set allowOverasking to true in each presentation configuration whose registration certificate does not authorize every credential of its DCQL query instead (development and interoperability tests only), and unset SKIP_OVERASKING_CHECK.",
+        "SKIP_OVERASKING_CHECK was removed in EUDIPLO 11.0. Set allowOverasking to true in each presentation configuration whose registration certificate does not authorize every credential and claim of its DCQL query instead (development and interoperability tests only), and unset SKIP_OVERASKING_CHECK.",
 };
 
 /**
