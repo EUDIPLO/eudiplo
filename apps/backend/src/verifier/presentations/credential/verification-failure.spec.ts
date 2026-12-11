@@ -25,6 +25,9 @@ describe("mapChainErrorToFailureType — format-neutral trust classification", (
         no_trusted_entity_match: "trust_chain_not_trusted",
         trust_list_unavailable: "trust_list_unavailable",
         certificate_expired: "certificate_expired",
+        certificate_revoked: "certificate_revoked",
+        // As a status list that cannot be fetched under a strict check
+        certificate_revocation_unavailable: "trust_list_unavailable",
     };
 
     it("maps every chain-validator error code to a specific, non-generic type", () => {
@@ -84,6 +87,12 @@ describe("verificationFailureDetails", () => {
         );
         expect(verificationFailureDetails("credential_suspended").message).toBe(
             "The credential is suspended.",
+        );
+    });
+
+    it("tells a revoked issuer certificate from a revoked credential", () => {
+        expect(verificationFailureDetails("certificate_revoked").message).toBe(
+            "The credential issuer certificate has been revoked.",
         );
     });
 });

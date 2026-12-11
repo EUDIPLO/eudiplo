@@ -479,6 +479,56 @@ describe("MdocverifierService status list fetch", () => {
         }
     });
 
+    describe("issuer certificate revocation", () => {
+        const chainCheck = (service: MdocverifierService) =>
+            (
+                service as unknown as {
+                    chainValidation: {
+                        validateChain: ReturnType<typeof vi.fn>;
+                    };
+                }
+            ).chainValidation.validateChain;
+
+        it("checks the issuer chain's CRLs under the status check mode", async () => {
+            const service = verifier(policy(), loopbackIp);
+
+            await verify(
+                service,
+                statusListAt(`${loopbackIp}/status/1`),
+                false,
+            );
+
+            expect(chainCheck(service)).toHaveBeenCalledWith(
+                expect.any(Array),
+                expect.anything(),
+                expect.objectContaining({
+                    revocation: { enabled: true, failClosed: false },
+                }),
+            );
+        });
+
+        it("rejects an mDOC whose issuer certificate is revoked with certificate_revoked", async () => {
+            const service = verifier(policy(), loopbackIp);
+            chainCheck(service).mockResolvedValue({
+                verified: false,
+                matchedEntity: null,
+                error: "certificate_revoked",
+                errorDetails: 'Certificate revoked: subject="CN=Signer"',
+            });
+
+            const result = await verify(
+                service,
+                statusListAt(`${loopbackIp}/status/1`),
+            );
+
+            expect(result).toMatchObject({
+                verified: false,
+                failureType: "certificate_revoked",
+                failureReason: expect.stringContaining("Certificate revoked"),
+            });
+        });
+    });
+
     it("rejects a credential its status list suspends", async () => {
         const service = verifier(policy(), loopbackIp);
         const uri = `${loopbackIp}/status/suspended`;

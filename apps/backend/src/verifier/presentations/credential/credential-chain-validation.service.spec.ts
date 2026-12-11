@@ -7,6 +7,7 @@ import {
     chainCa,
     sameSubjectCertificates,
 } from "../../../../test/trust/certificate-chain.fixture.js";
+import { CrlValidationService } from "../../../crypto/key/cert/crl-validation.service.js";
 import { CertificatePathBuilder } from "../../../shared/utils/certificate-path.util.js";
 import { CollectTrustedEntities } from "../../../trust/application/collect-trusted-entities.js";
 import { TrustStoreService } from "../../../trust/trust-store.service.js";
@@ -16,6 +17,9 @@ import {
     ChainValidationPolicy,
     CredentialChainValidationService,
 } from "./credential-chain-validation.service.js";
+
+/** Never called: tests without `policy.revocation` check no CRL. */
+const noCrlChecks = {} as CrlValidationService;
 
 /**
  * Regression tests for the trust-list fail-open bug.
@@ -54,6 +58,7 @@ describe("CredentialChainValidationService — trust list availability", () => {
             trustStore as any,
             x509v as any,
             logger as any,
+            noCrlChecks,
         );
     });
 
@@ -91,6 +96,7 @@ describe("CredentialChainValidationService — trust list availability", () => {
             store,
             x509v as any,
             logger as any,
+            noCrlChecks,
         );
 
         const result = await withRealStore.validateChain(
@@ -216,6 +222,7 @@ describe("CredentialChainValidationService — status list signer", () => {
                 warn: vi.fn(),
                 debug: vi.fn(),
             } as any,
+            noCrlChecks,
         );
     }
 
@@ -280,6 +287,7 @@ describe("CredentialChainValidationService — status list signer", () => {
                     warn: vi.fn(),
                     debug: vi.fn(),
                 } as any,
+                noCrlChecks,
             );
             const source = {
                 tenantId: "t",
@@ -365,6 +373,7 @@ describe("CredentialChainValidationService — status list signer", () => {
                     warn: vi.fn(),
                     debug: vi.fn(),
                 } as any,
+                noCrlChecks,
             );
             const signer = await issuedBy(outdatedCa, "Credential");
 
@@ -1008,6 +1017,7 @@ describe("CredentialChainValidationService — status list signer", () => {
                     warn,
                     debug: vi.fn(),
                 } as any,
+                noCrlChecks,
             );
 
             // No status signer is left for the PID entry: the mdoc library
@@ -1051,6 +1061,7 @@ describe("CredentialChainValidationService — status list signer", () => {
                     warn,
                     debug: vi.fn(),
                 } as any,
+                noCrlChecks,
             );
 
             await expect(
@@ -1738,5 +1749,288 @@ describe("CredentialChainValidationService — status list signer", () => {
             ).resolves.toMatchObject({ verified: false });
             expect(build).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe("CredentialChainValidationService — CRL of the issuer path", () => {
+    const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+    const ISSUANCE = "http://uri.etsi.org/19602/SvcType/PID/Issuance";
+    const LOTE_SOURCE = {
+        lotes: [{ url: "https://trust.example/lote.jwt" }],
+    } as TrustListSource;
+    const CRL_URL = "http://crl.example/root.crl";
+    const INTERMEDIATE_CRL_URL = "http://crl.example/intermediate.crl";
+    const strict = { revocation: { enabled: true, failClosed: true } };
+    const bestEffort = { revocation: { enabled: true, failClosed: false } };
+    let serial = 1;
+
+    type Cert = { cert: x509.X509Certificate; keys: CryptoKeyPair };
+
+    const generateKeys = () =>
+        crypto.subtle.generateKey(algorithm, true, [
+            "sign",
+            "verify",
+        ]) as Promise<CryptoKeyPair>;
+
+    async function rootCa(name: string): Promise<Cert> {
+        const keys = await generateKeys();
+        const cert = await x509.X509CertificateGenerator.createSelfSigned({
+            serialNumber: String(serial++).padStart(2, "0"),
+            name: `CN=${name}`,
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 3_600_000),
+            keys,
+            signingAlgorithm: algorithm,
+            extensions: [
+                new x509.BasicConstraintsExtension(true, undefined, true),
+            ],
+        });
+        return { cert, keys };
+    }
+
+    /** A certificate `issuer` issued, naming `crlUrl` as its CRL distribution point. */
+    async function issuedBy(
+        issuer: Cert,
+        name: string,
+        { crlUrl, ca = false }: { crlUrl?: string; ca?: boolean } = {},
+    ): Promise<Cert> {
+        const keys = await generateKeys();
+        const extensions: x509.Extension[] = [];
+        if (ca) {
+            extensions.push(
+                new x509.BasicConstraintsExtension(true, undefined, true),
+            );
+        }
+        if (crlUrl) {
+            extensions.push(new x509.CRLDistributionPointsExtension([crlUrl]));
+        }
+        const cert = await x509.X509CertificateGenerator.create({
+            serialNumber: String(serial++).padStart(2, "0"),
+            subject: `CN=${name}`,
+            issuer: issuer.cert.subject,
+            notBefore: new Date(Date.now() - 60_000),
+            notAfter: new Date(Date.now() + 3_600_000),
+            publicKey: keys.publicKey,
+            signingKey: issuer.keys.privateKey,
+            signingAlgorithm: algorithm,
+            extensions,
+        });
+        return { cert, keys };
+    }
+
+    /** A current CRL of `issuer` that revokes `revoked`. */
+    async function crlOf(issuer: Cert, revoked: Cert[] = []) {
+        const crl = await x509.X509CrlGenerator.create({
+            issuer: issuer.cert.subject,
+            thisUpdate: new Date(Date.now() - 1_000),
+            nextUpdate: new Date(Date.now() + 3_600_000),
+            entries: revoked.map(({ cert }) => ({
+                serialNumber: cert.serialNumber,
+                revocationDate: new Date(Date.now() - 1_000),
+                reason: x509.X509CrlReason.keyCompromise,
+            })),
+            signingAlgorithm: algorithm,
+            signingKey: issuer.keys.privateKey,
+        });
+        return new Uint8Array(crl.rawData);
+    }
+
+    const b64 = ({ cert }: Cert) =>
+        Buffer.from(cert.rawData).toString("base64");
+
+    /**
+     * A service whose trust list lists `listed`, with CRLs served from
+     * `crls` by an in-memory stand-in for the outbound URL policy. A URL
+     * without a CRL fails as an unreachable host.
+     */
+    function serviceListing(listed: Cert, crls: Record<string, Uint8Array>) {
+        const getFollowingRedirects = vi.fn(async (url: string) => {
+            const bytes = crls[url];
+            if (!bytes) throw new Error(`getaddrinfo ENOTFOUND ${url}`);
+            return { status: 200, bytes };
+        });
+        const warn = vi.fn();
+        const service = new CredentialChainValidationService(
+            {
+                getTrustStore: vi.fn().mockResolvedValue({
+                    entities: [
+                        {
+                            entityId: "pid-provider",
+                            services: [
+                                {
+                                    serviceTypeIdentifier: ISSUANCE,
+                                    certValue: b64(listed),
+                                },
+                            ],
+                        },
+                    ],
+                    discarded: [],
+                }),
+            } as any,
+            new X509ValidationService(),
+            {
+                setContext: vi.fn(),
+                error: vi.fn(),
+                warn,
+                debug: vi.fn(),
+            } as any,
+            new CrlValidationService({ getFollowingRedirects } as any),
+        );
+        return { service, getFollowingRedirects, warn };
+    }
+
+    let root: Cert;
+
+    beforeEach(async () => {
+        root = await rootCa("PID Provider Root CA");
+    });
+
+    it("accepts a signing certificate its CA's CRL does not list", async () => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+        const other = await issuedBy(root, "Other Signer");
+        const { service, getFollowingRedirects } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [other]),
+        });
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({ verified: true });
+        expect(getFollowingRedirects).toHaveBeenCalledWith(
+            CRL_URL,
+            expect.anything(),
+        );
+    });
+
+    it("rejects a revoked signing certificate in every mode", async () => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+        const { service } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [signer]),
+        });
+
+        for (const policy of [strict, bestEffort]) {
+            await expect(
+                service.validateChain([b64(signer)], LOTE_SOURCE, policy),
+            ).resolves.toMatchObject({
+                verified: false,
+                matchedEntity: null,
+                error: "certificate_revoked",
+                errorDetails: expect.stringContaining(
+                    `subject="CN=PID Signer", serialNumber=${signer.cert.serialNumber}`,
+                ),
+            });
+        }
+    });
+
+    it("rejects a signing certificate below a revoked intermediate CA", async () => {
+        const intermediate = await issuedBy(root, "PID Intermediate CA", {
+            crlUrl: CRL_URL,
+            ca: true,
+        });
+        const signer = await issuedBy(intermediate, "PID Signer", {
+            crlUrl: INTERMEDIATE_CRL_URL,
+        });
+        const { service } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [intermediate]),
+            [INTERMEDIATE_CRL_URL]: await crlOf(intermediate),
+        });
+
+        await expect(
+            service.validateChain(
+                [b64(signer), b64(intermediate)],
+                LOTE_SOURCE,
+                strict,
+            ),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_revoked",
+            errorDetails: expect.stringContaining(
+                'subject="CN=PID Intermediate CA"',
+            ),
+        });
+    });
+
+    it("does not check a certificate without a CRL distribution point", async () => {
+        const signer = await issuedBy(root, "PID Signer");
+        const { service, getFollowingRedirects } = serviceListing(root, {});
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({ verified: true });
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+
+    it("rejects a credential whose CRL cannot be fetched only when failing closed", async () => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+
+        await expect(
+            serviceListing(root, {}).service.validateChain(
+                [b64(signer)],
+                LOTE_SOURCE,
+                strict,
+            ),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_revocation_unavailable",
+            errorDetails: expect.stringContaining(CRL_URL),
+        });
+
+        const { service, warn } = serviceListing(root, {});
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, bestEffort),
+        ).resolves.toMatchObject({ verified: true });
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringContaining("accepting the credential in best-effort"),
+        );
+    });
+
+    it("treats a CRL not signed by the certificate's issuer as unavailable", async () => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+        const impostor = await rootCa("PID Provider Root CA");
+        const { service } = serviceListing(root, {
+            [CRL_URL]: await crlOf(impostor),
+        });
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({
+            verified: false,
+            error: "certificate_revocation_unavailable",
+        });
+    });
+
+    it("checks no CRL with the revocation check disabled", async () => {
+        const signer = await issuedBy(root, "PID Signer", { crlUrl: CRL_URL });
+        const { service, getFollowingRedirects } = serviceListing(root, {
+            [CRL_URL]: await crlOf(root, [signer]),
+        });
+
+        for (const policy of [
+            {},
+            { revocation: { enabled: false, failClosed: false } },
+        ]) {
+            await expect(
+                service.validateChain([b64(signer)], LOTE_SOURCE, policy),
+            ).resolves.toMatchObject({ verified: true });
+        }
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
+    });
+
+    it("leaves a pinned signing certificate to the trust list", async () => {
+        const signer = await issuedBy(root, "Pinned PID Signer", {
+            crlUrl: CRL_URL,
+        });
+        const { service, getFollowingRedirects } = serviceListing(signer, {
+            [CRL_URL]: await crlOf(root, [signer]),
+        });
+
+        await expect(
+            service.validateChain([b64(signer)], LOTE_SOURCE, strict),
+        ).resolves.toMatchObject({
+            verified: true,
+            matchedEntity: expect.objectContaining({
+                matchMode: "leaf-pinned",
+            }),
+        });
+        expect(getFollowingRedirects).not.toHaveBeenCalled();
     });
 });

@@ -15,6 +15,7 @@ import {
     chainBelow,
     chainCa,
 } from "../../../../../test/trust/certificate-chain.fixture.js";
+import { CrlValidationService } from "../../../../crypto/key/cert/crl-validation.service.js";
 import { RevocationListUnavailableError } from "../../../../trust/revocation-policy.util.js";
 import { StatusListVerifierService } from "../../../../trust/status-list-verifier.service.js";
 import {
@@ -272,7 +273,7 @@ async function setupX509(
                 policy: { requireX5c: true, revocation },
             } as VerifierOptions,
         );
-    return { verify, now, logger };
+    return { verify, now, logger, chainValidation };
 }
 
 /**
@@ -764,6 +765,41 @@ describe("SdjwtvcverifierService PID without status information", () => {
     );
 });
 
+describe("SdjwtvcverifierService issuer certificate revocation", () => {
+    it("checks the issuer chain's CRLs under the status check mode", async () => {
+        const { verify, now, chainValidation } = await setupX509(
+            ServiceTypeIdentifiers.EaaIssuance,
+        );
+        const bestEffort = { enabled: true, failClosed: false };
+
+        await verify({ exp: now + 60 }, bestEffort);
+
+        expect(chainValidation.validateChain).toHaveBeenCalledWith(
+            ["AA"],
+            expect.anything(),
+            expect.objectContaining({ revocation: bestEffort }),
+        );
+    });
+
+    it("rejects a credential whose issuer certificate is revoked with certificate_revoked", async () => {
+        const { verify, now, chainValidation } = await setupX509(
+            ServiceTypeIdentifiers.EaaIssuance,
+        );
+        chainValidation.validateChain.mockResolvedValue({
+            verified: false,
+            matchedEntity: null,
+            error: "certificate_revoked",
+            errorDetails: 'Certificate revoked: subject="CN=Signer"',
+        });
+
+        await expectFailure(
+            verify({ exp: now + 60 }),
+            "certificate_revoked",
+            /Certificate revoked/,
+        );
+    });
+});
+
 // The chain builder's work grows with the square of the chain's length. The
 // wallet decides how long a credential's x5c is, the issuer's status list
 // host how long a status list's is. Verified with the real key resolver and
@@ -799,6 +835,9 @@ describe("SdjwtvcverifierService x5c length limit", () => {
             } as any,
             new X509ValidationService(),
             logger as any,
+            // The test certificates name no CRL distribution point, so
+            // nothing is fetched.
+            new CrlValidationService({} as never),
         );
         const statusLists = new StatusListVerifierService({} as any);
         const getStatusListJwt = vi.spyOn(statusLists, "getStatusListJwt");
