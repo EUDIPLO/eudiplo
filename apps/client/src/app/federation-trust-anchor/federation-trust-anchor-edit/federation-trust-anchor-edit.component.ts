@@ -44,6 +44,7 @@ import {
 } from '../federation-trust-anchor.service';
 import { FederationTrustAnchorReferences } from '../federation-trust-anchor-references';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** Accepts an Entity Identifier as the backend does; an empty value passes. */
 function entityIdValidator(control: AbstractControl): ValidationErrors | null {
@@ -70,6 +71,7 @@ type JwksValue = CreateFederationTrustAnchorDto['jwks'];
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     ReturnToFormComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './federation-trust-anchor-edit.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

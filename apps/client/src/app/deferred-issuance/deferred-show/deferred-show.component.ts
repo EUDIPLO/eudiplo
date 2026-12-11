@@ -40,6 +40,7 @@ import {
   type RejectionReason,
   rejectionReasonLabel,
 } from '../deferred-issuance.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** What an approval led to, for the snackbar. */
 function approvedMessage(result: DeferredTransactionDto): string {
@@ -105,6 +106,7 @@ const CHECK_LABELS: {
     RouterModule,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './deferred-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

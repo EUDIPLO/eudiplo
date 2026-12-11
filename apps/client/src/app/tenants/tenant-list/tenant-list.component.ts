@@ -22,6 +22,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { confirmTenantDelete } from '../tenant-delete-confirmation';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-tenant-list',
@@ -41,6 +42,7 @@ import { confirmTenantDelete } from '../tenant-delete-confirmation';
     MatMenuModule,
     MatSortModule,
     MatPaginatorModule,
+    DocsLinkComponent,
   ],
   templateUrl: './tenant-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

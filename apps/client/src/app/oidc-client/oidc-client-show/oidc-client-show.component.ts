@@ -38,6 +38,7 @@ import { oidcClientDeleteConfirmation } from '../oidc-client-delete-confirmation
 import { ReadOnlyNoticeComponent } from '../../common/read-only-notice.component';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { PRESENTATION_WRITE_ROLES } from '../../services/resource-roles';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** The value of a `datetime-local` input for an ISO timestamp, in local time. */
 export function toLocalDateTime(iso: string | null | undefined): string {
@@ -64,6 +65,7 @@ export function toLocalDateTime(iso: string | null | undefined): string {
     MatProgressSpinnerModule,
     RouterModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './oidc-client-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

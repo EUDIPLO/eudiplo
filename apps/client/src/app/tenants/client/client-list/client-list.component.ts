@@ -26,6 +26,7 @@ import { BaseAsyncListComponent } from '../../../common/base-async-list.componen
 import { uniqueRoles } from '../../../services/role-groups';
 import { ItemRoutePipe } from '../../../common/item-route.pipe';
 import { ApiClientService } from '../api-client.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 /** Columns of the client table. */
 type ClientColumn = 'clientId' | 'roles' | 'actions';
@@ -47,6 +48,7 @@ type ClientColumn = 'clientId' | 'roles' | 'actions';
     ConfigOwnershipDirective,
     LoadErrorComponent,
     UnavailableCardComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './client-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

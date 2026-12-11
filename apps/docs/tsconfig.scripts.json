@@ -12,6 +12,7 @@
     "scripts/schema-docs/**/*.ts",
     "scripts/roles-docs/**/*.ts",
     "scripts/adopters-docs/**/*.ts",
+    "scripts/docs-pages/**/*.ts",
     "src/components/WalletQaResults/model*.ts",
     "scripts/check-sidebar-orphans.ts"
   ]

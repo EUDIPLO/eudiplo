@@ -32,6 +32,7 @@ import { keyUsages, type KeyUsageType } from '../key-usage';
 import { ItemRoutePipe } from '../../common/item-route.pipe';
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { JwtService } from '../../services/jwt.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /**
  * Display item for key chains.
@@ -65,6 +66,7 @@ interface KeyDisplayItem {
     ConfigOwnershipDirective,
     RoleLockDirective,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './key-management-list.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

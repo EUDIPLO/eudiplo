@@ -7,10 +7,13 @@
         issued under a policy carries its OID as <code>credential_policy_oid</code>.
       </p>
     </div>
-    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
-      <mat-icon>add</mat-icon>
-      Create issuance policy
-    </a>
+    <div class="header-actions">
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create issuance policy
+      </a>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

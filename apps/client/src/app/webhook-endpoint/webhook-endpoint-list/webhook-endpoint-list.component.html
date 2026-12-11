@@ -7,10 +7,13 @@
         presented.
       </p>
     </div>
-    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
-      <mat-icon>add</mat-icon>
-      Create webhook endpoint
-    </a>
+    <div class="header-actions">
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create webhook endpoint
+      </a>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

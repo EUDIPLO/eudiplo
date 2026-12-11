@@ -1,6 +1,6 @@
 import { effectiveRoles } from './services/role-grants';
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { MATERIAL_ANIMATIONS } from '@angular/material/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -9,6 +9,7 @@ import { provideRouter, Router, RouterLink } from '@angular/router';
 import { NEVER, of } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent, isLoginUrl } from './app.component';
+import { CurrentDocsPageService } from './docs/current-docs-page.service';
 import { SignedInAccountService } from './services/signed-in-account.service';
 import { type AuthMode, FrontendConfigService } from './services/frontend-config.service';
 import { ApiService } from './core';
@@ -360,11 +361,15 @@ describe('AppComponent session expiry', () => {
 });
 
 describe('AppComponent help menu', () => {
-  function helpLinks(baseUrl: string | undefined): { text: string; href: string | null }[] {
+  function helpLinks(
+    baseUrl: string | undefined,
+    docsPage?: string
+  ): { text: string; href: string | null }[] {
     TestBed.configureTestingModule({
       imports: [AppComponent],
       providers: [
         provideRouter([]),
+        { provide: CurrentDocsPageService, useValue: { page: signal(docsPage) } },
         {
           provide: ApiService,
           useValue: {
@@ -401,9 +406,17 @@ describe('AppComponent help menu', () => {
     });
   });
 
+  it('opens the documentation of the open page first', () => {
+    expect(helpLinks('https://eudiplo.example', 'issuance/issuance-policies')[0]).toEqual({
+      text: 'Help for this page (opens in a new tab)',
+      href: 'https://docs.eudiplo.dev/issuance/issuance-policies',
+    });
+  });
+
   it('leaves the API reference out while no instance is configured', () => {
+    // No page is named here, so Help for this page is left out too.
     expect(helpLinks(undefined).map((link) => link.text)).toEqual([
-      'Documentation',
+      'Documentation (opens in a new tab)',
       'GitHub',
       'Discord community',
     ]);

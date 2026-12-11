@@ -29,9 +29,17 @@
       <mat-icon>help_outline</mat-icon>
     </button>
     <mat-menu #helpMenu="matMenu">
-      <a mat-menu-item href="https://docs.eudiplo.dev/" target="_blank" rel="noopener">
+      @if (currentDocsPage.page(); as page) {
+        <a mat-menu-item [href]="docsUrl(page)" target="_blank" rel="noopener">
+          <mat-icon>help_outline</mat-icon>
+          <span>Help for this page</span>
+          <span class="visually-hidden"> (opens in a new tab)</span>
+        </a>
+      }
+      <a mat-menu-item [href]="docsHome" target="_blank" rel="noopener">
         <mat-icon>description</mat-icon>
         <span>Documentation</span>
+        <span class="visually-hidden"> (opens in a new tab)</span>
       </a>
       @if (apiService.getBaseUrl()) {
         <a

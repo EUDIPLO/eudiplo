@@ -33,6 +33,7 @@ import {
   IssuancePolicyService,
   type IssuancePolicyVersion,
 } from '../issuance-policy.service';
+import { DocsLinkComponent } from '../../../docs/docs-link.component';
 
 @Component({
   selector: 'app-issuance-policy-show',
@@ -50,6 +51,7 @@ import {
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     RoleLockDirective,
+    DocsLinkComponent,
   ],
   templateUrl: './issuance-policy-show.component.html',
   styleUrl: './issuance-policy-show.component.scss',

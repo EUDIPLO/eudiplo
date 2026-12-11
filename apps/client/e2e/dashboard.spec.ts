@@ -68,3 +68,28 @@ test("help menu opens the instance's API reference", async ({ page }) => {
   expect(href).toMatch(/\/api\/docs$/);
   expect((await page.request.get(href!)).ok()).toBe(true);
 });
+
+test('a page links to its documentation from the header and the help menu', async ({ page }) => {
+  const docs = 'https://docs.eudiplo.dev/issuance/issuance-policies';
+  await page.goto('/issuance-policies');
+  await expect(page.getByRole('heading', { name: 'Issuance Policies' })).toBeVisible();
+
+  const header = page.getByRole('main').locator('header.page-header');
+  await expect(
+    header.getByRole('link', { name: 'Documentation (opens in a new tab)' })
+  ).toHaveAttribute('href', docs);
+
+  await page.getByRole('button', { name: 'Help and resources' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Help for this page' })).toHaveAttribute(
+    'href',
+    docs
+  );
+});
+
+test('a detail page links to the documentation of its section', async ({ page }) => {
+  await page.goto('/credential-config/citizen');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(
+    page.locator('.hero-actions').getByRole('link', { name: 'Documentation (opens in a new tab)' })
+  ).toHaveAttribute('href', 'https://docs.eudiplo.dev/issuance/credential-configuration');
+});

@@ -47,6 +47,7 @@ import {
   WebhookSigningSecretDialogComponent,
   type WebhookSigningSecretDialogData,
 } from '../webhook-signing-secret-dialog/webhook-signing-secret-dialog.component';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-webhook-endpoint-show',
@@ -62,6 +63,7 @@ import {
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     DatePipe,
+    DocsLinkComponent,
   ],
   templateUrl: './webhook-endpoint-show.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

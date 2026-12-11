@@ -32,6 +32,7 @@ import {
 } from '../webhook-delivery';
 import { WebhookEndpointService } from '../webhook-endpoint.service';
 import { webhookEventLabel } from '../webhook-events';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** Events per page: one request of the event API, filtered to the endpoint. */
 export const EVENTS_PER_PAGE = 50;
@@ -54,6 +55,7 @@ export const EVENTS_PER_PAGE = 50;
     RouterModule,
     LoadErrorComponent,
     RoleLockDirective,
+    DocsLinkComponent,
   ],
   templateUrl: './webhook-endpoint-events.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

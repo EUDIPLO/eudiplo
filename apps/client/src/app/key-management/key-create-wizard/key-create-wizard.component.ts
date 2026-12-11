@@ -42,6 +42,7 @@ import { showFieldsToFix } from '../../common/field-to-fix.util';
 import { keyUsages, type KeyUsageType } from '../key-usage';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
 import { ROTATION_DAYS_ERROR, rotationDaysValidators } from '../rotation-days';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 export type KeyChainTypeSelection = 'internalChain' | 'externalCaChain' | 'standalone';
 export type AccessSourceSelection = 'selfSigned' | 'external';
@@ -82,6 +83,7 @@ function requiredText(control: AbstractControl): ValidationErrors | null {
     ReactiveFormsModule,
     ReturnToFormComponent,
     RouterModule,
+    DocsLinkComponent,
   ],
   templateUrl: './key-create-wizard.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

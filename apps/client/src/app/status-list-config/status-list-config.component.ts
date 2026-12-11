@@ -34,6 +34,7 @@ import { ReadOnlyNoticeComponent } from '../common/read-only-notice.component';
 import { RoleLockDirective } from '../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
+import { DocsLinkComponent } from '../docs/docs-link.component';
 
 const listFormat = new Intl.ListFormat('en', { type: 'conjunction' });
 
@@ -68,6 +69,7 @@ const newListsOnly = new Set<keyof StatusListConfig>(['capacity', 'bits']);
     ReadOnlyNoticeComponent,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './status-list-config.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

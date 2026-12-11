@@ -6,10 +6,13 @@
         Services that EUDIPLO asks for the claims of a credential while it issues the credential.
       </p>
     </div>
-    <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
-      <mat-icon>add</mat-icon>
-      Create attribute provider
-    </a>
+    <div class="header-actions">
+      <a matButton="filled" [routerLink]="['create']" [appRequiresRole]="writeRoles" matTooltip="">
+        <mat-icon>add</mat-icon>
+        Create attribute provider
+      </a>
+      <app-docs-link />
+    </div>
   </header>
 
   @if (loading) {

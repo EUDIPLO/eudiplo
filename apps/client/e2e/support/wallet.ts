@@ -1,11 +1,14 @@
 // A headless wallet for specs that need a wallet to accept an offer or answer
 // a presentation request, like the phone in the cookbooks. It supports what the
-// cookbooks use: pre-authorized SD-JWT VC offers with a JWT proof, and signed
-// OpenID4VP requests answered by direct_post.jwt.
+// cookbooks use: pre-authorized SD-JWT VC offers with a JWT proof, signed
+// OpenID4VP requests answered by direct_post.jwt, and authorization code offers
+// of an oid4vp authorization server.
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import {
   type CallbackContext,
   clientAuthenticationAnonymous,
+  getAuthorizationServerMetadataFromList,
+  Oauth2Client,
   setGlobalConfig,
 } from '@openid4vc/oauth2';
 import { type Jwk, type JwsSignerJwk } from '@owf/jose';
@@ -347,4 +350,109 @@ export async function presentCredential(
     method: 'POST',
     body: new URLSearchParams({ response }),
   });
+}
+
+/**
+ * Accepts an authorization code offer whose authorization server asks for a
+ * presentation (type `oid4vp`), as a wallet would: a pushed authorization
+ * request with PKCE and DPoP, the authorization page's "Open wallet" link
+ * answered with `holder`'s credential, the redirect back with the code, then
+ * the token and credential requests.
+ */
+export async function acceptPresentationAuthorizedOffer(
+  offerUri: string,
+  holder: HolderCredential
+): Promise<HolderCredential> {
+  const { privateKey, publicKey } = await generateKeyPair('ES256', { extractable: true });
+  const signer: JwsSignerJwk = {
+    method: 'jwk',
+    alg: 'ES256',
+    publicJwk: (await exportJWK(publicKey)) as Jwk,
+  };
+  const walletCallbacks: CallbackContext = {
+    ...callbacks,
+    signJws: async (jwsSigner, { signingInputBytes }) => ({
+      signature: Buffer.from(
+        await crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          privateKey,
+          signingInputBytes as Uint8Array<ArrayBuffer>
+        )
+      ).toString('base64url'),
+      signerJwk: (jwsSigner as JwsSignerJwk).publicJwk,
+    }),
+  };
+  const client = new Openid4vciClient({ callbacks: walletCallbacks });
+  const credentialOffer = await client.resolveCredentialOffer(offerUri);
+  const issuerMetadata = await client.resolveIssuerMetadata(credentialOffer.credential_issuer);
+  const credentialConfigurationId = credentialOffer.credential_configuration_ids[0];
+  const redirectUri = 'https://wallet.example/callback';
+
+  // Pushed authorization request with the offer's issuer_state. Without a
+  // scope, these servers answer the token request with `"scope": null`, which
+  // the OAuth client refuses, so the wallet names one.
+  const authorization = await client.createAuthorizationRequestUrlFromOffer({
+    credentialOffer,
+    issuerMetadata,
+    clientId: 'e2e-wallet',
+    redirectUri,
+    scope: credentialConfigurationId,
+    dpop: { signer },
+  });
+
+  // The authorization page links to the presentation request.
+  const page = await fetch(authorization.authorizationRequestUrl);
+  const html = await page.text();
+  const link = /<a href="([^"]+)">Open wallet<\/a>/.exec(html)?.[1];
+  if (!page.ok || !link) throw new Error(`No wallet link on the authorization page: ${html}`);
+  const presentation = await presentCredential(link.replaceAll('&amp;', '&'), holder);
+  const { redirect_uri: callback } = (await presentation.json()) as { redirect_uri?: string };
+  if (!callback) throw new Error('The presentation response has no redirect_uri');
+
+  // The callback redirects to the wallet with the authorization code.
+  const redirect = await fetch(callback, { redirect: 'manual' });
+  const location = new URL(redirect.headers.get('location') ?? '', redirectUri);
+  const code = location.searchParams.get('code');
+  if (!code) throw new Error(`No authorization code in ${location.href}`);
+
+  // Openid4vciClient.retrieveAuthorizationCodeAccessTokenFromOffer always sends
+  // RFC 8707 `resource`, which the token endpoint of EUDIPLO's chained and
+  // oid4vp authorization servers refuses as an unknown parameter. Request the
+  // token through the OAuth client without it until the backend ignores it.
+  const token = await new Oauth2Client({ callbacks: walletCallbacks })
+    .retrieveAuthorizationCodeAccessToken({
+      authorizationServerMetadata: getAuthorizationServerMetadataFromList(
+        issuerMetadata.authorizationServers,
+        authorization.authorizationServer
+      ),
+      authorizationCode: code,
+      pkceCodeVerifier: authorization.pkce?.codeVerifier,
+      redirectUri,
+      dpop: authorization.dpop,
+    })
+    .catch((error) => {
+      throw new Error(`Token request failed: ${error.textResponse ?? error}`, { cause: error });
+    });
+  const { c_nonce } = await client.requestNonce({ issuerMetadata });
+  const { jwt } = await client.createCredentialRequestJwtProof({
+    issuerMetadata,
+    signer,
+    issuedAt: new Date(),
+    credentialConfigurationId,
+    nonce: c_nonce,
+  });
+  const { credentialResponse } = await client.retrieveCredentials({
+    issuerMetadata,
+    accessToken: token.accessTokenResponse.access_token,
+    credentialConfigurationId,
+    proofs: { jwt: [jwt] },
+    dpop: token.dpop,
+  });
+  const [entry] = credentialResponse.credentials ?? [];
+  const credential = typeof entry === 'object' && 'credential' in entry ? entry.credential : entry;
+  if (typeof credential !== 'string') {
+    throw new Error(`Expected one SD-JWT VC, got ${JSON.stringify(credentialResponse)}`);
+  }
+  const claims = await new SdJwtVcInstance({ hasher: sha256 }).getClaims(credential);
+  return { credential, claims, holderPrivateKey: privateKey };
 }

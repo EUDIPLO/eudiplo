@@ -25,6 +25,7 @@ import {
 } from './dashboard-preferences.service';
 import { formatDuration } from '../utils/duration';
 import { KEY_CREATE_LOCKED_MESSAGE } from '../key-management/key-chain.service';
+import { DocsLinkComponent } from '../docs/docs-link.component';
 
 /** Colour role of a status: the stylesheet maps each to a theme colour. */
 type Tone = 'tone-success' | 'tone-warning' | 'tone-danger' | 'tone-neutral';
@@ -74,6 +75,7 @@ interface Sparkline {
     DatePipe,
     RouterModule,
     ActivityChartComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './dashboard.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

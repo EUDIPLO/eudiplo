@@ -24,6 +24,7 @@ import {
   leftOutDefaultEvents,
   webhookEventLabel,
 } from '../webhook-events';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 @Component({
   selector: 'app-webhook-endpoint-create',
@@ -43,6 +44,7 @@ import {
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     ApiKeyValueFieldsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './webhook-endpoint-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

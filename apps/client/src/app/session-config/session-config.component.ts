@@ -34,6 +34,7 @@ import { ReadOnlyNoticeComponent } from '../common/read-only-notice.component';
 import { RoleLockDirective } from '../common/role-lock.directive';
 import { SHARED_WRITE_ROLES } from '../services/resource-roles';
 import { JwtService } from '../services/jwt.service';
+import { DocsLinkComponent } from '../docs/docs-link.component';
 
 /** Longest period the backend accepts: 100 years in seconds. */
 const MAX_RETENTION_SECONDS = 3153600000;
@@ -69,6 +70,7 @@ type RetentionField = (typeof RETENTION_FIELDS)[number];
     ReadOnlyNoticeComponent,
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './session-config.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

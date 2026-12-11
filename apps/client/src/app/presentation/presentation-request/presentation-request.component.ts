@@ -41,6 +41,7 @@ import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { SHARED_READ_ROLES } from '../../services/resource-roles';
 import { issuerTrust } from '../presentation-config/dcql-query-editor/simple-dcql';
 import { ALLOW_OVERASKING_LABEL } from '../../utils/registration-cert-status';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 type ClientIdScheme = 'x509_hash' | 'x509_san_dns' | 'openid_federation';
 
@@ -69,6 +70,7 @@ type PresentationRequestWithClientIdScheme = PresentationRequest & {
     ConfigOwnershipDirective,
     MatSlideToggleModule,
     EditorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './presentation-request.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

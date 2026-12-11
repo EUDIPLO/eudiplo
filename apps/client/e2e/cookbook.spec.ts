@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/test';
 import { hasRootCredentials, resolvedE2EConfig } from './support/e2e-config';
@@ -7,17 +9,19 @@ import { loginWithClientCredentials } from './support/login';
 import { createTenant, tenantRequest } from './support/tenants';
 import {
   acceptCredentialOffer,
+  acceptPresentationAuthorizedOffer,
+  type DeferredIssuance,
   type HolderCredential,
   presentCredential,
-  type DeferredIssuance,
   startDeferredIssuance,
 } from './support/wallet';
 import { fillTrustListScheme } from './support/trust-lists';
 
 // Walks the "Issue and verify" cookbook in the Web Client: chapter 2
 // (apps/docs/docs/cookbooks/first-credential.md) and chapter 3
-// (first-presentation.md). A headless wallet stands in for the phone. Keep the
-// steps, labels and values in sync with the cookbook.
+// (first-presentation.md), then "Issue after a PID presentation"
+// (issue-after-pid.md). A headless wallet stands in for the phone. Keep the
+// steps, labels and values in sync with the cookbooks.
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -337,6 +341,184 @@ test('issue and verify cookbook', async ({ page }) => {
     await expect(presented.getByRole('row', { name: 'name Max' })).toBeVisible();
     await expect(presented.getByRole('row', { name: 'member_id M-001' })).toBeVisible();
   });
+
+  // "Issue after a PID presentation" (issue-after-pid.md), with the membership
+  // credential as the presented credential. The attribute provider runs in
+  // this process on plain HTTP, which only the build-mode backend
+  // (start-backend.mjs) allows; a dev backend would refuse to call it.
+  if (!resolvedE2EConfig.useBuild) {
+    test.info().annotations.push({
+      type: 'skipped part',
+      description: 'Issue after a PID presentation needs E2E_USE_BUILD=true.',
+    });
+    return;
+  }
+  const presentedToProvider: unknown[] = [];
+  const provider = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      if (req.headers['x-api-key'] !== 'change-me') {
+        res.writeHead(401).end();
+        return;
+      }
+      let request;
+      try {
+        request = JSON.parse(body);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const { session, credential_configuration_id, credentials } = request;
+      presentedToProvider.push(credentials);
+      const presented = credentials?.find((entry: { id: string }) => entry.id === 'membership')
+        ?.values?.[0];
+      res.writeHead(200, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          session,
+          [credential_configuration_id]: {
+            name: presented?.name,
+            member_id: presented?.member_id,
+            tier: 'gold',
+          },
+        })
+      );
+    });
+  });
+  await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve));
+  const providerPort = (provider.address() as AddressInfo).port;
+
+  try {
+    await test.step('issue after PID, step 1: define the member pass', async () => {
+      await openNav(page, 'Credential Configs');
+      await page.getByRole('link', { name: 'Create credential config' }).first().click();
+      await page.getByRole('textbox', { name: 'Configuration ID' }).fill('member-pass');
+      await page
+        .getByRole('textbox', { name: 'Description' })
+        .fill('Member pass issued after a presentation');
+      await page.getByText('No (Custom URI)').click();
+      await page.getByRole('textbox', { name: 'VCT URI' }).fill('urn:example:member-pass:1');
+      await page.getByRole('button', { name: 'Continue' }).click();
+
+      for (const [i, path] of ['name', 'member_id', 'tier'].entries()) {
+        await page.getByRole('button', { name: 'Add Field' }).click();
+        await page.getByRole('textbox', { name: 'Path' }).nth(i).fill(path);
+        const mandatory = page.getByRole('switch', { name: 'Mandatory' }).nth(i);
+        await mandatory.click();
+        await expect(mandatory).toBeChecked();
+        await expect(
+          page.getByRole('switch', { name: 'Selectively Disclosable' }).nth(i)
+        ).toBeChecked();
+      }
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await page.getByRole('textbox', { name: 'Display Name' }).fill('Member pass');
+      await page.getByRole('button', { name: 'Continue' }).click();
+
+      await page.getByRole('button', { name: 'Signing, lifetime and trust' }).click();
+      await selectOption(page, 'Signing Key Chain', /Membership credential signing/);
+      await selectOption(page, 'Credential Lifetime', '1 day');
+      await page.getByRole('button', { name: 'Credential Features' }).click();
+      await expect(page.getByRole('switch', { name: /Key Binding/ })).toBeChecked();
+      const statusManagement = page.getByRole('switch', { name: /Status Management/ });
+      await statusManagement.click();
+      await expect(statusManagement).not.toBeChecked();
+      await page.getByRole('combobox', { name: 'Supported Proof Types' }).click();
+      await page.getByRole('option', { name: 'Attestation (preferred)' }).click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('combobox', { name: 'Supported Proof Types' })).toHaveText('JWT');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await page.getByRole('button', { name: 'Create Configuration' }).click();
+      await expect(page).toHaveURL(/\/credential-config\/member-pass$/);
+    });
+
+    await test.step('issue after PID, step 2: add the oid4vp authorization server', async () => {
+      await openNav(page, 'Issuer Settings');
+      await page.getByRole('button', { name: 'Edit' }).click();
+      await page.getByRole('tab', { name: /Wallet access/ }).click();
+      await page.getByRole('button', { name: 'Add Authorization Server' }).click();
+      // The new entry, after the built-in server; its title follows the label typed below.
+      const server = page.locator('mat-expansion-panel').filter({
+        has: page.getByRole('button', { name: 'Remove authorization server 2' }),
+      });
+      await server.getByRole('textbox', { name: 'ID', exact: true }).fill('member-login');
+      await server.getByRole('textbox', { name: 'Label' }).fill('Membership presentation');
+      await expect(server.getByRole('combobox', { name: 'Type' })).toHaveText('OID4VP');
+      const dpop = server.getByRole('switch', { name: 'Require DPoP' });
+      await dpop.click();
+      await expect(dpop).toBeChecked();
+      await server.getByRole('combobox', { name: 'Verification Config ID' }).click();
+      await page.getByRole('option', { name: 'membership-check' }).click();
+      await page.getByRole('button', { name: 'Save settings' }).click();
+      await expect(page).toHaveURL(/\/issuance-config$/);
+
+      const metadata = await fetch(
+        `${resolvedE2EConfig.apiBaseUrl}/.well-known/oauth-authorization-server/issuers/${tenantId}/authorization-servers/member-login`
+      );
+      expect(metadata.status).toBe(200);
+      expect(await metadata.json()).toMatchObject({
+        issuer: `${resolvedE2EConfig.apiBaseUrl}/issuers/${tenantId}/authorization-servers/member-login`,
+        pushed_authorization_request_endpoint: `${resolvedE2EConfig.apiBaseUrl}/issuers/${tenantId}/authorization-servers/member-login/par`,
+        code_challenge_methods_supported: ['S256'],
+      });
+    });
+
+    await test.step('issue after PID, step 3: register the attribute provider', async () => {
+      await openNav(page, 'Attribute Providers');
+      await page.getByRole('link', { name: 'Create attribute provider' }).first().click();
+      await page.getByRole('textbox', { name: 'ID' }).fill('member-pass-directory');
+      await page.getByRole('textbox', { name: 'Name' }).fill('Member pass directory');
+      await page
+        .getByRole('textbox', { name: 'URL' })
+        .fill(`http://127.0.0.1:${providerPort}/claims`);
+      await selectOption(page, 'Auth Type', 'API Key');
+      await page.getByRole('textbox', { name: 'Header Name' }).fill('x-api-key');
+      await page.getByRole('textbox', { name: 'Header Value' }).fill('change-me');
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
+      await expect(page.getByText('Member pass directory').first()).toBeVisible();
+    });
+
+    let offerUri = '';
+    await test.step('issue after PID, step 4: send an authorization-code offer', async () => {
+      await openNav(page, 'New Issuance');
+      await page.getByRole('radio', { name: /Authorization Code \(External AS\)/ }).check();
+      await page.getByRole('button', { name: 'Next' }).click();
+      await selectOption(page, 'Credential Config IDs', 'member-pass');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Next' }).click();
+      await selectOption(page, 'Authorization Server', 'Membership presentation');
+      await selectOption(page, 'Attribute Provider', 'member-pass-directory');
+      await page.getByRole('button', { name: 'Generate Offer' }).click();
+      await expect(page).toHaveURL(/\/session-management\/[^/]+$/);
+      offerUri = await scanQrCode(page);
+    });
+
+    await test.step('issue after PID, step 5: present and receive the credential', async () => {
+      const pass = await acceptPresentationAuthorizedOffer(offerUri, holder);
+      expect(pass.claims).toMatchObject({
+        vct: 'urn:example:member-pass:1',
+        name: 'Max',
+        member_id: 'M-001',
+        tier: 'gold',
+      });
+      expect(presentedToProvider).toEqual([
+        [
+          expect.objectContaining({
+            id: 'membership',
+            values: [expect.objectContaining({ name: 'Max', member_id: 'M-001' })],
+          }),
+        ],
+      ]);
+      await expect(page.locator('.hero .status-badge')).toHaveText(/Fetched|Completed/);
+
+      // Both presentations of membership-check, chapter 3's and this one, completed.
+      await openNav(page, 'All Sessions');
+      const presentations = page.getByRole('row').filter({ hasText: 'Verification' });
+      await expect(presentations).toHaveCount(2);
+      await expect(presentations.filter({ hasText: 'Completed' })).toHaveCount(2);
+    });
+  } finally {
+    provider.close();
+  }
 });
 
 // Walks "Issue a credential after a review" (apps/docs/docs/cookbooks/issue-after-review.md).

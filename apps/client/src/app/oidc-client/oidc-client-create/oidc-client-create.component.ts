@@ -51,6 +51,7 @@ import {
   uniqueValuesValidator,
 } from './oidc-client-form';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 type ScopeGroup = FormGroup<{
   scope: FormControl<string>;
@@ -71,6 +72,7 @@ type ScopeGroup = FormGroup<{
     MatTooltipModule,
     RouterModule,
     LoadErrorComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './oidc-client-create.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

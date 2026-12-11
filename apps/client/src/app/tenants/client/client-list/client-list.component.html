@@ -6,12 +6,15 @@
         <h1 #listHeading tabindex="-1">API Clients</h1>
         <p>Services sign in with a client ID and secret and act with the client's roles.</p>
       </div>
-      @if (!loadedClients && !unavailableMessage) {
-        <a matButton="filled" class="create-client" [routerLink]="['create']">
-          <mat-icon>add</mat-icon>
-          Create client
-        </a>
-      }
+      <div class="header-actions">
+        @if (!loadedClients && !unavailableMessage) {
+          <a matButton="filled" class="create-client" [routerLink]="['create']">
+            <mat-icon>add</mat-icon>
+            Create client
+          </a>
+        }
+        <app-docs-link />
+      </div>
     </header>
   }
 

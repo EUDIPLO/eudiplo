@@ -42,6 +42,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'cookbooks/issue-after-login',
             'cookbooks/issue-after-review',
+            'cookbooks/issue-after-pid',
             'cookbooks/revocable-credentials',
             'cookbooks/mdoc-credentials',
           ],

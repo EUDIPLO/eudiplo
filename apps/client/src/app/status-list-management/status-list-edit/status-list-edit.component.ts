@@ -42,6 +42,7 @@ import { ReadOnlyNoticeComponent } from '../../common/read-only-notice.component
 import { RoleLockDirective } from '../../common/role-lock.directive';
 import { ISSUANCE_WRITE_ROLES } from '../../services/resource-roles';
 import { JwtService } from '../../services/jwt.service';
+import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** The sources of the options of the form's selects. */
 type StatusListEditSource = 'credentialConfigs' | 'keyChains';
@@ -69,6 +70,7 @@ type StatusListEditSource = 'credentialConfigs' | 'keyChains';
     ConfigOwnershipNoticeComponent,
     LoadErrorComponent,
     StatusListPublicationsComponent,
+    DocsLinkComponent,
   ],
   templateUrl: './status-list-edit.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

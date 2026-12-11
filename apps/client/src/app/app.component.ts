@@ -35,6 +35,8 @@ import { DiploLogoComponent } from './common/diplo-logo.component';
 import { ApiService } from './core';
 import { KEY_CHAIN_ROLES } from './key-management/key-chain.service';
 import { urlPath } from './common/url-path.util';
+import { CurrentDocsPageService } from './docs/current-docs-page.service';
+import { DOCS_BASE_URL, docsUrl } from './docs/docs-pages';
 
 /**
  * Whether the URL is the login page, which has no toolbar or navigation. Compares the
@@ -77,6 +79,10 @@ export class AppComponent implements OnInit, OnDestroy {
     this.router.navigate(['/login']);
   }
   shouldShowToolbar = true;
+  /** The documentation page of the open page, for Help for this page in the help menu. */
+  protected readonly currentDocsPage = inject(CurrentDocsPageService);
+  protected readonly docsUrl = docsUrl;
+  protected readonly docsHome = DOCS_BASE_URL;
   sidenavOpened = false;
   sidenavMode: 'over' | 'side' = 'side';
   @ViewChild('mainContent', { read: ElementRef }) private mainContent?: ElementRef<HTMLElement>;
