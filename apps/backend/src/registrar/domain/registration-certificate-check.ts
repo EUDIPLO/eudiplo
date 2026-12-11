@@ -20,7 +20,9 @@ import { decodeJwt } from "jose";
  *    otherwise `sub`. The v1.1.1 shapes `act.sub.id` and `sub.id` are read
  *    too. Certificates without any identifier are not checked.
  * 4. Overasking: every credential requested in `dcqlQuery.credentials` must be
- *    present in the certificate's authorized `credentials` claim. Skipped when
+ *    covered by one entry of the certificate's authorized `credentials` claim:
+ *    same `format` and `meta`, and every requested claim path listed there.
+ *    Requesting fewer claims than authorized is fine. Skipped when
  *    `allowOverasking` (the presentation configuration's opt-in) is set.
  *
  * Pure functions; the caller decides how a problem is reported. `<TENANT_URL>`
@@ -155,19 +157,11 @@ function payloadOveraskingProblem(
         };
     }
 
-    // Claim order carries no meaning for authorization, so certificates
-    // listing the same claims in another order still match.
-    const authorizedFingerprints = new Set(
-        authorizedCredentials.map((c) =>
-            credentialFingerprint(c, { sortClaims: true }),
-        ),
-    );
-    const unauthorized = requestedCredentials.filter(
-        (c) =>
-            !authorizedFingerprints.has(
-                credentialFingerprint(c, { sortClaims: true }),
-            ),
-    );
+    const authorized = authorizedCredentials.map(credentialShape);
+    const unauthorized = requestedCredentials.filter((c) => {
+        const requested = credentialShape(c);
+        return !authorized.some((a) => covers(a, requested));
+    });
     if (unauthorized.length > 0) {
         const ids = unauthorized.map((c) => (c as { id?: unknown } | null)?.id);
         const named = ids.filter((id): id is string => typeof id === "string");
@@ -280,41 +274,61 @@ function problem(
 }
 
 /**
- * Stable canonical fingerprint of a single credential entry.
- *
- * Normalizes to the registrar CredentialDef shape (`format`, `claims`, `meta`)
- * before serializing, because DCQL credentials may include transport/query
- * fields that are not present in registrar certificates. Claims are reduced to
- * their `path`: certificates only carry the path, while DCQL claims may add
- * `id`, `values` or `intent_to_retain`. With `sortClaims`, claims are sorted so
- * the fingerprint does not depend on their order.
+ * A credential entry reduced to what authorization compares: `key` is the
+ * canonical `format` and `meta`, `claims` the canonical claim paths.
  */
-function credentialFingerprint(
-    cred: unknown,
-    { sortClaims = false }: { sortClaims?: boolean } = {},
-): string {
+interface CredentialShape {
+    key: string;
+    claims: Set<string>;
+}
+
+/**
+ * The shape of a DCQL credential query or an authorized certificate entry.
+ *
+ * DCQL credentials may carry query fields (`id`, `trusted_authorities`, ...)
+ * that certificates do not, and DCQL claims may add `id`, `values` or
+ * `intent_to_retain`, while certificates only carry the path; all of these are
+ * ignored. DCQL names the list `claims`, certificates `claim`. Missing claims
+ * count as an empty list: a DCQL credential without `claims` requests no
+ * selectively disclosable claims (OpenID4VP 1.0 section 6.4.1), and certificates
+ * write that as an empty `claim` array.
+ */
+function credentialShape(cred: unknown): CredentialShape {
     if (!cred || typeof cred !== "object") {
-        return JSON.stringify(cred ?? null);
+        return { key: JSON.stringify(cred ?? null), claims: new Set() };
     }
     const entry = cred as Record<string, any>;
 
-    let rawClaims: unknown[] | undefined;
+    let rawClaims: unknown[] = [];
     if (Array.isArray(entry.claims)) rawClaims = entry.claims;
     else if (Array.isArray(entry.claim)) rawClaims = entry.claim;
-    const normalizedClaims = rawClaims?.map((claim: any) => ({
-        path: claim?.path,
-    }));
-    if (sortClaims) {
-        normalizedClaims?.sort((a: unknown, b: unknown) =>
-            canonicalJson(a).localeCompare(canonicalJson(b)),
-        );
-    }
 
-    return canonicalJson({
-        format: entry.format,
-        claims: normalizedClaims,
-        meta: entry.meta && typeof entry.meta === "object" ? entry.meta : {},
-    });
+    return {
+        key: canonicalJson({
+            format: entry.format,
+            meta:
+                entry.meta && typeof entry.meta === "object" ? entry.meta : {},
+        }),
+        claims: new Set(
+            rawClaims.map((claim: any) => canonicalJson(claim?.path ?? null)),
+        ),
+    };
+}
+
+/**
+ * Whether an authorized credential covers a requested one: same `format` and
+ * `meta`, and every requested claim path is authorized.
+ */
+function covers(authorized: CredentialShape, requested: CredentialShape) {
+    if (authorized.key !== requested.key) {
+        return false;
+    }
+    for (const claim of requested.claims) {
+        if (!authorized.claims.has(claim)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**
