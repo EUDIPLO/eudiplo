@@ -86,7 +86,7 @@ export class WebhookEndpointDeliveryController {
     @ApiOperation({
         summary: "Resume a paused webhook endpoint",
         description:
-            "Makes the endpoint's failed and waiting events pending again, with a new retry window, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.",
+            "Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.",
     })
     @ApiParam({ name: "id", description: "The webhook endpoint ID" })
     @ApiResponse({ status: 200, type: WebhookEndpointResumeDto })

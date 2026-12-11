@@ -263,6 +263,8 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
                 attempts: 0,
                 nextAttemptAt: now,
                 retryUntil,
+                lastAttemptAt: null,
+                lastError: null,
             },
         );
         return result.affected ?? 0;
@@ -281,9 +283,28 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
                 attempts: 0,
                 nextAttemptAt: now,
                 retryUntil,
+                lastAttemptAt: null,
+                lastError: null,
                 deliveredAt: null,
             },
         );
+        return result.affected === 1;
+    }
+
+    async retrySooner(id: string, at: Date): Promise<boolean> {
+        const result = await this.events
+            .createQueryBuilder()
+            .update()
+            .set({ nextAttemptAt: at })
+            .where("id = :id", { id })
+            .andWhere("status = :pending", {
+                pending: WebhookDeliveryStatus.Pending,
+            })
+            .andWhere(`"nextAttemptAt" > :at`, { at: at.getTime() })
+            .andWhere(`"nextAttemptAt" < :held`, {
+                held: HELD_UNTIL.getTime(),
+            })
+            .execute();
         return result.affected === 1;
     }
 
@@ -292,23 +313,36 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
         limit: number,
         perTenant: number,
     ): Promise<WebhookTargetRef[]> {
+        // Only the head of a target counts: later events wait behind it, so
+        // a target whose head is not due has nothing to deliver. Held events
+        // do not count: a paused endpoint has only held ones, and those of an
+        // endpoint deleted while paused must not hide a later due event,
+        // which takes the job to them to fail them.
         // Each tenant's targets are ranked by how long they are due; all
         // first-ranked targets come before any second-ranked one, so one
         // tenant with many due targets cannot crowd out the others.
         const [sql, parameters] =
             this.dataSource.driver.escapeQueryWithParameters(
                 `SELECT "tenantId", "targetKey" FROM (
-                    SELECT "tenantId", "targetKey",
-                        MIN("nextAttemptAt") AS "due",
+                    SELECT "event"."tenantId", "event"."targetKey",
+                        "event"."nextAttemptAt" AS "due",
                         ROW_NUMBER() OVER (
-                            PARTITION BY "tenantId"
-                            ORDER BY MIN("nextAttemptAt")
+                            PARTITION BY "event"."tenantId"
+                            ORDER BY "event"."nextAttemptAt"
                         ) AS "rank"
-                    FROM "webhook_event"
-                    WHERE "status" = :pending
-                        AND "nextAttemptAt" <= :now
-                        AND ("leaseUntil" IS NULL OR "leaseUntil" < :now)
-                    GROUP BY "tenantId", "targetKey"
+                    FROM "webhook_event" "event"
+                    WHERE "event"."status" = :pending
+                        AND "event"."nextAttemptAt" <= :now
+                        AND ("event"."leaseUntil" IS NULL
+                            OR "event"."leaseUntil" < :now)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM "webhook_event" "earlier"
+                            WHERE "earlier"."tenantId" = "event"."tenantId"
+                                AND "earlier"."targetKey" = "event"."targetKey"
+                                AND "earlier"."status" = :pending
+                                AND "earlier"."sequence" < "event"."sequence"
+                                AND "earlier"."nextAttemptAt" < :held
+                        )
                 ) "ranked"
                 WHERE "rank" <= :perTenant
                 ORDER BY "rank", "due"
@@ -318,6 +352,7 @@ export class TypeOrmWebhookOutboxStore implements WebhookOutboxStore {
                     now: now.getTime(),
                     perTenant,
                     limit,
+                    held: HELD_UNTIL.getTime(),
                 },
             );
         const rows: { tenantId: string; targetKey: string }[] =

@@ -226,6 +226,148 @@ describe("WebhookOutbox", () => {
         );
     });
 
+    it("retries a failed event within a minute once later events wait behind it", async () => {
+        const o = outbox();
+        receiver.up = false;
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        await cancelled(o, "s-1");
+        await settle();
+        // Five failed attempts: the backoff is now 160 seconds.
+        for (let i = 0; i < 4; i++) {
+            now = store.rows[0].delivery.nextAttemptAt;
+            await o.deliverDue();
+        }
+        const lastAttemptAt = store.rows[0].delivery.lastAttemptAt!;
+        expect(store.rows[0].delivery).toMatchObject({ attempts: 5 });
+        expect(
+            store.rows[0].delivery.nextAttemptAt.getTime() -
+                lastAttemptAt.getTime(),
+        ).toBe(160_000);
+
+        // The receiver is back; a new event waits behind the failed one.
+        receiver.up = true;
+        now = new Date(lastAttemptAt.getTime() + 5_000);
+        await cancelled(o, "s-2");
+        await settle();
+        expect(receiver.received).toHaveLength(0);
+        expect(store.rows[0].delivery.nextAttemptAt).toEqual(
+            new Date(lastAttemptAt.getTime() + 60_000),
+        );
+
+        now = new Date(lastAttemptAt.getTime() + 60_000);
+        await o.deliverDue();
+        vi.restoreAllMocks();
+
+        expect(receiver.sequences()).toEqual([1, 2]);
+    });
+
+    it("retries a failed event at once when a new event comes more than a minute after its last attempt", async () => {
+        const o = outbox();
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        const lastAttemptAt = store.rows[0].delivery.lastAttemptAt!;
+
+        receiver.up = true;
+        now = new Date(lastAttemptAt.getTime() + 5 * 60_000);
+        await cancelled(o, "s-2");
+        await settle();
+
+        expect(receiver.sequences()).toEqual([1, 2]);
+    });
+
+    it("keeps retrying a failed event every minute while later events wait behind it", async () => {
+        const o = outbox();
+        receiver.up = false;
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        await cancelled(o, "s-1");
+        await cancelled(o, "s-2");
+        await settle();
+
+        const delays: number[] = [];
+        for (let i = 0; i < 8; i++) {
+            const next = store.rows[0].delivery.nextAttemptAt;
+            delays.push(next.getTime() - now.getTime());
+            now = next;
+            await o.deliverDue();
+        }
+        vi.restoreAllMocks();
+
+        expect(delays).toEqual([
+            10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000,
+        ]);
+        expect(store.rows[1].delivery.attempts).toBe(0);
+    });
+
+    it("clears the last error of a redelivered event", async () => {
+        const o = outbox();
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        expect(store.rows[0].delivery.lastError).not.toBeNull();
+
+        receiver.up = true;
+        await o.redeliver("tenant-1", store.rows[0].id, everyone);
+        await settle();
+
+        expect(store.rows[0].delivery).toMatchObject({
+            status: "delivered",
+            attempts: 1,
+            lastError: null,
+        });
+    });
+
+    it("keeps the held head of a paused endpoint held when a new event comes", async () => {
+        const o = outbox(HOUR);
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        now = new Date(now.getTime() + 2 * HOUR);
+        await o.deliverDue();
+        await cancelled(o, "s-2");
+        await cancelled(o, "s-3");
+        await settle();
+
+        expect(store.rows[1].delivery.nextAttemptAt).toEqual(HELD_UNTIL);
+        expect(store.rows[2].delivery.nextAttemptAt).toEqual(HELD_UNTIL);
+    });
+
+    it("holds an event of a paused endpoint that was stored as the pause began", async () => {
+        const o = outbox(HOUR);
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        now = new Date(now.getTime() + 2 * HOUR);
+        await o.deliverDue();
+        await cancelled(o, "s-2");
+        await settle();
+        // Stored by an instance that read the endpoint before the pause.
+        store.rows.push({
+            ...store.rows[1],
+            id: "late",
+            sequence: 3,
+            delivery: { ...store.rows[1].delivery, nextAttemptAt: now },
+        });
+
+        await o.deliverDue();
+
+        expect(store.rows[2].delivery.nextAttemptAt).toEqual(HELD_UNTIL);
+        expect(await store.dueTargets(now, 10, 10)).toEqual([]);
+    });
+
+    it("holds an event redelivered while its endpoint is paused", async () => {
+        const o = outbox();
+        await store.pauseEndpoint("tenant-1", "shop", now, "down");
+        await cancelled(o, "s-1");
+        await settle();
+
+        const event = await o.redeliver("tenant-1", store.rows[0].id, everyone);
+        await settle();
+
+        expect(event.delivery.nextAttemptAt).toEqual(HELD_UNTIL);
+        expect(receiver.received).toHaveLength(0);
+    });
+
     it("backs off exponentially between attempts", async () => {
         const o = outbox();
         receiver.up = false;
@@ -467,6 +609,38 @@ describe("WebhookOutbox", () => {
 
         expect(receiver.received).toHaveLength(0);
         expect(store.rows[0].delivery.nextAttemptAt).toEqual(HELD_UNTIL);
+    });
+
+    it("lets the delivery job fail the held events of a paused endpoint that was deleted", async () => {
+        const o = outbox(HOUR);
+        receiver.up = false;
+        await cancelled(o, "s-1");
+        await settle();
+        now = new Date(now.getTime() + 2 * HOUR);
+        await o.deliverDue();
+        await cancelled(o, "s-2");
+        await settle();
+
+        store.endpoints.clear();
+        receiver.up = true;
+        // Stored without the immediate delivery, as when the process stops.
+        await o.record({
+            tenantId: "tenant-1",
+            webhook: stored(),
+            session: session("s-3"),
+            payload: {
+                type: WebhookEvent.SessionCancelled,
+                status: "cancelled",
+                session: "s-3",
+            },
+        });
+        await o.deliverDue();
+
+        expect(store.rows.map((row) => row.delivery.status)).toEqual([
+            "failed",
+            "failed",
+            "delivered",
+        ]);
     });
 
     it("fails the held events of a paused endpoint that was deleted, so a new one with its ID is not blocked", async () => {

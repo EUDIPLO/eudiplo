@@ -60,3 +60,52 @@ export function deliveryStatusClass(status: WebhookDeliveryStatus): string {
 export function countEvents(count: number): string {
   return `${count} ${count === 1 ? 'event' : 'events'}`;
 }
+
+/** Why a pending event has not gone out yet. */
+export type PendingDelivery =
+  /** An earlier pending event of the endpoint goes first. */
+  | { kind: 'waits'; sequence: number }
+  /** It failed and is retried at `at`. */
+  | { kind: 'retry'; at: string }
+  /**
+   * Due: the delivery job sends it on its next run, unless an earlier
+   * pending event the caller may not list goes first (`maybeBehind`).
+   */
+  | { kind: 'due'; maybeBehind: boolean }
+  /** Deliveries to the endpoint are paused. */
+  | { kind: 'held' };
+
+/**
+ * Why each pending event of the list has not gone out yet, by `event_id`.
+ * The events of an endpoint go out in sequence order, so an event waits
+ * behind the first earlier pending one; `events` are oldest first.
+ * @param pendingTotal the endpoint's pending events, also those the caller
+ * may not list; undefined when unknown or when later pages are still to be
+ * read. When more than the listed ones, the first listed one may wait
+ * behind one of them.
+ */
+export function pendingDeliveries(
+  events: readonly WebhookEventDto[],
+  now: number,
+  pendingTotal?: number
+): Map<string, PendingDelivery> {
+  const listed = events.filter((event) => event.delivery.status === 'pending').length;
+  const maybeBehind = pendingTotal !== undefined && pendingTotal > listed;
+  const reasons = new Map<string, PendingDelivery>();
+  let first: number | undefined;
+  for (const event of events) {
+    if (event.delivery.status !== 'pending') continue;
+    const at = event.delivery.nextAttemptAt;
+    if (!at) {
+      reasons.set(event.event_id, { kind: 'held' });
+    } else if (first !== undefined && first < event.sequence) {
+      reasons.set(event.event_id, { kind: 'waits', sequence: first });
+    } else if (Date.parse(at) > now) {
+      reasons.set(event.event_id, { kind: 'retry', at });
+    } else {
+      reasons.set(event.event_id, { kind: 'due', maybeBehind });
+    }
+    first ??= event.sequence;
+  }
+  return reasons;
+}

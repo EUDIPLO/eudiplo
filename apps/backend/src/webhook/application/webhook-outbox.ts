@@ -22,7 +22,10 @@ import {
 } from "../domain/webhook-event-access.js";
 import type { WebhookEventPayload } from "../domain/webhook-event-payloads.js";
 import { wantsWebhookEvent } from "../domain/webhook-events.js";
-import { nextAttemptAt } from "../domain/webhook-retry-policy.js";
+import {
+    latestAttemptWhileWaiting,
+    nextAttemptAt,
+} from "../domain/webhook-retry-policy.js";
 import {
     generateSigningSecret,
     signWebhook,
@@ -126,7 +129,9 @@ function targetOf(webhook: WebhookConfiguration): WebhookEventTarget {
  * `event_id` and the tenant's next `sequence` before it is sent, and sent
  * until the receiver answers with 2xx or the retry window ends. The events
  * of one target (a webhook endpoint, or the webhook of one presentation
- * request) are delivered one after the other in sequence order. When the
+ * request) are delivered one after the other in sequence order; while
+ * later events wait behind a failed one, it is retried at least every
+ * minute instead of by its backoff. When the
  * retry window of an endpoint's event ends, the endpoint is paused: its
  * events stay in the outbox until it is resumed.
  */
@@ -166,7 +171,7 @@ export class WebhookOutbox {
                     target.endpointId,
                 )
             ).pausedAt !== null;
-        return this.store.append({
+        const event = await this.store.append({
             id: randomUUID(),
             tenantId: input.tenantId,
             type: input.payload.type,
@@ -189,6 +194,25 @@ export class WebhookOutbox {
             },
             expiresAt: new Date(now.getTime() + this.settings.retentionMs),
         });
+        if (!paused) await this.retryHeadSooner(event, now);
+        return event;
+    }
+
+    /**
+     * The event waits behind an earlier event of its target that failed:
+     * that one is retried at most a minute after its last attempt instead of
+     * at the end of its backoff, so a receiver that is back gets the waiting
+     * events soon.
+     */
+    private async retryHeadSooner(
+        event: WebhookEventRecord,
+        now: Date,
+    ): Promise<void> {
+        const head = await this.store.head(event.tenantId, event.targetKey);
+        const lastAttemptAt = head?.delivery.lastAttemptAt;
+        if (!head || head.id === event.id || !lastAttemptAt) return;
+        const at = latestAttemptWhileWaiting(lastAttemptAt);
+        await this.store.retrySooner(head.id, at < now ? now : at);
     }
 
     /**
@@ -395,7 +419,14 @@ export class WebhookOutbox {
                 event.target.endpointId,
             ),
         ]);
-        if (endpoint && delivery.stored) return { kind: "skipped" };
+        if (endpoint && delivery.stored) {
+            // Still paused: an event stored while the pause began may not be
+            // held yet; hold it, so the target does not stay due.
+            if (delivery.pausedAt) {
+                await this.store.holdTarget(event.tenantId, event.targetKey);
+            }
+            return { kind: "skipped" };
+        }
         const error = "the webhook endpoint was deleted while it was paused";
         await this.store.markFailed(event.id, {
             attempts: event.delivery.attempts,
@@ -413,11 +444,20 @@ export class WebhookOutbox {
     ): Promise<void> {
         const at = this.clock();
         if (at < event.delivery.retryUntil) {
+            const backoff = nextAttemptAt(at, attempts);
+            const waiting =
+                (
+                    await this.store.countByStatus(
+                        event.tenantId,
+                        event.targetKey,
+                    )
+                ).pending > 1;
+            const soonest = latestAttemptWhileWaiting(at);
             await this.store.markRetry(event.id, {
                 attempts,
                 lastAttemptAt: at,
                 lastError: error,
-                nextAttemptAt: nextAttemptAt(at, attempts),
+                nextAttemptAt: waiting && soonest < backoff ? soonest : backoff,
             });
             this.reporter.failed(event, error, false);
             return;
@@ -582,8 +622,22 @@ export class WebhookOutbox {
             now,
             new Date(now.getTime() + this.settings.retryWindowMs),
         );
-        const event = requeued ? await this.store.get(tenantId, id) : null;
+        let event = requeued ? await this.store.get(tenantId, id) : null;
         if (!event) throw new WebhookEventNotFound(id);
+        // An event of a paused endpoint waits for the resume: hold it now,
+        // so that the answer says so instead of a due next attempt.
+        if (
+            event.target.kind === "endpoint" &&
+            (
+                await this.store.endpointDelivery(
+                    tenantId,
+                    event.target.endpointId,
+                )
+            ).pausedAt
+        ) {
+            await this.store.holdTarget(tenantId, event.targetKey);
+            return (await this.store.get(tenantId, id)) ?? event;
+        }
         this.kick(tenantId, event.targetKey);
         return event;
     }

@@ -263,13 +263,27 @@ test('signs deliveries, resumes a paused endpoint and redelivers an event', asyn
   await page.route('**/api/webhook-events/evt-7/redeliver', (route) =>
     route.fulfill({
       status: 202,
-      json: { ...failed, delivery: { ...failed.delivery, status: 'pending' } },
+      json: {
+        ...failed,
+        delivery: {
+          ...failed.delivery,
+          status: 'pending',
+          attempts: 0,
+          nextAttemptAt: new Date().toISOString(),
+          lastAttemptAt: null,
+          lastError: null,
+        },
+      },
     })
   );
   await page.getByRole('button', { name: 'Reload' }).click();
-  const row = page.getByRole('row', { name: /HTTP 503 Service Unavailable/ });
+  const row = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: 'Redeliver event 7' }) });
   await expect(row).toContainText('Failed');
+  await expect(row).toContainText('HTTP 503 Service Unavailable');
   await row.getByRole('button', { name: 'Redeliver event 7' }).click();
   await expect(page.getByText('Event 7 is pending again')).toBeVisible();
   await expect(row).toContainText('Pending');
+  await expect(row).toContainText('Goes out on the next run');
 });

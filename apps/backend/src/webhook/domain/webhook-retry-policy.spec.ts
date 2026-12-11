@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { nextAttemptAt } from "./webhook-retry-policy.js";
+import {
+    latestAttemptWhileWaiting,
+    nextAttemptAt,
+} from "./webhook-retry-policy.js";
 
 const t = new Date("2026-12-01T10:00:00.000Z");
 const delay = (failed: number, random: number) =>
@@ -21,5 +24,20 @@ describe("nextAttemptAt", () => {
         expect(delay(1, 0)).toBe(8_000);
         expect(delay(1, 0.999_999)).toBeLessThanOrEqual(12_000);
         expect(delay(1, 0.999_999)).toBeGreaterThan(11_990);
+    });
+});
+
+describe("latestAttemptWhileWaiting", () => {
+    const wait = (random: number) =>
+        latestAttemptWhileWaiting(t, () => random).getTime() - t.getTime();
+
+    it("is one minute after the last attempt", () => {
+        expect(wait(0.5)).toBe(60_000);
+    });
+
+    it("spreads attempts by ±20%", () => {
+        expect(wait(0)).toBe(48_000);
+        expect(wait(0.999_999)).toBeLessThanOrEqual(72_000);
+        expect(wait(0.999_999)).toBeGreaterThan(71_990);
     });
 });

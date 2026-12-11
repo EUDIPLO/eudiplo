@@ -143,6 +143,8 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
                     attempts: 0,
                     nextAttemptAt: now,
                     retryUntil,
+                    lastAttemptAt: null,
+                    lastError: null,
                 });
                 count++;
             }
@@ -161,8 +163,24 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
             attempts: 0,
             nextAttemptAt: now,
             retryUntil,
+            lastAttemptAt: null,
+            lastError: null,
             deliveredAt: null,
         });
+        return true;
+    }
+
+    async retrySooner(id: string, at: Date) {
+        const row = this.rows.find((candidate) => candidate.id === id);
+        if (
+            !row ||
+            row.delivery.status !== WebhookDeliveryStatus.Pending ||
+            row.delivery.nextAttemptAt <= at ||
+            row.delivery.nextAttemptAt >= HELD_UNTIL
+        ) {
+            return false;
+        }
+        row.delivery.nextAttemptAt = at;
         return true;
     }
 
@@ -171,24 +189,32 @@ export class InMemoryWebhookOutboxStore implements WebhookOutboxStore {
         limit: number,
         perTenant: number,
     ): Promise<WebhookTargetRef[]> {
-        const due = new Map<string, { ref: WebhookTargetRef; due: number }>();
+        // Only the head of each target (lowest pending sequence) counts;
+        // held events are left out, as in the TypeORM store.
+        const heads = new Map<string, Row>();
         for (const row of this.rows) {
             if (
                 row.delivery.status !== WebhookDeliveryStatus.Pending ||
+                row.delivery.nextAttemptAt >= HELD_UNTIL
+            ) {
+                continue;
+            }
+            const key = `${row.tenantId}/${row.targetKey}`;
+            const head = heads.get(key);
+            if (!head || row.sequence < head.sequence) heads.set(key, row);
+        }
+        const due = new Map<string, { ref: WebhookTargetRef; due: number }>();
+        for (const [key, row] of heads) {
+            if (
                 row.delivery.nextAttemptAt > now ||
                 (row.leaseUntil && row.leaseUntil >= now)
             ) {
                 continue;
             }
-            const key = `${row.tenantId}/${row.targetKey}`;
-            const at = row.delivery.nextAttemptAt.getTime();
-            const current = due.get(key);
-            if (!current || at < current.due) {
-                due.set(key, {
-                    ref: { tenantId: row.tenantId, targetKey: row.targetKey },
-                    due: at,
-                });
-            }
+            due.set(key, {
+                ref: { tenantId: row.tenantId, targetKey: row.targetKey },
+                due: row.delivery.nextAttemptAt.getTime(),
+            });
         }
         const ranked = new Map<string, number>();
         return [...due.values()]

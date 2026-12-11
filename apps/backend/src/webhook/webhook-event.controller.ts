@@ -109,7 +109,7 @@ export class WebhookEventController {
     @ApiOperation({
         summary: "Send a webhook event again",
         description:
-            "Makes the event pending again with a new retry window and sends it, with the same `event_id` and `sequence`, before the later pending events of its webhook. It is still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when it was stored. Needs the roles that cancel sessions of the event's type (`issuance:offer` with an issuance role, `presentation:request` with a presentation role).",
+            "Makes the event pending again with a new retry window, without attempts, last attempt or last error, and sends it, with the same `event_id` and `sequence`, before the later pending events of its webhook. An event of a paused endpoint is held until the endpoint is resumed. It is still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when it was stored. Needs the roles that cancel sessions of the event's type (`issuance:offer` with an issuance role, `presentation:request` with a presentation role).",
     })
     @ApiParam({ name: "id", description: "The event_id" })
     @ApiResponse({
