@@ -61,7 +61,16 @@ describe('WebhookEndpointEventsComponent', () => {
         },
         {
           provide: WebhookEndpointService,
-          useValue: { getById: async () => ({ id: 'hook', name: 'Order events' }), ...service },
+          useValue: {
+            getById: async () => ({ id: 'hook', name: 'Order events' }),
+            getDelivery: async () => ({
+              signed: false,
+              pausedAt: null,
+              pauseReason: null,
+              events: { pending: 0, delivered: 0, failed: 0 },
+            }),
+            ...service,
+          },
         },
         { provide: MatSnackBar, useValue: snackBar },
       ],
@@ -112,6 +121,91 @@ describe('WebhookEndpointEventsComponent', () => {
     expect(element.querySelector('.paging button')?.textContent).toContain('Check for new events');
   });
 
+  it('says why each pending event has not gone out yet', async () => {
+    const retrying = event(1, 'pending', 'hook', 'the webhook could not be reached');
+    retrying.delivery.attempts = 5;
+    retrying.delivery.nextAttemptAt = new Date(Date.now() + 60_000).toISOString();
+    const waiting = event(2, 'pending');
+    waiting.delivery.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+    const listEvents = vi.fn().mockResolvedValue(page([retrying, waiting], 2, false));
+    const { fixture, element } = render({ listEvents });
+    await loaded(fixture);
+
+    const shown = rows(element);
+    expect(shown[0][4]).toContain('5 attempts');
+    expect(shown[0][4]).toContain('Next attempt');
+    expect(shown[1][4]).toContain('0 attempts');
+    expect(shown[1][4]).toContain('Waits for event 1');
+  });
+
+  it('says when the first listed event may wait for events the caller cannot see, and when deliveries are paused', async () => {
+    const due = event(4, 'pending');
+    due.delivery.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+    const held = event(5, 'pending');
+    const listEvents = vi.fn().mockResolvedValue(page([due], 4, false));
+    const getDelivery = vi.fn().mockResolvedValue({
+      signed: false,
+      pausedAt: null,
+      pauseReason: null,
+      events: { pending: 2, delivered: 0, failed: 0 },
+    });
+    const { fixture, element } = render({ listEvents, getDelivery });
+    await loaded(fixture);
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(rows(element)[0][4]).toContain('unless an earlier event you cannot see is pending');
+    });
+
+    listEvents.mockResolvedValue(page([held], 5, false));
+    await fixture.componentInstance.reload();
+    fixture.detectChanges();
+    expect(rows(element)[0][4]).toContain('Held while deliveries are paused');
+  });
+
+  it('does not suspect hidden events while later pages are still to be read', async () => {
+    const due = event(4, 'pending');
+    due.delivery.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+    const listEvents = vi.fn().mockResolvedValue(page([due], 4, true));
+    const getDelivery = vi.fn().mockResolvedValue({
+      signed: false,
+      pausedAt: null,
+      pauseReason: null,
+      events: { pending: 200, delivered: 0, failed: 0 },
+    });
+    const { fixture, element } = render({ listEvents, getDelivery });
+    await loaded(fixture);
+    await vi.waitFor(() => expect(getDelivery).toHaveBeenCalled());
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(rows(element)[0][4]).toContain('Goes out on the next run');
+    expect(rows(element)[0][4]).not.toContain('cannot see');
+  });
+
+  it('gives the reasons without the delivery state when it cannot be read', async () => {
+    const due = event(4, 'pending');
+    due.delivery.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+    const listEvents = vi.fn().mockResolvedValue(page([due], 4, false));
+    const getDelivery = vi.fn().mockRejectedValue(new Error('forbidden'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { fixture, element } = render({ listEvents, getDelivery });
+    await loaded(fixture);
+
+    expect(fixture.componentInstance.loadError).toBe('');
+    expect(rows(element)[0][4]).toContain('Goes out on the next run');
+    expect(rows(element)[0][4]).not.toContain('cannot see');
+  });
+
+  it('does not read the delivery state without a role that may', async () => {
+    grantRoles(['sessions:read']);
+    const listEvents = vi.fn().mockResolvedValue(page([], 0, false));
+    const getDelivery = vi.fn();
+    const { fixture } = render({ listEvents, getDelivery });
+    await loaded(fixture);
+
+    expect(getDelivery).not.toHaveBeenCalled();
+  });
+
   it('reads the next page from the cursor with Load more', async () => {
     const listEvents = vi
       .fn()
@@ -155,7 +249,9 @@ describe('WebhookEndpointEventsComponent', () => {
     const listEvents = vi
       .fn()
       .mockResolvedValue(page([event(3, 'failed', 'hook', 'HTTP 503')], 3, false));
-    const redeliver = vi.fn().mockResolvedValue(event(3, 'pending'));
+    const requeued = event(3, 'pending');
+    requeued.delivery.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+    const redeliver = vi.fn().mockResolvedValue(requeued);
     const { fixture, element, snackBar } = render({ listEvents, redeliver });
     await loaded(fixture);
 
@@ -171,6 +267,7 @@ describe('WebhookEndpointEventsComponent', () => {
       expect.anything()
     );
     expect(rows(element)[0][4]).toContain('Pending');
+    expect(rows(element)[0][4]).toContain('Goes out on the next run');
   });
 
   it('says why a redelivery failed', async () => {

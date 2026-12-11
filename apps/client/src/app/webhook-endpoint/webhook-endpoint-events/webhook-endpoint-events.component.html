@@ -14,8 +14,10 @@
       <h1 #pageHeading tabindex="-1">Events of {{ endpointName }}</h1>
       <p>
         The events stored for this endpoint, oldest first, with their delivery state. EUDIPLO keeps
-        them for the event retention of the instance, delivered or not. Filter by state to find the
-        failed ones. Only events of sessions you may read are listed, so the counts on the
+        them for the event retention of the instance, delivered or not. Events go out in sequence
+        order, so a pending event waits for the earlier ones. Redeliver on the earliest pending
+        event retries it now; while the endpoint is paused, resume it first. Filter by state to find
+        the failed ones. Only events of sessions you may read are listed, so the counts on the
         endpoint's page can be higher.
       </p>
     </div>
@@ -130,6 +132,30 @@
                   >{{ event.delivery.attempts }}
                   {{ event.delivery.attempts === 1 ? 'attempt' : 'attempts' }}</small
                 >
+                @if (pending.get(event.event_id); as reason) {
+                  <small class="attempts">
+                    @switch (reason.kind) {
+                      @case ('waits') {
+                        Waits for event {{ reason.sequence }}
+                      }
+                      @case ('retry') {
+                        Next attempt {{ reason.at | date: 'medium' }}
+                      }
+                      @case ('due') {
+                        @if (reason.maybeBehind) {
+                          Goes out on the next run, unless an earlier event you cannot see is
+                          pending
+                        } @else {
+                          Goes out on the next run
+                        }
+                      }
+                      @case ('held') {
+                        Held while deliveries are paused;
+                        <a routerLink="../">resume them on the endpoint's page</a>
+                      }
+                    }
+                  </small>
+                }
               </td>
             </ng-container>
 

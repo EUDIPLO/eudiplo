@@ -17,6 +17,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, RouterModule } from '@angular/router';
+import { JwtService, type Role } from '../../services/jwt.service';
 import type { WebhookEventDto } from '@eudiplo/sdk-core';
 import { focusAfterRenderIfLost } from '../../common/focus-if-lost.util';
 import { LoadErrorComponent } from '../../common/load-error.component';
@@ -27,6 +28,8 @@ import {
   countEvents,
   deliveryStatusClass,
   deliveryStatusLabel,
+  type PendingDelivery,
+  pendingDeliveries,
   redeliverRolesFor,
   type WebhookDeliveryStatus,
 } from '../webhook-delivery';
@@ -36,6 +39,9 @@ import { DocsLinkComponent } from '../../docs/docs-link.component';
 
 /** Events per page: one request of the event API, filtered to the endpoint. */
 export const EVENTS_PER_PAGE = 50;
+
+/** Reading the endpoint's delivery state (`GET …/delivery`). */
+const DELIVERY_READ_ROLES: Role[] = ['issuance:read', 'presentation:read'];
 
 /**
  * The events stored for one webhook endpoint, oldest first, with their
@@ -83,6 +89,13 @@ export class WebhookEndpointEventsComponent implements OnInit {
 
   /** The endpoint's events read so far, oldest first, with the status filter applied. */
   events: WebhookEventDto[] = [];
+  /** Why each listed pending event has not gone out yet, by `event_id`. */
+  pending = new Map<string, PendingDelivery>();
+  /**
+   * The endpoint's pending events, also those the caller may not list;
+   * undefined when its delivery state could not be read.
+   */
+  private pendingTotal: number | undefined;
   /** Cursor of the next request: the `next` of the last page. */
   private after = 0;
   /** Whether the event API has more events after `after` right now. */
@@ -106,6 +119,7 @@ export class WebhookEndpointEventsComponent implements OnInit {
   private readonly injector = inject(Injector);
   private readonly route = inject(ActivatedRoute);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly jwtService = inject(JwtService);
   private readonly webhookEndpointService = inject(WebhookEndpointService);
 
   ngOnInit(): void {
@@ -153,8 +167,22 @@ export class WebhookEndpointEventsComponent implements OnInit {
     this.loadingMore = false;
     this.loadError = '';
     this.events = [];
+    this.pending = new Map();
+    this.pendingTotal = undefined;
     this.after = 0;
     this.hasMore = false;
+    // Only for the reason of a pending event; the list does without it, so
+    // a caller who may not read it does not ask.
+    if (this.jwtService.hasRole(DELIVERY_READ_ROLES)) {
+      void this.webhookEndpointService.getDelivery(this.endpointId).then(
+        (delivery) => {
+          if (generation !== this.generation) return;
+          this.pendingTotal = delivery.events.pending;
+          this.updatePending();
+        },
+        (error) => console.warn('Could not load the endpoint delivery state:', error)
+      );
+    }
     try {
       await this.readOn(generation);
       if (retrying && generation === this.generation) {
@@ -201,6 +229,19 @@ export class WebhookEndpointEventsComponent implements OnInit {
     this.events = [...this.events, ...page.events];
     this.after = page.next;
     this.hasMore = page.hasMore;
+    this.updatePending();
+  }
+
+  /**
+   * Why each listed pending event waits. Events the caller may not list
+   * count only once every page is read: unread ones are later events.
+   */
+  private updatePending(): void {
+    this.pending = pendingDeliveries(
+      this.events,
+      Date.now(),
+      this.hasMore ? undefined : this.pendingTotal
+    );
   }
 
   /** Sends the event again, before the endpoint's later pending events. */
@@ -211,6 +252,7 @@ export class WebhookEndpointEventsComponent implements OnInit {
     try {
       const updated = await this.webhookEndpointService.redeliver(event.event_id);
       this.events = this.events.map((e) => (e.event_id === updated.event_id ? updated : e));
+      this.updatePending();
       this.snackBar.open(
         `Event ${event.sequence} is pending again and goes out with the same webhook-id. While deliveries are paused, it waits until they are resumed.`,
         'Close',

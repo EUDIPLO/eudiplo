@@ -82,7 +82,7 @@ export interface WebhookOutboxStore {
     holdTarget(tenantId: string, targetKey: string): Promise<void>;
     /**
      * Makes the target's pending and failed events pending and due now,
-     * with a new retry window.
+     * with a new retry window and no last attempt or error.
      * @returns how many events are now pending
      */
     requeueTarget(
@@ -92,8 +92,8 @@ export interface WebhookOutboxStore {
         retryUntil: Date,
     ): Promise<number>;
     /**
-     * Makes one event pending and due now, with a new retry window,
-     * whatever its state.
+     * Makes one event pending and due now, with a new retry window and no
+     * last attempt or error, whatever its state.
      * @returns false when the tenant has no such event
      */
     requeue(
@@ -103,7 +103,19 @@ export interface WebhookOutboxStore {
         retryUntil: Date,
     ): Promise<boolean>;
 
-    /** Targets with a pending event that is due and not taken, longest due first. */
+    /**
+     * Brings a pending event's next attempt forward to `at`: only when it
+     * is pending, its next attempt is later than `at` and it is not held
+     * for a paused endpoint.
+     * @returns whether the attempt was moved
+     */
+    retrySooner(id: string, at: Date): Promise<boolean>;
+
+    /**
+     * Targets whose head (pending event with the lowest sequence) is due and
+     * not taken, longest due first. Later events of a target wait behind its
+     * head, so they do not make the target due. Held events are not heads.
+     */
     dueTargets(
         now: Date,
         limit: number,

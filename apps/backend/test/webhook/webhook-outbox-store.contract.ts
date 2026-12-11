@@ -354,6 +354,8 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                         attempts: 0,
                         nextAttemptAt: later(1000),
                         retryUntil: later(2000),
+                        lastAttemptAt: null,
+                        lastError: null,
                     });
                 }
             });
@@ -372,8 +374,82 @@ export function webhookOutboxStoreContract(db?: () => DataSource) {
                     (await store.get("tenant-1", event.id))?.delivery,
                 ).toMatchObject({
                     status: "pending",
+                    attempts: 0,
+                    lastAttemptAt: null,
+                    lastError: null,
                     deliveredAt: null,
                 });
+            });
+
+            test("does not make a target due for events that wait behind a head that is not", async () => {
+                const head = await store.append(newEvent());
+                await store.claim(head.id, t0, later(60_000));
+                await store.markRetry(head.id, {
+                    attempts: 5,
+                    lastAttemptAt: t0,
+                    lastError: "down",
+                    nextAttemptAt: later(160_000),
+                });
+                // Stored after the failure, due at once, but behind the head.
+                await store.append(newEvent());
+                await store.append(newEvent({ targetKey: "session:other" }));
+
+                expect(await store.dueTargets(later(1000), 10, 10)).toEqual([
+                    { tenantId: "tenant-1", targetKey: "session:other" },
+                ]);
+                // One slot per tenant goes to the target that can deliver.
+                expect(await store.dueTargets(later(1000), 10, 1)).toEqual([
+                    { tenantId: "tenant-1", targetKey: "session:other" },
+                ]);
+                expect(
+                    await store.dueTargets(later(160_000), 10, 10),
+                ).toContainEqual({
+                    tenantId: "tenant-1",
+                    targetKey: "endpoint:shop",
+                });
+            });
+
+            test("does not let held events hide a later due event of their target", async () => {
+                await store.append(newEvent());
+                await store.holdTarget("tenant-1", "endpoint:shop");
+                await store.append(newEvent());
+
+                expect(await store.dueTargets(later(1000), 10, 10)).toEqual([
+                    { tenantId: "tenant-1", targetKey: "endpoint:shop" },
+                ]);
+            });
+
+            test("brings a pending attempt forward, never back and never for a held event", async () => {
+                const event = await store.append(
+                    newEvent({
+                        delivery: {
+                            ...newEvent().delivery,
+                            nextAttemptAt: later(160_000),
+                        },
+                    }),
+                );
+
+                expect(await store.retrySooner(event.id, later(200_000))).toBe(
+                    false,
+                );
+                expect(await store.retrySooner(event.id, later(60_000))).toBe(
+                    true,
+                );
+                expect(
+                    (await store.get("tenant-1", event.id))?.delivery
+                        .nextAttemptAt,
+                ).toEqual(later(60_000));
+
+                await store.holdTarget("tenant-1", "endpoint:shop");
+                expect(await store.retrySooner(event.id, later(1000))).toBe(
+                    false,
+                );
+
+                const delivered = await store.append(newEvent());
+                await store.markDelivered(delivered.id, t0, 1);
+                expect(
+                    await store.retrySooner(delivered.id, later(-1000)),
+                ).toBe(false);
             });
 
             test("lists the events of one target and one status", async () => {

@@ -1098,7 +1098,7 @@ export const webhookEventControllerGet = <ThrowOnError extends boolean = true>(o
 /**
  * Send a webhook event again
  *
- * Makes the event pending again with a new retry window and sends it, with the same `event_id` and `sequence`, before the later pending events of its webhook. It is still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when it was stored. Needs the roles that cancel sessions of the event's type (`issuance:offer` with an issuance role, `presentation:request` with a presentation role).
+ * Makes the event pending again with a new retry window, without attempts, last attempt or last error, and sends it, with the same `event_id` and `sequence`, before the later pending events of its webhook. An event of a paused endpoint is held until the endpoint is resumed. It is still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when it was stored. Needs the roles that cancel sessions of the event's type (`issuance:offer` with an issuance role, `presentation:request` with a presentation role).
  */
 export const webhookEventControllerRedeliver = <ThrowOnError extends boolean = true>(options: Options<WebhookEventControllerRedeliverData, ThrowOnError>): RequestResult<WebhookEventControllerRedeliverResponses, WebhookEventControllerRedeliverErrors, ThrowOnError> => (options.client ?? client).post<WebhookEventControllerRedeliverResponses, WebhookEventControllerRedeliverErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1131,7 +1131,7 @@ export const webhookEndpointDeliveryControllerRotateSigningSecret = <ThrowOnErro
 /**
  * Resume a paused webhook endpoint
  *
- * Makes the endpoint's failed and waiting events pending again, with a new retry window, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
+ * Makes the endpoint's failed and waiting events pending again, with a new retry window and without attempts, last attempt or last error, and delivers them in sequence order. Also requeues the failed events of an endpoint that is not paused. Events are still deleted at the end of WEBHOOK_EVENT_RETENTION, counted from when they were stored.
  */
 export const webhookEndpointDeliveryControllerResume = <ThrowOnError extends boolean = true>(options: Options<WebhookEndpointDeliveryControllerResumeData, ThrowOnError>): RequestResult<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError> => (options.client ?? client).post<WebhookEndpointDeliveryControllerResumeResponses, WebhookEndpointDeliveryControllerResumeErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
