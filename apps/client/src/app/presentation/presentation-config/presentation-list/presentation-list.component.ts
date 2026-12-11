@@ -114,7 +114,7 @@ export class PresentationListComponent extends BaseAsyncListComponent<Presentati
   }
 
   /** Why the overasking badge is shown. */
-  readonly overaskingTooltip = `${ALLOW_OVERASKING_LABEL} is on: the registration certificate is attached even when it does not authorize every credential the query requests.`;
+  readonly overaskingTooltip = `${ALLOW_OVERASKING_LABEL} is on: the registration certificate is attached even when it does not authorize every credential and claim the query requests.`;
 
   /** Short label of each issuer trust status, for its badge. */
   readonly issuerTrustLabels = ISSUER_TRUST_LABELS;

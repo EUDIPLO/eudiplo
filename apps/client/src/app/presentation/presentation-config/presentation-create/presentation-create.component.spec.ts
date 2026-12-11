@@ -854,11 +854,19 @@ describe('Verification config editor', () => {
     expect(warning()?.textContent).toContain('The registration certificate is attached');
     expect(element.textContent).toContain('it need not cover the DCQL query');
     expect(element.textContent).not.toContain(
-      'authorize every credential the DCQL query requests;'
+      'authorize every credential and claim the DCQL query'
     );
     expect(element.querySelector('.reg-cert-dcql-changed')?.textContent).toContain(
       'is still attached'
     );
+    // Off again: the JWT hint names the check, including certificates that authorize more
+    component.form.patchValue({ allowOverasking: false });
+    fixture.detectChanges();
+    expect(element.textContent).toContain('authorize every credential and claim the DCQL query');
+    expect(element.textContent).toContain('it may authorize more');
+    expect(element.textContent).not.toContain('it need not cover the DCQL query');
+    component.form.patchValue({ allowOverasking: true });
+    fixture.detectChanges();
     component.form.patchValue({ registrationCertJwt: '' });
     fixture.detectChanges();
 
