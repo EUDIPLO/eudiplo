@@ -125,27 +125,12 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
   - **Traces → Metrics**: Link from traces to related Prometheus metrics
   - **Logs → Traces**: Extract `trace_id` from Pino log fields and link to Tempo
 
-## Available Metrics
+## Metrics and Alerts
 
-### Auto-Instrumented (via OpenTelemetry)
-
-- `http_server_request_duration_seconds` — HTTP request duration histogram
-- `http_server_active_requests` — Currently active HTTP requests
-- Host metrics (CPU, memory, event loop) via `nestjs-otel`
-
-### Business Metrics
-
-- `sessions` — Current number of sessions per `tenant_id`, `session_type` and `status`, read from the database (refreshed at most every 30 s). Every replica reports the same values, so aggregate with `max by (tenant_id, session_type, status)` before summing.
-- `tenant_total` — Total number of tenants
-
-## Alerting Rules
-
-Pre-configured alerts in `prometheus/rules/eudiplo.yml`:
-
-- **HighErrorRate** — more than 0.1 HTTP 5xx responses per second
-- **ServiceDown** — OTel Collector target is down
-- **HighResponseTime** — P95 response time exceeds 2 seconds
-- **HighMemoryUsage** — memory of the backend's host above 80 %
+The metrics the backend exports (HTTP, sessions, process, Node.js runtime and
+host) and the alert rules in `prometheus/rules/eudiplo.yml` are listed on the
+[Monitoring](https://docs.eudiplo.dev/operate/monitoring#metrics) page of the
+documentation.
 
 ## Configuration
 

@@ -194,8 +194,24 @@ Engine 28.0 or later on a server.
 | `chained_as_discovery_cache_hits_total`, `_misses_total`, `_stale_total` | counter | -                             | Cache of the chained authorization server's upstream discovery |
 | `chained_as_discovery_fetches_total`           | counter   | -                                                         | Outbound upstream discovery fetches                        |
 
-The backend also exports process and host metrics (CPU, memory) and the
-automatic Node.js instrumentation traces.
+The backend also exports host metrics, metrics of its own process and of the
+Node.js runtime, and the automatic Node.js instrumentation traces. Each backend
+process reports its own series, labelled with `host_name` and `process_pid`:
+
+| Metric                                  | Type      | Meaning                                                              |
+| --------------------------------------- | --------- | -------------------------------------------------------------------- |
+| `process_cpu_time_seconds_total`        | counter   | CPU time of the process, per `process_cpu_state`; its rate is the number of cores in use |
+| `process_memory_usage`                  | gauge     | Resident memory of the process in bytes                              |
+| `v8js_memory_heap_used_bytes`           | gauge     | JavaScript heap in use, per `v8js_heap_space_name`                   |
+| `v8js_gc_duration_seconds`              | histogram | Garbage collection pauses, per `v8js_gc_type`                        |
+| `nodejs_eventloop_utilization_ratio`    | gauge     | Share of time the event loop was busy                                |
+| `nodejs_eventloop_delay_p99_seconds`    | gauge     | 99th percentile event loop delay                                     |
+| `system_memory_utilization`, `system_cpu_utilization` | gauge | Memory and CPU use of the host (in a container: the Docker host or Kubernetes node) |
+
+The **Runtime** row of the **EUDIPLO Overview** dashboard shows CPU, resident
+memory, heap, event loop and garbage collection per process. To spot a memory
+leak, watch the heap's 30-minute minimum: the heap rises and falls with every
+garbage collection, but its minimum keeps rising only when objects are retained.
 
 Since 9.0, `sessions` is read from the database (at most every 30 seconds), so
 every replica reports the same values. Deduplicate with `max` before summing:
@@ -214,6 +230,10 @@ sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status="a
 | `ServiceDown`      | The collector's scrape target is down for 1 minute                 | critical |
 | `HighResponseTime` | 95th percentile of request duration above 2 s, for 5 minutes       | warning  |
 | `HighMemoryUsage`  | Memory use of the host the backend runs on (a container's Docker host or Kubernetes node) above 80 % for 5 minutes, from the backend's host metric `system_memory_utilization` | warning |
+| `HighProcessCpu`   | A backend process uses more than 0.9 CPU cores, for 10 minutes. JavaScript runs on one thread, so the process is CPU-bound | warning |
+| `HeapGrowing`      | The 30-minute minimum of a process's heap grows by more than 10 MiB per hour over 6 hours, for 1 hour (possible memory leak) | warning |
+| `ProcessMemoryGrowing` | Resident memory of a process grows by more than 20 MiB per hour over 6 hours, for 1 hour (possible leak, also outside the JavaScript heap) | warning |
+| `EventLoopBlocked` | 99th percentile event loop delay above 0.5 s, for 5 minutes        | warning  |
 
 The file also defines the recording rule `tenant:active_sessions`. Prometheus
 has no Alertmanager configured (the `alerting` block in
