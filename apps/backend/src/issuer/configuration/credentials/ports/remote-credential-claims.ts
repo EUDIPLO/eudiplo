@@ -1,7 +1,7 @@
 import type { WebhookConfiguration } from "../../../../webhook/domain/webhook-configuration.js";
 import type {
     CredentialClaimsRequest,
-    CredentialClaimsResult,
+    RemoteCredentialClaimsResult,
 } from "../domain/credential-claims.js";
 
 export const REMOTE_CREDENTIAL_CLAIMS = Symbol("REMOTE_CREDENTIAL_CLAIMS");
@@ -20,5 +20,5 @@ export interface RemoteCredentialClaimsRequest {
 export interface RemoteCredentialClaims {
     fetchClaims(
         request: RemoteCredentialClaimsRequest,
-    ): Promise<CredentialClaimsResult>;
+    ): Promise<RemoteCredentialClaimsResult>;
 }

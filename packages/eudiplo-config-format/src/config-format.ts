@@ -59,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 10,
+        version: 11,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -193,6 +193,18 @@ function holdsSecretRef(value: unknown): boolean {
 }
 
 /** Whether the API key of a webhook endpoint or attribute provider names a secret. */
+/** Whether `iaeActions` holds an `authentic_source_authorization` step. */
+function hasAuthenticSourceStep(spec: Record<string, unknown>): boolean {
+    return (
+        Array.isArray(spec.iaeActions) &&
+        spec.iaeActions.some(
+            (action) =>
+                object(action) &&
+                action.type === "authentic_source_authorization",
+        )
+    );
+}
+
 function namesSecret(spec: Record<string, unknown>): boolean {
     const value = (spec.auth as { config?: { value?: unknown } } | undefined)
         ?.config?.value;
@@ -232,7 +244,9 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
  * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
  * added, the claim field format `byte`, which CredentialConfig v9 added, or
- * `disabled`, which CredentialConfig v10 added, and a trust list with an entity whose
+ * `disabled`, which CredentialConfig v10 added, or `claimSources` or an
+ * `authentic_source_authorization` step in `iaeActions`, which
+ * CredentialConfig v11 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -270,6 +284,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("claimSources" in spec || hasAuthenticSourceStep(spec)) return 11;
         if ("disabled" in spec) return 10;
         if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
         if ("approval" in spec) return 8;
@@ -1455,6 +1470,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 10,
         // v10 only adds the optional `disabled` flag: a v9 spec is a valid v10
         // spec of an enabled configuration, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v11-claim-sources",
+        kind: "CredentialConfig",
+        from: 10,
+        to: 11,
+        // v11 only adds the optional `claimSources` (per-claim source rules)
+        // and the `authentic_source_authorization` interactive authorization
+        // step: a v10 spec is a valid v11 spec whose claims come from the
+        // attribute provider or the offer, as before.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -78,6 +78,7 @@ const sidebars: SidebarsConfig = {
         'issuance/issuance-policies',
         'issuance/claims',
         'issuance/attribute-provider',
+        'issuance/authentic-sources',
         'issuance/deferred-issuance',
         'issuance/credential-offers',
         'issuance/authorization-servers',

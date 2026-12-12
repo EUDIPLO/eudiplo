@@ -253,7 +253,8 @@ export class Oid4vciService {
             // person than the presented one. Messages name claim paths only.
             if (
                 (error instanceof CredentialClaimsResolutionError &&
-                    error.code === "claims_missing") ||
+                    (error.code === "claims_missing" ||
+                        error.code === "claims_unavailable")) ||
                 error instanceof SubjectBindingSessionMismatch ||
                 error instanceof SubjectBindingRejected
             )

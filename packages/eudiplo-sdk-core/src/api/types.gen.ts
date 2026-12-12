@@ -2661,6 +2661,67 @@ export type EmbeddedDisclosurePolicy = {
 };
 
 /**
+ * Per-claim source rules: permitted sources in order, maximum age, what happens when no source answers, and an optional verification at an authentic source. Without them, claims come from `attributeProviderId` or the offer as before.
+ */
+export type ClaimSources = {
+    /**
+     * Rules per claim. Claims without a rule keep their `defaultValue`. Each source is called at most once per credential request.
+     */
+    claims: Array<{
+        /**
+         * Claim path as in `fields[].path`, object keys only, for example ["address", "locality"].
+         */
+        path: Array<string>;
+        /**
+         * Permitted sources of the claim, tried in order until one supplies a value that is recent enough. A source that errors or times out counts as unavailable.
+         */
+        sources: Array<{
+            /**
+             * `attributeProvider`: an attribute provider of the tenant (the HTTP attribute provider contract). `etsi-119478`: an authentic source of the issuance configuration (`authenticSources`), called with I3 Retrieve.
+             */
+            type: 'attributeProvider' | 'etsi-119478';
+            /**
+             * ID of the attribute provider or of the authentic source.
+             */
+            id: string;
+        }>;
+        /**
+         * Oldest acceptable value in seconds, measured from the time the source says it retrieved the data (`retrieved_at` of an attribute provider answer; the time of the answer when it gives none).
+         */
+        maxAgeSeconds?: number;
+        /**
+         * What happens when no permitted source supplies a recent enough value: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction, `omit` issues the credential without the claim.
+         */
+        onMissing?: 'fail' | 'defer' | 'omit';
+        /**
+         * Check the value at an authentic source (ETSI TS 119 478 I2 Verify) before it is issued. The value must be a JSON object that follows the attribute's schema in the catalogue of attributes.
+         */
+        verify?: {
+            /**
+             * ID of the authentic source (`authenticSources` of the issuance configuration) that checks the value with I2 Verify. It needs a `verifyEndpoint`.
+             */
+            source: string;
+            /**
+             * Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source.
+             */
+            attributeIdentifier: string;
+            /**
+             * On `MatchWithVariation`, issue the value the authentic source returned instead of the one checked. Default true.
+             */
+            useAuthenticSourceValue?: boolean;
+            /**
+             * What happens on `NoMatch`, `Unknown`, a missing result or an error: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction.
+             */
+            onUnverified?: 'fail' | 'defer';
+        };
+    }>;
+    /**
+     * Polling interval in seconds suggested to the wallet when a rule defers the credential. Default 5.
+     */
+    deferInterval?: number;
+};
+
+/**
  * Checks that the claims to issue (from the attribute provider, the offer or a deferred completion) belong to the person whose credential (usually the PID) was presented before issuance. The attribute provider response then has to carry the session ID.
  */
 export type SubjectBinding = {
@@ -2963,6 +3024,12 @@ export type CredentialConfig = {
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
     /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
+    /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was
      * presented before issuance: claim pairs to compare, normalisations, and
@@ -3097,6 +3164,12 @@ export type CredentialConfigCreate = {
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
     /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
+    /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was
      * presented before issuance: claim pairs to compare, normalisations, and
@@ -3198,6 +3271,12 @@ export type CredentialConfigUpdate = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
     /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was

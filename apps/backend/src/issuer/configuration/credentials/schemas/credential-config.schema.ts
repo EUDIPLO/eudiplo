@@ -14,6 +14,7 @@ import {
     findDuplicateDisplayLocales,
 } from "@eudiplo/config-format/display-entries.js";
 import { z } from "zod";
+import { ClaimSourcesSchema } from "./claim-sources.schema.js";
 import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     activeCredentialsLackStatusManagement,
@@ -605,6 +606,11 @@ export const CredentialConfigCreateSchema = z
         embeddedDisclosurePolicy: EmbeddedDisclosurePolicySchema.nullable()
             .optional()
             .describe("Optional embedded disclosure policy."),
+        claimSources: ClaimSourcesSchema.nullable()
+            .optional()
+            .describe(
+                "Optional per-claim source rules: permitted sources in order (attribute providers and authentic sources), maximum age, what happens when no source answers, and verification at an authentic source. Cannot be combined with attributeProviderId. An offer that supplies claims or a claim source replaces the rules for its session.",
+            ),
         subjectBinding: SubjectBindingSchema.nullable()
             .optional()
             .describe(
@@ -629,6 +635,14 @@ export const CredentialConfigCreateSchema = z
                 code: "custom",
                 path: ["statusManagement"],
                 message: ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
+            });
+        }
+        if (value.claimSources && value.attributeProviderId) {
+            context.addIssue({
+                code: "custom",
+                path: ["claimSources"],
+                message:
+                    "claimSources and attributeProviderId cannot be combined: name the attribute provider as a source of the claims it supplies",
             });
         }
         for (const problem of walletUnitRevocationProblems(value)) {

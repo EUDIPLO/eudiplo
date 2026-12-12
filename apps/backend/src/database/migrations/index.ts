@@ -106,3 +106,4 @@ export { AddTenantKmsProviders1788700000000 } from "./1788700000000-AddTenantKms
 export { AddTenantSecretSourceIdentity1788800000000 } from "./1788800000000-AddTenantSecretSourceIdentity.js";
 export { AddClientSecretRef1788900000000 } from "./1788900000000-AddClientSecretRef.js";
 export { FollowWalletUnitIdentifierLists1789000000000 } from "./1789000000000-FollowWalletUnitIdentifierLists.js";
+export { AddClaimSources1789100000000 } from "./1789100000000-AddClaimSources.js";

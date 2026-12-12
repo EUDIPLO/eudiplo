@@ -2978,6 +2978,7 @@ export class ConfigBundleService {
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
                     // Only when set, so that exports of configurations
                     // without them keep the content of an earlier CredentialConfig export
+                    claimSources: entity.claimSources ?? undefined,
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
                     // Only when disabled (CredentialConfig v10), so that

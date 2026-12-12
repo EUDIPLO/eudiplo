@@ -24,6 +24,7 @@ import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
 import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
 import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
+import { ClaimSources } from "../dto/claim-sources.dto.js";
 import { SubjectBinding } from "../dto/subject-binding.dto.js";
 import {
     IaeAction,
@@ -381,6 +382,15 @@ export class CredentialConfig {
     })
     @Column("json", { nullable: true })
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+
+    /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    @ApiPropertyOptional({ type: () => ClaimSources, nullable: true })
+    @Column("json", { nullable: true })
+    claimSources?: ClaimSources | null;
 
     /**
      * Checks that the claims from the attribute provider or a deferred

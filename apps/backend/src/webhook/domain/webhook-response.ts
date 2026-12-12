@@ -24,6 +24,12 @@ export interface WebhookResponse {
      */
     session?: string;
     /**
+     * When the source retrieved the data, as an RFC 3339 date-time. Used by
+     * the `maxAgeSeconds` of claim source rules; without it, the data counts
+     * as retrieved when the answer arrived.
+     */
+    retrieved_at?: string;
+    /**
      * Claims data keyed by credential configuration ID.
      * Allows dynamic keys for credential configuration IDs.
      */
