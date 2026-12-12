@@ -47,6 +47,66 @@ groups:
           summary: "High memory usage"
           description: "Host memory usage is {{ $value | humanizePercentage }}"
 
+      # The backend process itself, from @opentelemetry/host-metrics
+      # (process.*) and @opentelemetry/instrumentation-runtime-node (v8js.*,
+      # nodejs.*). One series per backend process (host_name, process_pid).
+
+      # Sustained CPU load of a backend process, in cores. JavaScript runs on
+      # one thread, so a process near one core is saturated whatever the
+      # container's CPU limit (process_cpu_utilization is a share of all CPUs
+      # of the host and would not show this).
+      - alert: HighProcessCpu
+        expr: sum without (process_cpu_state) (rate(process_cpu_time_seconds_total[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend process is CPU-bound"
+          description: "Process {{ $labels.process_pid }} on {{ $labels.host_name }} uses {{ $value | humanize }} CPU cores"
+
+      # Heap that keeps growing after garbage collection: the lowest heap
+      # value of each 30-minute window rises by more than 10 MiB per hour,
+      # measured over 6 hours. The minimum filters out the GC sawtooth.
+      - alert: HeapGrowing
+        expr: >-
+          deriv(
+            min_over_time(
+              sum without (v8js_heap_space_name) (v8js_memory_heap_used_bytes)[30m:1m]
+            )[6h:5m]
+          ) * 3600 > 10 * 1024 * 1024
+        for: 1h
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend heap keeps growing, possible memory leak"
+          description: "The heap after garbage collection of process {{ $labels.process_pid }} on {{ $labels.host_name }} grows by {{ $value | humanize1024 }}B per hour"
+
+      # Resident memory that keeps growing, including memory outside the
+      # JavaScript heap (buffers, native modules): more than 20 MiB per hour
+      # over 6 hours.
+      - alert: ProcessMemoryGrowing
+        expr: deriv(process_memory_usage[6h]) * 3600 > 20 * 1024 * 1024
+        for: 1h
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend memory keeps growing, possible memory leak"
+          description: "Resident memory of process {{ $labels.process_pid }} on {{ $labels.host_name }} grows by {{ $value | humanize1024 }}B per hour"
+
+      # Event loop blocked: requests wait for CPU-bound work.
+      - alert: EventLoopBlocked
+        expr: nodejs_eventloop_delay_p99_seconds > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: eudiplo
+        annotations:
+          summary: "Backend event loop is blocked"
+          description: "99th percentile event loop delay of process {{ $labels.process_pid }} on {{ $labels.host_name }} is {{ $value | humanizeDuration }}"
+
   - name: tenant.rules
     rules:
       # Per-tenant active sessions. Every replica reports the same
