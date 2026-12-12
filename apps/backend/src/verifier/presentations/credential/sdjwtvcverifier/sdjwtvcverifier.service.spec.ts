@@ -337,3 +337,96 @@ describe("SdjwtvcverifierService status list signature", () => {
         expect(chainValidation.checkStatusListSignature).not.toHaveBeenCalled();
     });
 });
+
+describe("SdjwtvcverifierService issuer signature before chain", () => {
+    const b64url = (input: string | ArrayBuffer) =>
+        Buffer.from(
+            typeof input === "string" ? input : new Uint8Array(input),
+        ).toString("base64url");
+
+    /**
+     * An SD-JWT VC whose header carries a trusted x5c, signed with the key of
+     * that x5c. `forge` swaps the payload afterwards, as anyone who copies a
+     * trusted chain into a credential of their own can.
+     */
+    async function credential(forge: boolean) {
+        const keys = (await crypto.subtle.generateKey(
+            { name: "ECDSA", namedCurve: "P-256" },
+            true,
+            ["sign", "verify"],
+        )) as CryptoKeyPair;
+        const header = b64url(
+            JSON.stringify({ alg: "ES256", typ: "dc+sd-jwt", x5c: ["leaf"] }),
+        );
+        const payload = (name: string) =>
+            b64url(JSON.stringify({ vct: "urn:eudi:pid:1", given_name: name }));
+        const signed = `${header}.${payload("Erika")}`;
+        const signature = b64url(
+            await crypto.subtle.sign(
+                { name: "ECDSA", hash: "SHA-256" },
+                keys.privateKey,
+                new TextEncoder().encode(signed),
+            ),
+        );
+        const publicKey = await crypto.subtle.exportKey("jwk", keys.publicKey);
+        const data = forge ? `${header}.${payload("Mallory")}` : signed;
+        return { data, signature, publicKey };
+    }
+
+    function createService(publicKey: JsonWebKey) {
+        const chainValidation = {
+            validateChain: vi.fn().mockResolvedValue({
+                verified: false,
+                error: "certificate_revoked",
+                errorDetails: "revoked",
+            }),
+        };
+        const service = new SdjwtvcverifierService(
+            { resolvePublicKey: vi.fn().mockResolvedValue(publicKey) } as any,
+            { getCryptoFromJwk: () => ES256 } as any,
+            chainValidation as any,
+            {} as any,
+            {} as any,
+            {
+                setContext: vi.fn(),
+                debug: vi.fn(),
+                warn: vi.fn(),
+                error: vi.fn(),
+            } as any,
+        );
+        const verifyCredential = (data: string, signature: string) =>
+            (service as any).verifyCredential(data, signature, {
+                trustListSource: {},
+                policy: {
+                    requireX5c: true,
+                    revocation: { enabled: true, failClosed: false },
+                },
+            }) as Promise<{ verified: boolean; failureType?: string }>;
+        return { verifyCredential, chainValidation };
+    }
+
+    it("checks the chain and its CRLs once the signature verifies", async () => {
+        const { data, signature, publicKey } = await credential(false);
+        const { verifyCredential, chainValidation } = createService(publicKey);
+
+        await expect(verifyCredential(data, signature)).resolves.toMatchObject({
+            verified: false,
+            failureType: "certificate_revoked",
+        });
+        expect(chainValidation.validateChain).toHaveBeenCalledOnce();
+        expect(
+            chainValidation.validateChain.mock.calls[0][2].revocation,
+        ).toEqual({ enabled: true, failClosed: false });
+    });
+
+    it("reports signature_invalid without checking the chain or its CRLs", async () => {
+        const { data, signature, publicKey } = await credential(true);
+        const { verifyCredential, chainValidation } = createService(publicKey);
+
+        await expect(verifyCredential(data, signature)).resolves.toMatchObject({
+            verified: false,
+            failureType: "signature_invalid",
+        });
+        expect(chainValidation.validateChain).not.toHaveBeenCalled();
+    });
+});

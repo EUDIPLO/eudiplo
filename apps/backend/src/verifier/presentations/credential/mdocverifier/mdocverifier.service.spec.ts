@@ -187,6 +187,7 @@ describe("MdocverifierService failure classification", () => {
         ["no_trusted_entity_match", "trust_chain_not_trusted"],
         ["certificate_expired", "certificate_expired"],
         ["x5c_required", "x5c_missing"],
+        ["certificate_path_invalid", "no_trust_chain_to_root"],
     ])(
         "overrides signature_invalid when the chain probe fails with %s",
         async (error, failureType) => {
@@ -264,6 +265,10 @@ describe("MdocverifierService failure classification", () => {
         "certificate_revocation_unavailable",
         "trust_list_unavailable",
         "federation_not_supported",
+        // An x5chain the chain validator cannot read.
+        "invalid_x5c",
+        // A code mapChainErrorToFailureType does not know.
+        "unknown_chain_error",
     ])(
         "keeps signature_invalid when the chain probe fails with %s",
         async (error) => {
@@ -299,6 +304,34 @@ describe("MdocverifierService failure classification", () => {
             });
         },
     );
+
+    it("keeps signature_invalid when the chain probe throws", async () => {
+        vi.spyOn(DeviceResponse, "decode").mockReturnValue({
+            documents: [{}],
+        } as any);
+        vi.spyOn(service as any, "extractErrorDetails").mockResolvedValue({
+            docType: "org.iso.18013.5.1.mDL",
+            issuerCertInfo: "issuer",
+            issuerThumbprint: "thumb",
+            issuerValidity: "validity",
+            trustedCertsSummary: "none",
+        });
+        vi.spyOn(
+            service as any,
+            "validateIssuerCertificateChain",
+        ).mockRejectedValue(new Error("boom"));
+
+        const result = await (service as any).handleVerificationError(
+            "AA",
+            new Error("Issuer auth signature is invalid"),
+            { trustListSource: { lotes: [] }, policy: {} },
+        );
+
+        expect(result).toMatchObject({
+            failureType: "signature_invalid",
+            failureReason: "Issuer auth signature is invalid",
+        });
+    });
 
     it("names discarded lists once when the chain probe already did", async () => {
         const detail =
