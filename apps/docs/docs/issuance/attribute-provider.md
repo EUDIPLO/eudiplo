@@ -142,7 +142,7 @@ A response without it fails the credential request. A response whose `session` n
 
 ## Delete an attribute provider
 
-`DELETE /api/issuer/attribute-providers/{id}` answers `409` while a credential config of the tenant names the provider in `attributeProviderId`, because issuing that credential would fail without it. The response names the credential configs in `message` and lists them in `references`:
+`DELETE /api/issuer/attribute-providers/{id}` answers `409` while a credential config of the tenant names the provider in `attributeProviderId` or as a source in its [claim source rules](authentic-sources.md) (`claimSources`), because issuing that credential would fail without it. The response names the credential configs in `message` and lists them in `references`:
 
 ```json
 {
@@ -157,4 +157,4 @@ A response without it fails the credential request. A response whose `session` n
 }
 ```
 
-Remove `attributeProviderId` from these credential configs, or point it to another provider, then delete the provider. Offers that name the provider in `credentialClaims` do not count: an open offer that still names it fails when the wallet requests the credential. A `replace` [configuration import](../operate/configuration-as-code.md) deletes left-out providers without this check.
+Remove the provider from these credential configs (`attributeProviderId` or the sources of `claimSources`), or point them to another provider, then delete the provider. Offers that name the provider in `credentialClaims` do not count: an open offer that still names it fails when the wallet requests the credential. A `replace` [configuration import](../operate/configuration-as-code.md) deletes left-out providers without this check.

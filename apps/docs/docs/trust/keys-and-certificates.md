@@ -165,7 +165,7 @@ The JWKS publishes the active key and, for one access token lifetime of that aut
 `DELETE /api/key-chain/{id}` answers `204` and, where the KMS provider supports it, also deletes the key in the KMS. It answers `409` while a configuration of the tenant names the key chain, because that configuration could no longer sign or publish the key chain's certificate. These fields count:
 
 - an entry of the tenant's key chain defaults, `access` ([Default access key chain](#default-access-key-chain)) or `authorizationServer` ([Authorization server key chain](#authorization-server-key-chain)),
-- `token.signingKeyId` of each authorization server and `signedMetadata.keyChainId` of the issuance configuration,
+- `token.signingKeyId` of each authorization server, `signedMetadata.keyChainId` and `authenticSources[].keyChainId` of the issuance configuration,
 - `keyChainId` of a credential configuration,
 - `accessKeyChainId` of a presentation configuration,
 - `keyChainId` of a status list,

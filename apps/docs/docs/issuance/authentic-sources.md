@@ -47,7 +47,7 @@ Add `claimSources` to the [credential configuration](credential-configuration.md
 | `claims[].sources` | Permitted sources, tried in order: `{ "type": "attributeProvider", "id": "<attribute provider ID>" }` or `{ "type": "etsi-119478", "id": "<authentic source ID>" }` (see [Authentic sources](#2-add-an-authentic-source)). |
 | `claims[].maxAgeSeconds` | A value older than this is not used, measured from the time the source says it retrieved the data. |
 | `claims[].onMissing` | `fail` (default): the credential request fails with `credential_request_denied`, naming the claims. `defer`: the wallet gets a [deferred](deferred-issuance.md) transaction. `omit`: the credential is issued without the claim. |
-| `claims[].verify` | Check the claim at an authentic source with I2 Verify, whichever source supplied it: `source` (authentic source ID), `attributeIdentifier` (URI), `onUnverified` (`fail`, `defer`, `omit`; default `fail`), `useAuthenticSourceValue` (default `true`: on `MatchWithVariation`, issue the authentic source's value). |
+| `claims[].verify` | Check the claim at an authentic source with I2 Verify, whichever source supplied it: `source` (authentic source ID), `attributeIdentifier` (URI), `onUnverified` (`fail` or `defer`; default `fail`), `useAuthenticSourceValue` (default `true`: on `MatchWithVariation`, issue the authentic source's value). The claim value must be a JSON object that follows the attribute's schema in the catalogue of attributes; any other value is not sent and counts as unverified. |
 | `deferInterval` | Polling interval in seconds suggested to the wallet when a rule defers; default 5. |
 
 When the wallet requests the credential, EUDIPLO:
@@ -56,6 +56,8 @@ When the wallet requests the credential, EUDIPLO:
 2. per claim, takes the value of the first permitted source that supplies one that is recent enough. A source that errors, times out or is blocked by the outbound URL policy counts as unavailable, and the next one is tried; an attribute provider's deferred answer counts as no value,
 3. applies `onMissing` to every claim no source supplied: one `fail` fails the request, otherwise one `defer` defers it,
 4. issues the claims over the `defaultValue`s of the configuration's fields. Claims without a rule keep their default; a rule's claim is never taken from the default.
+
+An authentic source counts as unavailable, like a source that errors, when the session has no valid authorization there: the person did not complete the [authorization step](#authorization-step), or the token expired. For a `verify` rule, the claim then counts as unverified.
 
 Claims a source returns that its rules do not ask it for are ignored. An offer that supplies claims or a claim source of its own (`credentialClaims`) replaces the rules for its session. The [subject-binding check](attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) compares the merged claims; with a subject-binding rule, every attribute provider whose value is issued must carry `session` in its answer.
 
@@ -111,7 +113,7 @@ An authentic source is described once, in `authenticSources` of the [issuance co
 | `keyChainId` | Key chain of the tenant whose key signs the `private_key_jwt` client assertions, through its [KMS provider](../operate/kms.md). Register its public key (or certificate) at the authorization server. While the issuance configuration names it, the key chain cannot be deleted. |
 | `sendCertificate` | Put the key chain's certificate chain, for example the access certificate, into the client assertion as `x5c`. |
 | `scope` | Default `verify retrieve`; `openid` is added for a holder binding from the ID token. |
-| `holderBinding` | See [Holder binding](#holder-binding). |
+| `holderBinding` | Required: a subject-binding rule or `"none"`. See [Holder binding](#holder-binding). |
 | `attributes` | Claim path and attribute identifier (a URI) pairs that I3 Retrieve supplies. `member` names the member of the `attributeValue` object that holds the claim value; without it, the claim is the whole object. |
 
 There are no secrets to store: the client authenticates with the key chain's key, never a client secret. Every request to the authorization server, the JWKS and the ASIP follows the [outbound URL policy](../concepts/security-model.md#https-and-tls), with a 10-second limit and a 1 MiB answer limit. Mutual TLS, ISO 15000 messaging and signatures on Annex IV results are not supported.
@@ -129,12 +131,12 @@ The person authorizes EUDIPLO at the authentic source during [interactive author
 }
 ```
 
-1. The wallet receives a `redirect_to_web` interaction with a `request_uri` and opens it in a browser at the authorization endpoint, `GET /issuers/{tenant}/authorize?client_id=…&request_uri=…`. The `request_uri` works once.
+1. The wallet receives a `redirect_to_web` interaction with a `request_uri` and opens it in a browser at the authorization endpoint, `GET /issuers/{tenant}/authorize?client_id=…&request_uri=…`. `client_id` must be the one of the wallet's interactive authorization request; otherwise the step does not start and the `request_uri` stays usable. The `request_uri` works once.
 2. EUDIPLO sends the browser to the authorization server of the authentic source: authorization code flow with PKCE (S256), a fresh `state` and `nonce`, through PAR when configured. It sets an HttpOnly cookie for its callback path that binds the authorization to this browser.
 3. The person signs in there. The authorization server redirects to `{PUBLIC_URL}/issuers/{tenant}/authorize/authentic-sources/callback`; register this redirect URI.
 4. EUDIPLO accepts the callback once, only with the cookie of the browser that started it, and refuses a callback from another browser, a reused `state` and a wrong `iss`. It exchanges the code with `private_key_jwt` for a DPoP-bound access token (RFC 9449; a Bearer token is refused) and verifies the ID token (signature, `iss`, `aud`, `nonce`).
 5. The token is stored for the issuance session, encrypted, in the database, so it survives a restart and works on every replica. It is deleted with the session and when the session's claims are removed at the end of the [retention period](../operate/data-retention.md).
-6. The browser returns to the wallet's `redirect_uri`, and the wallet continues the interactive authorization with its `code_verifier`.
+6. The browser returns to the wallet's `redirect_uri`, with the wallet's `state`, if it sent one, and `iss`, the issuer identifier of the tenant's built-in authorization server (`{PUBLIC_URL}/issuers/{tenant}`, RFC 9207). EUDIPLO does not follow a `redirect_uri` with the scheme `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` or `about:`, or with `http:` to a host other than `localhost`, `127.0.0.1` or `[::1]`; then, and when the wallet sent no `redirect_uri`, the browser shows "Authorization completed. You can return to your wallet." The wallet continues the interactive authorization with its `code_verifier`.
 
 The step needs an offer of the issuer (`issuer_state`): the token belongs to that session. The management API cannot complete it in place of the person. A failed step is recorded as `authentic_source.authorized` with outcome `failure`.
 
@@ -144,4 +146,4 @@ Before EUDIPLO uses the token, it checks that the person who signed in at the au
 
 ## Evidence
 
-Every source call is recorded as `claim_source.called`: the source, the interface (`claims` for an attribute provider, `retrieve` or `verify` for an authentic source), when the source retrieved the data, whether it answered, deferred or failed, the dotted paths of the claims it supplied, and a keyed digest of its answer. Claim values are not recorded. A failed call records the error as `reason`. For an authentic source, the event also names the legal names in its answer (`attestedBy`) and, for I2 Verify, the verification result URI per attribute. The authorization step adds `authentic_source.authorized`, the holder binding `subject_binding.checked`. Configurations without rules record the call of their one attribute provider or offer webhook the same way. The events are covered by the register's [verification](../concepts/event-register.md), the tenant export, retention and legal holds.
+Every source call is recorded as `claim_source.called`: the source, the interface (`claims` for an attribute provider, `retrieve` or `verify` for an authentic source), when the source retrieved the data, whether it answered, deferred or failed, the claims it supplied, and a keyed digest of its answer. Claim values are not recorded. A failed call records the error as `reason`. For an authentic source, the event also names the legal names in its answer (`attestedBy`) and, for I2 Verify, the verification result URI per attribute. The authorization step adds `authentic_source.authorized`, the holder binding `subject_binding.checked`. With claim source rules, `claims` holds the dotted paths of the claims the source supplied or checked. Configurations without rules record the call of their one attribute provider or offer webhook the same way, but `claims` lists only the top-level claim names of the answer. The events are covered by the register's [verification](../concepts/event-register.md), the tenant export, retention and legal holds.

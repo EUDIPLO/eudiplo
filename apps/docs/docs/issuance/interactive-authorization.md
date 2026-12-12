@@ -69,7 +69,7 @@ curl -X POST "$EUDIPLO_URL/issuers/membership-demo/authorize/interactive/complet
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Since 9.0 this call requires a management token with the `issuance:offer` role of the same tenant (`401` without a token, `403` for another tenant). It has no body and answers `{"success": true}`; an unknown or already completed `auth_session` answers `{"error": "not_found"}`. The wallet then sends `auth_session` and its `code_verifier`.
+Since 9.0 this call requires a management token with the `issuance:offer` role of the same tenant (`401` without a token, `403` for another tenant). It has no body and answers `{"success": true}`; an unknown or already completed `auth_session`, or one whose current step is not a web step, answers `{"error": "not_found"}`. An `authentic_source_authorization` step cannot be completed this way; only the authentic source's callback completes it. The wallet then sends `auth_session` and its `code_verifier`.
 
 **Completion.** After the last step EUDIPLO answers `{"status": "ok", "code": "…"}`. Since 9.0 the code expires after 60 seconds. The wallet redeems it at `POST /issuers/{tenant}/authorize/token` with `grant_type=authorization_code`, `code` and `code_verifier`.
 
