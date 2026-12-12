@@ -1,10 +1,6 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import * as x509 from "@peculiar/x509";
 import { PinoLogger } from "nestjs-pino";
-import {
-    CrlValidationResult,
-    CrlValidationService,
-} from "../../../crypto/key/cert/crl-validation.service.js";
 import { CertificateChainTooLong } from "../../../shared/utils/certificate-chain-length.util.js";
 import { CertificatePathLimitExceeded } from "../../../shared/utils/certificate-path.util.js";
 import {
@@ -17,6 +13,11 @@ import {
     describeDiscardedTrustLists,
     discardedTrustListsAdjective,
 } from "../../../trust/domain/trust-list-freshness.js";
+import {
+    CERTIFICATE_PATH_REVOCATION,
+    type CertificatePathRevocation,
+    type CertificateRevocationStatus,
+} from "../../../trust/ports/certificate-path-revocation.js";
 import {
     BuiltTrustStore,
     TrustStoreService,
@@ -185,7 +186,8 @@ export class CredentialChainValidationService {
         private readonly trustStore: TrustStoreService,
         private readonly x509v: X509ValidationService,
         private readonly logger: PinoLogger,
-        private readonly crl: CrlValidationService,
+        @Inject(CERTIFICATE_PATH_REVOCATION)
+        private readonly revocation: CertificatePathRevocation,
     ) {
         this.logger.setContext(CredentialChainValidationService.name);
     }
@@ -243,7 +245,7 @@ export class CredentialChainValidationService {
      * signing certificate itself, and nothing is checked. A certificate
      * without a CRL distribution point is not checked. Each CRL must be
      * signed by the next certificate of the path, the one that issued the
-     * checked certificate ({@link CrlValidationService}).
+     * checked certificate ({@link CertificatePathRevocation}).
      *
      * A revoked certificate rejects the credential in every mode. A CRL that
      * cannot be fetched, is outdated or does not verify rejects it only with
@@ -261,17 +263,16 @@ export class CredentialChainValidationService {
         if (checked.length === 0) {
             return undefined;
         }
-        const finished: Array<CrlValidationResult | undefined> = [];
+        const finished: Array<CertificateRevocationStatus | undefined> = [];
         let deadline: NodeJS.Timeout | undefined;
         try {
             await Promise.race([
                 Promise.all(
                     checked.map(async (cert, index) => {
-                        finished[index] =
-                            await this.crl.checkCertificateRevocation(
-                                cert.toString("base64"),
-                                [path[index + 1].toString("base64")],
-                            );
+                        finished[index] = await this.revocation.checkRevocation(
+                            cert,
+                            path[index + 1],
+                        );
                     }),
                 ),
                 new Promise<void>((resolve) => {
