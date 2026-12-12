@@ -81,7 +81,7 @@ The claims replace the static defaults of the configuration completely and are v
 | Field | Description |
 | --- | --- |
 | `session` | The `session` of the request. Optional; when present it must equal the request's session, else the credential request fails. Required when the credential configuration has a [`subjectBinding`](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule. A claims object under a credential configuration named `session` is read as claims, not as this field. |
-| `retrieved_at` | Optional. When your source retrieved the data, as an RFC 3339 date-time such as `2026-12-01T10:00:00Z`. Read by the `maxAgeSeconds` of [claim source rules](../issuance/authentic-sources.md#how-old-a-value-is); without it, the data counts as retrieved when the answer arrived, and a value that is not an RFC 3339 date-time makes the answer too old for such a rule. A credential configuration named `retrieved_at` cannot be answered. |
+| `retrieved_at` | Optional. When your source retrieved the data, as an RFC 3339 date-time such as `2026-12-01T10:00:00Z`. Read by the `maxAgeSeconds` of [claim source rules](../issuance/authentic-sources.md#how-old-a-value-is); without it, the data counts as retrieved when the answer arrived, and a value that is not an RFC 3339 date-time, or one more than 60 seconds in the future, makes the answer too old for such a rule. A credential configuration named `retrieved_at` cannot be answered. |
 | `<credential_configuration_id>` | The claims of the credential. |
 
 With `subjectBinding`, the claims are compared with the presented credential before signing; depending on the outcome the credential is issued, deferred or refused.

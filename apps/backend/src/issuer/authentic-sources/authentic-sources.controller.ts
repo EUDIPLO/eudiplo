@@ -45,6 +45,10 @@ function query(value: unknown): string | undefined {
     return typeof value === "string" ? value : undefined;
 }
 
+/** The `error_description` a wallet gets when the step fails. */
+const WALLET_ERROR_DESCRIPTION =
+    "The sign-in at the authentic source did not complete";
+
 /**
  * Redirection endpoint of the authentic source authorization step: the
  * authorization server of the authentic source sends the person's browser
@@ -104,6 +108,24 @@ export class AuthenticSourcesController {
             );
         } catch (error) {
             if (error instanceof AuthenticSourceAuthorizationFailed) {
+                // Once the wallet is known, it gets the error (RFC 6749
+                // Section 4.1.2.1); the person's browser goes back to it.
+                // The reason can hold text from the authentic source, so the
+                // wallet gets a fixed description; the event register has it.
+                const location = error.walletReturn
+                    ? walletReturnUrl(
+                          error.walletReturn,
+                          this.issuer(tenantId),
+                          {
+                              error: error.walletError,
+                              error_description: WALLET_ERROR_DESCRIPTION,
+                          },
+                      )
+                    : undefined;
+                if (location) {
+                    res.redirect(HttpStatus.SEE_OTHER, location);
+                    return;
+                }
                 this.page(res, HttpStatus.BAD_REQUEST, error.message);
                 return;
             }

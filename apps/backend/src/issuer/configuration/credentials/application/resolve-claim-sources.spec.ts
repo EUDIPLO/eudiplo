@@ -171,6 +171,32 @@ describe("ResolveClaimSources", () => {
         expect(result.claims).toEqual({ address: "Main St 1" });
     });
 
+    it.each([
+        ["a minute ahead (clock skew)", 60_000, "Future St"],
+        ["further in the future", 61_000, "Main St 1"],
+    ])(
+        "takes a retrieved_at %s as recent only within the clock skew",
+        async (_, ahead, expected) => {
+            const { run } = setup({
+                cases: answered(
+                    { address: "Future St" },
+                    { retrievedAt: new Date(NOW.getTime() + ahead) },
+                ),
+                register: answered({ address: "Main St 1" }),
+            });
+            const result = await run({
+                claims: [
+                    {
+                        path: ["address"],
+                        sources: [provider("cases"), provider("register")],
+                        maxAgeSeconds: 3600,
+                    },
+                ],
+            });
+            expect(result.claims).toEqual({ address: expected });
+        },
+    );
+
     it("applies onMissing: fail names the claim, defer defers, omit leaves it out", async () => {
         const rules = (onMissing: "fail" | "defer" | "omit") => ({
             claims: [

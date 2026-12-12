@@ -34,6 +34,11 @@ function setup(overrides: { requireIssParameter?: boolean } = {}) {
     };
     const steps = {
         complete: vi.fn(async () => ({ redirectUri: "https://wallet/cb" })),
+        walletReturn: vi.fn(async () => ({
+            redirectUri: "https://wallet/cb",
+            state: "wallet-state",
+            authSession: "auth-1",
+        })),
     };
     const events = {
         record: vi.fn(async () => {}),
@@ -100,16 +105,20 @@ describe("CompleteAuthenticSourceAuthorization", () => {
         ["in another browser", { browserSecret: "other" }],
         ["with an unknown state", { state: "other" }],
     ])("refuses a callback %s", async (_, change) => {
-        const { complete, client } = setup();
-        await expect(
-            complete.execute({
+        const { complete, client, steps } = setup();
+        const error = await complete
+            .execute({
                 tenantId: "t",
                 state: "state",
                 code: "code",
                 browserSecret: "browser",
                 ...change,
-            }),
-        ).rejects.toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+            })
+            .catch((e) => e);
+        expect(error).toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+        // No known wallet: the browser gets the error page, not a redirect.
+        expect(error.walletReturn).toBeUndefined();
+        expect(steps.walletReturn).not.toHaveBeenCalled();
         expect(client.exchangeCode).not.toHaveBeenCalled();
     });
 
@@ -138,45 +147,81 @@ describe("CompleteAuthenticSourceAuthorization", () => {
     });
 
     it.each([
-        ["no code", { code: undefined }, {}],
-        ["a failed token request", {}, { exchangeFails: true }],
-        ["an expired interactive authorization", {}, { stepGone: true }],
-        ["a source that is no longer configured", {}, { sourceGone: true }],
-    ])("refuses and records a callback with %s", async (_, change, fault) => {
-        const { complete, client, steps, events } = setup();
-        if (fault.exchangeFails) {
-            client.exchangeCode.mockRejectedValueOnce(new Error("timeout"));
-        }
-        if (fault.stepGone)
-            steps.complete.mockResolvedValueOnce(undefined as never);
-        const run = fault.sourceGone
-            ? new CompleteAuthenticSourceAuthorization(
-                  { find: async () => undefined },
-                  setup().authorizations as never,
-                  client as never,
-                  steps as never,
-                  events as never,
-                  () => "https://eudiplo/callback",
-                  () => NOW,
-              )
-            : complete;
-        const error = await run
+        ["no code", { code: undefined }, {}, "access_denied"],
+        ["a failed token request", {}, { exchangeFails: true }, "server_error"],
+        [
+            "an expired interactive authorization",
+            {},
+            { stepGone: true },
+            "access_denied",
+        ],
+        [
+            "a source that is no longer configured",
+            {},
+            { sourceGone: true },
+            "server_error",
+        ],
+    ])(
+        "refuses and records a callback with %s",
+        async (_, change, fault, walletError) => {
+            const { complete, client, steps, events } = setup();
+            if (fault.exchangeFails) {
+                client.exchangeCode.mockRejectedValueOnce(new Error("timeout"));
+            }
+            if (fault.stepGone)
+                steps.complete.mockResolvedValueOnce(undefined as never);
+            const run = fault.sourceGone
+                ? new CompleteAuthenticSourceAuthorization(
+                      { find: async () => undefined },
+                      setup().authorizations as never,
+                      client as never,
+                      steps as never,
+                      events as never,
+                      () => "https://eudiplo/callback",
+                      () => NOW,
+                  )
+                : complete;
+            const error = await run
+                .execute({
+                    tenantId: "t",
+                    state: "state",
+                    code: "code",
+                    browserSecret: "browser",
+                    ...change,
+                })
+                .catch((e) => e);
+            expect(error).toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+            expect(error.message).not.toContain("timeout");
+            // The wallet is known: its browser goes back with the error.
+            expect(error.walletError).toBe(walletError);
+            expect(steps.walletReturn).toHaveBeenCalledWith("t", "auth-1");
+            expect(error.walletReturn).toEqual({
+                redirectUri: "https://wallet/cb",
+                state: "wallet-state",
+                authSession: "auth-1",
+            });
+            expect(events.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    type: "authentic_source.authorized",
+                    outcome: "failure",
+                }),
+            );
+            expect(events.record).not.toHaveBeenCalled();
+        },
+    );
+
+    it("keeps the reason when the wallet cannot be looked up", async () => {
+        const { complete, steps } = setup();
+        steps.walletReturn.mockRejectedValueOnce(new Error("db down"));
+        const error = await complete
             .execute({
                 tenantId: "t",
                 state: "state",
-                code: "code",
                 browserSecret: "browser",
-                ...change,
             })
             .catch((e) => e);
         expect(error).toBeInstanceOf(AuthenticSourceAuthorizationFailed);
-        expect(error.message).not.toContain("timeout");
-        expect(events.recordQuietly).toHaveBeenCalledWith(
-            expect.objectContaining({
-                type: "authentic_source.authorized",
-                outcome: "failure",
-            }),
-        );
-        expect(events.record).not.toHaveBeenCalled();
+        expect(error.message).not.toContain("db down");
+        expect(error.walletReturn).toBeUndefined();
     });
 });

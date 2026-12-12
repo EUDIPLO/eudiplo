@@ -45,6 +45,17 @@ export class AuthenticSourceNotAuthorized extends Error {
     }
 }
 
+/** The OAuth error codes a wallet can get from the step. */
+export type WalletError = "access_denied" | "server_error";
+
+/** Where the person's browser returns to the wallet after the step. */
+export interface WalletReturn {
+    redirectUri?: string;
+    state?: string;
+    /** The interactive authorization session the wallet continues. */
+    authSession?: string;
+}
+
 /**
  * The authorization step failed: the state is unknown or used, the browser
  * is not the one that started it, the authorization server refused, or its
@@ -52,9 +63,30 @@ export class AuthenticSourceNotAuthorized extends Error {
  * and names no secret.
  */
 export class AuthenticSourceAuthorizationFailed extends Error {
-    constructor(message: string, options?: { cause?: unknown }) {
+    /**
+     * Where the browser returns to the wallet with the error, once the
+     * authorization is known; undefined before that.
+     */
+    readonly walletReturn?: WalletReturn;
+    /**
+     * The OAuth error the wallet gets (RFC 6749 Section 4.1.2.1):
+     * `access_denied` for a refusal, `server_error` when the issuer or the
+     * authentic source failed.
+     */
+    readonly walletError: WalletError;
+
+    constructor(
+        message: string,
+        options?: {
+            cause?: unknown;
+            walletReturn?: WalletReturn;
+            walletError?: WalletError;
+        },
+    ) {
         super(message, options);
         this.name = "AuthenticSourceAuthorizationFailed";
+        this.walletReturn = options?.walletReturn;
+        this.walletError = options?.walletError ?? "access_denied";
     }
 }
 
@@ -72,14 +104,17 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * The URL that sends the person's browser back to the wallet after the
- * step, with the wallet's `state` and the issuer identifier `iss` of the
- * authorization server (RFC 9207), or undefined when the wallet sent no
- * `redirect_uri` or one a browser must not follow: a scheme that runs code
- * or reads local data, or `http:` to a host other than a loopback address.
+ * step, with the wallet's `state`, its `auth_session` and the issuer
+ * identifier `iss` of the authorization server (RFC 9207), plus `params`
+ * (an error; then without `auth_session`, which tells the wallet to
+ * continue), or undefined when the wallet sent no `redirect_uri` or one a
+ * browser must not follow: not an absolute URL, a scheme that runs code or
+ * reads local data, or `http:` to a host other than a loopback address.
  */
 export function walletReturnUrl(
-    walletReturn: { redirectUri?: string; state?: string },
+    walletReturn: WalletReturn,
     iss: string,
+    params: Record<string, string> = {},
 ): string | undefined {
     if (!walletReturn.redirectUri) return undefined;
     let url: URL;
@@ -92,8 +127,14 @@ export function walletReturnUrl(
     if (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname)) {
         return undefined;
     }
+    for (const [key, value] of Object.entries(params)) {
+        url.searchParams.set(key, value);
+    }
     if (walletReturn.state !== undefined) {
         url.searchParams.set("state", walletReturn.state);
+    }
+    if (walletReturn.authSession !== undefined && !("error" in params)) {
+        url.searchParams.set("auth_session", walletReturn.authSession);
     }
     url.searchParams.set("iss", iss);
     return url.toString();

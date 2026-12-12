@@ -161,14 +161,17 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
     }
 
     /** The wallet's interactive authorization request and the step it gets. */
-    async function startInteraction(issuerState: string) {
+    async function startInteraction(
+        issuerState: string,
+        redirectUri = WALLET_REDIRECT,
+    ) {
         const response = await api()
             .post(`/issuers/${tenantId}/authorize/interactive`)
             .send({
                 response_type: "code",
                 client_id: "test-wallet",
                 interaction_types_supported: "redirect_to_web",
-                redirect_uri: WALLET_REDIRECT,
+                redirect_uri: redirectUri,
                 state: "wallet-state",
                 issuer_state: issuerState,
                 code_challenge: CODE_CHALLENGE,
@@ -338,6 +341,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         const back = new URL(callback.headers.location);
         expect(back.origin + back.pathname).toBe(WALLET_REDIRECT);
         expect(back.searchParams.get("state")).toBe("wallet-state");
+        expect(back.searchParams.get("auth_session")).toBe(step.auth_session);
         const metadata = await api()
             .get(`/.well-known/oauth-authorization-server/issuers/${tenantId}`)
             .expect(200);
@@ -453,7 +457,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             .expect(400);
     });
 
-    test("refuses a callback that names another issuer", async () => {
+    test("refuses a callback that names another issuer and tells the wallet", async () => {
         const { uri } = await offer();
         const step = await startInteraction(issuerStateOf(uri));
         const pushed = stubPar();
@@ -466,7 +470,45 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 iss: "http://attacker.test",
             })
             .set("Cookie", cookie)
+            .expect(303);
+        // The wallet is known: the browser goes back to it with the error.
+        const back = new URL(response.headers.location);
+        expect(back.origin + back.pathname).toBe(WALLET_REDIRECT);
+        expect(back.searchParams.get("error")).toBe("access_denied");
+        expect(back.searchParams.get("error_description")).toBe(
+            "The sign-in at the authentic source did not complete",
+        );
+        expect(back.searchParams.get("state")).toBe("wallet-state");
+        expect(back.searchParams.has("auth_session")).toBe(false);
+
+        // The step is not completed: the wallet cannot continue.
+        await api()
+            .post(`/issuers/${tenantId}/authorize/interactive`)
+            .send({
+                auth_session: step.auth_session,
+                code_verifier: CODE_VERIFIER,
+            })
             .expect(400);
+    });
+
+    test("shows the error page when the wallet's redirect_uri cannot be followed", async () => {
+        const { uri } = await offer();
+        const step = await startInteraction(
+            issuerStateOf(uri),
+            "http://wallet.example/callback",
+        );
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        const response = await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({
+                state: pushed.body?.get("state"),
+                code: "c",
+                iss: "http://attacker.test",
+            })
+            .set("Cookie", cookie)
+            .expect(400);
+        expect(response.headers.location).toBeUndefined();
         expect(response.text).toContain("issuer");
     });
 

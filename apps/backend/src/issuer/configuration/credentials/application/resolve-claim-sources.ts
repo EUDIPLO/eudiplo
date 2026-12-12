@@ -38,6 +38,23 @@ const VERIFIED_RESULTS: ReadonlySet<string> = new Set([
     MATCH_WITH_VARIATION,
 ]);
 
+/** Clock difference tolerated for a `retrieved_at` in the future. */
+const MAX_CLOCK_SKEW_MS = 60_000;
+
+/**
+ * Whether data retrieved at `retrievedAt` is at most `maxAgeSeconds` old.
+ * A time further in the future than the tolerated clock skew is not
+ * believed: it would otherwise pass any maximum age.
+ */
+function isRecentEnough(
+    retrievedAt: Date,
+    now: Date,
+    maxAgeSeconds: number,
+): boolean {
+    const age = now.getTime() - retrievedAt.getTime();
+    return age >= -MAX_CLOCK_SKEW_MS && age <= maxAgeSeconds * 1000;
+}
+
 export interface ResolveClaimSourcesInput {
     session: SessionData;
     credentialConfigurationId: string;
@@ -114,8 +131,11 @@ export class ResolveClaimSources {
                     continue;
                 if (
                     rule.maxAgeSeconds !== undefined &&
-                    this.clock().getTime() - answer.retrievedAt.getTime() >
-                        rule.maxAgeSeconds * 1000
+                    !isRecentEnough(
+                        answer.retrievedAt,
+                        this.clock(),
+                        rule.maxAgeSeconds,
+                    )
                 )
                     continue;
                 values.set(rule, answer.values.get(key));

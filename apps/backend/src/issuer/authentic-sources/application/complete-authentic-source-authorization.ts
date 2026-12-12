@@ -2,6 +2,7 @@ import type { EventRecorder } from "../../../event-register/ports/event-recorder
 import {
     AuthenticSourceAuthorizationFailed,
     sha256,
+    type WalletError,
 } from "../domain/authentic-source-authorization.js";
 import type { AuthenticSourceAuthorizations } from "../ports/authentic-source-authorizations.js";
 import type { AuthenticSourceClient } from "../ports/authentic-source-client.js";
@@ -69,7 +70,10 @@ export class CompleteAuthenticSourceAuthorization {
                 "This authorization is unknown, expired, already used or was started in another browser",
             );
         }
-        const fail = async (reason: string): Promise<never> => {
+        const fail = async (
+            reason: string,
+            walletError: WalletError = "access_denied",
+        ): Promise<never> => {
             await this.events.recordQuietly({
                 tenantId,
                 type: "authentic_source.authorized",
@@ -78,12 +82,18 @@ export class CompleteAuthenticSourceAuthorization {
                 reason,
                 details: { authenticSourceId: pending.sourceId },
             });
-            throw new AuthenticSourceAuthorizationFailed(reason);
+            throw new AuthenticSourceAuthorizationFailed(reason, {
+                walletError,
+                walletReturn: await this.steps
+                    .walletReturn(tenantId, pending.authSession)
+                    .catch(() => undefined),
+            });
         };
         const source = await this.configs.find(tenantId, pending.sourceId);
         if (!source) {
             return fail(
                 `Authentic source "${pending.sourceId}" is not configured`,
+                "server_error",
             );
         }
         if (callback.error) {
@@ -119,6 +129,7 @@ export class CompleteAuthenticSourceAuthorization {
                 error instanceof AuthenticSourceAuthorizationFailed
                     ? error.message
                     : "The token request to the authentic source failed",
+                "server_error",
             );
         }
         await this.authorizations.saveToken(

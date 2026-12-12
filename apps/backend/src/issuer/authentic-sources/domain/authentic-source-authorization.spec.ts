@@ -17,6 +17,40 @@ describe("walletReturnUrl", () => {
         expect(url.searchParams.get("iss")).toBe(ISS);
     });
 
+    it("adds an error before the wallet's own parameters, without the auth_session", () => {
+        const url = new URL(
+            walletReturnUrl(
+                {
+                    redirectUri: "https://wallet.example/cb",
+                    state: "s",
+                    authSession: "a-1",
+                },
+                ISS,
+                { error: "access_denied", state: "forged", iss: "forged" },
+            ) as string,
+        );
+        expect(url.searchParams.get("error")).toBe("access_denied");
+        // An auth_session tells the wallet to continue; after an error it
+        // must not.
+        expect(url.searchParams.has("auth_session")).toBe(false);
+        // The wallet's state and the issuer win over the extra parameters.
+        expect(url.searchParams.get("state")).toBe("s");
+        expect(url.searchParams.get("iss")).toBe(ISS);
+    });
+
+    it("adds the auth_session on success", () => {
+        const url = new URL(
+            walletReturnUrl(
+                {
+                    redirectUri: "https://wallet.example/cb",
+                    authSession: "a-1",
+                },
+                ISS,
+            ) as string,
+        );
+        expect(url.searchParams.get("auth_session")).toBe("a-1");
+    });
+
     it("leaves out a state the wallet did not send", () => {
         const url = new URL(
             walletReturnUrl({ redirectUri: "https://wallet.example/cb" }, ISS)!,

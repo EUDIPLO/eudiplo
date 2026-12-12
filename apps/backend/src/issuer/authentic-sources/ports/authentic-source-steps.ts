@@ -1,3 +1,6 @@
+import type { WalletReturn } from "../domain/authentic-source-authorization.js";
+
+export type { WalletReturn };
 /** The authentic source authorization step of an interactive authorization. */
 export interface AuthenticSourceStep {
     authSession: string;
@@ -5,12 +8,6 @@ export interface AuthenticSourceStep {
     /** The issuance session (the offer the wallet redeems), if any. */
     sessionId?: string;
     sourceId: string;
-}
-
-/** Where the person's browser returns to the wallet after the step. */
-export interface WalletReturn {
-    redirectUri?: string;
-    state?: string;
 }
 
 /** The interactive authorization sessions, as far as this step needs them. */
@@ -39,6 +36,14 @@ export interface AuthenticSourceSteps {
         tenantId: string,
         authSession: string,
         now: Date,
+    ): Promise<WalletReturn | undefined>;
+    /**
+     * Where the browser returns to the wallet, without completing the step:
+     * for a failed authorization. Undefined when the auth session is gone.
+     */
+    walletReturn(
+        tenantId: string,
+        authSession: string,
     ): Promise<WalletReturn | undefined>;
 }
 

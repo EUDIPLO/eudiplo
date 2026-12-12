@@ -32,6 +32,19 @@ function currentAuthenticSourceId(
         : undefined;
 }
 
+function returnOf(
+    session: Pick<
+        InteractiveAuthSessionEntity,
+        "redirectUri" | "state" | "authSession"
+    >,
+): WalletReturn {
+    return {
+        redirectUri: session.redirectUri ?? undefined,
+        state: session.state ?? undefined,
+        authSession: session.authSession,
+    };
+}
+
 /** The interactive authorization sessions, stored with TypeORM. */
 export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
     constructor(
@@ -88,9 +101,16 @@ export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
             { status: "web_auth_completed" },
         );
         if ((updated.affected ?? 0) === 0) return undefined;
-        return {
-            redirectUri: session.redirectUri ?? undefined,
-            state: session.state ?? undefined,
-        };
+        return returnOf(session);
+    }
+
+    async walletReturn(
+        tenantId: string,
+        authSession: string,
+    ): Promise<WalletReturn | undefined> {
+        const session = await this.sessions.findOne({
+            where: { tenantId, authSession },
+        });
+        return session ? returnOf(session) : undefined;
     }
 }
