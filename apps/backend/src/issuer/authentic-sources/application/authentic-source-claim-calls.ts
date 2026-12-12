@@ -169,7 +169,6 @@ export class AuthenticSourceClaimCalls implements ClaimSourceCalls {
         );
         if (!authorization) throw new AuthenticSourceNotAuthorized(source.id);
         const rule = source.holderBinding;
-        if (rule === "none") return authorization;
         const record = await keyedSubjectBindingRecord(
             this.events,
             session.tenantId,

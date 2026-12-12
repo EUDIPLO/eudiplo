@@ -98,7 +98,12 @@ describe("Etsi119478Client", () => {
         const url = new URL(
             await client.authorizationUrl(
                 "t",
-                source({ holderBinding: "none" }),
+                source({
+                    holderBinding: {
+                        ...source().holderBinding,
+                        from: "access_token",
+                    },
+                }),
                 {
                     redirectUri: "https://eudiplo/cb",
                     state: "s",
@@ -182,7 +187,7 @@ describe("Etsi119478Client", () => {
         );
         const client = new Etsi119478Client(fetch as never, signer, () => NOW);
         await expect(
-            client.exchangeCode("t", source({ holderBinding: "none" }), {
+            client.exchangeCode("t", source(), {
                 code: "code",
                 codeVerifier: "v",
                 redirectUri: "https://eudiplo/cb",

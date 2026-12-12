@@ -7385,9 +7385,9 @@ export type AuthenticSourceDto = {
      */
     scope?: string;
     /**
-     * Ties the authorization to the wallet holder. "none" only where the issuer binds the person to the session another way.
+     * Ties the authorization to the wallet holder: a subject-binding rule between the person who signed in at the authentic source and the presented credential. `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration.
      */
-    holderBinding: 'none' | {
+    holderBinding: {
         /**
          * Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.
          */
@@ -7414,13 +7414,13 @@ export type AuthenticSourceDto = {
          */
         onMatch?: 'issue' | 'defer' | 'reject';
         /**
-         * Action when a pair differs: issue, defer or reject (default).
+         * Action when a pair differs: defer or reject (default).
          */
-        onMismatch?: 'issue' | 'defer' | 'reject';
+        onMismatch?: 'defer' | 'reject';
         /**
-         * Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).
+         * Action when a claim is missing on either side, or no presented credential is found: defer or reject (default).
          */
-        onIncomplete?: 'issue' | 'defer' | 'reject';
+        onIncomplete?: 'defer' | 'reject';
         /**
          * Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).
          */

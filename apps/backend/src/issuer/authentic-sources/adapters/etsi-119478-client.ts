@@ -222,16 +222,14 @@ export class Etsi119478Client implements AuthenticSourceClient {
             // server (RFC 9449 clause 9); its nonce is learned on first use.
         };
         const binding = source.holderBinding;
-        if (binding !== "none") {
-            token.holder =
-                (binding.from ?? "id_token") === "id_token"
-                    ? await this.verifiedIdToken(
-                          source,
-                          parsed.data.id_token,
-                          parameters.nonce,
-                      )
-                    : readAccessToken(parsed.data.access_token);
-        }
+        token.holder =
+            (binding.from ?? "id_token") === "id_token"
+                ? await this.verifiedIdToken(
+                      source,
+                      parsed.data.id_token,
+                      parameters.nonce,
+                  )
+                : readAccessToken(parsed.data.access_token);
         return {
             token,
             expiresInSeconds:
@@ -292,10 +290,7 @@ export class Etsi119478Client implements AuthenticSourceClient {
         const scopes = new Set(
             (source.scope ?? DEFAULT_SCOPE).split(/\s+/).filter(Boolean),
         );
-        if (
-            source.holderBinding !== "none" &&
-            (source.holderBinding.from ?? "id_token") === "id_token"
-        ) {
+        if ((source.holderBinding.from ?? "id_token") === "id_token") {
             scopes.add("openid");
         }
         return [...scopes].join(" ");

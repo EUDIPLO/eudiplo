@@ -177,6 +177,33 @@ describe("AuthenticSourceClaimCalls", () => {
         );
     });
 
+    it("refuses by default when the session holds no presented credential", async () => {
+        const { calls, client } = setup(
+            source({
+                holderBinding: {
+                    credentialQueryId: "pid",
+                    fields: [
+                        { presented: ["family_name"], source: ["family_name"] },
+                    ],
+                },
+            }),
+        );
+        await expect(
+            calls.query(
+                { type: "etsi-119478", id: "registry" },
+                {
+                    ...query(),
+                    session: {
+                        id: "s-1",
+                        tenantId: "t-1",
+                        credentials: [],
+                    } as never,
+                },
+            ),
+        ).rejects.toBeInstanceOf(SubjectBindingRejected);
+        expect(client.retrieve).not.toHaveBeenCalled();
+    });
+
     it("holds the request when the holder binding is incomplete and its action is defer", async () => {
         const { calls, client } = setup(source(), {});
         await expect(
@@ -192,11 +219,11 @@ describe("AuthenticSourceClaimCalls", () => {
         ).rejects.toBeInstanceOf(AuthenticSourceNotAuthorized);
     });
 
-    it("skips the holder binding when it is none, and verifies through I2", async () => {
-        const { calls, events } = setup(source({ holderBinding: "none" }));
+    it("verifies through I2 once the holder binding matches", async () => {
+        const { calls, events } = setup(source());
         const answer = await calls.verify(
             "registry",
-            { session: session("x"), credentialConfigurationId: "citizen" },
+            { session: session("Rossi"), credentialConfigurationId: "citizen" },
             [
                 {
                     attributeIdentifier: "urn:example:town",
@@ -215,6 +242,14 @@ describe("AuthenticSourceClaimCalls", () => {
             ],
             attestedBy: { provider: "Registry" },
         });
-        expect(events.record).not.toHaveBeenCalled();
+        expect(events.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "subject_binding.checked",
+                details: expect.objectContaining({
+                    outcome: "match",
+                    action: "issue",
+                }),
+            }),
+        );
     });
 });

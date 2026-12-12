@@ -3,7 +3,10 @@ import {
     AttributeIdentifierSchema,
     ClaimSourcePathSchema,
 } from "../../credentials/schemas/claim-sources.schema.js";
-import { SubjectBindingSchema } from "../../credentials/schemas/subject-binding.schema.js";
+import {
+    SubjectBindingActionSchema,
+    SubjectBindingSchema,
+} from "../../credentials/schemas/subject-binding.schema.js";
 
 /**
  * An authentic source interface provider (ASIP) per ETSI TS 119 478 clause
@@ -15,23 +18,27 @@ import { SubjectBindingSchema } from "../../credentials/schemas/subject-binding.
 
 const EndpointSchema = z.url({ protocol: /^https?$/ });
 
-const HolderBindingSchema = z
-    .union([
-        z.literal("none"),
-        SubjectBindingSchema.extend({
-            from: z
-                .enum(["id_token", "access_token"])
-                .optional()
-                .describe(
-                    "Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).",
-                ),
-        }).describe(
-            "Subject-binding rule between the person who signed in at the authentic source and the presented credential: `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration.",
+/** A holder binding cannot let a mismatch or a missing claim through. */
+const HolderBindingFailureActionSchema = SubjectBindingActionSchema.exclude([
+    "issue",
+]);
+
+const HolderBindingSchema = SubjectBindingSchema.extend({
+    onMismatch: HolderBindingFailureActionSchema.optional().describe(
+        "Action when a pair differs: defer or reject (default).",
+    ),
+    onIncomplete: HolderBindingFailureActionSchema.optional().describe(
+        "Action when a claim is missing on either side, or no presented credential is found: defer or reject (default).",
+    ),
+    from: z
+        .enum(["id_token", "access_token"])
+        .optional()
+        .describe(
+            "Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).",
         ),
-    ])
-    .describe(
-        'Ties the authorization to the wallet holder. "none" only where the issuer binds the person to the session another way.',
-    );
+}).describe(
+    "Ties the authorization to the wallet holder: a subject-binding rule between the person who signed in at the authentic source and the presented credential. `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration.",
+);
 
 export const AuthenticSourceSchema = z
     .object({
@@ -141,7 +148,6 @@ export const AuthenticSourceSchema = z
             });
         }
         if (
-            source.holderBinding !== "none" &&
             (source.holderBinding.from ?? "id_token") === "id_token" &&
             !source.jwksUri
         ) {

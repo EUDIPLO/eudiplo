@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { INestApplication } from "@nestjs/common";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
-import { Openid4vciClient } from "@openid4vc/openid4vci";
+import {
+    Openid4vciClient,
+    type Openid4vciRetrieveCredentialsError,
+} from "@openid4vc/openid4vci";
 import { digest } from "@owf/crypto";
 import { Jwk, type JwsSignerJwk } from "@owf/jose";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
@@ -23,6 +26,7 @@ import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.j
 import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
 import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
 import { IssuanceConfig } from "../../src/issuer/configuration/issuance/entities/issuance-config.entity.js";
+import { SessionStore } from "../../src/session/application/session-store.js";
 import {
     callbacks,
     getSignJwsCallback,
@@ -41,6 +45,16 @@ const WALLET_REDIRECT = "https://wallet.example/callback";
 
 const sha256 = (value: string) =>
     createHash("sha256").update(value).digest("base64url");
+
+/** An access token the stub server issues, read as a JWT (RFC 9068). */
+const accessToken = (familyName: string) =>
+    [
+        { alg: "none", typ: "at+jwt" },
+        { iss: ASIP, family_name: familyName },
+    ]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+        .join(".") + ".";
+const ACCESS_TOKEN = accessToken("Rossi");
 
 /**
  * Issue #1882: the authentic source authorization step and an ETSI TS
@@ -95,7 +109,16 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                         retrieveEndpoint: `${ASIP}/retrieve`,
                         clientId: CLIENT_ID,
                         keyChainId: keyChain.id,
-                        holderBinding: "none",
+                        holderBinding: {
+                            credentialQueryId: "pid",
+                            from: "access_token",
+                            fields: [
+                                {
+                                    presented: ["family_name"],
+                                    source: ["family_name"],
+                                },
+                            ],
+                        },
                         attributes: [
                             {
                                 path: ["town"],
@@ -157,6 +180,14 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 credentialConfigurationIds: ["citizen"],
             })
             .expect(201);
+        // The PID the wallet presented in an earlier step of the session.
+        await app
+            .get(SessionStore)
+            .updateForTenant(tenantId, response.body.session, {
+                credentials: [
+                    { id: "pid", values: [{ family_name: "Rossi" }] },
+                ] as never,
+            });
         return response.body as { uri: string; session: string };
     }
 
@@ -217,7 +248,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         return cookie as string;
     }
 
-    function stubToken() {
+    function stubToken(token = ACCESS_TOKEN) {
         let dpopProof: string | undefined;
         let tokenBody: URLSearchParams | undefined;
         nock(ASIP)
@@ -236,7 +267,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 return true;
             })
             .reply(200, {
-                access_token: "at-1",
+                access_token: token,
                 token_type: "DPoP",
                 expires_in: 300,
             });
@@ -365,7 +396,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 "SELECT token FROM authentic_source_authorization WHERE id = ?",
                 [stored.id],
             );
-        expect(JSON.stringify(raw)).not.toContain("at-1");
+        expect(JSON.stringify(raw)).not.toContain(ACCESS_TOKEN);
 
         // A second callback with the same state is refused.
         await api()
@@ -390,7 +421,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                     { attributeIdentifier: "urn:example:town" },
                 ],
             })
-            .matchHeader("authorization", "DPoP at-1")
+            .matchHeader("authorization", `DPoP ${ACCESS_TOKEN}`)
             .matchHeader("dpop", (value) => {
                 retrieveProof = value;
                 return true;
@@ -409,7 +440,9 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             .credential as string;
         const claims = await sdjwt.getClaims<any>(credential);
         expect(claims.town).toBe("Turin");
-        expect(decodeJwt(retrieveProof as string).ath).toBe(sha256("at-1"));
+        expect(decodeJwt(retrieveProof as string).ath).toBe(
+            sha256(ACCESS_TOKEN),
+        );
 
         const events = await api()
             .get(`/events?sessionId=${session}`)
@@ -418,6 +451,16 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             .expect(200);
         const types = (events.body as { type: string }[]).map((e) => e.type);
         expect(types).toContain("authentic_source.authorized");
+        const binding = (
+            events.body as { type: string; details: Record<string, unknown> }[]
+        ).find((e) => e.type === "subject_binding.checked");
+        expect(binding?.details).toMatchObject({
+            stage: "authentic_source",
+            authenticSourceId: "registry",
+            outcome: "match",
+            action: "issue",
+        });
+        expect(JSON.stringify(binding)).not.toContain("Rossi");
         const called = (
             events.body as { type: string; details: Record<string, unknown> }[]
         ).find((e) => e.type === "claim_source.called");
@@ -430,6 +473,58 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             attestedBy: { provider: "Example Registry" },
         });
         expect(JSON.stringify(events.body)).not.toContain("Turin");
+    });
+
+    test("refuses the credential when someone else signed in at the authentic source", async () => {
+        const { uri, session } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        stubToken(accessToken("Bianchi"));
+        await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({ state: pushed.body?.get("state"), code: "c", iss: ASIP })
+            .set("Cookie", cookie)
+            .expect(303);
+        const followUp = await api()
+            .post(`/issuers/${tenantId}/authorize/interactive`)
+            .send({
+                auth_session: step.auth_session,
+                code_verifier: CODE_VERIFIER,
+            })
+            .expect(200);
+        const retrieve = nock(ASIP).post("/retrieve").reply(200, {});
+
+        const error = await requestCredential(uri, followUp.body.code).then(
+            () => {
+                throw new Error("Expected the credential request to fail");
+            },
+            (e: Openid4vciRetrieveCredentialsError) => e,
+        );
+        expect(
+            error.response.credentialErrorResponseResult?.data,
+        ).toMatchObject({
+            error: "credential_request_denied",
+            error_description: "Subject binding mismatch",
+        });
+        expect(retrieve.isDone()).toBe(false);
+        const events = await api()
+            .get(`/events?sessionId=${session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .expect(200);
+        expect(
+            (
+                events.body as {
+                    type: string;
+                    details: Record<string, unknown>;
+                }[]
+            ).find((e) => e.type === "subject_binding.checked")?.details,
+        ).toMatchObject({
+            stage: "authentic_source",
+            outcome: "mismatch",
+            action: "reject",
+        });
     });
 
     test("refuses a callback in another browser", async () => {

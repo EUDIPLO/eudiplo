@@ -891,135 +891,124 @@
                 "maxLength": 1024
               },
               "holderBinding": {
-                "anyOf": [
-                  {
+                "type": "object",
+                "properties": {
+                  "credentialQueryId": {
+                    "description": "Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.",
                     "type": "string",
-                    "const": "none"
+                    "minLength": 1,
+                    "maxLength": 256
                   },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "credentialQueryId": {
-                        "description": "Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.",
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 256
-                      },
-                      "fields": {
-                        "minItems": 1,
-                        "maxItems": 32,
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "presented": {
-                              "minItems": 1,
-                              "maxItems": 16,
-                              "type": "array",
-                              "items": {
-                                "anyOf": [
-                                  {
-                                    "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 256
-                                  },
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 9007199254740991
-                                  }
-                                ]
-                              },
-                              "description": "Path of the claim in the presented credential, for example [\"family_name\"]. For mDOC, the element identifier without its namespace."
-                            },
-                            "source": {
-                              "minItems": 1,
-                              "maxItems": 16,
-                              "type": "array",
-                              "items": {
-                                "anyOf": [
-                                  {
-                                    "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 256
-                                  },
-                                  {
-                                    "type": "integer",
-                                    "minimum": 0,
-                                    "maximum": 9007199254740991
-                                  }
-                                ]
-                              },
-                              "description": "Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example [\"surname\"]."
-                            },
-                            "normalize": {
-                              "description": "Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.",
-                              "maxItems": 4,
-                              "type": "array",
-                              "items": {
+                  "fields": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "presented": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
                                 "type": "string",
-                                "enum": [
-                                  "case",
-                                  "diacritics",
-                                  "whitespace",
-                                  "date"
-                                ]
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
                               }
-                            }
+                            ]
                           },
-                          "required": [
-                            "presented",
-                            "source"
-                          ],
-                          "additionalProperties": false,
-                          "description": "One pair of claims that must hold the same value."
+                          "description": "Path of the claim in the presented credential, for example [\"family_name\"]. For mDOC, the element identifier without its namespace."
                         },
-                        "description": "Claim pairs to compare (at most 32); all must match."
+                        "source": {
+                          "minItems": 1,
+                          "maxItems": 16,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          },
+                          "description": "Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example [\"surname\"]."
+                        },
+                        "normalize": {
+                          "description": "Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.",
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "case",
+                              "diacritics",
+                              "whitespace",
+                              "date"
+                            ]
+                          }
+                        }
                       },
-                      "onMatch": {
-                        "description": "Action when every pair matches: issue (default), defer or reject.",
-                        "type": "string",
-                        "enum": [
-                          "issue",
-                          "defer",
-                          "reject"
-                        ]
-                      },
-                      "onMismatch": {
-                        "description": "Action when a pair differs: issue, defer or reject (default).",
-                        "type": "string",
-                        "enum": [
-                          "issue",
-                          "defer",
-                          "reject"
-                        ]
-                      },
-                      "onIncomplete": {
-                        "description": "Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).",
-                        "type": "string",
-                        "enum": [
-                          "issue",
-                          "defer",
-                          "reject"
-                        ]
-                      },
-                      "from": {
-                        "description": "Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).",
-                        "type": "string",
-                        "enum": [
-                          "id_token",
-                          "access_token"
-                        ]
-                      }
+                      "required": [
+                        "presented",
+                        "source"
+                      ],
+                      "additionalProperties": false,
+                      "description": "One pair of claims that must hold the same value."
                     },
-                    "required": [
-                      "fields"
-                    ],
-                    "additionalProperties": false,
-                    "description": "Subject-binding rule between the person who signed in at the authentic source and the presented credential: `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration."
+                    "description": "Claim pairs to compare (at most 32); all must match."
+                  },
+                  "onMatch": {
+                    "description": "Action when every pair matches: issue (default), defer or reject.",
+                    "type": "string",
+                    "enum": [
+                      "issue",
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onMismatch": {
+                    "description": "Action when a pair differs: defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "onIncomplete": {
+                    "description": "Action when a claim is missing on either side, or no presented credential is found: defer or reject (default).",
+                    "type": "string",
+                    "enum": [
+                      "defer",
+                      "reject"
+                    ]
+                  },
+                  "from": {
+                    "description": "Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).",
+                    "type": "string",
+                    "enum": [
+                      "id_token",
+                      "access_token"
+                    ]
                   }
+                },
+                "required": [
+                  "fields"
                 ],
-                "description": "Ties the authorization to the wallet holder. \"none\" only where the issuer binds the person to the session another way."
+                "additionalProperties": false,
+                "description": "Ties the authorization to the wallet holder: a subject-binding rule between the person who signed in at the authentic source and the presented credential. `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration."
               },
               "attributes": {
                 "description": "Claim path and attribute identifier pairs that I3 Retrieve supplies.",

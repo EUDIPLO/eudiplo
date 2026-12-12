@@ -789,7 +789,10 @@ describe("portable schema identity and migrations", () => {
             retrieveEndpoint: "https://asip.example/retrieve",
             clientId: "eudiplo",
             keyChainId: "client-key",
-            holderBinding: "none",
+            holderBinding: {
+                from: "access_token",
+                fields: [{ presented: ["family_name"], source: ["family_name"] }],
+            },
         },
     ];
 
@@ -806,6 +809,18 @@ describe("portable schema identity and migrations", () => {
             ).map((issue) => issue.message),
         ).toContain("Unknown property: authenticSources");
         expect(bareFileVersion("IssuanceConfig", spec)).toBe(9);
+    });
+
+    it("refuses a holder binding that is none", () => {
+        const spec = {
+            authorizationServers,
+            authenticSources: [{ ...authenticSources[0], holderBinding: "none" }],
+        };
+        expect(
+            validateConfigDocument(
+                normalizeDocument({ $schema: schemaUrl("IssuanceConfig", 9), spec }),
+            ),
+        ).not.toEqual([]);
     });
 });
 

@@ -66,13 +66,11 @@ describe("AuthenticSourcesSchema", () => {
         ]);
     });
 
-    it("accepts holder binding none and an access token binding without JWKS", () => {
+    it("accepts an access token binding without JWKS", () => {
         expect(
             issues([
-                { ...source, jwksUri: undefined, holderBinding: "none" },
                 {
                     ...source,
-                    id: "other",
                     jwksUri: undefined,
                     holderBinding: {
                         ...source.holderBinding,
@@ -82,4 +80,28 @@ describe("AuthenticSourcesSchema", () => {
             ]),
         ).toEqual([]);
     });
+
+    it.each([
+        ["none", "none"],
+        ["missing", undefined],
+    ])("refuses a holder binding that is %s", (_, holderBinding) => {
+        expect(issues([{ ...source, holderBinding }])).not.toEqual([]);
+    });
+
+    it.each(["onMismatch", "onIncomplete"])(
+        "refuses a holder binding whose %s issues anyway",
+        (action) => {
+            expect(
+                issues([
+                    {
+                        ...source,
+                        holderBinding: {
+                            ...source.holderBinding,
+                            [action]: "issue",
+                        },
+                    },
+                ]),
+            ).not.toEqual([]);
+        },
+    );
 });

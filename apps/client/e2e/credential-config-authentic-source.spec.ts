@@ -41,7 +41,10 @@ test.beforeAll(async () => {
         retrieveEndpoint: `${asip}/retrieve`,
         clientId: 'eudiplo',
         keyChainId: access,
-        holderBinding: 'none',
+        holderBinding: {
+          from: 'access_token',
+          fields: [{ presented: ['family_name'], source: ['family_name'] }],
+        },
         attributes: [{ path: ['town'], attributeIdentifier: 'urn:example:town', member: 'value' }],
       },
     ],
