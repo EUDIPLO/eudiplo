@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
+import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
 import { StatusMapping } from "../../src/issuer/status-list/entities/status-mapping.entity.js";
@@ -28,6 +29,7 @@ export const sessionEntities = [
     LegalHold,
     StatusMapping,
     StatusListEntity,
+    AuthenticSourceAuthorizationEntity,
 ];
 const offer: CredentialOfferObject = {
     credential_issuer: "https://issuer.example/tenant-a",
@@ -1739,6 +1741,63 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             await expect(
                 adapter.removeClaimsOfSessionsCreatedBefore("tenant-a", cutoff),
             ).resolves.toBe(0);
+        });
+
+        it("removes the authentic source authorizations with the claims of their sessions", async () => {
+            const sessions = getDataSource().getRepository(Session);
+            const authorizations = getDataSource().getRepository(
+                AuthenticSourceAuthorizationEntity,
+            );
+            const cutoff = new Date("2025-01-02T12:00:00Z");
+            const [old, recent, otherTenant] = [
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+            ];
+            await sessions.save([
+                {
+                    id: old,
+                    tenantId: "tenant-a",
+                    createdAt: new Date("2025-01-01T12:00:00Z"),
+                },
+                { id: recent, tenantId: "tenant-a", createdAt: cutoff },
+                {
+                    id: otherTenant,
+                    tenantId: "tenant-b",
+                    createdAt: new Date("2025-01-01T12:00:00Z"),
+                },
+            ]);
+            const authorization = (tenantId: string, id: string) => ({
+                tenantId,
+                sessionId: id,
+                sourceId: "registry",
+                authSession: randomUUID(),
+                stateHash: randomUUID(),
+                browserHash: randomUUID(),
+                status: "authorized",
+                request: { codeVerifier: "v", nonce: "n" },
+                token: {
+                    accessToken: "at",
+                    dpopPrivateJwk: {},
+                    dpopPublicJwk: {},
+                },
+                expiresAt: new Date("2025-01-01T13:00:00Z"),
+            });
+            await authorizations.save([
+                authorization("tenant-a", old),
+                authorization("tenant-a", recent),
+                authorization("tenant-b", otherTenant),
+            ]);
+
+            await adapter.removeClaimsOfSessionsCreatedBefore(
+                "tenant-a",
+                cutoff,
+            );
+
+            const left = await authorizations.find();
+            expect(left.map((row) => row.sessionId).sort()).toEqual(
+                [recent, otherTenant].sort(),
+            );
         });
 
         it("guards empty orphan snapshots and applies default-cutoff deletion only outside the known tenant list", async () => {

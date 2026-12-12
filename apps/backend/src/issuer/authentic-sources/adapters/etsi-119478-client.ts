@@ -30,6 +30,24 @@ import type {
     AuthorizationRequestParameters,
 } from "../ports/authentic-source-client.js";
 
+/**
+ * Asymmetric signature algorithms accepted for ID tokens of an authentic
+ * source; `none` and HMAC are refused.
+ */
+const ID_TOKEN_ALGORITHMS = [
+    "ES256",
+    "ES384",
+    "ES512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "RS256",
+    "RS384",
+    "RS512",
+    "EdDSA",
+    "Ed25519",
+] as const;
+
 /** Signs the private_key_jwt client assertion with the tenant's key chain. */
 export interface ClientAssertionSigner {
     signJWT(
@@ -340,6 +358,7 @@ export class Etsi119478Client implements AuthenticSourceClient {
                 issuer: source.issuer,
                 audience: source.clientId,
                 currentDate: this.clock(),
+                algorithms: [...ID_TOKEN_ALGORITHMS],
             }));
         } catch {
             throw new AuthenticSourceAuthorizationFailed(

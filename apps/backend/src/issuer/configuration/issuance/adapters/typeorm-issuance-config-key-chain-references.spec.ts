@@ -33,6 +33,25 @@ describe("TypeOrmIssuanceConfigKeyChainReferences", () => {
         );
     });
 
+    it("finds the client key chain of an authentic source", async () => {
+        const { source } = sourceWith({
+            tenantId: "acme",
+            authenticSources: [
+                { id: "a", keyChainId: "other" },
+                { id: "b", keyChainId: "signing" },
+            ],
+        });
+        await expect(source.findReferences(keyChain)).resolves.toEqual([
+            { kind: "IssuanceConfig" },
+        ]);
+        expect(
+            source.namesKeyChain(
+                { authenticSources: [{ id: "a", keyChainId: "other" }] },
+                keyChain,
+            ),
+        ).toBe(false);
+    });
+
     it("finds the key chain that signs the issuer metadata", async () => {
         const { source } = sourceWith({
             tenantId: "acme",

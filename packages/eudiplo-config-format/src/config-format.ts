@@ -192,7 +192,6 @@ function holdsSecretRef(value: unknown): boolean {
     );
 }
 
-/** Whether the API key of a webhook endpoint or attribute provider names a secret. */
 /** Whether `iaeActions` holds an `authentic_source_authorization` step. */
 function hasAuthenticSourceStep(spec: Record<string, unknown>): boolean {
     return (
@@ -205,6 +204,7 @@ function hasAuthenticSourceStep(spec: Record<string, unknown>): boolean {
     );
 }
 
+/** Whether the API key of a webhook endpoint or attribute provider names a secret. */
 function namesSecret(spec: Record<string, unknown>): boolean {
     const value = (spec.auth as { config?: { value?: unknown } } | undefined)
         ?.config?.value;

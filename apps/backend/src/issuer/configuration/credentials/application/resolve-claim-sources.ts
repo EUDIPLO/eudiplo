@@ -128,9 +128,19 @@ export class ResolveClaimSources {
             );
         }
 
+        // The holder binding of an authentic source deferred the person for
+        // review: the deferred completion supplies the claims, so claims the
+        // held source did not answer are not missing.
+        const heldForReview = () => ({
+            deferred: true as const,
+            interval: rules.deferInterval ?? DEFAULT_DEFERRED_INTERVAL,
+            heldForReview: true,
+        });
+        if (held) return heldForReview();
+
         if (missing.length === 0) {
             const outcome = await this.verifyClaims(values, input);
-            if (outcome.held) held = true;
+            if (outcome.held) return heldForReview();
             for (const rule of outcome.unverified) {
                 (rule.verify?.onUnverified === "defer"
                     ? pending
@@ -144,15 +154,6 @@ export class ResolveClaimSources {
                 "claims_unavailable",
                 `No permitted source supplied a usable value for: ${missing.join(", ")}`,
             );
-        }
-        if (held) {
-            // The holder binding of an authentic source deferred the person
-            // for review: the deferred completion supplies the claims.
-            return {
-                deferred: true,
-                interval: rules.deferInterval ?? DEFAULT_DEFERRED_INTERVAL,
-                heldForReview: true,
-            };
         }
         if (pending.length > 0) {
             return {

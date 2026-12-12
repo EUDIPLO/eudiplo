@@ -389,4 +389,131 @@ describe("ResolveClaimSources", () => {
             }),
         ).rejects.toBe(rejected);
     });
+    it("holds for review when an authentic source holds the person, with the default onMissing", async () => {
+        const { run } = setup({ register: { status: "held" } });
+        await expect(
+            run({
+                claims: [
+                    {
+                        path: ["address"],
+                        sources: [{ type: "etsi-119478", id: "register" }],
+                    },
+                ],
+            }),
+        ).resolves.toEqual({
+            deferred: true,
+            interval: 5,
+            heldForReview: true,
+        });
+    });
+
+    it("holds for review when the verifying authentic source holds the person", async () => {
+        const verify = vi.fn().mockResolvedValue({ status: "held" });
+        const { run } = setup(
+            { cases: answered({ address: { a: 1 } }) },
+            verify,
+        );
+        await expect(
+            run({
+                claims: [
+                    {
+                        path: ["address"],
+                        sources: [provider("cases")],
+                        verify: {
+                            source: "register",
+                            attributeIdentifier: "urn:attr:address",
+                        },
+                    },
+                ],
+            }),
+        ).resolves.toMatchObject({ deferred: true, heldForReview: true });
+    });
+
+    describe("verification", () => {
+        const verifiedRule = (verifyExtra: Record<string, unknown> = {}) => ({
+            claims: [
+                {
+                    path: ["address"],
+                    sources: [provider("cases")],
+                    verify: {
+                        source: "register",
+                        attributeIdentifier: "urn:attr:address",
+                        ...verifyExtra,
+                    },
+                },
+            ],
+        });
+
+        it("records a failing verify call and treats the claim as unverified", async () => {
+            const verify = vi.fn().mockRejectedValue(new Error("boom"));
+            const { run, recorded } = setup(
+                { cases: answered({ address: { a: 1 } }) },
+                verify,
+            );
+            await expect(run(verifiedRule())).rejects.toMatchObject({
+                code: "claims_unavailable",
+            });
+            expect(recorded.at(-1)).toMatchObject({
+                outcome: "failure",
+                details: { interface: "verify", status: "failed" },
+            });
+        });
+
+        it("does not take a Match without attributeValue as verified", async () => {
+            const verify = vi.fn().mockResolvedValue({
+                status: "answered",
+                results: [
+                    {
+                        attributeIdentifier: "urn:attr:address",
+                        attributeVerificationResult: MATCH,
+                    },
+                ],
+                raw: {},
+            });
+            const { run } = setup(
+                { cases: answered({ address: { a: 1 } }) },
+                verify,
+            );
+            await expect(run(verifiedRule())).rejects.toMatchObject({
+                code: "claims_unavailable",
+            });
+        });
+
+        it("keeps the checked value on MatchWithVariation with useAuthenticSourceValue: false", async () => {
+            const verify = vi.fn().mockResolvedValue({
+                status: "answered",
+                results: [
+                    {
+                        attributeIdentifier: "urn:attr:address",
+                        attributeVerificationResult: VARIATION,
+                        attributeValue: { a: 2 },
+                    },
+                ],
+                raw: {},
+            });
+            const { run } = setup(
+                { cases: answered({ address: { a: 1 } }) },
+                verify,
+            );
+            const result = await run(
+                verifiedRule({ useAuthenticSourceValue: false }),
+            );
+            expect(result.claims).toEqual({ address: { a: 1 } });
+        });
+    });
+
+    it("reports no session when contributing answers carried different sessions", async () => {
+        const { run } = setup({
+            a: answered({ x: 1 }, { session: "session-1" }),
+            b: answered({ y: 2 }, { session: "session-2" }),
+        });
+        const result = await run({
+            claims: [
+                { path: ["x"], sources: [provider("a")] },
+                { path: ["y"], sources: [provider("b")] },
+            ],
+        });
+        expect(result.deferred).toBe(false);
+        expect(result.session).toBeUndefined();
+    });
 });

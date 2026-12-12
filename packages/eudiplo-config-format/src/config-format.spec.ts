@@ -871,6 +871,26 @@ describe("CredentialConfig v11 claim sources", () => {
                 }),
             ).toBe(11);
         });
+
+        it("reads a bare file with only an authentic source step as v11", () => {
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v10.spec,
+                    iaeActions: [
+                        {
+                            type: "authentic_source_authorization",
+                            authenticSourceId: "registry",
+                        },
+                    ],
+                }),
+            ).toBe(11);
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v10.spec,
+                    iaeActions: [{ type: "redirect_to_web", url: "https://x" }],
+                }),
+            ).toBeLessThan(11);
+        });
     });
 
     describe("CredentialConfig v6 issuance policy", () => {

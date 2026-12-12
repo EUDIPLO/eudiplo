@@ -3,6 +3,7 @@ import type { InteractiveAuthSessionEntity } from "../../issuance/oid4vci/entiti
 import type {
     AuthenticSourceStep,
     AuthenticSourceSteps,
+    WalletReturn,
 } from "../ports/authentic-source-steps.js";
 
 const ACTION_TYPE = "authentic_source_authorization";
@@ -40,6 +41,7 @@ export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
     async take(
         tenantId: string,
         requestUri: string,
+        clientId: string | undefined,
         now: Date,
     ): Promise<AuthenticSourceStep | undefined> {
         const session = await this.sessions.findOne({
@@ -51,6 +53,7 @@ export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
             },
         });
         if (!session) return undefined;
+        if ((session.clientId ?? undefined) !== clientId) return undefined;
         const sourceId = currentAuthenticSourceId(session);
         if (!sourceId) return undefined;
         // Used once: a second request with the same request_uri finds
@@ -72,7 +75,7 @@ export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
         tenantId: string,
         authSession: string,
         now: Date,
-    ): Promise<{ redirectUri?: string } | undefined> {
+    ): Promise<WalletReturn | undefined> {
         const session = await this.sessions.findOne({
             where: { tenantId, authSession, expiresAt: MoreThan(now) },
         });
@@ -85,6 +88,9 @@ export class TypeOrmAuthenticSourceSteps implements AuthenticSourceSteps {
             { status: "web_auth_completed" },
         );
         if ((updated.affected ?? 0) === 0) return undefined;
-        return session.redirectUri ? { redirectUri: session.redirectUri } : {};
+        return {
+            redirectUri: session.redirectUri ?? undefined,
+            state: session.state ?? undefined,
+        };
     }
 }

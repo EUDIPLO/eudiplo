@@ -169,6 +169,7 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
                 client_id: "test-wallet",
                 interaction_types_supported: "redirect_to_web",
                 redirect_uri: WALLET_REDIRECT,
+                state: "wallet-state",
                 issuer_state: issuerState,
                 code_challenge: CODE_CHALLENGE,
                 code_challenge_method: "S256",
@@ -291,6 +292,11 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         const step = await startInteraction(issuerStateOf(uri));
 
         const pushed = stubPar();
+        // Another client_id neither starts the step nor uses it up.
+        await api()
+            .get(`/issuers/${tenantId}/authorize`)
+            .query({ client_id: "other-wallet", request_uri: step.request_uri })
+            .expect((response) => expect(response.status).not.toBe(303));
         const cookie = await openInBrowser(step.request_uri);
         const par = pushed.body as URLSearchParams;
         expect(par.get("client_id")).toBe(CLIENT_ID);
@@ -322,7 +328,13 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
             .expect((response) => {
                 if (response.status !== 303) throw new Error(response.text);
             });
-        expect(callback.headers.location).toBe(WALLET_REDIRECT);
+        // Back to the wallet with its state and the issuer (RFC 9207).
+        const back = new URL(callback.headers.location);
+        expect(back.origin + back.pathname).toBe(WALLET_REDIRECT);
+        expect(back.searchParams.get("state")).toBe("wallet-state");
+        expect(back.searchParams.get("iss")).toMatch(
+            new RegExp(`/issuers/${tenantId}$`),
+        );
         const { dpopProof, tokenBody } = exchange();
         expect(tokenBody?.get("code_verifier")).toBeDefined();
         expect(sha256(tokenBody?.get("code_verifier") as string)).toBe(

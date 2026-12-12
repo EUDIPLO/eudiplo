@@ -1,10 +1,15 @@
 import type { EventRecorder } from "../../../event-register/ports/event-recorder.js";
-import { AuthenticSourceAuthorizationFailed } from "../domain/authentic-source-authorization.js";
+import {
+    AuthenticSourceAuthorizationFailed,
+    sha256,
+} from "../domain/authentic-source-authorization.js";
 import type { AuthenticSourceAuthorizations } from "../ports/authentic-source-authorizations.js";
 import type { AuthenticSourceClient } from "../ports/authentic-source-client.js";
 import type { AuthenticSourceConfigs } from "../ports/authentic-source-configs.js";
-import type { AuthenticSourceSteps } from "../ports/authentic-source-steps.js";
-import { sha256 } from "./begin-authentic-source-authorization.js";
+import type {
+    AuthenticSourceSteps,
+    WalletReturn,
+} from "../ports/authentic-source-steps.js";
 
 export interface AuthenticSourceCallback {
     tenantId: string;
@@ -41,13 +46,11 @@ export class CompleteAuthenticSourceAuthorization {
     ) {}
 
     /**
-     * @returns the wallet's `redirect_uri`, if its interactive authorization
-     * request had one
+     * @returns the wallet's `redirect_uri` and `state`, if its interactive
+     * authorization request had them
      * @throws AuthenticSourceAuthorizationFailed
      */
-    async execute(
-        callback: AuthenticSourceCallback,
-    ): Promise<{ redirectUri?: string }> {
+    async execute(callback: AuthenticSourceCallback): Promise<WalletReturn> {
         const { tenantId } = callback;
         if (!callback.state || !callback.browserSecret) {
             throw new AuthenticSourceAuthorizationFailed(

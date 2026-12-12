@@ -25,6 +25,10 @@ import {
     type AuthenticSourceCallbackUrl,
     authenticSourceCallbackUrl,
 } from "./authentic-source-callback-url.js";
+import {
+    AUTHENTIC_SOURCE_ISSUER,
+    type AuthenticSourceIssuer,
+} from "./authentic-source-issuer.js";
 import { AuthenticSourcesController } from "./authentic-sources.controller.js";
 import { AuthenticSourceAuthorizationEntity } from "./entities/authentic-source-authorization.entity.js";
 import {
@@ -73,6 +77,15 @@ const MAX_BYTES = 1024 * 1024;
                 authenticSourceCallbackUrl(
                     config.getOrThrow<string>("PUBLIC_URL"),
                 ),
+        },
+        {
+            // The same identifier as builtInAuthorizationServerIssuer.
+            provide: AUTHENTIC_SOURCE_ISSUER,
+            inject: [ConfigService],
+            useFactory: (config: ConfigService): AuthenticSourceIssuer => {
+                const publicUrl = config.getOrThrow<string>("PUBLIC_URL");
+                return (tenantId) => `${publicUrl}/issuers/${tenantId}`;
+            },
         },
         {
             provide: AUTHENTIC_SOURCE_AUTHORIZATIONS,

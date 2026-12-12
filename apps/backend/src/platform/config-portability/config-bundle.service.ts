@@ -2978,7 +2978,7 @@ export class ConfigBundleService {
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
                     // Only when set, so that exports of configurations
-                    // without them keep the content of an earlier CredentialConfig export
+                    // without them keep the content of an earlier export.
                     claimSources: entity.claimSources ?? undefined,
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,

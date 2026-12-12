@@ -45,7 +45,6 @@ describe("WebhookRemoteCredentialClaims", () => {
                 interval: interval ?? 5,
                 remote: true,
                 raw: expect.anything(),
-                raw: expect.anything(),
             });
         },
     );

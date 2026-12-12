@@ -108,6 +108,15 @@ describe("outboundFetch", () => {
                         response.on("close", () => clearInterval(timer));
                         return;
                     }
+                    case "/dpop":
+                        response.writeHead(401, {
+                            "content-type": "application/json",
+                            "dpop-nonce": "n-1",
+                            "www-authenticate": 'DPoP error="use_dpop_nonce"',
+                            "set-cookie": "a=b",
+                        });
+                        response.end("{}");
+                        return;
                     case "/empty":
                         response.writeHead(204);
                         response.end();
@@ -281,6 +290,17 @@ describe("outboundFetch", () => {
         ).rejects.toThrow(
             `Request to ${localhost}/redirect-invalid was redirected to an invalid location`,
         );
+    });
+
+    it("passes the DPoP nonce and the challenge on, and no other header", async () => {
+        const response = await fetchWith(permissive())(`${localhost}/dpop`);
+        expect(response.status).toBe(401);
+        expect(response.headers.get("dpop-nonce")).toBe("n-1");
+        expect(response.headers.get("www-authenticate")).toBe(
+            'DPoP error="use_dpop_nonce"',
+        );
+        expect(response.headers.get("content-type")).toBe("application/json");
+        expect(response.headers.get("set-cookie")).toBeNull();
     });
 
     it("returns 304 instead of treating it as a redirect", async () => {

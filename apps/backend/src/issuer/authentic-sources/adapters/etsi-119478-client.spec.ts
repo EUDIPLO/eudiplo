@@ -190,4 +190,71 @@ describe("Etsi119478Client", () => {
             }),
         ).rejects.toThrow("expected DPoP");
     });
+
+    it("refuses an ID token signed with a shared secret", async () => {
+        const secret = new Uint8Array(32);
+        const fetch = vi.fn(async (url: string) => {
+            if (url.endsWith("/jwks"))
+                return json(200, {
+                    keys: [{ kty: "oct", kid: "as", k: "A".repeat(43) }],
+                });
+            return json(200, {
+                access_token: "at",
+                token_type: "DPoP",
+                expires_in: 120,
+                id_token: await new SignJWT({ nonce: "n" })
+                    .setProtectedHeader({ alg: "HS256", kid: "as" })
+                    .setIssuer("https://as.example")
+                    .setAudience("eudiplo")
+                    .setIssuedAt()
+                    .setExpirationTime("5m")
+                    .sign(secret),
+            });
+        });
+        const client = new Etsi119478Client(fetch as never, signer, () => NOW);
+        await expect(
+            client.exchangeCode("t", source(), {
+                code: "code",
+                codeVerifier: "v",
+                redirectUri: "https://eudiplo/cb",
+                nonce: "n",
+            }),
+        ).rejects.toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+    });
+
+    it("retries I3 Retrieve once with the nonce of a 401 use_dpop_nonce and keeps it", async () => {
+        const keys = await generateKeyPair("ES256", { extractable: true });
+        const token = {
+            accessToken: "at",
+            dpopPrivateJwk: await exportJWK(keys.privateKey),
+            dpopPublicJwk: await exportJWK(keys.publicKey),
+        };
+        const proofs: string[] = [];
+        const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+            proofs.push((init?.headers as Record<string, string>).DPoP);
+            if (proofs.length === 1)
+                return new Response(null, {
+                    status: 401,
+                    headers: {
+                        "www-authenticate":
+                            'DPoP error="use_dpop_nonce", error_description="nonce"',
+                        "dpop-nonce": "rs-1",
+                    },
+                });
+            return json(200, {
+                attributes: [],
+                provider: { legalName: "Registry" },
+            });
+        });
+        const client = new Etsi119478Client(fetch as never, signer, () => NOW);
+        const answer = await client.retrieve(source(), token, ["family_name"]);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(decodeJwt(proofs[0]).nonce).toBeUndefined();
+        expect(decodeJwt(proofs[1])).toMatchObject({
+            htm: "POST",
+            htu: "https://asip.example/retrieve",
+            nonce: "rs-1",
+        });
+        expect(answer.token.dpopNonce).toBe("rs-1");
+    });
 });

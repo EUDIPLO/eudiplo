@@ -81,7 +81,7 @@ export class AuthorizeController {
         // person signs in at the authentic source in this browser.
         if (queries.request_uri) {
             const begun = await this.beginAuthenticSource
-                .execute(tenantId, queries.request_uri)
+                .execute(tenantId, queries.request_uri, queries.client_id)
                 .catch((error) => {
                     if (error instanceof AuthenticSourceAuthorizationFailed) {
                         if (error.cause)

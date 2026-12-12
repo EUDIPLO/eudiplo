@@ -84,7 +84,15 @@ export class ConfiguredCredentialClaimsProvider
                     `Credential configuration '${credentialConfigurationId}' not found`,
                 );
             }
-            if (config.claimSources && this.claimSources) {
+            if (config.claimSources) {
+                // Never fall back to a single source: the rules name the
+                // permitted sources.
+                if (!this.claimSources) {
+                    throw new CredentialClaimsResolutionError(
+                        "claims_unavailable",
+                        `Claim source rules of credential configuration '${credentialConfigurationId}' are not supported here`,
+                    );
+                }
                 return this.claimSources.execute({
                     session,
                     credentialConfigurationId,
@@ -155,9 +163,8 @@ export class ConfiguredCredentialClaimsProvider
         // the configuration checks the subject binding.
         assertSourceSession(session.id, result.session, false);
         // Without claim source rules, sources are not merged: an answer
-        // without claims for this
-        // configuration fails instead of falling back to the static
-        // defaults.
+        // without claims for this configuration fails instead of falling
+        // back to the static defaults.
         if (!result.deferred && !isClaimsObject(result.claims)) {
             throw new CredentialClaimsResolutionError(
                 "claims_missing",

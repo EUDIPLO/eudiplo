@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { AuthenticSourceAuthorizationFailed } from "../domain/authentic-source-authorization.js";
-import { sha256 } from "./begin-authentic-source-authorization.js";
+import {
+    AuthenticSourceAuthorizationFailed,
+    sha256,
+} from "../domain/authentic-source-authorization.js";
 import { CompleteAuthenticSourceAuthorization } from "./complete-authentic-source-authorization.js";
 
 const NOW = new Date("2026-06-01T10:00:00Z");
@@ -133,5 +135,48 @@ describe("CompleteAuthenticSourceAuthorization", () => {
                 outcome: "failure",
             }),
         );
+    });
+
+    it.each([
+        ["no code", { code: undefined }, {}],
+        ["a failed token request", {}, { exchangeFails: true }],
+        ["an expired interactive authorization", {}, { stepGone: true }],
+        ["a source that is no longer configured", {}, { sourceGone: true }],
+    ])("refuses and records a callback with %s", async (_, change, fault) => {
+        const { complete, client, steps, events } = setup();
+        if (fault.exchangeFails) {
+            client.exchangeCode.mockRejectedValueOnce(new Error("timeout"));
+        }
+        if (fault.stepGone)
+            steps.complete.mockResolvedValueOnce(undefined as never);
+        const run = fault.sourceGone
+            ? new CompleteAuthenticSourceAuthorization(
+                  { find: async () => undefined },
+                  setup().authorizations as never,
+                  client as never,
+                  steps as never,
+                  events as never,
+                  () => "https://eudiplo/callback",
+                  () => NOW,
+              )
+            : complete;
+        const error = await run
+            .execute({
+                tenantId: "t",
+                state: "state",
+                code: "code",
+                browserSecret: "browser",
+                ...change,
+            })
+            .catch((e) => e);
+        expect(error).toBeInstanceOf(AuthenticSourceAuthorizationFailed);
+        expect(error.message).not.toContain("timeout");
+        expect(events.recordQuietly).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "authentic_source.authorized",
+                outcome: "failure",
+            }),
+        );
+        expect(events.record).not.toHaveBeenCalled();
     });
 });

@@ -1,5 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
-import { AuthenticSourceAuthorizationFailed } from "../domain/authentic-source-authorization.js";
+import { randomBytes } from "node:crypto";
+import {
+    AuthenticSourceAuthorizationFailed,
+    authenticSourceCookieName,
+    sha256,
+} from "../domain/authentic-source-authorization.js";
 import type { AuthenticSourceAuthorizations } from "../ports/authentic-source-authorizations.js";
 import type { AuthenticSourceClient } from "../ports/authentic-source-client.js";
 import type { AuthenticSourceConfigs } from "../ports/authentic-source-configs.js";
@@ -10,21 +14,6 @@ export const AUTHENTIC_SOURCE_AUTHORIZATION_LIFETIME_SECONDS = 600;
 
 function randomSecret(): string {
     return randomBytes(32).toString("base64url");
-}
-
-export function sha256(value: string): string {
-    return createHash("sha256").update(value).digest("base64url");
-}
-
-/**
- * Name of the cookie that binds an authorization to the browser, derived
- * from its state, so that parallel authorizations in one browser do not
- * replace each other's cookie.
- */
-export function authenticSourceCookieName(state: string): string {
-    return `eudiplo_as_${sha256(state)
-        .slice(0, 22)
-        .replace(/[^A-Za-z0-9]/g, "")}`;
 }
 
 /**
@@ -46,19 +35,21 @@ export class BeginAuthenticSourceAuthorization {
 
     /**
      * @returns undefined when the `request_uri` names no authentic source
-     * step (an ordinary pushed authorization request); otherwise where to
+     * step (an ordinary pushed authorization request) or a `client_id`
+     * other than the wallet's; otherwise where to
      * send the browser and the secret for its cookie
      * @throws AuthenticSourceAuthorizationFailed
      */
     async execute(
         tenantId: string,
         requestUri: string,
+        clientId?: string,
     ): Promise<
         | { location: string; browserSecret: string; cookieName: string }
         | undefined
     > {
         const now = this.clock();
-        const step = await this.steps.take(tenantId, requestUri, now);
+        const step = await this.steps.take(tenantId, requestUri, clientId, now);
         if (!step) return undefined;
         if (!step.sessionId) {
             throw new AuthenticSourceAuthorizationFailed(

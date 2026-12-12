@@ -12,13 +12,20 @@ import {
 import { ApiExcludeController } from "@nestjs/swagger";
 import type { Response } from "express";
 import { readCookie } from "../../verifier/oidc-provider/oidc-http.util.js";
-import { authenticSourceCookieName } from "./application/begin-authentic-source-authorization.js";
 import { CompleteAuthenticSourceAuthorization } from "./application/complete-authentic-source-authorization.js";
 import {
     AUTHENTIC_SOURCE_CALLBACK_URL,
     type AuthenticSourceCallbackUrl,
 } from "./authentic-source-callback-url.js";
-import { AuthenticSourceAuthorizationFailed } from "./domain/authentic-source-authorization.js";
+import {
+    AUTHENTIC_SOURCE_ISSUER,
+    type AuthenticSourceIssuer,
+} from "./authentic-source-issuer.js";
+import {
+    AuthenticSourceAuthorizationFailed,
+    authenticSourceCookieName,
+    walletReturnUrl,
+} from "./domain/authentic-source-authorization.js";
 
 function escapeHtml(value: string): string {
     return value.replace(
@@ -52,6 +59,8 @@ export class AuthenticSourcesController {
         private readonly complete: CompleteAuthenticSourceAuthorization,
         @Inject(AUTHENTIC_SOURCE_CALLBACK_URL)
         private readonly callbackUrl: AuthenticSourceCallbackUrl,
+        @Inject(AUTHENTIC_SOURCE_ISSUER)
+        private readonly issuer: AuthenticSourceIssuer,
     ) {}
 
     @Get("callback")
@@ -70,7 +79,7 @@ export class AuthenticSourcesController {
         }
         res.set("Cache-Control", "no-store");
         try {
-            const { redirectUri } = await this.complete.execute({
+            const walletReturn = await this.complete.execute({
                 tenantId,
                 state,
                 code: query(params.code),
@@ -80,8 +89,12 @@ export class AuthenticSourcesController {
                     ? readCookie(cookie, cookieName)
                     : undefined,
             });
-            if (redirectUri) {
-                res.redirect(HttpStatus.SEE_OTHER, redirectUri);
+            const location = walletReturnUrl(
+                walletReturn,
+                this.issuer(tenantId),
+            );
+            if (location) {
+                res.redirect(HttpStatus.SEE_OTHER, location);
                 return;
             }
             this.page(
