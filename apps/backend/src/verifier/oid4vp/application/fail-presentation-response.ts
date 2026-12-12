@@ -15,6 +15,8 @@ export interface FailPresentationResponseInput {
     sessionId: string;
     /** Classifies the session for metrics (verification sessions carry one). */
     requestId?: string | null;
+    /** When the session was created, for the phase duration metric. */
+    createdAt?: Date;
     message: string;
     code?: string;
     /** Who decided the failure. */
@@ -34,6 +36,43 @@ export interface FailPresentationResult {
     redirectUri?: string;
     publicationFailed: boolean;
     publicationError?: unknown;
+}
+
+/**
+ * Error codes a wallet may send in an authorization error response: OAuth 2.0
+ * (RFC 6749, section 4.1.2.1) and OpenID4VP 1.0 (section 8.5).
+ */
+const REGISTERED_WALLET_ERRORS: ReadonlySet<string> = new Set([
+    "invalid_request",
+    "unauthorized_client",
+    "access_denied",
+    "unsupported_response_type",
+    "invalid_scope",
+    "server_error",
+    "temporarily_unavailable",
+    "invalid_client",
+    "vp_formats_not_supported",
+    "invalid_request_uri_method",
+    "invalid_transaction_data",
+    "wallet_unavailable",
+]);
+
+/** Telemetry code of a wallet error the specifications do not define. */
+const UNREGISTERED_WALLET_ERROR = "wallet_other";
+
+/**
+ * The failure code for telemetry. A wallet chooses its error code, so only
+ * registered codes pass; others would let a wallet create metric series at
+ * will. The session keeps the wallet's own code.
+ */
+function telemetryFailureCode(
+    source: SessionOutcomeSource,
+    code: string | undefined,
+): string | undefined {
+    if (!code || source !== "wallet") return code;
+    return REGISTERED_WALLET_ERRORS.has(code)
+        ? code
+        : UNREGISTERED_WALLET_ERROR;
 }
 
 /** Records a failed presentation, then reports it, preserving best-effort delivery. */
@@ -79,8 +118,10 @@ export class FailPresentationResponse {
                 id: input.sessionId,
                 tenantId: input.tenantId,
                 requestId: input.requestId,
+                createdAt: input.createdAt,
             },
             SessionStatus.Failed,
+            telemetryFailureCode(input.source, input.code),
         );
 
         if (!input.publish) {

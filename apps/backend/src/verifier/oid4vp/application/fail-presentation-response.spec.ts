@@ -49,6 +49,7 @@ describe("FailPresentationResponse", () => {
                     tenantId: "tenant",
                     sessionId: "session",
                     requestId: "presentation",
+                    createdAt: new Date("2026-12-01T10:00:00Z"),
                     message: "failed",
                     code,
                     source: "verifier",
@@ -59,8 +60,10 @@ describe("FailPresentationResponse", () => {
                     id: "session",
                     tenantId: "tenant",
                     requestId: "presentation",
+                    createdAt: new Date("2026-12-01T10:00:00Z"),
                 },
                 "failed",
+                code,
             );
             expect(f.updateIfUnconsumed).toHaveBeenCalledWith(
                 "tenant",
@@ -200,4 +203,27 @@ describe("FailPresentationResponse", () => {
         expect(f.updateIfUnconsumed).toHaveBeenCalledOnce();
         expect(f.announce).toHaveBeenCalledOnce();
     });
+
+    it.each([
+        ["wallet", "access_denied", "access_denied"],
+        ["wallet", "made_up_by_the_wallet", "wallet_other"],
+        ["verifier", "trust_chain_not_trusted", "trust_chain_not_trusted"],
+        ["wallet", undefined, undefined],
+    ] as const)(
+        "announces %s code %s as %s",
+        async (source, code, expected) => {
+            const f = fixture();
+            await f.useCase.execute({
+                tenantId: "tenant",
+                sessionId: "session",
+                message: "failed",
+                code,
+                source,
+            });
+            expect(f.announce.mock.calls[0][2]).toBe(expected);
+            expect(f.updateIfUnconsumed.mock.calls[0][2]).toMatchObject(
+                code ? { failureCode: code } : {},
+            );
+        },
+    );
 });

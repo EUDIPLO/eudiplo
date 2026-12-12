@@ -2,6 +2,7 @@ import type { SessionResultUpdate } from "../domain/session-data.js";
 import {
     type SessionLifecycleContext,
     type SessionStatus,
+    sessionTelemetryLabels,
     stateUpdate,
 } from "../domain/session-state.js";
 import type { SessionRepository } from "../ports/session.repository.js";
@@ -48,7 +49,8 @@ export class ChangeSessionState {
             from,
             { ...stateUpdate(status), ...result },
         );
-        if (changed) this.announce(session, status);
+        if (changed)
+            this.announce(session, status, result.failureCode ?? undefined);
         return changed;
     }
 
@@ -57,12 +59,21 @@ export class ChangeSessionState {
      * persisted in its own write (e.g. an atomic single-use completion). Call
      * it once, and only after that write took effect.
      */
-    announce(session: SessionLifecycleContext, status: SessionStatus): void {
+    announce(
+        session: SessionLifecycleContext,
+        status: SessionStatus,
+        failureCode?: string,
+    ): void {
+        const { sessionType, configId } = sessionTelemetryLabels(session);
         this.events.publishStatusChanged({
             sessionId: session.id,
             tenantId: session.tenantId,
             status,
             updatedAt: new Date(),
+            sessionType,
+            ...(configId ? { configId } : {}),
+            ...(session.createdAt ? { createdAt: session.createdAt } : {}),
+            ...(failureCode ? { failureCode } : {}),
         });
     }
 }
