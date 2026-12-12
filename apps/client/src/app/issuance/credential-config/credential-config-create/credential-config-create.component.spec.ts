@@ -72,6 +72,14 @@ describe('CredentialConfigCreateComponent', () => {
       authenticSourceId: 'civil-registry',
       description: '',
     });
+    expect((component as any).buildConfigurationPayload().iaeActions).toEqual([
+      {
+        type: 'authentic_source_authorization',
+        label: undefined,
+        authenticSourceId: 'civil-registry',
+        description: undefined,
+      },
+    ]);
 
     step.get('label')!.setValue('Registry');
     component.onIaeActionTypeChange(0, 'redirect_to_web');
@@ -266,6 +274,21 @@ describe('CredentialConfigCreateComponent', () => {
       statusManagement: false,
       activeCredentials: { enabled: false },
     });
+  });
+
+  it('keeps the claim source rules of a loaded configuration in the payload', () => {
+    const claimSources = {
+      claims: [{ path: ['address'], sources: [{ type: 'attributeProvider', id: 'cases' }] }],
+    };
+    (component as any).patchFormFromConfig({
+      id: 'residence',
+      description: 'Residence',
+      vct: 'urn:residence',
+      config: { format: 'dc+sd-jwt', display: [{ name: 'Residence', locale: 'en' }] },
+      fields: [],
+      claimSources,
+    });
+    expect((component as any).buildConfigurationPayload().claimSources).toEqual(claimSources);
   });
 
   it('loads Single Active Credential without status management as a valid combination', () => {

@@ -56,6 +56,8 @@ import {
   IaeActionRedirectToWeb,
   attributeProviderControllerGetAll,
   webhookEndpointControllerGetAll,
+  issuanceConfigControllerGetIssuanceConfigurations,
+  AuthenticSourceDto,
   AttributeProviderEntity,
   WebhookEndpointEntity,
   type ClaimFieldFormat,
@@ -112,7 +114,8 @@ type CredentialConfigSource =
   | 'presentationConfigs'
   | 'attributeProviders'
   | 'webhookEndpoints'
-  | 'issuancePolicies';
+  | 'issuancePolicies'
+  | 'authenticSources';
 
 @Component({
   selector: 'app-credential-config-create',
@@ -186,6 +189,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     attributeProviders: 'loading',
     webhookEndpoints: 'loading',
     issuancePolicies: 'loading',
+    authenticSources: 'loading',
   };
   public submitAttempted = false;
   guidedMode = true;
@@ -289,6 +293,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   attributeProviders: AttributeProviderEntity[] = [];
   webhookEndpoints: WebhookEndpointEntity[] = [];
   issuancePolicies: IssuancePolicy[] = [];
+  /** Authentic sources of the tenant's issuance configuration, offered by the authorization step. */
+  authenticSources: AuthenticSourceDto[] = [];
 
   /**
    * The policies to choose from; the stored one stays an option while the list misses it. A
@@ -365,6 +371,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   };
   vctSchema = vctSchema;
   embeddedDisclosurePolicySchema = embeddedDisclosurePolicySchema;
+  /**
+   * Claim source rules of the loaded configuration. The form has no editor
+   * for them, so they are kept as loaded (JSON View, copy) and sent back.
+   */
+  private loadedClaimSources: CredentialConfigCreate['claimSources'];
 
   readonly languageOptionsWith = languageOptionsWith;
 
@@ -549,9 +560,19 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       loadSource(this.loadState, 'issuancePolicies', 'issuance policies', async () => {
         this.issuancePolicies = await this.issuancePolicyService.getAll();
       }),
+    authenticSources: () =>
+      loadSource(this.loadState, 'authenticSources', 'authentic sources', async () => {
+        const response = await issuanceConfigControllerGetIssuanceConfigurations({});
+        this.authenticSources = response.data?.authenticSources ?? [];
+      }),
   };
 
   /** Loads the options of one select again, keeping what the user entered. */
+  /** Whether the issuance configuration defines an authentic source with this ID. */
+  hasAuthenticSource(id: string): boolean {
+    return this.authenticSources.some((source) => source.id === id);
+  }
+
   async retrySource(source: CredentialConfigSource): Promise<void> {
     reportSourceFailures(this.snackBar, [await this.sources[source]()]);
   }
@@ -900,6 +921,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
    */
   private patchFormFromConfig(config: CredentialConfigCreate): void {
     const normalizedConfig = config;
+    this.loadedClaimSources = normalizedConfig.claimSources;
 
     // Determine VCT mode based on the type of vct value
     if (normalizedConfig.vct) {
@@ -1707,6 +1729,14 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
             description: action.description || undefined,
           };
         }
+        if (action.type === 'authentic_source_authorization') {
+          return {
+            type: action.type,
+            label: action.label || undefined,
+            authenticSourceId: action.authenticSourceId?.trim(),
+            description: action.description || undefined,
+          };
+        }
         return {
           type: action.type,
           label: action.label || undefined,
@@ -1736,6 +1766,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     delete formValue.activeCredentialsEnabled;
     delete formValue.approvalRequired;
     delete formValue.approvalFourEyes;
+
+    if (this.loadedClaimSources !== undefined) {
+      formValue.claimSources = this.loadedClaimSources;
+    }
 
     return formValue;
   }
