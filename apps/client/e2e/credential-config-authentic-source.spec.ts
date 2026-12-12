@@ -72,6 +72,15 @@ test('adds the authentic source step and keeps the claim source rules on save', 
   await page.getByRole('button', { name: 'Interactive Authorization Actions' }).click();
   await page.getByRole('button', { name: 'Add Action' }).click();
   await page.getByRole('menuitem', { name: 'Authentic Source Sign-in' }).click();
+  // Nothing is presented before the sign-in, so the holder binding cannot be checked.
+  const warning = page.getByRole('note').filter({ hasText: 'No step presents a credential' });
+  await expect(warning).toBeVisible();
+  // A presentation step anywhere in the list hides it.
+  await page.getByRole('button', { name: 'Add Action' }).click();
+  await page.getByRole('menuitem', { name: 'OID4VP Presentation' }).click();
+  await expect(warning).toBeHidden();
+  await page.getByRole('button', { name: 'Remove step 2' }).click();
+  await expect(warning).toBeVisible();
 
   const source = page.getByRole('combobox', { name: 'Authentic source' });
   await source.click();

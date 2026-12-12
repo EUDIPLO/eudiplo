@@ -577,6 +577,21 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     return this.authenticSources.some((source) => source.id === id);
   }
 
+  /**
+   * Whether the step at `index` is the first sign-in at an authentic source while no step
+   * presents a credential: its holder binding then has nothing to compare the
+   * person with when the wallet requests the credential, and refuses the
+   * request (or holds it for review when the binding defers).
+   */
+  presentationMissingFor(index: number): boolean {
+    const actions = this.iaeActions.controls;
+    const type = (action: AbstractControl) => action.get('type')?.value;
+    // One warning is enough: it shows under the first sign-in step only.
+    const first = actions.findIndex((action) => type(action) === 'authentic_source_authorization');
+    if (index !== first) return false;
+    return !actions.some((action) => type(action) === 'openid4vp_presentation');
+  }
+
   /** Loads the options of one select again, keeping what the user entered. */
   async retrySource(source: CredentialConfigSource): Promise<void> {
     reportSourceFailures(this.snackBar, [await this.sources[source]()]);
