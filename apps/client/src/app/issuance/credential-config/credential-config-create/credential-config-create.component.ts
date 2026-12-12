@@ -377,6 +377,11 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
    */
   private loadedClaimSources: CredentialConfigCreate['claimSources'];
 
+  /** Number of claim source rules of the loaded configuration; the form does not edit them. */
+  get claimSourceRuleCount(): number {
+    return this.loadedClaimSources?.claims?.length ?? 0;
+  }
+
   readonly languageOptionsWith = languageOptionsWith;
 
   readonly fieldTypes: ClaimFieldDefinitionDto['type'][] = [
@@ -567,12 +572,12 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       }),
   };
 
-  /** Loads the options of one select again, keeping what the user entered. */
   /** Whether the issuance configuration defines an authentic source with this ID. */
   hasAuthenticSource(id: string): boolean {
     return this.authenticSources.some((source) => source.id === id);
   }
 
+  /** Loads the options of one select again, keeping what the user entered. */
   async retrySource(source: CredentialConfigSource): Promise<void> {
     reportSourceFailures(this.snackBar, [await this.sources[source]()]);
   }

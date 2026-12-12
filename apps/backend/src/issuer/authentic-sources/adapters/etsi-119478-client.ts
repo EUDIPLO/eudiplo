@@ -31,8 +31,9 @@ import type {
 } from "../ports/authentic-source-client.js";
 
 /**
- * Asymmetric signature algorithms accepted for ID tokens of an authentic
- * source; `none` and HMAC are refused.
+ * Signature algorithms accepted for ID tokens of an authentic source. The
+ * local key set already refuses `none` and HMAC; the list also keeps out
+ * any algorithm not named here (defense in depth).
  */
 const ID_TOKEN_ALGORITHMS = [
     "ES256",

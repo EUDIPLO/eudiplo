@@ -429,6 +429,39 @@ describe("ResolveClaimSources", () => {
         ).resolves.toMatchObject({ deferred: true, heldForReview: true });
     });
 
+    it("holds for review even when another claim stays unverified", async () => {
+        const verify = vi.fn(async (sourceId: string) => {
+            if (sourceId === "register") return { status: "held" as const };
+            throw new Error("unreachable");
+        });
+        const { run } = setup(
+            { cases: answered({ address: { a: 1 }, residence: { b: 2 } }) },
+            verify as never,
+        );
+        await expect(
+            run({
+                claims: [
+                    {
+                        path: ["address"],
+                        sources: [provider("cases")],
+                        verify: {
+                            source: "register",
+                            attributeIdentifier: "urn:attr:address",
+                        },
+                    },
+                    {
+                        path: ["residence"],
+                        sources: [provider("cases")],
+                        verify: {
+                            source: "other-register",
+                            attributeIdentifier: "urn:attr:residence",
+                        },
+                    },
+                ],
+            }),
+        ).resolves.toMatchObject({ deferred: true, heldForReview: true });
+    });
+
     describe("verification", () => {
         const verifiedRule = (verifyExtra: Record<string, unknown> = {}) => ({
             claims: [

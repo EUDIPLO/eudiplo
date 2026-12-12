@@ -292,11 +292,17 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         const step = await startInteraction(issuerStateOf(uri));
 
         const pushed = stubPar();
-        // Another client_id neither starts the step nor uses it up.
-        await api()
-            .get(`/issuers/${tenantId}/authorize`)
-            .query({ client_id: "other-wallet", request_uri: step.request_uri })
-            .expect((response) => expect(response.status).not.toBe(303));
+        // Another or no client_id neither starts the step nor uses it up:
+        // the ordinary pushed authorization request does not know it.
+        for (const query of [
+            { client_id: "other-wallet", request_uri: step.request_uri },
+            { request_uri: step.request_uri },
+        ]) {
+            const refused = await api()
+                .get(`/issuers/${tenantId}/authorize`)
+                .query(query);
+            expect(refused.status).toBe(400);
+        }
         const cookie = await openInBrowser(step.request_uri);
         const par = pushed.body as URLSearchParams;
         expect(par.get("client_id")).toBe(CLIENT_ID);
@@ -332,9 +338,10 @@ describe("Issuance - ETSI TS 119 478 authentic sources", () => {
         const back = new URL(callback.headers.location);
         expect(back.origin + back.pathname).toBe(WALLET_REDIRECT);
         expect(back.searchParams.get("state")).toBe("wallet-state");
-        expect(back.searchParams.get("iss")).toMatch(
-            new RegExp(`/issuers/${tenantId}$`),
-        );
+        const metadata = await api()
+            .get(`/.well-known/oauth-authorization-server/issuers/${tenantId}`)
+            .expect(200);
+        expect(back.searchParams.get("iss")).toBe(metadata.body.issuer);
         const { dpopProof, tokenBody } = exchange();
         expect(tokenBody?.get("code_verifier")).toBeDefined();
         expect(sha256(tokenBody?.get("code_verifier") as string)).toBe(

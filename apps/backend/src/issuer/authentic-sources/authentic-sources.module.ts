@@ -12,6 +12,7 @@ import { outboundFetch } from "../../webhook/outbound-fetch.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
 import { IssuanceConfig } from "../configuration/issuance/entities/issuance-config.entity.js";
+import { builtInAuthorizationServerIssuer } from "../issuance/oid4vci/authorization/application/build-built-in-authorization-server-metadata.js";
 import { InteractiveAuthSessionEntity } from "../issuance/oid4vci/entities/interactive-auth-session.entity.js";
 import { Etsi119478Client } from "./adapters/etsi-119478-client.js";
 import { IssuanceConfigAuthenticSourceConfigs } from "./adapters/issuance-config-authentic-source-configs.js";
@@ -79,12 +80,15 @@ const MAX_BYTES = 1024 * 1024;
                 ),
         },
         {
-            // The same identifier as builtInAuthorizationServerIssuer.
+            // The issuer of the built-in authorization server's metadata.
             provide: AUTHENTIC_SOURCE_ISSUER,
             inject: [ConfigService],
             useFactory: (config: ConfigService): AuthenticSourceIssuer => {
-                const publicUrl = config.getOrThrow<string>("PUBLIC_URL");
-                return (tenantId) => `${publicUrl}/issuers/${tenantId}`;
+                const settings = {
+                    publicUrl: config.getOrThrow<string>("PUBLIC_URL"),
+                };
+                return (tenantId) =>
+                    builtInAuthorizationServerIssuer(settings, tenantId);
             },
         },
         {

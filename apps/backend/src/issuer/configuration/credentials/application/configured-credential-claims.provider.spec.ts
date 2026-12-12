@@ -352,6 +352,27 @@ describe("ConfiguredCredentialClaimsProvider", () => {
             ],
         };
 
+        it("refuses rules it cannot resolve instead of falling back to one source", async () => {
+            const fetchClaims = vi.fn();
+            const provider = new ConfiguredCredentialClaimsProvider(
+                {
+                    findForTenant: vi
+                        .fn()
+                        .mockResolvedValue({ claimSources, fields: [] }),
+                },
+                { findForTenant: vi.fn() },
+                { fetchClaims },
+            );
+            await expect(
+                provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                    credentials: [{ id: "pid" }],
+                }),
+            ).rejects.toMatchObject({ code: "claims_unavailable" });
+            expect(fetchClaims).not.toHaveBeenCalled();
+        });
+
         it("resolves a configuration with rules through them, over the default values", async () => {
             const execute = vi
                 .fn()

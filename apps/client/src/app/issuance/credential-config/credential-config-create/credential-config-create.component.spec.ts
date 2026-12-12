@@ -289,6 +289,14 @@ describe('CredentialConfigCreateComponent', () => {
       claimSources,
     });
     expect((component as any).buildConfigurationPayload().claimSources).toEqual(claimSources);
+    expect(component.claimSourceRuleCount).toBe(1);
+  });
+
+  it('knows which authentic sources the issuance configuration defines', () => {
+    component.authenticSources = [{ id: 'registry', issuer: 'https://as.example' } as any];
+    expect(component.hasAuthenticSource('registry')).toBe(true);
+    expect(component.hasAuthenticSource('other')).toBe(false);
+    expect(component.claimSourceRuleCount).toBe(0);
   });
 
   it('loads Single Active Credential without status management as a valid combination', () => {
