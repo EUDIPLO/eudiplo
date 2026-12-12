@@ -28,8 +28,9 @@ The runner starts `deployment/docker-compose` with the `standard` profile
 (`COMPOSE_PROFILE`) and the env file `deployment/docker-compose/k6.env`
 (`K6_ENV_FILE`; a relative path is resolved against the current directory),
 waits for `/health` and runs every scenario once. `k6.env` mounts
-`assets/config` and imports the demo tenant on startup, with the client
-`test-client` that the scenarios use by default. Another env file must set
+`assets/config` read-only as the tenant config folder and imports the demo
+tenant on startup, with the client `test-client` that the scenarios use by
+default. Another env file must set
 `EUDIPLO_ENV_FILE` to its own path, as `k6.env` does, so that the backend reads
 it too. If a backend already answers at `HEALTH_URL`, the runner uses it instead
 of starting the stack. When the runner starts the stack it applies
