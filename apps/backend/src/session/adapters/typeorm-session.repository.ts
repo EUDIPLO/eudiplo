@@ -613,14 +613,30 @@ export class TypeOrmSessionRepository implements SessionRepository {
                     consumed: false,
                 },
             ],
-            select: { id: true, tenantId: true, requestId: true },
+            select: {
+                id: true,
+                tenantId: true,
+                requestId: true,
+                credentialConfigurationIds: true,
+                createdAt: true,
+            },
             loadEagerRelations: false,
         });
-        return sessions.map(({ id, tenantId, requestId }) => ({
-            id,
-            tenantId,
-            requestId,
-        }));
+        return sessions.map(
+            ({
+                id,
+                tenantId,
+                requestId,
+                credentialConfigurationIds,
+                createdAt,
+            }) => ({
+                id,
+                tenantId,
+                requestId,
+                credentialConfigurationIds,
+                createdAt,
+            }),
+        );
     }
 
     async countSessionsByStatus(): Promise<SessionCount[]> {

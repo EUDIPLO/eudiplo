@@ -45,7 +45,41 @@ export function isOpenForWallet(session: {
 export interface SessionLifecycleContext {
     id: string;
     tenantId: string;
+    /** Presentation config of a verification session; issuance has none. */
     requestId?: string | null;
+    /** Credential configurations an issuance session offers. */
+    credentialConfigurationIds?: string[] | null;
+    /** For phase durations in telemetry; unknown when absent. */
+    createdAt?: Date;
+}
+
+export type SessionType = "issuance" | "verification";
+
+/** `config_id` of an offer with more than one credential configuration. */
+export const MULTIPLE_CONFIGS = "multiple";
+
+/**
+ * Bounded labels that classify a session in telemetry: its type and the
+ * configuration it runs (the presentation config, the credential
+ * configuration of an offer, or {@link MULTIPLE_CONFIGS} for an offer of
+ * several, so offers of arbitrary subsets cannot multiply the series). Never
+ * the session id or anything the wallet sent.
+ */
+export function sessionTelemetryLabels(
+    session: Pick<
+        SessionLifecycleContext,
+        "requestId" | "credentialConfigurationIds"
+    >,
+): { sessionType: SessionType; configId?: string } {
+    if (session.requestId)
+        return { sessionType: "verification", configId: session.requestId };
+    const ids = session.credentialConfigurationIds;
+    return {
+        sessionType: "issuance",
+        ...(ids?.length
+            ? { configId: ids.length === 1 ? ids[0] : MULTIPLE_CONFIGS }
+            : {}),
+    };
 }
 
 export interface SessionStateUpdate {

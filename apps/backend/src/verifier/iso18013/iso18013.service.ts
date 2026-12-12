@@ -118,7 +118,11 @@ export class Iso18013Service {
         if (!updated) {
             return;
         }
-        this.changeSessionState.announce(session, SessionStatus.Failed);
+        this.changeSessionState.announce(
+            session,
+            SessionStatus.Failed,
+            update.failureCode ?? undefined,
+        );
 
         // Failures are answered without a redirect, so a redirectUri the
         // webhook returns is not used here.

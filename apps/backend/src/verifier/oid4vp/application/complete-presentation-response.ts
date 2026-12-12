@@ -11,6 +11,8 @@ export interface CompletePresentationResponseInput {
     sessionId: string;
     /** Classifies the session for metrics (verification sessions carry one). */
     requestId?: string | null;
+    /** When the session was created, for the phase duration metric. */
+    createdAt?: Date;
     credentials: unknown[];
     /** Trusted issuer per credential query, recorded in the outcome. */
     trust?: Record<string, VerificationProvenance>;
@@ -73,6 +75,7 @@ export class CompletePresentationResponse {
                 id: input.sessionId,
                 tenantId: input.tenantId,
                 requestId: input.requestId,
+                createdAt: input.createdAt,
             },
             SessionStatus.Completed,
         );

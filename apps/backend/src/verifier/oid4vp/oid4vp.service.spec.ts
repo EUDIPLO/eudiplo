@@ -25,6 +25,8 @@ import {
     VerifierMetadataService,
 } from "./verifier-metadata.service.js";
 
+const SESSION_CREATED_AT = new Date("2026-12-01T10:00:00Z");
+
 describe("OID4VP state mismatch handling", () => {
     it.each([undefined, "https://client.example/complete/{sessionId}"])(
         "records failure and clears the response key with redirect %s",
@@ -34,6 +36,7 @@ describe("OID4VP state mismatch handling", () => {
                 tenantId: "tenant",
                 walletNonce: "expected",
                 requestId: "presentation",
+                createdAt: SESSION_CREATED_AT,
                 consumed: false,
                 redirectUri,
                 responseEncryptionPrivateJwk: { kty: "oct", k: "secret" },
@@ -109,8 +112,10 @@ describe("OID4VP state mismatch handling", () => {
                     id: "session",
                     tenantId: "tenant",
                     requestId: "presentation",
+                    createdAt: SESSION_CREATED_AT,
                 },
                 "failed",
+                undefined,
             );
             expect(logFlowError).toHaveBeenCalledOnce();
             expect(complete).not.toHaveBeenCalled();
@@ -219,6 +224,7 @@ describe("OID4VP wallet error response handling", () => {
             tenantId: "tenant",
             walletNonce: "expected",
             requestId: "presentation",
+            createdAt: SESSION_CREATED_AT,
             consumed: false,
             redirectUri: options.redirectUri,
             parsedWebhook: options.parsedWebhook,
@@ -311,8 +317,10 @@ describe("OID4VP wallet error response handling", () => {
                     id: "session",
                     tenantId: "tenant",
                     requestId: "presentation",
+                    createdAt: SESSION_CREATED_AT,
                 },
                 "failed",
+                "access_denied",
             );
             // No webhook configured on the session or the presentation config.
             expect(publish).not.toHaveBeenCalled();

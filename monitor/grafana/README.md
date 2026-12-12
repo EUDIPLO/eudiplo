@@ -75,10 +75,10 @@ docker compose logs grafana
 
 After startup, you should see:
 
-1. **EUDIPLO Session Metrics** - Session monitoring dashboard
-    - Active sessions by tenant and type
-    - Session success rates
-    - Session creation/completion rates
+1. **EUDIPLO Overview** - HTTP traffic, sessions, session outcomes (success
+   rate per config, failures by code, phase durations) and the runtime of each
+   backend process. The metrics are described on the
+   [Monitoring](https://docs.eudiplo.dev/operate/monitoring#metrics) page.
 
 ## Configuration Sections
 

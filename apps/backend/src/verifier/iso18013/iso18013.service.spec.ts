@@ -441,7 +441,11 @@ describe("Iso18013Service.processResponse presentation webhook", () => {
                 outcome,
             }),
         );
-        expect(announce).toHaveBeenCalledWith(session, "failed");
+        expect(announce).toHaveBeenCalledWith(
+            session,
+            "failed",
+            "trust_chain_not_trusted",
+        );
         expect(publish).toHaveBeenCalledExactlyOnceWith({
             webhook,
             session,

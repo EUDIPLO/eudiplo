@@ -45,6 +45,8 @@ describe("ChangeSessionState", () => {
         expect(events.publishStatusChanged).toHaveBeenCalledWith({
             sessionId: "id",
             tenantId: "tenant",
+            sessionType: "verification",
+            configId: "presentation",
             status: SessionStatus.Completed,
             updatedAt: expect.any(Date),
         });
@@ -76,6 +78,8 @@ describe("ChangeSessionState", () => {
         expect(events.publishStatusChanged).toHaveBeenCalledExactlyOnceWith({
             sessionId: "id",
             tenantId: "tenant",
+            sessionType: "verification",
+            configId: "presentation",
             status: SessionStatus.Failed,
             updatedAt: expect.any(Date),
         });
@@ -99,6 +103,8 @@ describe("ChangeSessionState", () => {
         expect(events.publishStatusChanged).toHaveBeenCalledExactlyOnceWith({
             sessionId: "id",
             tenantId: "tenant",
+            sessionType: "verification",
+            configId: "presentation",
             status: SessionStatus.Fetched,
             updatedAt: expect.any(Date),
         });
@@ -149,5 +155,31 @@ describe("ChangeSessionState", () => {
                 ...result,
             },
         );
+    });
+
+    it("passes the failure code and creation time of a failed session", async () => {
+        const { events, useCase } = setup();
+        const createdAt = new Date("2026-12-01T10:00:00Z");
+        await useCase.executeFrom(
+            {
+                id: "id",
+                tenantId: "tenant",
+                credentialConfigurationIds: ["b", "a"],
+                createdAt,
+            },
+            [SessionStatus.Fetched],
+            SessionStatus.Failed,
+            { failureCode: "credential_failure" },
+        );
+        expect(events.publishStatusChanged).toHaveBeenCalledExactlyOnceWith({
+            sessionId: "id",
+            tenantId: "tenant",
+            sessionType: "issuance",
+            configId: "multiple",
+            createdAt,
+            failureCode: "credential_failure",
+            status: SessionStatus.Failed,
+            updatedAt: expect.any(Date),
+        });
     });
 });

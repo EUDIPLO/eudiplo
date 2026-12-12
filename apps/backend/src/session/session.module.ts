@@ -8,6 +8,7 @@ import { TenantEntity } from "../auth/tenant/entities/tenant.entity.js";
 import { StatusListModule } from "../issuer/status-list/status-list.module.js";
 import { NestSessionEventPublisher } from "./adapters/nest-session-event-publisher.js";
 import { OtelSessionMetrics } from "./adapters/otel-session-metrics.js";
+import { OtelSessionTelemetry } from "./adapters/otel-session-telemetry.js";
 import { RequestSessionContext } from "./adapters/request-session-context.js";
 import {
     SESSION_MAINTENANCE_SETTINGS,
@@ -46,8 +47,10 @@ import {
 } from "./ports/session-context.js";
 import {
     SESSION_CANCELLATION_PUBLISHER,
+    SESSION_CREATION_PUBLISHER,
     SESSION_EVENT_PUBLISHER,
     type SessionCancellationPublisher,
+    type SessionCreationPublisher,
     type SessionEventPublisher,
 } from "./ports/session-event-publisher.js";
 import {
@@ -95,11 +98,16 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
         { provide: SESSION_CONTEXT, useClass: RequestSessionContext },
         {
             provide: CreateSession,
-            inject: [SESSION_REPOSITORY, SESSION_CONTEXT],
+            inject: [
+                SESSION_REPOSITORY,
+                SESSION_CONTEXT,
+                SESSION_CREATION_PUBLISHER,
+            ],
             useFactory: (
                 sessions: SessionRepository,
                 context: SessionContext,
-            ) => new CreateSession(sessions, context),
+                events: SessionCreationPublisher,
+            ) => new CreateSession(sessions, events, context),
         },
         {
             provide: SessionStore,
@@ -167,7 +175,12 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
             provide: SESSION_CANCELLATION_PUBLISHER,
             useExisting: NestSessionEventPublisher,
         },
+        {
+            provide: SESSION_CREATION_PUBLISHER,
+            useExisting: NestSessionEventPublisher,
+        },
         OtelSessionMetrics,
+        OtelSessionTelemetry,
         {
             provide: ChangeSessionState,
             inject: [SESSION_REPOSITORY, SESSION_EVENT_PUBLISHER],

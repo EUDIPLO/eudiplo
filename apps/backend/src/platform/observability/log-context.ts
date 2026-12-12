@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type Span, trace } from "@opentelemetry/api";
 
+/** Span attributes that identify the session a request handles. */
+export const SESSION_ID_ATTRIBUTE = "session.id";
+export const SESSION_TENANT_ATTRIBUTE = "session.tenantId";
+
 /** Fields added to every log line of a request once it is bound to a session. */
 export interface LogContextFields {
     sessionId?: string;
@@ -36,8 +40,8 @@ export function bindSessionToLogContext(session: {
     tenantId: string;
 }): void {
     const attributes = {
-        "session.id": session.id,
-        "session.tenantId": session.tenantId,
+        [SESSION_ID_ATTRIBUTE]: session.id,
+        [SESSION_TENANT_ATTRIBUTE]: session.tenantId,
     };
     const context = storage.getStore();
     const activeSpan = trace.getActiveSpan();
@@ -52,4 +56,9 @@ export function bindSessionToLogContext(session: {
 /** Pino `mixin`: the session fields of the current request, if bound. */
 export function logContextMixin(): LogContextFields {
     return { ...storage.getStore()?.fields };
+}
+
+/** The span of the incoming request the current code runs in, if any. */
+export function getRequestSpan(): Span | undefined {
+    return storage.getStore()?.requestSpan;
 }

@@ -1550,6 +1550,7 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 {
                     id: offer,
                     tenantId: "tenant-a",
+                    credentialConfigurationIds: ["pid"],
                     expiresAt: past,
                     status: SessionStatus.Active,
                 },
@@ -1612,9 +1613,28 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             expect(result).toHaveLength(3);
             expect(result).toEqual(
                 expect.arrayContaining([
-                    { id: active, tenantId: "tenant-a", requestId: "a" },
-                    { id: fetched, tenantId: "tenant-b", requestId: "b" },
-                    { id: offer, tenantId: "tenant-a", requestId: null },
+                    // Classification and age for the session telemetry.
+                    {
+                        id: active,
+                        tenantId: "tenant-a",
+                        requestId: "a",
+                        credentialConfigurationIds: null,
+                        createdAt: expect.any(Date),
+                    },
+                    {
+                        id: fetched,
+                        tenantId: "tenant-b",
+                        requestId: "b",
+                        credentialConfigurationIds: null,
+                        createdAt: expect.any(Date),
+                    },
+                    {
+                        id: offer,
+                        tenantId: "tenant-a",
+                        requestId: null,
+                        credentialConfigurationIds: ["pid"],
+                        createdAt: expect.any(Date),
+                    },
                 ]),
             );
             expect(result[0]).not.toBeInstanceOf(Session);
