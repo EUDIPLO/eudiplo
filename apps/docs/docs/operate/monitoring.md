@@ -187,6 +187,9 @@ Engine 28.0 or later on a server.
 | `http_server_request_duration_seconds`         | histogram | `http_route`, `http_request_method`, `http_response_status_code` | Duration of handled HTTP requests                   |
 | `sessions`                                     | gauge     | `tenant_id`, `session_type` (`issuance`, `verification`), `status` (`active`, `fetched`, `completed`, `expired`, `failed`, `cancelled`) | Current number of sessions in the database |
 | `tenant_total`                                 | gauge     | -                                                         | Number of tenants                                          |
+| `eudiplo_sessions_created_total`               | counter   | `tenant_id`, `session_type`, `config_id`                  | Sessions created (credential offers and presentation requests) |
+| `eudiplo_sessions_finished_total`              | counter   | `tenant_id`, `session_type`, `config_id`, `status` (`completed`, `failed`, `expired`, `cancelled`), `failure_code` | Sessions that reached a final status |
+| `eudiplo_session_phase_duration_seconds`       | histogram | `tenant_id`, `session_type`, `config_id`, `phase` (`created_to_fetched`, `created_to_finished`), `status` | Time from creating a session until the wallet fetched it, and until its final status |
 | `federation_trust_cache_hits_total`, `_misses_total`, `_stale_total` | counter | `entity`                          | OpenID Federation trust cache                              |
 | `federation_trust_fetches_total`               | counter   | `entity`                                                  | OpenID Federation trust chain resolutions                  |
 | `oid4vci_as_metadata_cache_hits_total`, `_misses_total`, `_stale_total` | counter | -                              | Cache of external authorization server metadata            |
@@ -213,12 +216,50 @@ memory, heap, event loop and garbage collection per process. To spot a memory
 leak, watch the heap's 30-minute minimum: the heap rises and falls with every
 garbage collection, but its minimum keeps rising only when objects are retained.
 
+`config_id` is the presentation config of a verification session, the credential
+configuration of an offer, or `multiple` for an offer of several. `failure_code`
+is the session's machine-readable failure code. A wallet error code that OAuth
+2.0 and OpenID4VP do not define counts as `wallet_other`; codes that are not a
+short token, and codes beyond the first 50 distinct ones per process, count as
+`other`. Each replica counts the sessions it handled, so sum these counters.
+The **Session outcomes** row of the **EUDIPLO Overview** dashboard shows the
+success rate per configuration, failures by code, created and finished sessions
+and the phase durations.
+
 Since 9.0, `sessions` is read from the database (at most every 30 seconds), so
 every replica reports the same values. Deduplicate with `max` before summing:
 
 ```text
 sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status="active"}))
 ```
+
+## Traces
+
+Every session status change adds a span event (`session.created`,
+`session.fetched`, `session.completed`, `session.failed`, `session.expired`,
+`session.cancelled`) with these attributes to the span that made the change and
+to its HTTP request span. The span that made the change also gets them as
+attributes, unless it is the request span itself: a request keeps the
+`session.id` of the first session it handled. Expiry by the cleanup job runs
+outside a request and only counts in the metrics.
+
+| Attribute                | Value                                              |
+| ------------------------ | -------------------------------------------------- |
+| `session.id`             | Session id                                         |
+| `session.tenantId`       | Tenant id                                          |
+| `eudiplo.session.type`   | `issuance` or `verification`                       |
+| `eudiplo.config.id`      | Same as the metric label `config_id`               |
+| `eudiplo.session.status` | Status after the change                            |
+| `eudiplo.failure.code`   | Failure code of a failed session                   |
+
+A failed session marks the span that handled the failure as an error, also when
+the wallet sent the error; the HTTP request span keeps the status of its
+response code. Find the traces of a session in Tempo with
+`{ span.session.id = "<id>" }`, and failures of one code with
+`{ event.eudiplo.failure.code = "<code>" }`: the event carries the code in every
+flow, also where no span below the request span made the change (ISO 18013-7,
+cancellation). Telemetry never carries claims,
+credentials, nonces, codes or tokens.
 
 ## Alerts
 
@@ -242,7 +283,9 @@ visible in Prometheus until you add one.
 
 Grafana evaluates **High Session Error Rate**
 (`monitor/grafana/provisioning/alerting/session-alerts.yml`) every 5 minutes: it
-fires when more than 10 % of a tenant's finished sessions failed, for 2 minutes.
+fires when more than 10 % of the sessions a tenant completed or failed in the
+last hour failed, for 2 minutes. Without finished sessions, for example after a
+restart, it reports OK.
 Add a contact point in Grafana (**Alerting > Contact points**) to receive it.
 
 ## Before production

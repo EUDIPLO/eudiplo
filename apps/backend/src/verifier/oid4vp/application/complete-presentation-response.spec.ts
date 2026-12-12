@@ -19,6 +19,7 @@ describe("CompletePresentationResponse", () => {
             tenantId: "tenant-1",
             sessionId: "session-1",
             requestId: "presentation-1",
+            createdAt: new Date("2026-09-26T23:59:00.000Z"),
             credentials: [{ id: "credential-1" }, { value: "credential-2" }],
             responseCode: "response-code",
             consumedAt,
@@ -28,6 +29,7 @@ describe("CompletePresentationResponse", () => {
                 id: "session-1",
                 tenantId: "tenant-1",
                 requestId: "presentation-1",
+                createdAt: new Date("2026-09-26T23:59:00.000Z"),
             },
             SessionStatus.Completed,
         );

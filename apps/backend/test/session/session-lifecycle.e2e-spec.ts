@@ -441,6 +441,8 @@ describe("session lifecycle module wiring", () => {
                     tenantId: "tenant-a",
                     status: "completed",
                     updatedAt: expect.any(Date),
+                    // Classification for telemetry; never sent to clients.
+                    sessionType: "issuance",
                 },
             ]);
             expect(await persistedAtEvent[0]).toMatchObject({
@@ -730,6 +732,54 @@ describe("session lifecycle module wiring", () => {
         } finally {
             emitter.off(eventPort.SESSION_STATUS_CHANGED, listener);
             await repository.delete([markedExpired, overdue]);
+        }
+    });
+
+    it("delivers creation and status changes to the session telemetry synchronously", async () => {
+        const { OtelSessionTelemetry } = await import(
+            "../../src/session/adapters/otel-session-telemetry.js"
+        );
+        const { CreateSession } = await import(
+            "../../src/session/application/create-session.js"
+        );
+        const telemetry = app.get(OtelSessionTelemetry);
+        const onCreated = vi.spyOn(telemetry, "onCreated");
+        const onStatusChanged = vi.spyOn(telemetry, "onStatusChanged");
+        try {
+            const created = await app.get(CreateSession).execute({
+                id: randomUUID(),
+                tenantId: "tenant-a",
+                credentialConfigurationIds: ["pid"],
+            });
+            // Synchronous listeners: called before execute resolves, while
+            // the request's span is still active.
+            expect(onCreated).toHaveBeenCalledExactlyOnceWith({
+                sessionId: created.id,
+                tenantId: "tenant-a",
+                sessionType: "issuance",
+                configId: "pid",
+            });
+            await app
+                .get(application.ChangeSessionState)
+                .executeFrom(
+                    created,
+                    [domain.SessionStatus.Active],
+                    domain.SessionStatus.Failed,
+                    { failureCode: "credential_failure" },
+                );
+            expect(onStatusChanged).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    sessionId: created.id,
+                    status: domain.SessionStatus.Failed,
+                    sessionType: "issuance",
+                    configId: "pid",
+                    failureCode: "credential_failure",
+                    createdAt: expect.any(Date),
+                }),
+            );
+        } finally {
+            onCreated.mockRestore();
+            onStatusChanged.mockRestore();
         }
     });
 

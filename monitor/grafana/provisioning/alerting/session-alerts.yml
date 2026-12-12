@@ -10,19 +10,19 @@ groups:
         title: High Session Error Rate
         condition: C
         data:
-          # Share of failed sessions among finished ones per tenant. Every
-          # replica reports the same database-derived `sessions` gauge, so
-          # each series is deduplicated with max before summing.
+          # Share of failed sessions among the sessions per tenant that
+          # finished in the last hour. Each replica counts the sessions it
+          # finished, so the counters are summed.
           - refId: A
             queryType: ''
             relativeTimeRange:
-              from: 300
+              from: 3600
               to: 0
             datasourceUid: prometheus
             model:
               expr: >-
-                sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status="failed"}))
-                / sum by (tenant_id) (max by (tenant_id, session_type, status) (sessions{status=~"completed|failed"}))
+                sum by (tenant_id) (increase(eudiplo_sessions_finished_total{status="failed"}[1h]))
+                / sum by (tenant_id) (increase(eudiplo_sessions_finished_total{status=~"completed|failed"}[1h]))
               instant: true
               interval: ''
               refId: A
@@ -58,7 +58,8 @@ groups:
               expression: B
               refId: C
               type: threshold
-        noDataState: NoData
+        # No series until a replica finished a session since it started.
+        noDataState: OK
         execErrState: Alerting
         for: 2m
         annotations:

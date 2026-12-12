@@ -44,6 +44,7 @@ export class ProcessVerifiedPresentation {
             tenantId: session.tenantId,
             sessionId: session.id,
             requestId: session.requestId,
+            createdAt: session.createdAt,
             credentials: input.credentials ?? [],
             trust: input.trust,
             responseCode: input.responseCode,
