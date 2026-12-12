@@ -29,13 +29,14 @@ import type {
     ClaimSources,
 } from "../schemas/claim-sources.schema.js";
 
+/** Prefix of the ETSI TS 119 478 verification result URIs. */
+const RESULT = "http://uri.etsi.org/19478/VerificationResult/"; // NOSONAR: identifier from ETSI TS 119 478, never fetched
+const MATCH_WITH_VARIATION = `${RESULT}MatchWithVariation`;
 /** ETSI TS 119 478 verification results that count as verified. */
 const VERIFIED_RESULTS: ReadonlySet<string> = new Set([
-    "http://uri.etsi.org/19478/VerificationResult/Match",
-    "http://uri.etsi.org/19478/VerificationResult/MatchWithVariation",
+    `${RESULT}Match`,
+    MATCH_WITH_VARIATION,
 ]);
-const MATCH_WITH_VARIATION =
-    "http://uri.etsi.org/19478/VerificationResult/MatchWithVariation";
 
 export interface ResolveClaimSourcesInput {
     session: SessionData;

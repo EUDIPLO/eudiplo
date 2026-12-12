@@ -6,12 +6,14 @@ import { z } from "zod";
  * fields are kept, so that the evidence digest covers the whole answer.
  */
 
+/** Prefix of the verification result URIs: an identifier, never fetched. */
+const RESULT = "http://uri.etsi.org/19478/VerificationResult/"; // NOSONAR: identifier from ETSI TS 119 478, never fetched
+
 const VerificationResult = {
-    Match: "http://uri.etsi.org/19478/VerificationResult/Match",
-    NoMatch: "http://uri.etsi.org/19478/VerificationResult/NoMatch",
-    MatchWithVariation:
-        "http://uri.etsi.org/19478/VerificationResult/MatchWithVariation",
-    Unknown: "http://uri.etsi.org/19478/VerificationResult/Unknown",
+    Match: `${RESULT}Match`,
+    NoMatch: `${RESULT}NoMatch`,
+    MatchWithVariation: `${RESULT}MatchWithVariation`,
+    Unknown: `${RESULT}Unknown`,
 } as const;
 
 const JsonObject = z.record(z.string(), z.unknown());
