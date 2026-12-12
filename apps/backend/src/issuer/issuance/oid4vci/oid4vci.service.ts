@@ -42,8 +42,8 @@ import { MissingIssuancePolicy } from "../../configuration/credentials/applicati
 import { CredentialsService } from "../../configuration/credentials/credentials.service.js";
 import { CredentialClaimsResolutionError } from "../../configuration/credentials/domain/credential-claims.js";
 import { InvalidCredentialClaims } from "../../configuration/credentials/domain/credential-claims-validation.js";
-import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialConfigurationDisabled } from "../../configuration/credentials/domain/credential-configuration.js";
+import { CredentialSigningFailed } from "../../configuration/credentials/domain/credential-signing-failed.js";
 import { CredentialLifetimeExhausted } from "../../configuration/credentials/domain/maintenance-period.js";
 import { CredentialOutlivesSigningCertificate } from "../../configuration/credentials/domain/signing-certificate-coverage.js";
 import {
@@ -253,7 +253,8 @@ export class Oid4vciService {
             // person than the presented one. Messages name claim paths only.
             if (
                 (error instanceof CredentialClaimsResolutionError &&
-                    error.code === "claims_missing") ||
+                    (error.code === "claims_missing" ||
+                        error.code === "claims_unavailable")) ||
                 error instanceof SubjectBindingSessionMismatch ||
                 error instanceof SubjectBindingRejected
             )

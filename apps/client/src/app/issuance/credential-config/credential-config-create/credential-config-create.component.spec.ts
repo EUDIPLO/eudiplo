@@ -59,6 +59,53 @@ describe('CredentialConfigCreateComponent', () => {
     }
   });
 
+  it('adds an authentic source sign-in step that needs the ID of the authentic source', () => {
+    component.addIaeAction('authentic_source_authorization');
+    const step = component.iaeActions.at(0);
+    expect(component.iaeActionTypeLabel(step.get('type')!.value)).toBe('Authentic Source Sign-in');
+    expect(step.valid).toBe(false);
+    step.get('authenticSourceId')!.setValue('civil-registry');
+    expect(step.valid).toBe(true);
+    expect(step.getRawValue()).toEqual({
+      type: 'authentic_source_authorization',
+      label: '',
+      authenticSourceId: 'civil-registry',
+      description: '',
+    });
+    expect((component as any).buildConfigurationPayload().iaeActions).toEqual([
+      {
+        type: 'authentic_source_authorization',
+        label: undefined,
+        authenticSourceId: 'civil-registry',
+        description: undefined,
+      },
+    ]);
+
+    step.get('label')!.setValue('Registry');
+    component.onIaeActionTypeChange(0, 'redirect_to_web');
+    expect(component.iaeActions.at(0).get('type')!.value).toBe('redirect_to_web');
+    expect(component.iaeActions.at(0).get('label')!.value).toBe('Registry');
+  });
+
+  it('warns when no step presents a credential for an authentic source sign-in', () => {
+    component.addIaeAction('authentic_source_authorization');
+    component.addIaeAction('redirect_to_web');
+    expect(component.presentationMissingFor(0)).toBe(true);
+    expect(component.presentationMissingFor(1)).toBe(false);
+
+    // The holder binding runs at the credential request, so a presentation
+    // after the sign-in counts as well.
+    component.addIaeAction('openid4vp_presentation');
+    expect(component.presentationMissingFor(0)).toBe(false);
+
+    component.removeIaeAction(2);
+    expect(component.presentationMissingFor(0)).toBe(true);
+
+    // A second sign-in step does not repeat the warning.
+    component.addIaeAction('authentic_source_authorization');
+    expect(component.presentationMissingFor(2)).toBe(false);
+  });
+
   it('counts a dragged step and a chosen lifetime or document type preset as unsaved changes', () => {
     component.addIaeAction();
     component.addIaeAction('redirect_to_web');
@@ -246,6 +293,29 @@ describe('CredentialConfigCreateComponent', () => {
       statusManagement: false,
       activeCredentials: { enabled: false },
     });
+  });
+
+  it('keeps the claim source rules of a loaded configuration in the payload', () => {
+    const claimSources = {
+      claims: [{ path: ['address'], sources: [{ type: 'attributeProvider', id: 'cases' }] }],
+    };
+    (component as any).patchFormFromConfig({
+      id: 'residence',
+      description: 'Residence',
+      vct: 'urn:residence',
+      config: { format: 'dc+sd-jwt', display: [{ name: 'Residence', locale: 'en' }] },
+      fields: [],
+      claimSources,
+    });
+    expect((component as any).buildConfigurationPayload().claimSources).toEqual(claimSources);
+    expect(component.claimSourceRuleCount).toBe(1);
+  });
+
+  it('knows which authentic sources the issuance configuration defines', () => {
+    component.authenticSources = [{ id: 'registry', issuer: 'https://as.example' } as any];
+    expect(component.hasAuthenticSource('registry')).toBe(true);
+    expect(component.hasAuthenticSource('other')).toBe(false);
+    expect(component.claimSourceRuleCount).toBe(0);
   });
 
   it('loads Single Active Credential without status management as a valid combination', () => {

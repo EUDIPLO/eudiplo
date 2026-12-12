@@ -34,7 +34,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/config" \
   -d @issuance.json
 ```
 
-`POST /api/issuer/config` creates the configuration or updates it field by field: each top-level field you send replaces the stored value as a whole (an `authorizationServers` array replaces all servers), fields you leave out keep their stored value, and `null` clears the settings that accept it (`federation`, `registrationCertificate`, `txCodeMaxAttempts`, `offerLifetimeSeconds`, `signedMetadata`). `GET /api/issuer/config` returns it; if none exists, a caller with `issuance:manage` creates a default one (a single built-in authorization server), and a caller that only reads gets the default without storing it. To manage it as a file, see [Configuration as code](../operate/configuration-as-code.md).
+`POST /api/issuer/config` creates the configuration or updates it field by field: each top-level field you send replaces the stored value as a whole (an `authorizationServers` array replaces all servers), fields you leave out keep their stored value, and `null` clears the settings that accept it (`federation`, `registrationCertificate`, `txCodeMaxAttempts`, `offerLifetimeSeconds`, `signedMetadata`, `authenticSources`). `GET /api/issuer/config` returns it; if none exists, a caller with `issuance:manage` creates a default one (a single built-in authorization server), and a caller that only reads gets the default without storing it. To manage it as a file, see [Configuration as code](../operate/configuration-as-code.md).
 
 **Check:** `GET /.well-known/openid-credential-issuer/issuers/{tenant}` shows your `display`, the `authorization_servers` and the endpoints. Until the configuration exists, the well-known metadata and JWKS endpoints of the tenant answer `404`, as for a tenant that only verifies.
 
@@ -56,6 +56,7 @@ curl -X POST "$EUDIPLO_URL/api/issuer/config" \
 | `federation` | none | See [OpenID Federation](../trust/federation.md). |
 | `registrationCertificate` | none | Publish a registration certificate in `issuer_info`. See [Registration certificates](../trust/registration-certificates.md). |
 | `signedMetadata` | unset (signed with the default access key chain) | Signed issuer metadata for wallets that ask for a JWT (11.0). `enabled: false` turns signing off, `keyChainId` names another access key chain, `lifetimeSeconds` sets `exp` (`60` to `31536000`, default `86400`). See [Signed metadata](#signed-metadata). |
+| `authenticSources` | none | ETSI TS 119 478 authentic sources that [claim source rules](authentic-sources.md) and the authentic source authorization step name: authorization server, Verify and Retrieve endpoints, client ID and the key chain that signs the client assertions, holder binding and attribute identifiers (format v9). See [Add an authentic source](authentic-sources.md#2-add-an-authentic-source). |
 
 ### Signed metadata
 

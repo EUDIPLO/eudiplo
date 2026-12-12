@@ -54,12 +54,12 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 8,
+        version: 9,
     },
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 10,
+        version: 11,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -192,6 +192,18 @@ function holdsSecretRef(value: unknown): boolean {
     );
 }
 
+/** Whether `iaeActions` holds an `authentic_source_authorization` step. */
+function hasAuthenticSourceStep(spec: Record<string, unknown>): boolean {
+    return (
+        Array.isArray(spec.iaeActions) &&
+        spec.iaeActions.some(
+            (action) =>
+                object(action) &&
+                action.type === "authentic_source_authorization",
+        )
+    );
+}
+
 /** Whether the API key of a webhook endpoint or attribute provider names a secret. */
 function namesSecret(spec: Record<string, unknown>): boolean {
     const value = (spec.auth as { config?: { value?: unknown } } | undefined)
@@ -232,7 +244,9 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * added, `policyId`, which CredentialConfig v6 added, `subjectBinding`,
  * which CredentialConfig v7 added, `approval`, which CredentialConfig v8
  * added, the claim field format `byte`, which CredentialConfig v9 added, or
- * `disabled`, which CredentialConfig v10 added, and a trust list with an entity whose
+ * `disabled`, which CredentialConfig v10 added, or `claimSources` or an
+ * `authentic_source_authorization` step in `iaeActions`, which
+ * CredentialConfig v11 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -241,7 +255,8 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * then stops at the v2 -> v3 step, which asks for the scheme. A file that
  * names a secret of the tenant (`{ "secretRef": … }`) gets the first version
  * that allows it: WebhookEndpoint v3 and AttributeProvider v2 for the API
- * key, IssuanceConfig v8 for an upstream client secret, ClientConfig v4 for
+ * key, IssuanceConfig v8 for an upstream client secret (v9 with
+ * `authenticSources`), ClientConfig v4 for
  * a client secret (TenantConfig v6, which added `statusListPublication`,
  * allows it for the publication key).
  */
@@ -262,7 +277,10 @@ export function bareFileVersion(
         return "events" in spec ? 2 : 1;
     }
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
-    if (kind === "IssuanceConfig") return namesUpstreamSecret(spec) ? 8 : 1;
+    if (kind === "IssuanceConfig") {
+        if ("authenticSources" in spec) return 9;
+        return namesUpstreamSecret(spec) ? 8 : 1;
+    }
     if (kind === "Client") return holdsSecretRef(spec.secret) ? 4 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
@@ -270,6 +288,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if ("claimSources" in spec || hasAuthenticSourceStep(spec)) return 11;
         if ("disabled" in spec) return 10;
         if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
         if ("approval" in spec) return 8;
@@ -1174,6 +1193,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         migrate: (spec) => ({ spec }),
     },
     {
+        id: "issuance-config-v9-authentic-sources",
+        kind: "IssuanceConfig",
+        from: 8,
+        to: 9,
+        // v9 only adds the optional `authenticSources` (ETSI TS 119 478
+        // authentic source interface providers): a v8 spec is a valid v9
+        // spec without authentic sources.
+        migrate: (spec) => ({ spec }),
+    },
+    {
         id: "client-v2-read-and-status-roles",
         kind: "Client",
         from: 1,
@@ -1455,6 +1484,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         to: 10,
         // v10 only adds the optional `disabled` flag: a v9 spec is a valid v10
         // spec of an enabled configuration, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v11-claim-sources",
+        kind: "CredentialConfig",
+        from: 10,
+        to: 11,
+        // v11 only adds the optional `claimSources` (per-claim source rules)
+        // and the `authentic_source_authorization` interactive authorization
+        // step: a v10 spec is a valid v11 spec whose claims come from the
+        // attribute provider or the offer, as before.
         migrate: (spec) => ({ spec }),
     },
     {

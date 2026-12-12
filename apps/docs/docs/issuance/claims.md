@@ -3,7 +3,7 @@ title: Claim sources
 sidebar_label: Claims
 ---
 
-Decide where the claim values of a credential come from. EUDIPLO picks exactly one source per credential, validates the result against the credential configuration and only then signs.
+Decide where the claim values of a credential come from. EUDIPLO picks one source per credential, or, with [claim source rules](authentic-sources.md), one source per claim. It validates the result against the credential configuration and only then signs.
 
 ## Sources and priority
 
@@ -12,10 +12,13 @@ For each credential configuration in an offer, EUDIPLO uses the first source tha
 | Priority | Source | Where it is set |
 | --- | --- | --- |
 | 1 | **Offer claims** (`credentialClaims`): `inline` values, an `attributeProvider` reference or a one-off `webhook` | [Offer request](credential-offers.md#choose-the-claim-source) |
-| 2 | **Configuration attribute provider** | `attributeProviderId` of the [credential configuration](credential-configuration.md) |
-| 3 | **Static defaults** | `defaultValue` of each entry in `fields[]` |
+| 2 | **Claim source rules**: per claim, the permitted attribute providers and authentic sources | `claimSources` of the credential configuration ([Claim sources and authentic sources](authentic-sources.md)) |
+| 3 | **Configuration attribute provider** | `attributeProviderId` of the [credential configuration](credential-configuration.md) |
+| 4 | **Static defaults** | `defaultValue` of each entry in `fields[]` |
 
-Sources are not merged. If an offer passes inline claims, the configuration's attribute provider is not called and the static defaults are ignored; if an attribute provider answers, its claims replace all defaults. An attribute provider or webhook that answers without claims for the configuration fails the credential request ([errors](../reference/attribute-provider-api.md#errors)); EUDIPLO does not fall back to the static defaults. Return every claim from the source you use, including fixed values such as the issuing country.
+A configuration has either `claimSources` or `attributeProviderId`, not both. With claim source rules, each claim with a rule comes from the first permitted source that supplies it, and claims without a rule keep their `defaultValue`; what happens when no source supplies a claim is described in [Claim sources and authentic sources](authentic-sources.md#1-name-the-sources-of-each-claim).
+
+Without claim source rules, sources are not merged. If an offer passes inline claims, the configuration's attribute provider is not called and the static defaults are ignored; if an attribute provider answers, its claims replace all defaults. An attribute provider or webhook that answers without claims for the configuration fails the credential request ([errors](../reference/attribute-provider-api.md#errors)); EUDIPLO does not fall back to the static defaults. Return every claim from the source you use, including fixed values such as the issuing country.
 
 An attribute provider or webhook may also answer that the credential is not ready yet; see [Deferred issuance](deferred-issuance.md).
 
@@ -27,7 +30,7 @@ An attribute provider or webhook may also answer that the credential is not read
 
 ## External authorization servers need a dynamic source
 
-When the wallet's access token comes from an [external authorization server](authorization-servers.md#external), static defaults are not accepted: the claims must come from the offer (`credentialClaims`) or from the configuration's attribute provider. Otherwise the credential request fails. In all other flows, credentials without a dynamic source get the static defaults.
+When the wallet's access token comes from an [external authorization server](authorization-servers.md#external), static defaults are not accepted: the claims must come from the offer (`credentialClaims`), from claim source rules (`claimSources`) or from the configuration's attribute provider. Otherwise the credential request fails. With claim source rules, claims without a rule still get their static default. In all other flows, credentials without a dynamic source get the static defaults.
 
 ## Identity passed to attribute providers
 

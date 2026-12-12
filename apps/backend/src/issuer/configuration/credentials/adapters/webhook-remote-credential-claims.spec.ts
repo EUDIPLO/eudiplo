@@ -26,6 +26,7 @@ describe("WebhookRemoteCredentialClaims", () => {
         await expect(adapter.fetchClaims(request)).resolves.toEqual({
             deferred: false,
             remote: true,
+            raw: expect.anything(),
             claims: { name: "Alice" },
         });
         expect(sendClaimsWebhook).toHaveBeenCalledWith(request);
@@ -43,6 +44,7 @@ describe("WebhookRemoteCredentialClaims", () => {
                 deferred: true,
                 interval: interval ?? 5,
                 remote: true,
+                raw: expect.anything(),
             });
         },
     );
@@ -55,6 +57,7 @@ describe("WebhookRemoteCredentialClaims", () => {
         await expect(adapter.fetchClaims(request)).resolves.toEqual({
             deferred: false,
             remote: true,
+            raw: expect.anything(),
             claims: undefined,
         });
         const error = new Error("delivery failed");
@@ -72,6 +75,7 @@ describe("WebhookRemoteCredentialClaims", () => {
         await expect(adapter.fetchClaims(request)).resolves.toEqual({
             deferred: false,
             remote: true,
+            raw: expect.anything(),
             session: "session-1",
             claims: { name: "Alice" },
         });
@@ -91,7 +95,36 @@ describe("WebhookRemoteCredentialClaims", () => {
         ).resolves.toEqual({
             deferred: false,
             remote: true,
+            raw: expect.anything(),
             claims: { name: "Alice" },
         });
     });
+
+    it("reads retrieved_at as the retrieval time", async () => {
+        const adapter = new WebhookRemoteCredentialClaims({
+            sendClaimsWebhook: vi.fn().mockResolvedValue({
+                retrieved_at: "2026-12-01T10:00:00Z",
+                pid: { name: "Alice" },
+            }),
+        });
+        const result = await adapter.fetchClaims(request);
+        expect(result.retrievedAt?.toISOString()).toBe(
+            "2026-12-01T10:00:00.000Z",
+        );
+        expect(result.invalidRetrievedAt).toBeUndefined();
+    });
+
+    it.each(["yesterday", "2026-12-01", 1733040000, "2026-02-30T10:00:00Z"])(
+        "reports retrieved_at %s as invalid",
+        async (retrieved_at) => {
+            const adapter = new WebhookRemoteCredentialClaims({
+                sendClaimsWebhook: vi
+                    .fn()
+                    .mockResolvedValue({ retrieved_at, pid: {} }),
+            });
+            const result = await adapter.fetchClaims(request);
+            expect(result.retrievedAt).toBeUndefined();
+            expect(result.invalidRetrievedAt).toBe(true);
+        },
+    );
 });

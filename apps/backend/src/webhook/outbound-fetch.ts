@@ -279,8 +279,26 @@ function withoutHeaders(
     );
 }
 
+/**
+ * Response headers callers read: the media type, and the DPoP nonce and
+ * authentication challenge of a DPoP-protected server (RFC 9449 clauses 8
+ * and 9).
+ */
+const KEPT_RESPONSE_HEADERS = [
+    "content-type",
+    "dpop-nonce",
+    "www-authenticate",
+];
+
 function toFetchResponse(response: AxiosResponse<ArrayBuffer>): Response {
-    const contentType = response.headers["content-type"];
+    const headers: Record<string, string> = {};
+    for (const name of KEPT_RESPONSE_HEADERS) {
+        const value = response.headers[name];
+        if (value !== undefined && value !== null)
+            headers[name] = Array.isArray(value)
+                ? value.join(", ")
+                : String(value);
+    }
     return new Response(
         NULL_BODY_STATUSES.has(response.status)
             ? null
@@ -288,9 +306,7 @@ function toFetchResponse(response: AxiosResponse<ArrayBuffer>): Response {
         {
             status: response.status,
             statusText: response.statusText,
-            headers: contentType
-                ? { "content-type": String(contentType) }
-                : undefined,
+            headers,
         },
     );
 }

@@ -51,10 +51,13 @@ import {
   keyChainControllerGetAll,
   KeyChainResponseDto,
   PresentationConfig,
+  IaeActionAuthenticSourceAuthorization,
   IaeActionOpenid4VpPresentation,
   IaeActionRedirectToWeb,
   attributeProviderControllerGetAll,
   webhookEndpointControllerGetAll,
+  issuanceConfigControllerGetIssuanceConfigurations,
+  AuthenticSourceDto,
   AttributeProviderEntity,
   WebhookEndpointEntity,
   type ClaimFieldFormat,
@@ -111,7 +114,8 @@ type CredentialConfigSource =
   | 'presentationConfigs'
   | 'attributeProviders'
   | 'webhookEndpoints'
-  | 'issuancePolicies';
+  | 'issuancePolicies'
+  | 'authenticSources';
 
 @Component({
   selector: 'app-credential-config-create',
@@ -185,6 +189,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     attributeProviders: 'loading',
     webhookEndpoints: 'loading',
     issuancePolicies: 'loading',
+    authenticSources: 'loading',
   };
   public submitAttempted = false;
   guidedMode = true;
@@ -288,6 +293,8 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   attributeProviders: AttributeProviderEntity[] = [];
   webhookEndpoints: WebhookEndpointEntity[] = [];
   issuancePolicies: IssuancePolicy[] = [];
+  /** Authentic sources of the tenant's issuance configuration, offered by the authorization step. */
+  authenticSources: AuthenticSourceDto[] = [];
 
   /**
    * The policies to choose from; the stored one stays an option while the list misses it. A
@@ -364,6 +371,16 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   };
   vctSchema = vctSchema;
   embeddedDisclosurePolicySchema = embeddedDisclosurePolicySchema;
+  /**
+   * Claim source rules of the loaded configuration. The form has no editor
+   * for them, so they are kept as loaded (JSON View, copy) and sent back.
+   */
+  private loadedClaimSources: CredentialConfigCreate['claimSources'];
+
+  /** Number of claim source rules of the loaded configuration; the form does not edit them. */
+  get claimSourceRuleCount(): number {
+    return this.loadedClaimSources?.claims?.length ?? 0;
+  }
 
   readonly languageOptionsWith = languageOptionsWith;
 
@@ -548,7 +565,32 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
       loadSource(this.loadState, 'issuancePolicies', 'issuance policies', async () => {
         this.issuancePolicies = await this.issuancePolicyService.getAll();
       }),
+    authenticSources: () =>
+      loadSource(this.loadState, 'authenticSources', 'authentic sources', async () => {
+        const response = await issuanceConfigControllerGetIssuanceConfigurations({});
+        this.authenticSources = response.data?.authenticSources ?? [];
+      }),
   };
+
+  /** Whether the issuance configuration defines an authentic source with this ID. */
+  hasAuthenticSource(id: string): boolean {
+    return this.authenticSources.some((source) => source.id === id);
+  }
+
+  /**
+   * Whether the step at `index` is the first sign-in at an authentic source while no step
+   * presents a credential: its holder binding then has nothing to compare the
+   * person with when the wallet requests the credential, and refuses the
+   * request (or holds it for review when the binding defers).
+   */
+  presentationMissingFor(index: number): boolean {
+    const actions = this.iaeActions.controls;
+    const type = (action: AbstractControl) => action.get('type')?.value;
+    // One warning is enough: it shows under the first sign-in step only.
+    const first = actions.findIndex((action) => type(action) === 'authentic_source_authorization');
+    if (index !== first) return false;
+    return !actions.some((action) => type(action) === 'openid4vp_presentation');
+  }
 
   /** Loads the options of one select again, keeping what the user entered. */
   async retrySource(source: CredentialConfigSource): Promise<void> {
@@ -899,6 +941,7 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
    */
   private patchFormFromConfig(config: CredentialConfigCreate): void {
     const normalizedConfig = config;
+    this.loadedClaimSources = normalizedConfig.claimSources;
 
     // Determine VCT mode based on the type of vct value
     if (normalizedConfig.vct) {
@@ -1414,10 +1457,22 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   iaeActionTypes = [
     { value: 'openid4vp_presentation', label: 'OID4VP Presentation', icon: 'verified_user' },
     { value: 'redirect_to_web', label: 'Redirect to Web', icon: 'open_in_browser' },
+    {
+      value: 'authentic_source_authorization',
+      label: 'Authentic Source Sign-in',
+      icon: 'account_balance',
+    },
   ];
 
+  iaeActionTypeLabel(type: string): string {
+    return this.iaeActionTypes.find((t) => t.value === type)?.label ?? type;
+  }
+
   createIaeActionGroup(
-    action?: IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb
+    action?:
+      | IaeActionOpenid4VpPresentation
+      | IaeActionRedirectToWeb
+      | IaeActionAuthenticSourceAuthorization
   ): FormGroup {
     if (action?.type === 'redirect_to_web') {
       return new FormGroup({
@@ -1425,6 +1480,14 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
         label: new FormControl(action.label || ''),
         url: new FormControl(action.url || '', [Validators.required]),
         callbackUrl: new FormControl(action.callbackUrl || ''),
+        description: new FormControl(action.description || ''),
+      });
+    }
+    if (action?.type === 'authentic_source_authorization') {
+      return new FormGroup({
+        type: new FormControl('authentic_source_authorization', [Validators.required]),
+        label: new FormControl(action.label || ''),
+        authenticSourceId: new FormControl(action.authenticSourceId || '', [Validators.required]),
         description: new FormControl(action.description || ''),
       });
     }
@@ -1439,18 +1502,31 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     });
   }
 
+  /** An empty action of the type, keeping the label. */
+  private emptyIaeAction(
+    type: string,
+    label = ''
+  ):
+    | IaeActionOpenid4VpPresentation
+    | IaeActionRedirectToWeb
+    | IaeActionAuthenticSourceAuthorization {
+    if (type === 'redirect_to_web') return { type: 'redirect_to_web', url: '', label };
+    if (type === 'authentic_source_authorization')
+      return { type: 'authentic_source_authorization', authenticSourceId: '', label };
+    return { type: 'openid4vp_presentation', presentationConfigId: '', label };
+  }
+
   get iaeActions(): FormArray {
     return this.form.get('iaeActions') as FormArray;
   }
 
   addIaeAction(
-    type: 'openid4vp_presentation' | 'redirect_to_web' = 'openid4vp_presentation'
+    type:
+      | 'openid4vp_presentation'
+      | 'redirect_to_web'
+      | 'authentic_source_authorization' = 'openid4vp_presentation'
   ): void {
-    const action =
-      type === 'redirect_to_web'
-        ? { type: 'redirect_to_web' as const, url: '', label: '' }
-        : { type: 'openid4vp_presentation' as const, presentationConfigId: '', label: '' };
-    this.iaeActions.push(this.createIaeActionGroup(action));
+    this.iaeActions.push(this.createIaeActionGroup(this.emptyIaeAction(type)));
   }
 
   removeIaeAction(index: number): void {
@@ -1490,15 +1566,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     const currentLabel = currentAction.get('label')?.value || '';
 
     this.iaeActions.removeAt(index);
-    const newAction =
-      newType === 'redirect_to_web'
-        ? { type: 'redirect_to_web' as const, url: '', label: currentLabel }
-        : {
-            type: 'openid4vp_presentation' as const,
-            presentationConfigId: '',
-            label: currentLabel,
-          };
-    this.iaeActions.insert(index, this.createIaeActionGroup(newAction));
+    this.iaeActions.insert(
+      index,
+      this.createIaeActionGroup(this.emptyIaeAction(newType, currentLabel))
+    );
     // A row button changes the form without marking it dirty.
     this.iaeActions.markAsDirty();
   }
@@ -1678,6 +1749,14 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
             description: action.description || undefined,
           };
         }
+        if (action.type === 'authentic_source_authorization') {
+          return {
+            type: action.type,
+            label: action.label || undefined,
+            authenticSourceId: action.authenticSourceId?.trim(),
+            description: action.description || undefined,
+          };
+        }
         return {
           type: action.type,
           label: action.label || undefined,
@@ -1707,6 +1786,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     delete formValue.activeCredentialsEnabled;
     delete formValue.approvalRequired;
     delete formValue.approvalFourEyes;
+
+    if (this.loadedClaimSources !== undefined) {
+      formValue.claimSources = this.loadedClaimSources;
+    }
 
     return formValue;
   }

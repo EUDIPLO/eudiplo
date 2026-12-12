@@ -76,11 +76,12 @@ Answer `200` with the claims under the requested credential configuration ID:
 }
 ```
 
-The claims replace the static defaults of the configuration completely and are validated against its `fields` before signing; see [Claims](../issuance/claims.md#validation).
+The claims replace the static defaults of the configuration completely and are validated against its `fields` before signing; see [Claims](../issuance/claims.md#validation). When the configuration has [claim source rules](../issuance/authentic-sources.md), only the claims its rules permit this provider for are taken, over the defaults.
 
 | Field | Description |
 | --- | --- |
 | `session` | The `session` of the request. Optional; when present it must equal the request's session, else the credential request fails. Required when the credential configuration has a [`subjectBinding`](../issuance/attribute-provider.md#check-that-the-claims-belong-to-the-presented-person) rule. A claims object under a credential configuration named `session` is read as claims, not as this field. |
+| `retrieved_at` | Optional. When your source retrieved the data, as an RFC 3339 date-time such as `2026-12-01T10:00:00Z`. Read by the `maxAgeSeconds` of [claim source rules](../issuance/authentic-sources.md#how-old-a-value-is); without it, the data counts as retrieved when the answer arrived, and a value that is not an RFC 3339 date-time, or one more than 60 seconds in the future, makes the answer too old for such a rule. A credential configuration named `retrieved_at` cannot be answered. |
 | `<credential_configuration_id>` | The claims of the credential. |
 
 With `subjectBinding`, the claims are compared with the presented credential before signing; depending on the outcome the credential is issued, deferred or refused.
@@ -107,5 +108,6 @@ EUDIPLO answers the wallet with a `transaction_id`. Your endpoint does not recei
 - A `200` answer without a claims object under the requested credential configuration ID, and without `deferred: true`, fails the credential request with `credential_request_denied`. EUDIPLO does not fall back to the static defaults.
 - A `200` answer whose `session` names another session, or an answer with claims but without `session` when the configuration has a `subjectBinding` rule, fails the credential request with `credential_request_denied`.
 - A `subjectBinding` outcome whose action is `reject` fails the credential request with `credential_request_denied` and the description `Subject binding mismatch` or `Subject binding incomplete`; the session and the event register name the differing claim paths.
+- When the provider is a source of [claim source rules](../issuance/authentic-sources.md) (`claimSources`), the items above about a failed call and a missing claims object do not apply. A non-`2xx` status, a network error, a deferred answer or an answer without a value for a claim counts as no value from this provider: EUDIPLO tries the claim's next permitted source, then applies the rule's `onMissing` ([how claim source rules resolve](../issuance/authentic-sources.md#1-name-the-sources-of-each-claim)). An answer whose `session` names another session, and a `subjectBinding` rejection, still fail the request.
 - EUDIPLO does not retry. The wallet's credential request waits for your answer, so answer quickly or defer; a request ends after 60 seconds or an answer above 5 MiB ([delivery limits](webhooks.md#redirect-and-limits)).
 - The provider URL must pass the outbound URL policy: HTTPS and public addresses only, unless `OUTBOUND_URL_ALLOW_HTTP` or `OUTBOUND_URL_ALLOW_PRIVATE_NETWORK` is set (both `false` by default since 9.0). See [Webhooks](webhooks.md).

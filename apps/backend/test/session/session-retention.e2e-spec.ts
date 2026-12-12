@@ -4,6 +4,7 @@ import { App } from "supertest/types";
 import { DataSource } from "typeorm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Role } from "../../src/auth/roles/role.enum.js";
+import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
 import { StatusListService } from "../../src/issuer/status-list/status-list.service.js";
 import { CleanupSessions } from "../../src/session/application/cleanup-sessions.js";
 import { Session } from "../../src/session/entities/session.entity.js";
@@ -69,6 +70,42 @@ describe("Session retention: issuance records and legal holds", () => {
 
     afterAll(async () => {
         await app?.close();
+    });
+
+    test("removes authentic source authorizations with the claims of their session", async () => {
+        const authorizations = app
+            .get(DataSource)
+            .getRepository(AuthenticSourceAuthorizationEntity);
+        const authorize = (sessionId: string) =>
+            authorizations.save(
+                authorizations.create({
+                    tenantId: "root",
+                    sessionId,
+                    sourceId: "registry",
+                    authSession: `auth-${sessionId}`,
+                    stateHash: `state-${sessionId}`,
+                    browserHash: "browser",
+                    status: "authorized",
+                    request: { codeVerifier: "v", nonce: "n" },
+                    token: null,
+                    expiresAt: new Date(Date.now() + 3600 * 1000),
+                } as never),
+            );
+        const old = await offer("authentic-source-old");
+        const recent = await offer("authentic-source-recent");
+        // A kept issuance record: the session stays, only its claims go, so
+        // no cascade on delete removes the row.
+        await app
+            .get(StatusListService)
+            .createEntry({ tenantId: "root", id: old } as never, STATUS_CONFIG);
+        await authorize(old);
+        await authorize(recent);
+
+        await ageAndCleanUp(old);
+
+        expect(await stored(old)).not.toBeNull();
+        const left = await authorizations.findBy({ tenantId: "root" });
+        expect(left.map((row) => row.sessionId)).toEqual([recent]);
     });
 
     test("keeps an issuance session with status entries: no delete, anonymized after the TTL, still revocable", async () => {

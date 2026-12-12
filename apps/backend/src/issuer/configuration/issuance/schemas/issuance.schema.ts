@@ -7,6 +7,7 @@ import {
     federationEntityIdProblem,
 } from "../domain/own-federation-entity.js";
 import { REMOVED_CHAINED_VP_MESSAGE } from "../domain/removed-authorization-servers.js";
+import { AuthenticSourcesSchema } from "./authentic-source.schema.js";
 
 const ChainedAsTokenConfigSchema = z
     .object({
@@ -602,6 +603,7 @@ export const IssuanceConfigSchema = z
             .describe(
                 "Optional settings for signed Credential Issuer metadata. Null or unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.",
             ),
+        authenticSources: AuthenticSourcesSchema.nullable().optional(),
     })
     .describe("Issuer issuance configuration.")
     .strict();

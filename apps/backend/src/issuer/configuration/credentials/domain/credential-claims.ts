@@ -24,12 +24,27 @@ export interface CredentialClaimsResult {
     heldForReview?: boolean;
 }
 
+/** The answer of a remote source with what its evidence needs. */
+export interface RemoteCredentialClaimsResult extends CredentialClaimsResult {
+    /** The answer as received, for its digest in the event register. */
+    raw?: unknown;
+    /**
+     * When the source retrieved the data (`retrieved_at` of the answer);
+     * undefined when it gave none or an invalid one.
+     */
+    retrievedAt?: Date;
+    /** The answer carried a `retrieved_at` that is not an RFC 3339 time. */
+    invalidRetrievedAt?: boolean;
+}
+
 export type CredentialClaimsResolutionErrorCode =
     | "credential_configuration_not_found"
     | "attribute_provider_not_found"
     | "provider_required"
     /** A dynamic source answered without claims for the configuration. */
-    | "claims_missing";
+    | "claims_missing"
+    /** Claim source rules found no usable value for a required claim. */
+    | "claims_unavailable";
 
 export class CredentialClaimsResolutionError extends Error {
     constructor(

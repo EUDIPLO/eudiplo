@@ -542,7 +542,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 9));
         expect(result.spec).toEqual(valid);
     });
 
@@ -669,7 +669,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 11));
         expect(result.spec).toEqual(
             spec({ pattern: "^\\d{4}$", items: { type: "string" } }),
         );
@@ -706,7 +706,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 11));
         expect(result.spec).toEqual(display({ background_color: "#12107C" }));
     });
 
@@ -736,7 +736,7 @@ describe("config upgrade", () => {
         );
         const upgraded = `${source}.upgraded.json`;
         const result = JSON.parse(await readFile(upgraded, "utf8"));
-        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(result.$schema).toBe(schemaUrl("CredentialConfig", 11));
         expect(result.spec).toEqual(spec({ type: "string", format: "byte" }));
         expect(
             await runCli(["config", "upgrade", upgraded, "--check"], context),
@@ -987,7 +987,7 @@ describe("config upgrade", () => {
             );
         const issuance = await read("issuance", "issuance.json");
         expect(issuance.$schema).toBe(
-            "https://eudiplo.dev/schemas/v8/IssuanceConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v9/IssuanceConfigFile.schema.json",
         );
         expect(issuance.spec).toEqual(bareIssuance);
         const providerV2 =
@@ -1043,7 +1043,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 11));
         expect(upgraded.spec).toEqual(bare);
     });
     it("wraps a bare credential configuration with disabled as v10", async () => {
@@ -1083,7 +1083,7 @@ describe("config upgrade", () => {
                 "utf8",
             ),
         );
-        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 10));
+        expect(upgraded.$schema).toBe(schemaUrl("CredentialConfig", 11));
         expect(upgraded.spec).toEqual(bare);
     });
     it("keeps a bare kms.json, which the backend writes and reads, and --check passes", async () => {
@@ -1453,7 +1453,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(join(cwd, "issuance.json.upgraded.json"), "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 9));
         expect(result.spec.registrationCertificate).toEqual({ enabled: true });
         expect(output.stderr).toContain(
             "warning ISSUER_REGISTRATION_CERTIFICATE_NOT_GENERATED",
@@ -1759,7 +1759,7 @@ describe("config upgrade", () => {
         const result = JSON.parse(
             await readFile(`${source}.upgraded.json`, "utf8"),
         );
-        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 8));
+        expect(result.$schema).toBe(schemaUrl("IssuanceConfig", 9));
         expect(result.spec).toEqual({ authorizationServers });
     });
     it("reads a bare authorization server key chain export as KeyChain v4", async () => {

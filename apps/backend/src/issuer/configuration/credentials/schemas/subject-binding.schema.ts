@@ -43,7 +43,7 @@ const SubjectBindingFieldSchema = z
     .strict()
     .describe("One pair of claims that must hold the same value.");
 
-const SubjectBindingActionSchema = z.enum(SUBJECT_BINDING_ACTIONS);
+export const SubjectBindingActionSchema = z.enum(SUBJECT_BINDING_ACTIONS);
 
 export const SubjectBindingSchema = z
     .object({

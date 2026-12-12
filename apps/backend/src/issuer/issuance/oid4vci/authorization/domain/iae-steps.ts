@@ -14,6 +14,7 @@ interface IaeStep {
     type: string;
     presentationConfigId?: string;
     url?: string;
+    authenticSourceId?: string;
 }
 
 /**
@@ -26,14 +27,16 @@ function stepKey(step: IaeStep): string {
         step.type,
         step.presentationConfigId ?? null,
         step.url ?? null,
+        step.authenticSourceId ?? null,
     ]);
 }
 
 /**
  * The steps of several credential configurations: their `iaeActions`
  * concatenated in configuration order. A step that asks for the same
- * presentation configuration, or the same web page, as an earlier one is
- * dropped; the first occurrence (and its label) is kept.
+ * presentation configuration, the same web page or the same authentic
+ * source as an earlier one is dropped; the first occurrence (and its label)
+ * is kept.
  */
 export function combineIaeSteps<T extends IaeStep>(
     stepLists: readonly (readonly T[] | undefined | null)[],

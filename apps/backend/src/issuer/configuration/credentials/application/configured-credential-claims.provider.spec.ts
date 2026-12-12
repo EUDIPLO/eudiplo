@@ -341,4 +341,182 @@ describe("ConfiguredCredentialClaimsProvider", () => {
             ).resolves.toEqual({ deferred: true, interval: 5 });
         });
     });
+
+    describe("claim source rules", () => {
+        const claimSources = {
+            claims: [
+                {
+                    path: ["address"],
+                    sources: [{ type: "attributeProvider", id: "cases" }],
+                },
+            ],
+        };
+
+        it("refuses rules it cannot resolve instead of falling back to one source", async () => {
+            const fetchClaims = vi.fn();
+            const provider = new ConfiguredCredentialClaimsProvider(
+                {
+                    findForTenant: vi
+                        .fn()
+                        .mockResolvedValue({ claimSources, fields: [] }),
+                },
+                { findForTenant: vi.fn() },
+                { fetchClaims },
+            );
+            await expect(
+                provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                    credentials: [{ id: "pid" }],
+                }),
+            ).rejects.toMatchObject({ code: "claims_unavailable" });
+            expect(fetchClaims).not.toHaveBeenCalled();
+        });
+
+        it("resolves a configuration with rules through them, over the default values", async () => {
+            const execute = vi
+                .fn()
+                .mockResolvedValue({ deferred: false, claims: {} });
+            const fetchClaims = vi.fn();
+            const provider = new ConfiguredCredentialClaimsProvider(
+                {
+                    findForTenant: vi.fn().mockResolvedValue({
+                        claimSources,
+                        fields: [
+                            {
+                                path: ["category"],
+                                type: "string",
+                                defaultValue: "qualified",
+                            },
+                        ],
+                    }),
+                },
+                { findForTenant: vi.fn() },
+                { fetchClaims },
+                { execute },
+            );
+            await provider.resolveClaims({
+                credentialConfigurationId: "pid",
+                session: session(),
+                credentials: [{ id: "pid" }],
+            });
+            expect(execute).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    credentialConfigurationId: "pid",
+                    rules: claimSources,
+                    defaults: { category: "qualified" },
+                    credentials: [{ id: "pid" }],
+                }),
+            );
+            expect(fetchClaims).not.toHaveBeenCalled();
+        });
+
+        it("lets claims of the offer replace the rules", async () => {
+            const execute = vi.fn();
+            const provider = new ConfiguredCredentialClaimsProvider(
+                { findForTenant: vi.fn() },
+                { findForTenant: vi.fn() },
+                { fetchClaims: vi.fn() },
+                { execute },
+            );
+            await expect(
+                provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session({
+                        pid: { type: "inline", claims: { a: 1 } },
+                    }),
+                }),
+            ).resolves.toEqual({ deferred: false, claims: { a: 1 } });
+            expect(execute).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("evidence of the single source", () => {
+        const events = () => ({
+            record: vi.fn().mockResolvedValue(undefined),
+            recordQuietly: vi.fn().mockResolvedValue(undefined),
+            keyedDigest: vi.fn().mockResolvedValue("hmac-sha-256:x"),
+        });
+        const config = {
+            findForTenant: vi
+                .fn()
+                .mockResolvedValue({ attributeProviderId: "cases" }),
+        };
+        const providers = {
+            findForTenant: vi.fn().mockResolvedValue({
+                id: "cases",
+                url: "https://cases.example",
+                auth: { type: "none" },
+            }),
+        };
+
+        it("records the call without claim values and returns the answer without its raw form", async () => {
+            const recorder = events();
+            const provider = new ConfiguredCredentialClaimsProvider(
+                config,
+                providers,
+                {
+                    fetchClaims: vi.fn().mockResolvedValue({
+                        deferred: false,
+                        remote: true,
+                        claims: { name: "Max" },
+                        raw: { pid: { name: "Max" } },
+                    }),
+                },
+                undefined,
+                recorder,
+            );
+            await expect(
+                provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                }),
+            ).resolves.toEqual({
+                deferred: false,
+                remote: true,
+                claims: { name: "Max" },
+            });
+            expect(recorder.keyedDigest).toHaveBeenCalledWith("tenant-1", {
+                pid: { name: "Max" },
+            });
+            const event = recorder.record.mock.calls[0][0];
+            expect(event).toMatchObject({
+                type: "claim_source.called",
+                sessionId: "session-1",
+                details: {
+                    sourceType: "attributeProvider",
+                    sourceId: "cases",
+                    interface: "claims",
+                    status: "answered",
+                    claims: ["name"],
+                    answerDigest: "hmac-sha-256:x",
+                },
+            });
+            expect(JSON.stringify(event)).not.toContain("Max");
+        });
+
+        it("records a failed call quietly and rethrows its error", async () => {
+            const recorder = events();
+            const error = new Error("Request to https://cases.example failed");
+            const provider = new ConfiguredCredentialClaimsProvider(
+                config,
+                providers,
+                { fetchClaims: vi.fn().mockRejectedValue(error) },
+                undefined,
+                recorder,
+            );
+            await expect(
+                provider.resolveClaims({
+                    credentialConfigurationId: "pid",
+                    session: session(),
+                }),
+            ).rejects.toBe(error);
+            expect(recorder.recordQuietly).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    outcome: "failure",
+                    reason: error.message,
+                }),
+            );
+        });
+    });
 });

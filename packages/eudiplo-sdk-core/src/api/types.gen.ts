@@ -2428,6 +2428,22 @@ export type IaeActionRedirectToWeb = {
     label?: string;
 };
 
+export type IaeActionAuthenticSourceAuthorization = {
+    /**
+     * Action type discriminator
+     */
+    type: 'authentic_source_authorization';
+    /**
+     * ID of the authentic source in `authenticSources` of the issuance configuration
+     */
+    authenticSourceId: string;
+    /**
+     * Description of what the person does at the authentic source (for wallet display)
+     */
+    description?: string;
+    label?: string;
+};
+
 export type WebhookEndpointEntity = {
     /**
      * Unique identifier for the webhook endpoint
@@ -2658,6 +2674,67 @@ export type SchemaMetaConfig = {
 
 export type EmbeddedDisclosurePolicy = {
     policy: string;
+};
+
+/**
+ * Per-claim source rules: permitted sources in order, maximum age, what happens when no source answers, and an optional verification at an authentic source. Without them, claims come from `attributeProviderId` or the offer as before.
+ */
+export type ClaimSources = {
+    /**
+     * Rules per claim. Claims without a rule keep their `defaultValue`. Each source is called at most once per credential request.
+     */
+    claims: Array<{
+        /**
+         * Claim path as in `fields[].path`, object keys only, for example ["address", "locality"].
+         */
+        path: Array<string>;
+        /**
+         * Permitted sources of the claim, tried in order until one supplies a value that is recent enough. A source that errors or times out counts as unavailable.
+         */
+        sources: Array<{
+            /**
+             * `attributeProvider`: an attribute provider of the tenant (the HTTP attribute provider contract). `etsi-119478`: an authentic source of the issuance configuration (`authenticSources`), called with I3 Retrieve.
+             */
+            type: 'attributeProvider' | 'etsi-119478';
+            /**
+             * ID of the attribute provider or of the authentic source.
+             */
+            id: string;
+        }>;
+        /**
+         * Oldest acceptable value in seconds, measured from the time the source says it retrieved the data (`retrieved_at` of an attribute provider answer; the time of the answer when it gives none).
+         */
+        maxAgeSeconds?: number;
+        /**
+         * What happens when no permitted source supplies a recent enough value: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction, `omit` issues the credential without the claim.
+         */
+        onMissing?: 'fail' | 'defer' | 'omit';
+        /**
+         * Check the value at an authentic source (ETSI TS 119 478 I2 Verify) before it is issued. The value must be a JSON object that follows the attribute's schema in the catalogue of attributes.
+         */
+        verify?: {
+            /**
+             * ID of the authentic source (`authenticSources` of the issuance configuration) that checks the value with I2 Verify. It needs a `verifyEndpoint`.
+             */
+            source: string;
+            /**
+             * Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source.
+             */
+            attributeIdentifier: string;
+            /**
+             * On `MatchWithVariation`, issue the value the authentic source returned instead of the one checked. Default true.
+             */
+            useAuthenticSourceValue?: boolean;
+            /**
+             * What happens on `NoMatch`, `Unknown`, a missing result or an error: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction.
+             */
+            onUnverified?: 'fail' | 'defer';
+        };
+    }>;
+    /**
+     * Polling interval in seconds suggested to the wallet when a rule defers the credential. Default 5.
+     */
+    deferInterval?: number;
 };
 
 /**
@@ -2947,7 +3024,7 @@ export type CredentialConfig = {
     /**
      * List of IAE actions to execute before credential issuance
      */
-    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb> | null;
+    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
     /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *
@@ -2962,6 +3039,12 @@ export type CredentialConfig = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
     /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was
@@ -3081,7 +3164,7 @@ export type CredentialConfigCreate = {
     /**
      * List of IAE actions to execute before credential issuance
      */
-    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb> | null;
+    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
     /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *
@@ -3096,6 +3179,12 @@ export type CredentialConfigCreate = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
     /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was
@@ -3183,7 +3272,7 @@ export type CredentialConfigUpdate = {
     /**
      * List of IAE actions to execute before credential issuance
      */
-    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb> | null;
+    iaeActions?: Array<IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb | IaeActionAuthenticSourceAuthorization> | null;
     /**
      * TS11 schema metadata configuration for EUDI Catalogue of Attestations.
      *
@@ -3198,6 +3287,12 @@ export type CredentialConfigUpdate = {
      * The discriminator metadata is retained for OpenAPI schema generation.
      */
     embeddedDisclosurePolicy?: EmbeddedDisclosurePolicy | null;
+    /**
+     * Per-claim source rules: permitted sources in order, maximum age, what
+     * happens when no source answers, and verification at an authentic
+     * source. Null when claims come from `attributeProviderId` or the offer.
+     */
+    claimSources?: ClaimSources | null;
     /**
      * Checks that the claims from the attribute provider or a deferred
      * completion belong to the person whose credential (usually the PID) was
@@ -7227,6 +7322,129 @@ export type SignedMetadataConfig = {
     lifetimeSeconds?: number;
 };
 
+/**
+ * ETSI TS 119 478 authentic source.
+ */
+export type AuthenticSourceDto = {
+    /**
+     * ETSI TS 119 478 HTTP / OAuth authentic source interface.
+     */
+    type: 'etsi-119478';
+    /**
+     * Identifier that claim source rules and the authorization step use.
+     */
+    id: string;
+    /**
+     * Name of the authentic source shown to people.
+     */
+    label?: string;
+    /**
+     * Issuer identifier of the authorization server.
+     */
+    issuer: string;
+    authorizationEndpoint: string;
+    tokenEndpoint: string;
+    /**
+     * Pushed authorization request endpoint (RFC 9126); used when set.
+     */
+    pushedAuthorizationRequestEndpoint?: string;
+    /**
+     * JWKS of the authorization server, to verify ID tokens.
+     */
+    jwksUri?: string;
+    /**
+     * `aud` of the private_key_jwt client assertion: the issuer identifier (default) or the token endpoint.
+     */
+    assertionAudience?: 'issuer' | 'token_endpoint';
+    /**
+     * Refuse callbacks without the `iss` parameter (RFC 9207). A callback with an `iss` other than the issuer is always refused.
+     */
+    requireIssParameter?: boolean;
+    /**
+     * I2 Verify endpoint of the ASIP.
+     */
+    verifyEndpoint?: string;
+    /**
+     * I3 Retrieve endpoint of the ASIP.
+     */
+    retrieveEndpoint?: string;
+    /**
+     * Client ID of EUDIPLO at the authorization server.
+     */
+    clientId: string;
+    /**
+     * Key chain whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.
+     */
+    keyChainId: string;
+    /**
+     * Send the key chain's certificate chain (the access certificate) as x5c in the client assertion.
+     */
+    sendCertificate?: boolean;
+    /**
+     * Scope requested at the authorization server. Default "verify retrieve"; "openid" is added when the holder binding reads the ID token.
+     */
+    scope?: string;
+    /**
+     * Ties the authorization to the wallet holder: a subject-binding rule between the person who signed in at the authentic source and the presented credential. `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration.
+     */
+    holderBinding: {
+        /**
+         * Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.
+         */
+        credentialQueryId?: string;
+        /**
+         * Claim pairs to compare (at most 32); all must match.
+         */
+        fields: Array<{
+            /**
+             * Path of the claim in the presented credential, for example ["family_name"]. For mDOC, the element identifier without its namespace.
+             */
+            presented: Array<string | number>;
+            /**
+             * Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example ["surname"].
+             */
+            source: Array<string | number>;
+            /**
+             * Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.
+             */
+            normalize?: Array<'case' | 'diacritics' | 'whitespace' | 'date'>;
+        }>;
+        /**
+         * Action when every pair matches: issue (default), defer or reject.
+         */
+        onMatch?: 'issue' | 'defer' | 'reject';
+        /**
+         * Action when a pair differs: defer or reject (default).
+         */
+        onMismatch?: 'defer' | 'reject';
+        /**
+         * Action when a claim is missing on either side, or no presented credential is found: defer or reject (default).
+         */
+        onIncomplete?: 'defer' | 'reject';
+        /**
+         * Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).
+         */
+        from?: 'id_token' | 'access_token';
+    };
+    /**
+     * Claim path and attribute identifier pairs that I3 Retrieve supplies.
+     */
+    attributes?: Array<{
+        /**
+         * Claim path as in `fields[].path`, object keys only, for example ["address", "locality"].
+         */
+        path: Array<string>;
+        /**
+         * Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source.
+         */
+        attributeIdentifier: string;
+        /**
+         * Member of the `attributeValue` object that holds the claim value, for example "value". Without it, the claim is the whole `attributeValue` object.
+         */
+        member?: string;
+    }>;
+};
+
 export type DisplayLogo = {
     uri: string;
     alt_text?: string;
@@ -7291,6 +7509,10 @@ export type IssuanceConfig = {
      * Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.
      */
     signedMetadata?: SignedMetadataConfig | null;
+    /**
+     * Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name.
+     */
+    authenticSources?: Array<AuthenticSourceDto> | null;
     /**
      * The tenant that owns this object.
      */
@@ -7370,6 +7592,10 @@ export type UpdateIssuanceDto = {
      * Settings for signed Credential Issuer metadata. Unset: a request with Accept: application/jwt gets the metadata signed with the tenant's default access key chain.
      */
     signedMetadata?: SignedMetadataConfig | null;
+    /**
+     * Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name.
+     */
+    authenticSources?: Array<AuthenticSourceDto> | null;
     /**
      * Value to determine the amount of credentials that are issued in a batch.
      * Default is 1.
@@ -8840,7 +9066,7 @@ export type EventRegisterControllerListData = {
         /**
          * Only events of these types. Repeat the parameter for several.
          */
-        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled'>;
+        type?: 'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'claim_source.called' | 'authentic_source.authorized' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled' | Array<'offer.created' | 'authorization.completed' | 'presentation.verified' | 'wallet_attestation.checked' | 'token.issued' | 'credential.requested' | 'key_attestation.checked' | 'credential.prepared' | 'credential.signed' | 'credential.delivered' | 'claim_source.called' | 'authentic_source.authorized' | 'subject_binding.checked' | 'deferred.pending' | 'deferred.completed' | 'deferred.failed' | 'deferred.approved' | 'deferred.rejected' | 'deferred.delivered' | 'notification.received' | 'issuance.rejected' | 'status_list.pushed' | 'credential.status_changed' | 'status_list.published' | 'status_list.reconciled'>;
         /**
          * Only events with a greater sequence number: pass the last sequence of the previous page to read on.
          */

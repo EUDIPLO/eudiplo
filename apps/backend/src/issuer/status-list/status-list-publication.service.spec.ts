@@ -1,12 +1,12 @@
 import "reflect-metadata";
 import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { memorySecretStore } from "../../../test/secrets/tenant-secret-test-store.js";
 import { ClientEntity } from "../../auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../auth/tenant/entities/tenant.entity.js";
 import type { StatusListPublication } from "../../auth/tenant/schemas/status-list-publication.schema.js";
 import { statusListPublicationFingerprint } from "../../auth/tenant/status-list-publication-target.js";
 import { initializeEncryptionTransformer } from "../../platform/data-encryption/encrypted-column.transformer.js";
-import { memorySecretStore } from "../../../test/secrets/tenant-secret-test-store.js";
 import { SecretReferences } from "../../platform/secrets/application/secret-references.js";
 import { SecretFieldValues } from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { SecretUsage } from "../../platform/secrets/tenant-secrets/application/secret-usage.js";

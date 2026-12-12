@@ -2938,6 +2938,7 @@ export class ConfigBundleService {
                         entity.offerLifetimeSeconds ?? undefined,
                     // The schema accepts null, and applying null clears it.
                     signedMetadata: entity.signedMetadata ?? null,
+                    authenticSources: entity.authenticSources ?? undefined,
                 };
             case "CredentialConfig":
                 return {
@@ -2977,7 +2978,8 @@ export class ConfigBundleService {
                     schemaMeta: entity.schemaMeta,
                     embeddedDisclosurePolicy: entity.embeddedDisclosurePolicy,
                     // Only when set, so that exports of configurations
-                    // without them keep the content of an earlier CredentialConfig export
+                    // without them keep the content of an earlier export.
+                    claimSources: entity.claimSources ?? undefined,
                     subjectBinding: entity.subjectBinding ?? undefined,
                     approval: entity.approval ?? undefined,
                     // Only when disabled (CredentialConfig v10), so that

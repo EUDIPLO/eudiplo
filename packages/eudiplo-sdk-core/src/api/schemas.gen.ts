@@ -5826,6 +5826,40 @@ export const IaeActionRedirectToWebSchema = {
     additionalProperties: false
 } as const;
 
+export const IaeActionAuthenticSourceAuthorizationSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            type: 'string',
+            const: 'authentic_source_authorization',
+            enum: [
+                'authentic_source_authorization'
+            ],
+            description: 'Action type discriminator',
+            example: 'authentic_source_authorization'
+        },
+        authenticSourceId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            description: 'ID of the authentic source in `authenticSources` of the issuance configuration',
+            example: 'civil-registry'
+        },
+        description: {
+            type: 'string',
+            description: 'Description of what the person does at the authentic source (for wallet display)'
+        },
+        label: {
+            type: 'string'
+        }
+    },
+    required: [
+        'type',
+        'authenticSourceId'
+    ],
+    additionalProperties: false
+} as const;
+
 export const WebhookEndpointEntitySchema = {
     type: 'object',
     properties: {
@@ -6317,6 +6351,132 @@ export const EmbeddedDisclosurePolicySchema = {
     required: [
         'policy'
     ],
+    additionalProperties: false
+} as const;
+
+export const ClaimSourcesSchema = {
+    type: 'object',
+    properties: {
+        claims: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 64,
+            items: {
+                type: 'object',
+                properties: {
+                    path: {
+                        minItems: 1,
+                        maxItems: 16,
+                        type: 'array',
+                        items: {
+                            type: 'string',
+                            minLength: 1,
+                            maxLength: 256
+                        },
+                        description: 'Claim path as in `fields[].path`, object keys only, for example ["address", "locality"].'
+                    },
+                    sources: {
+                        minItems: 1,
+                        maxItems: 8,
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                type: {
+                                    type: 'string',
+                                    enum: [
+                                        'attributeProvider',
+                                        'etsi-119478'
+                                    ],
+                                    description: '`attributeProvider`: an attribute provider of the tenant (the HTTP attribute provider contract). `etsi-119478`: an authentic source of the issuance configuration (`authenticSources`), called with I3 Retrieve.'
+                                },
+                                id: {
+                                    type: 'string',
+                                    minLength: 1,
+                                    maxLength: 255,
+                                    description: 'ID of the attribute provider or of the authentic source.'
+                                }
+                            },
+                            required: [
+                                'type',
+                                'id'
+                            ],
+                            additionalProperties: false,
+                            description: 'One permitted source of a claim.'
+                        },
+                        description: 'Permitted sources of the claim, tried in order until one supplies a value that is recent enough. A source that errors or times out counts as unavailable.'
+                    },
+                    maxAgeSeconds: {
+                        description: 'Oldest acceptable value in seconds, measured from the time the source says it retrieved the data (`retrieved_at` of an attribute provider answer; the time of the answer when it gives none).',
+                        type: 'integer',
+                        exclusiveMinimum: 0,
+                        maximum: 9007199254740991
+                    },
+                    onMissing: {
+                        description: 'What happens when no permitted source supplies a recent enough value: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction, `omit` issues the credential without the claim.',
+                        type: 'string',
+                        enum: [
+                            'fail',
+                            'defer',
+                            'omit'
+                        ]
+                    },
+                    verify: {
+                        type: 'object',
+                        properties: {
+                            source: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 255,
+                                description: 'ID of the authentic source (`authenticSources` of the issuance configuration) that checks the value with I2 Verify. It needs a `verifyEndpoint`.'
+                            },
+                            attributeIdentifier: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 2048,
+                                description: 'Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source.'
+                            },
+                            useAuthenticSourceValue: {
+                                description: 'On `MatchWithVariation`, issue the value the authentic source returned instead of the one checked. Default true.',
+                                type: 'boolean'
+                            },
+                            onUnverified: {
+                                description: 'What happens on `NoMatch`, `Unknown`, a missing result or an error: `fail` (default) refuses the credential request, `defer` answers the wallet with a deferred transaction.',
+                                type: 'string',
+                                enum: [
+                                    'fail',
+                                    'defer'
+                                ]
+                            }
+                        },
+                        required: [
+                            'source',
+                            'attributeIdentifier'
+                        ],
+                        additionalProperties: false,
+                        description: 'Check the value at an authentic source (ETSI TS 119 478 I2 Verify) before it is issued. The value must be a JSON object that follows the attribute\'s schema in the catalogue of attributes.'
+                    }
+                },
+                required: [
+                    'path',
+                    'sources'
+                ],
+                additionalProperties: false,
+                description: 'Where one claim comes from.'
+            },
+            description: 'Rules per claim. Claims without a rule keep their `defaultValue`. Each source is called at most once per credential request.'
+        },
+        deferInterval: {
+            type: 'integer',
+            description: 'Polling interval in seconds suggested to the wallet when a rule defers the credential. Default 5.',
+            exclusiveMinimum: 0,
+            maximum: 86400
+        }
+    },
+    required: [
+        'claims'
+    ],
+    description: 'Per-claim source rules: permitted sources in order, maximum age, what happens when no source answers, and an optional verification at an authentic source. Without them, claims come from `attributeProviderId` or the offer as before.',
     additionalProperties: false
 } as const;
 
@@ -7037,6 +7197,9 @@ export const CredentialConfigSchema = {
                     },
                     {
                         $ref: '#/components/schemas/IaeActionRedirectToWeb'
+                    },
+                    {
+                        $ref: '#/components/schemas/IaeActionAuthenticSourceAuthorization'
                     }
                 ]
             }
@@ -7071,6 +7234,17 @@ export const CredentialConfigSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/EmbeddedDisclosurePolicy'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        claimSources: {
+            description: 'Per-claim source rules: permitted sources in order, maximum age, what\nhappens when no source answers, and verification at an authentic\nsource. Null when claims come from `attributeProviderId` or the offer.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/ClaimSources'
                 },
                 {
                     type: 'null'
@@ -7278,6 +7452,9 @@ export const CredentialConfigCreateSchema = {
                     },
                     {
                         $ref: '#/components/schemas/IaeActionRedirectToWeb'
+                    },
+                    {
+                        $ref: '#/components/schemas/IaeActionAuthenticSourceAuthorization'
                     }
                 ]
             }
@@ -7312,6 +7489,17 @@ export const CredentialConfigCreateSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/EmbeddedDisclosurePolicy'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        claimSources: {
+            description: 'Per-claim source rules: permitted sources in order, maximum age, what\nhappens when no source answers, and verification at an authentic\nsource. Null when claims come from `attributeProviderId` or the offer.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/ClaimSources'
                 },
                 {
                     type: 'null'
@@ -7464,6 +7652,9 @@ export const CredentialConfigUpdateSchema = {
                     },
                     {
                         $ref: '#/components/schemas/IaeActionRedirectToWeb'
+                    },
+                    {
+                        $ref: '#/components/schemas/IaeActionAuthenticSourceAuthorization'
                     }
                 ]
             }
@@ -7498,6 +7689,17 @@ export const CredentialConfigUpdateSchema = {
             anyOf: [
                 {
                     $ref: '#/components/schemas/EmbeddedDisclosurePolicy'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        claimSources: {
+            description: 'Per-claim source rules: permitted sources in order, maximum age, what\nhappens when no source answers, and verification at an authentic\nsource. Null when claims come from `attributeProviderId` or the offer.',
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/ClaimSources'
                 },
                 {
                     type: 'null'
@@ -15637,6 +15839,265 @@ export const SignedMetadataConfigSchema = {
     additionalProperties: false
 } as const;
 
+export const AuthenticSourceDtoSchema = {
+    type: 'object',
+    properties: {
+        type: {
+            type: 'string',
+            const: 'etsi-119478',
+            description: 'ETSI TS 119 478 HTTP / OAuth authentic source interface.'
+        },
+        id: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 255,
+            pattern: '^[A-Za-z0-9._-]+$',
+            description: 'Identifier that claim source rules and the authorization step use.'
+        },
+        label: {
+            type: 'string',
+            description: 'Name of the authentic source shown to people.',
+            maxLength: 255
+        },
+        issuer: {
+            type: 'string',
+            format: 'uri',
+            description: 'Issuer identifier of the authorization server.'
+        },
+        authorizationEndpoint: {
+            type: 'string',
+            format: 'uri'
+        },
+        tokenEndpoint: {
+            type: 'string',
+            format: 'uri'
+        },
+        pushedAuthorizationRequestEndpoint: {
+            type: 'string',
+            description: 'Pushed authorization request endpoint (RFC 9126); used when set.',
+            format: 'uri'
+        },
+        jwksUri: {
+            type: 'string',
+            description: 'JWKS of the authorization server, to verify ID tokens.',
+            format: 'uri'
+        },
+        assertionAudience: {
+            type: 'string',
+            description: '`aud` of the private_key_jwt client assertion: the issuer identifier (default) or the token endpoint.',
+            enum: [
+                'issuer',
+                'token_endpoint'
+            ]
+        },
+        requireIssParameter: {
+            type: 'boolean',
+            description: 'Refuse callbacks without the `iss` parameter (RFC 9207). A callback with an `iss` other than the issuer is always refused.'
+        },
+        verifyEndpoint: {
+            type: 'string',
+            description: 'I2 Verify endpoint of the ASIP.',
+            format: 'uri'
+        },
+        retrieveEndpoint: {
+            type: 'string',
+            description: 'I3 Retrieve endpoint of the ASIP.',
+            format: 'uri'
+        },
+        clientId: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 2048,
+            description: 'Client ID of EUDIPLO at the authorization server.'
+        },
+        keyChainId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Key chain whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server.'
+        },
+        sendCertificate: {
+            type: 'boolean',
+            description: 'Send the key chain\'s certificate chain (the access certificate) as x5c in the client assertion.'
+        },
+        scope: {
+            type: 'string',
+            description: 'Scope requested at the authorization server. Default "verify retrieve"; "openid" is added when the holder binding reads the ID token.',
+            minLength: 1,
+            maxLength: 1024
+        },
+        holderBinding: {
+            type: 'object',
+            properties: {
+                credentialQueryId: {
+                    description: 'Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.',
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 256
+                },
+                fields: {
+                    minItems: 1,
+                    maxItems: 32,
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            presented: {
+                                minItems: 1,
+                                maxItems: 16,
+                                type: 'array',
+                                items: {
+                                    anyOf: [
+                                        {
+                                            type: 'string',
+                                            minLength: 1,
+                                            maxLength: 256
+                                        },
+                                        {
+                                            type: 'integer',
+                                            minimum: 0,
+                                            maximum: 9007199254740991
+                                        }
+                                    ]
+                                },
+                                description: 'Path of the claim in the presented credential, for example ["family_name"]. For mDOC, the element identifier without its namespace.'
+                            },
+                            source: {
+                                minItems: 1,
+                                maxItems: 16,
+                                type: 'array',
+                                items: {
+                                    anyOf: [
+                                        {
+                                            type: 'string',
+                                            minLength: 1,
+                                            maxLength: 256
+                                        },
+                                        {
+                                            type: 'integer',
+                                            minimum: 0,
+                                            maximum: 9007199254740991
+                                        }
+                                    ]
+                                },
+                                description: 'Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example ["surname"].'
+                            },
+                            normalize: {
+                                description: 'Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.',
+                                maxItems: 4,
+                                type: 'array',
+                                items: {
+                                    type: 'string',
+                                    enum: [
+                                        'case',
+                                        'diacritics',
+                                        'whitespace',
+                                        'date'
+                                    ]
+                                }
+                            }
+                        },
+                        required: [
+                            'presented',
+                            'source'
+                        ],
+                        additionalProperties: false,
+                        description: 'One pair of claims that must hold the same value.'
+                    },
+                    description: 'Claim pairs to compare (at most 32); all must match.'
+                },
+                onMatch: {
+                    description: 'Action when every pair matches: issue (default), defer or reject.',
+                    type: 'string',
+                    enum: [
+                        'issue',
+                        'defer',
+                        'reject'
+                    ]
+                },
+                onMismatch: {
+                    description: 'Action when a pair differs: defer or reject (default).',
+                    type: 'string',
+                    enum: [
+                        'defer',
+                        'reject'
+                    ]
+                },
+                onIncomplete: {
+                    description: 'Action when a claim is missing on either side, or no presented credential is found: defer or reject (default).',
+                    type: 'string',
+                    enum: [
+                        'defer',
+                        'reject'
+                    ]
+                },
+                from: {
+                    description: 'Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).',
+                    type: 'string',
+                    enum: [
+                        'id_token',
+                        'access_token'
+                    ]
+                }
+            },
+            required: [
+                'fields'
+            ],
+            additionalProperties: false,
+            description: 'Ties the authorization to the wallet holder: a subject-binding rule between the person who signed in at the authentic source and the presented credential. `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration.'
+        },
+        attributes: {
+            type: 'array',
+            description: 'Claim path and attribute identifier pairs that I3 Retrieve supplies.',
+            maxItems: 64,
+            items: {
+                type: 'object',
+                properties: {
+                    path: {
+                        minItems: 1,
+                        maxItems: 16,
+                        type: 'array',
+                        items: {
+                            type: 'string',
+                            minLength: 1,
+                            maxLength: 256
+                        },
+                        description: 'Claim path as in `fields[].path`, object keys only, for example ["address", "locality"].'
+                    },
+                    attributeIdentifier: {
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 2048,
+                        description: 'Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source.'
+                    },
+                    member: {
+                        description: 'Member of the `attributeValue` object that holds the claim value, for example "value". Without it, the claim is the whole `attributeValue` object.',
+                        type: 'string',
+                        minLength: 1,
+                        maxLength: 256
+                    }
+                },
+                required: [
+                    'path',
+                    'attributeIdentifier'
+                ],
+                additionalProperties: false
+            }
+        }
+    },
+    required: [
+        'type',
+        'id',
+        'issuer',
+        'authorizationEndpoint',
+        'tokenEndpoint',
+        'clientId',
+        'keyChainId',
+        'holderBinding'
+    ],
+    description: 'ETSI TS 119 478 authentic source.',
+    additionalProperties: false
+} as const;
+
 export const DisplayLogoSchema = {
     type: 'object',
     properties: {
@@ -15795,6 +16256,16 @@ export const IssuanceConfigSchema = {
                     type: 'null'
                 }
             ]
+        },
+        authenticSources: {
+            description: 'Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/AuthenticSourceDto'
+            }
         },
         tenant: {
             description: 'The tenant that owns this object.',
@@ -15957,6 +16428,16 @@ export const UpdateIssuanceDtoSchema = {
                     type: 'null'
                 }
             ]
+        },
+        authenticSources: {
+            description: 'Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name.',
+            type: [
+                'array',
+                'null'
+            ],
+            items: {
+                $ref: '#/components/schemas/AuthenticSourceDto'
+            }
         },
         batchSize: {
             type: 'number',

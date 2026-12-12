@@ -717,3 +717,112 @@ describe("CredentialConfigCreateSchema subject binding", () => {
         expect(parse(value).success).toBe(false);
     });
 });
+
+describe("CredentialConfigCreateSchema claim sources", () => {
+    const claimSources = {
+        claims: [
+            {
+                path: ["address"],
+                sources: [
+                    { type: "attributeProvider", id: "cases" },
+                    { type: "etsi-119478", id: "register" },
+                ],
+                maxAgeSeconds: 86400,
+                onMissing: "defer",
+                verify: {
+                    source: "register",
+                    attributeIdentifier: "urn:example:attribute:address",
+                    onUnverified: "defer",
+                },
+            },
+            {
+                path: ["birth_place"],
+                sources: [{ type: "etsi-119478", id: "register" }],
+            },
+        ],
+        deferInterval: 60,
+    };
+    const parse = (value: unknown, extra: Record<string, unknown> = {}) =>
+        CredentialConfigCreateSchema.safeParse({
+            ...credentialConfig,
+            ...extra,
+            claimSources: value,
+        });
+
+    test("accepts rules, and null to clear them", () => {
+        expect(parse(claimSources).success).toBe(true);
+        expect(parse(null).success).toBe(true);
+    });
+
+    test.each([
+        ["no rules", { claims: [] }],
+        [
+            "two rules for one claim",
+            { claims: [claimSources.claims[1], claimSources.claims[1]] },
+        ],
+        [
+            "a source listed twice",
+            {
+                claims: [
+                    {
+                        path: ["a"],
+                        sources: [
+                            { type: "attributeProvider", id: "x" },
+                            { type: "attributeProvider", id: "x" },
+                        ],
+                    },
+                ],
+            },
+        ],
+        [
+            "an attribute verified twice at one source",
+            {
+                claims: [
+                    claimSources.claims[0],
+                    { ...claimSources.claims[0], path: ["other"] },
+                ],
+            },
+        ],
+        [
+            "an attribute identifier that is not a URI",
+            {
+                claims: [
+                    {
+                        ...claimSources.claims[0],
+                        verify: {
+                            source: "register",
+                            attributeIdentifier: "address",
+                        },
+                    },
+                ],
+            },
+        ],
+        [
+            "an unknown source type",
+            { claims: [{ path: ["a"], sources: [{ type: "mock", id: "x" }] }] },
+        ],
+        [
+            "a forbidden path segment",
+            {
+                claims: [
+                    {
+                        path: ["__proto__"],
+                        sources: [{ type: "attributeProvider", id: "x" }],
+                    },
+                ],
+            },
+        ],
+        [
+            "an unknown onMissing",
+            { claims: [{ ...claimSources.claims[1], onMissing: "skip" }] },
+        ],
+    ])("rejects %s", (_name, value) => {
+        expect(parse(value).success).toBe(false);
+    });
+
+    test("cannot be combined with attributeProviderId", () => {
+        const result = parse(claimSources, { attributeProviderId: "cases" });
+        expect(result.success).toBe(false);
+        expect(result.error?.issues[0].path).toEqual(["claimSources"]);
+    });
+});

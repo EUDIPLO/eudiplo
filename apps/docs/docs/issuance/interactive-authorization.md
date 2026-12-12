@@ -37,13 +37,14 @@ Add `iaeActions` to the [credential configuration](credential-configuration.md).
 | --- | --- | --- |
 | `openid4vp_presentation` | `presentationConfigId` (required), `label` | Presents credentials matching the presentation configuration. |
 | `redirect_to_web` | `url` (required), `label`, `description`, `callbackUrl` | Completes an interaction on your web page. `url`, `description` and `callbackUrl` are stored but not sent to the wallet; you send the user to the page yourself. |
+| `authentic_source_authorization` | `authenticSourceId` (required), `label`, `description` | Signs in at an authentic source (ETSI TS 119 478) and authorizes EUDIPLO to verify or retrieve attributes there. The wallet gets a `redirect_to_web` interaction and opens its `request_uri` at the authorization endpoint; only the authentic source's callback completes the step. Needs an authorization code offer ([Authorization step](authentic-sources.md#authorization-step)) and, usually, an `openid4vp_presentation` action before it ([Holder binding](authentic-sources.md#holder-binding)). |
 
 The wallet completes the actions of every credential configuration the access token will cover:
 
 - the configurations named in the wallet's `authorization_details`, or
 - every configuration of the offer, if the wallet names none (for example when it asks by `scope`).
 
-EUDIPLO runs the actions of these configurations one after another, in the order of the request or the offer. An action that asks for the same presentation configuration, or the same `url`, as an earlier one runs only once, with the first one's `label`. A configuration without actions adds no step, and neither does a configuration of the offer that was deleted since. Only if none of them has actions does EUDIPLO pick one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
+EUDIPLO runs the actions of these configurations one after another, in the order of the request or the offer. An action that asks for the same presentation configuration, the same `url` or the same authentic source as an earlier one runs only once, with the first one's `label`. A configuration without actions adds no step, and neither does a configuration of the offer that was deleted since. Only if none of them has actions does EUDIPLO pick one step from the wallet's `interaction_types_supported`: a presentation with the tenant's most recent presentation configuration, otherwise a web step.
 
 The access token covers the same configurations. Since 11.0, the IAE refuses `authorization_details` it cannot honor with `invalid_authorization_details` (RFC 9396; the reasons are listed under [Errors](#errors)). Before 11.0, EUDIPLO used only the actions of the first entry of `authorization_details`, while the access token covered the whole offer. What changed within 11.x is listed under [Fixes in 11.x](../upgrade/11.x-fixes.md#issuance-authorization_details-are-checked-at-the-authorization-request).
 
@@ -68,7 +69,7 @@ curl -X POST "$EUDIPLO_URL/issuers/membership-demo/authorize/interactive/complet
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Since 9.0 this call requires a management token with the `issuance:offer` role of the same tenant (`401` without a token, `403` for another tenant). It has no body and answers `{"success": true}`; an unknown or already completed `auth_session` answers `{"error": "not_found"}`. The wallet then sends `auth_session` and its `code_verifier`.
+Since 9.0 this call requires a management token with the `issuance:offer` role of the same tenant (`401` without a token, `403` for another tenant). It has no body and answers `{"success": true}`. EUDIPLO cannot see who finishes the step on your page, so check there that it is the person the session belongs to before you call it, for example by comparing their sign-in with the credential the wallet presented in an earlier step. The call answers `{"error": "not_found"}` for an unknown or already completed `auth_session`, or one whose current step is not a web step. An `authentic_source_authorization` step cannot be completed this way; only the authentic source's callback completes it. The wallet then sends `auth_session` and its `code_verifier`.
 
 **Completion.** After the last step EUDIPLO answers `{"status": "ok", "code": "…"}`. Since 9.0 the code expires after 60 seconds. The wallet redeems it at `POST /issuers/{tenant}/authorize/token` with `grant_type=authorization_code`, `code` and `code_verifier`.
 

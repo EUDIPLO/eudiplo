@@ -685,6 +685,18 @@ export class TypeOrmSessionRepository implements SessionRepository {
         return this.clearColumns(tenantId, cutoff, CLAIM_COLUMNS, "claims");
     }
 
+    async sessionsWithClaimsDue(
+        tenantId: string,
+        cutoff: Date,
+        sessionIds: readonly string[],
+    ): Promise<string[]> {
+        if (sessionIds.length === 0) return [];
+        const rows = await this.retentionCandidates(tenantId, cutoff)
+            .andWhere("s.id IN (:...sessionIds)", { sessionIds })
+            .getMany();
+        return rows.map((row) => row.id);
+    }
+
     removeEvidenceOfSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,

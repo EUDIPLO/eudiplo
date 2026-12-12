@@ -18,6 +18,8 @@ import { AddStatusListPublication1788400000000 } from "../../src/database/migrat
 import { AddTenantStatusListPublication1788400000001 } from "../../src/database/migrations/1788400000001-AddTenantStatusListPublication.js";
 import { AddSignedMetadataToIssuanceConfig1788500000000 } from "../../src/database/migrations/1788500000000-AddSignedMetadataToIssuanceConfig.js";
 import { AddClientSecretRef1788900000000 } from "../../src/database/migrations/1788900000000-AddClientSecretRef.js";
+import { AddClaimSources1789100000000 } from "../../src/database/migrations/1789100000000-AddClaimSources.js";
+import { AddAuthenticSources1789200000000 } from "../../src/database/migrations/1789200000000-AddAuthenticSources.js";
 import {
     describeNullableColumn,
     describeNullableSessionColumn,
@@ -707,5 +709,103 @@ describe("Migration tests: nullable-columns", () => {
         "AddCancelReasonToSession1785100000000",
         new AddCancelReasonToSession1785100000000(),
         "cancelReason",
+    );
+
+    describeNullableColumn(
+        "AddClaimSources1789100000000",
+        new AddClaimSources1789100000000(),
+        {
+            table: "credential_config",
+            column: "claimSources",
+            entities: credentialConfigEntities,
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "credential_config" ("id", "tenantId", "config", "fields") VALUES ('pid', 't', '{"format":"dc+sd-jwt","display":[]}', '[]')`,
+            ],
+            row: `"id" = 'pid'`,
+        },
+    );
+
+    const addAuthenticSources = new AddAuthenticSources1789200000000();
+    describeNullableColumn(
+        "AddAuthenticSources1789200000000",
+        addAuthenticSources,
+        {
+            table: "issuance_config",
+            column: "authenticSources",
+            entities: async () => {
+                const [
+                    { IssuanceConfig },
+                    { AuthenticSourceAuthorizationEntity },
+                    { Session },
+                    { SessionLogEntry },
+                    { TenantEntity },
+                    { ClientEntity },
+                ] = await Promise.all([
+                    import(
+                        "../../src/issuer/configuration/issuance/entities/issuance-config.entity.js"
+                    ),
+                    import(
+                        "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js"
+                    ),
+                    import("../../src/session/entities/session.entity.js"),
+                    import(
+                        "../../src/session/entities/session-log-entry.entity.js"
+                    ),
+                    import("../../src/auth/tenant/entities/tenant.entity.js"),
+                    import("../../src/auth/client/entities/client.entity.js"),
+                ]);
+                return [
+                    IssuanceConfig,
+                    AuthenticSourceAuthorizationEntity,
+                    Session,
+                    SessionLogEntry,
+                    TenantEntity,
+                    ClientEntity,
+                ];
+            },
+            seed: [
+                `INSERT INTO "tenant_entity" ("id", "name") VALUES ('t', 't')`,
+                `INSERT INTO "issuance_config" ("tenantId") VALUES ('t')`,
+            ],
+            row: `"tenantId" = 't'`,
+            // The authorization table comes with the same migration: it
+            // matches the entity (drift check), goes with its session and is
+            // removed again.
+            afterUp: async (dataSource) => {
+                const sessionId = "00000000-0000-4000-8000-000000000002";
+                if (dataSource.options.type === "better-sqlite3")
+                    await dataSource.query("PRAGMA foreign_keys = ON");
+                await dataSource.query(
+                    `INSERT INTO "session" ("id", "tenantId") VALUES ('${sessionId}', 't')`,
+                );
+                await dataSource.query(
+                    `INSERT INTO "authentic_source_authorization" ("id", "tenantId", "sessionId", "sourceId", "authSession", "stateHash", "browserHash", "status", "request", "expiresAt") VALUES ('00000000-0000-4000-8000-000000000003', 't', '${sessionId}', 'registry', 'a', 's', 'b', 'pending', '{}', '2030-01-01 00:00:00')`,
+                );
+                const [row] = await dataSource.query(
+                    `SELECT "createdAt", "token" FROM "authentic_source_authorization"`,
+                );
+                expect(row.createdAt).toBeTruthy();
+                expect(row.token).toBeNull();
+                await dataSource.query(
+                    `DELETE FROM "session" WHERE "id" = '${sessionId}'`,
+                );
+                await expect(
+                    dataSource.query(
+                        `SELECT "id" FROM "authentic_source_authorization"`,
+                    ),
+                ).resolves.toEqual([]);
+
+                const queryRunner = dataSource.createQueryRunner();
+                await addAuthenticSources.down(queryRunner);
+                expect(
+                    await queryRunner.getTable(
+                        "authentic_source_authorization",
+                    ),
+                ).toBeUndefined();
+                await addAuthenticSources.up(queryRunner);
+                await queryRunner.release();
+            },
+        },
     );
 });

@@ -23,6 +23,7 @@ import { Oid4vpModule } from "../../../../verifier/oid4vp/oid4vp.module.js";
 import { PresentationsModule } from "../../../../verifier/presentations/presentations.module.js";
 import { OutboundUrlPolicyModule } from "../../../../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../../../../webhook/outbound-url-policy.service.js";
+import { AuthenticSourcesModule } from "../../../authentic-sources/authentic-sources.module.js";
 import { ConfigurationModule } from "../../../configuration/configuration.module.js";
 import {
     CREDENTIAL_CONFIGURATION_REPOSITORY,
@@ -256,6 +257,7 @@ export const builtInAuthorizationServerProviders = [
  */
 @Module({
     imports: [
+        AuthenticSourcesModule,
         SecretsModule,
         TenantSecretModule,
         CryptoModule,

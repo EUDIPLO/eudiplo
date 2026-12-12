@@ -219,6 +219,15 @@ export interface SessionRepository {
         cutoff: Date,
     ): Promise<number>;
     /**
+     * Of the given sessions of the tenant, those whose claims are due:
+     * created before `cutoff` and named by no legal hold.
+     */
+    sessionsWithClaimsDue(
+        tenantId: string,
+        cutoff: Date,
+        sessionIds: readonly string[],
+    ): Promise<string[]>;
+    /**
      * Clear presented credentials and their verification results of the
      * tenant's sessions created before `cutoff` that no legal hold names.
      */

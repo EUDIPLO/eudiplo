@@ -24,6 +24,7 @@ import { CreateSession } from "./application/create-session.js";
 import { LegalHolds } from "./application/legal-holds.js";
 import { RecordFailedTxCodeAttempt } from "./application/record-failed-tx-code-attempt.js";
 import { ResolveExternalAuthorizationSession } from "./application/resolve-external-authorization-session.js";
+import { SessionClaimsHolders } from "./application/session-claims-holders.js";
 import { SessionStore } from "./application/session-store.js";
 import { type LegalHoldData } from "./domain/legal-hold.js";
 import { SessionCleanupMode } from "./domain/session-retention.js";
@@ -142,19 +143,27 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
                 SESSION_RETENTION_POLICIES,
                 ChangeSessionState,
                 SESSION_SETTINGS,
+                SessionClaimsHolders,
             ],
             useFactory: (
                 sessions: SessionRepository,
                 policies: SessionRetentionPolicies,
                 changeState: ChangeSessionState,
                 settings: SessionSettings,
+                claimsHolders: SessionClaimsHolders,
             ) =>
                 new CleanupSessions(
                     sessions,
                     policies,
                     changeState,
                     retentionDefaults(settings),
+                    claimsHolders,
                 ),
+        },
+        {
+            // One registry per application, not per process.
+            provide: SessionClaimsHolders,
+            useFactory: () => new SessionClaimsHolders(),
         },
         SessionMaintenanceJob,
         {
@@ -289,6 +298,7 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
         SessionEventsService,
         SessionLoggingModule,
         LegalHolds,
+        SessionClaimsHolders,
     ],
     controllers: [
         SessionController,

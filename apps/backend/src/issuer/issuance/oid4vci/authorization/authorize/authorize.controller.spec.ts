@@ -257,6 +257,10 @@ function createHarness(issuanceConfig: Record<string, unknown> = {}) {
             dpopProofs,
         ),
         settings,
+        // No interactive authorization has an authentic source step here.
+        { execute: async () => undefined } as never,
+        (tenantId: string) =>
+            `https://issuer.example/issuers/${tenantId}/authorize/authentic-sources/callback`,
     );
     type Req = ReturnType<typeof request>;
     // Endpoint entry points under the names of the former AuthorizeService.
