@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionCleanupMode } from "../domain/session-retention.js";
 import type { SessionRepository } from "../ports/session.repository.js";
+import type { SessionClaimsHolder } from "../ports/session-claims-holder.js";
 import type { SessionRetentionPolicies } from "../ports/session-retention-policies.js";
 import { CleanupSessions } from "./cleanup-sessions.js";
 
@@ -17,6 +18,11 @@ function setup() {
         removeClaimsOfSessionsCreatedBefore: vi
             .fn<SessionRepository["removeClaimsOfSessionsCreatedBefore"]>()
             .mockResolvedValue(0),
+        sessionsWithClaimsDue: vi
+            .fn<SessionRepository["sessionsWithClaimsDue"]>()
+            .mockImplementation(async (_tenant, _cutoff, ids) =>
+                ids.filter((id) => id.startsWith("due-")),
+            ),
         removeEvidenceOfSessionsCreatedBefore: vi
             .fn<SessionRepository["removeEvidenceOfSessionsCreatedBefore"]>()
             .mockResolvedValue(0),
@@ -33,14 +39,28 @@ function setup() {
             .mockResolvedValue([]),
     };
     const changeState = { executeFrom: vi.fn().mockResolvedValue(true) };
-    const cleanup = new CleanupSessions(sessions, policies, changeState, {
-        ttlSeconds: 3600,
-        cleanupMode: SessionCleanupMode.Full,
-        evidenceRetentionSeconds: null,
-        logRetentionSeconds: null,
-        keepIssuanceRecords: true,
-    });
-    return { sessions, policies, changeState, cleanup };
+    const holder = {
+        heldSessionIds: vi
+            .fn<SessionClaimsHolder["heldSessionIds"]>()
+            .mockResolvedValue([]),
+        removeForSessions: vi
+            .fn<SessionClaimsHolder["removeForSessions"]>()
+            .mockResolvedValue(0),
+    };
+    const cleanup = new CleanupSessions(
+        sessions,
+        policies,
+        changeState,
+        {
+            ttlSeconds: 3600,
+            cleanupMode: SessionCleanupMode.Full,
+            evidenceRetentionSeconds: null,
+            logRetentionSeconds: null,
+            keepIssuanceRecords: true,
+        },
+        { all: () => [holder] },
+    );
+    return { sessions, policies, changeState, holder, cleanup };
 }
 
 describe("CleanupSessions", () => {
@@ -257,6 +277,33 @@ describe("CleanupSessions", () => {
         ]);
         expect(sessions.deleteSessionLogsBefore.mock.calls).toEqual([
             ["evidence", new Date("2026-02-01T11:30:00Z")],
+        ]);
+    });
+
+    it("removes data held beside the claims of due sessions, page by page", async () => {
+        const { sessions, policies, holder, cleanup } = setup();
+        policies.listForMaintenance.mockResolvedValue([{ tenantId: "tenant" }]);
+        const first = Array.from({ length: 500 }, (_, i) => `due-${i}`);
+        const second = ["due-500", "kept"];
+        holder.heldSessionIds
+            .mockResolvedValueOnce(first)
+            .mockResolvedValueOnce(second);
+        const cutoff = new Date("2026-02-01T11:00:00Z");
+
+        await cleanup.execute();
+
+        // A full page asks for the next one after its last ID; a short page ends.
+        expect(holder.heldSessionIds.mock.calls).toEqual([
+            ["tenant", cutoff, { after: undefined, limit: 500 }],
+            ["tenant", cutoff, { after: "due-499", limit: 500 }],
+        ]);
+        expect(sessions.sessionsWithClaimsDue.mock.calls).toEqual([
+            ["tenant", cutoff, first],
+            ["tenant", cutoff, second],
+        ]);
+        expect(holder.removeForSessions.mock.calls).toEqual([
+            ["tenant", first],
+            ["tenant", ["due-500"]],
         ]);
     });
 });

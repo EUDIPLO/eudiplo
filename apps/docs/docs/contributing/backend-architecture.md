@@ -131,6 +131,10 @@ Placement rules: put protocol and business behavior in its feature directory; pu
 
 Protocol endpoints (OID4VCI, OID4VP, ISO 18013-7, `.well-known`, public status and trust lists) must not carry the `/api` prefix. Add the route to `GLOBAL_PREFIX_EXCLUSIONS` in `main.helpers.ts` (covered by `main.helpers.spec.ts`). Map application errors to the protocol's error format in the controller (for example `OAuthError` for OAuth endpoints).
 
+### Personal data kept beside a session
+
+A module that stores personal data per issuance session in its own table, such as the tokens and claims of an authentic source, must remove it with the session's claims at the end of the retention period. Implement `SessionClaimsHolder` (`session/ports/session-claims-holder.ts`) in an adapter of that module and register it with `SessionClaimsHolders` (exported by `SessionModule`) in the module's `onModuleInit`; `CleanupSessions` then asks it which sessions it holds data for and removes the data of those whose claims are due (legal holds are respected). A foreign key with `ON DELETE CASCADE` to `session` alone is not enough: an issuance record that is kept loses its claims but is not deleted. Cover the registration with a test in `test/session/session-retention.e2e-spec.ts`.
+
 ### A database migration
 
 1. Change the entity, then create the migration from `apps/backend` with `pnpm migration:create src/database/migrations/<Name>` (commands: [Development setup](./development-setup.md#database-migrations)).

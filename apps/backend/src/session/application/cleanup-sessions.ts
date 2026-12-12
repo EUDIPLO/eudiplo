@@ -11,12 +11,17 @@ import {
 import type { SessionRepository } from "../ports/session.repository.js";
 import type { SessionRetentionPolicies } from "../ports/session-retention-policies.js";
 import type { ChangeSessionState } from "./change-session-state.js";
+import type { SessionClaimsHolders } from "./session-claims-holders.js";
+
+/** Sessions asked about at once, to keep each query small. */
+const BATCH_SIZE = 500;
 
 type MaintenanceRepository = Pick<
     SessionRepository,
     | "findExpiredSessionsForMaintenance"
     | "deleteSessionsCreatedBefore"
     | "removeClaimsOfSessionsCreatedBefore"
+    | "sessionsWithClaimsDue"
     | "removeEvidenceOfSessionsCreatedBefore"
     | "deleteSessionLogsBefore"
     | "deleteOrphanedSessionsCreatedBefore"
@@ -29,6 +34,9 @@ export class CleanupSessions {
         private readonly policies: SessionRetentionPolicies,
         private readonly changeState: Pick<ChangeSessionState, "executeFrom">,
         private readonly defaults: SessionRetentionDefaults,
+        private readonly claimsHolders: Pick<SessionClaimsHolders, "all"> = {
+            all: () => [],
+        },
     ) {}
 
     async execute(): Promise<void> {
@@ -87,6 +95,7 @@ export class CleanupSessions {
                 },
             );
         }
+        await this.removeHeldClaims(tenantId, claimsCutoff);
         await this.sessions.removeClaimsOfSessionsCreatedBefore(
             tenantId,
             claimsCutoff,
@@ -100,6 +109,33 @@ export class CleanupSessions {
                 tenantId,
                 new Date(now - policy.logRetentionSeconds * 1000),
             );
+        }
+    }
+
+    /** Data other modules keep beside the claims goes with them. */
+    private async removeHeldClaims(
+        tenantId: string,
+        cutoff: Date,
+    ): Promise<void> {
+        for (const holder of this.claimsHolders.all()) {
+            let after: string | undefined;
+            for (;;) {
+                const held = await holder.heldSessionIds(tenantId, cutoff, {
+                    after,
+                    limit: BATCH_SIZE,
+                });
+                if (held.length === 0) break;
+                // Legal holds still apply.
+                const due = await this.sessions.sessionsWithClaimsDue(
+                    tenantId,
+                    cutoff,
+                    held,
+                );
+                if (due.length > 0)
+                    await holder.removeForSessions(tenantId, due);
+                if (held.length < BATCH_SIZE) break;
+                after = held.at(-1);
+            }
         }
     }
 }

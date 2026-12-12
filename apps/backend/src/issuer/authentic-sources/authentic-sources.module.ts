@@ -1,13 +1,19 @@
 import { HttpModule, HttpService } from "@nestjs/axios";
-import { Module } from "@nestjs/common";
+import { Module, type OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { getRepositoryToken, TypeOrmModule } from "@nestjs/typeorm";
+import {
+    getRepositoryToken,
+    InjectRepository,
+    TypeOrmModule,
+} from "@nestjs/typeorm";
 import type { Repository } from "typeorm";
 import { KeyChainService } from "../../crypto/key/key-chain.service.js";
 import {
     EVENT_RECORDER,
     type EventRecorder,
 } from "../../event-register/ports/event-recorder.js";
+import { SessionClaimsHolders } from "../../session/application/session-claims-holders.js";
+import { SessionModule } from "../../session/session.module.js";
 import { outboundFetch } from "../../webhook/outbound-fetch.js";
 import { OutboundUrlPolicyModule } from "../../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";
@@ -17,6 +23,7 @@ import { InteractiveAuthSessionEntity } from "../issuance/oid4vci/entities/inter
 import { Etsi119478Client } from "./adapters/etsi-119478-client.js";
 import { IssuanceConfigAuthenticSourceConfigs } from "./adapters/issuance-config-authentic-source-configs.js";
 import { TypeOrmAuthenticSourceAuthorizations } from "./adapters/typeorm-authentic-source-authorizations.js";
+import { TypeOrmAuthenticSourceRetention } from "./adapters/typeorm-authentic-source-retention.js";
 import { TypeOrmAuthenticSourceSteps } from "./adapters/typeorm-authentic-source-steps.js";
 import { AuthenticSourceClaimCalls } from "./application/authentic-source-claim-calls.js";
 import { BeginAuthenticSourceAuthorization } from "./application/begin-authentic-source-authorization.js";
@@ -63,6 +70,7 @@ const MAX_BYTES = 1024 * 1024;
     imports: [
         HttpModule,
         OutboundUrlPolicyModule,
+        SessionModule,
         TypeOrmModule.forFeature([
             AuthenticSourceAuthorizationEntity,
             IssuanceConfig,
@@ -205,4 +213,17 @@ const MAX_BYTES = 1024 * 1024;
         AUTHENTIC_SOURCE_CALLBACK_URL,
     ],
 })
-export class AuthenticSourcesModule {}
+export class AuthenticSourcesModule implements OnModuleInit {
+    constructor(
+        private readonly claimsHolders: SessionClaimsHolders,
+        @InjectRepository(AuthenticSourceAuthorizationEntity)
+        private readonly authorizations: Repository<AuthenticSourceAuthorizationEntity>,
+    ) {}
+
+    /** Retention removes the authorizations with their sessions' claims. */
+    onModuleInit(): void {
+        this.claimsHolders.register(
+            new TypeOrmAuthenticSourceRetention(this.authorizations),
+        );
+    }
+}

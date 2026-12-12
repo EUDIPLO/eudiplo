@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ClientEntity } from "../../src/auth/client/entities/client.entity.js";
 import { TenantEntity } from "../../src/auth/tenant/entities/tenant.entity.js";
+import { TypeOrmAuthenticSourceRetention } from "../../src/issuer/authentic-sources/adapters/typeorm-authentic-source-retention.js";
 import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
 import { hashAuthorizationCode } from "../../src/issuer/issuance/oid4vci/authorization/domain/token-grant-rules.js";
 import { StatusListEntity } from "../../src/issuer/status-list/entities/status-list.entity.js";
@@ -1743,29 +1744,67 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
             ).resolves.toBe(0);
         });
 
-        it("removes the authentic source authorizations with the claims of their sessions", async () => {
+        it("names, of the given sessions, those whose claims are due", async () => {
             const sessions = getDataSource().getRepository(Session);
-            const authorizations = getDataSource().getRepository(
-                AuthenticSourceAuthorizationEntity,
-            );
             const cutoff = new Date("2025-01-02T12:00:00Z");
-            const [old, recent, otherTenant] = [
+            const before = new Date("2025-01-01T12:00:00Z");
+            const [old, recent, held, otherTenant] = [
+                randomUUID(),
                 randomUUID(),
                 randomUUID(),
                 randomUUID(),
             ];
             await sessions.save([
-                {
-                    id: old,
-                    tenantId: "tenant-a",
-                    createdAt: new Date("2025-01-01T12:00:00Z"),
-                },
+                { id: old, tenantId: "tenant-a", createdAt: before },
                 { id: recent, tenantId: "tenant-a", createdAt: cutoff },
-                {
-                    id: otherTenant,
-                    tenantId: "tenant-b",
-                    createdAt: new Date("2025-01-01T12:00:00Z"),
-                },
+                { id: held, tenantId: "tenant-a", createdAt: before },
+                { id: otherTenant, tenantId: "tenant-b", createdAt: before },
+            ]);
+            await getDataSource()
+                .getRepository(LegalHold)
+                .insert({
+                    id: randomUUID(),
+                    tenantId: "tenant-a",
+                    sessionId: held,
+                    reference: null,
+                    reason: "case 1",
+                    createdBy: { type: "client", id: "admin" },
+                });
+
+            await expect(
+                adapter.sessionsWithClaimsDue("tenant-a", cutoff, [
+                    old,
+                    recent,
+                    held,
+                    otherTenant,
+                ]),
+            ).resolves.toEqual([old]);
+            await expect(
+                adapter.sessionsWithClaimsDue("tenant-a", cutoff, []),
+            ).resolves.toEqual([]);
+        });
+
+        it("removes the authentic source authorizations of the tenant's given sessions only", async () => {
+            const sessions = getDataSource().getRepository(Session);
+            const authorizations = getDataSource().getRepository(
+                AuthenticSourceAuthorizationEntity,
+            );
+            const retention = new TypeOrmAuthenticSourceRetention(
+                authorizations,
+            );
+            const [first, second, otherTenant] = [
+                randomUUID(),
+                randomUUID(),
+                randomUUID(),
+            ];
+            const before = new Date("2025-01-01T12:00:00Z");
+            const cutoff = new Date("2025-01-02T12:00:00Z");
+            const recent = randomUUID();
+            await sessions.save([
+                { id: first, tenantId: "tenant-a", createdAt: before },
+                { id: second, tenantId: "tenant-a", createdAt: before },
+                { id: recent, tenantId: "tenant-a", createdAt: cutoff },
+                { id: otherTenant, tenantId: "tenant-b", createdAt: before },
             ]);
             const authorization = (tenantId: string, id: string) => ({
                 tenantId,
@@ -1784,19 +1823,31 @@ export function sessionRepositoryContract(getDataSource: () => DataSource) {
                 expiresAt: new Date("2025-01-01T13:00:00Z"),
             });
             await authorizations.save([
-                authorization("tenant-a", old),
+                authorization("tenant-a", first),
+                authorization("tenant-a", first),
+                authorization("tenant-a", second),
                 authorization("tenant-a", recent),
                 authorization("tenant-b", otherTenant),
             ]);
 
-            await adapter.removeClaimsOfSessionsCreatedBefore(
-                "tenant-a",
-                cutoff,
-            );
+            // Created before the cutoff, in the tenant, once each, in pages.
+            const [low, high] = [first, second].sort();
+            await expect(
+                retention.heldSessionIds("tenant-a", cutoff, { limit: 1 }),
+            ).resolves.toEqual([low]);
+            await expect(
+                retention.heldSessionIds("tenant-a", cutoff, {
+                    after: low,
+                    limit: 5,
+                }),
+            ).resolves.toEqual([high]);
+            await expect(
+                retention.removeForSessions("tenant-a", [first, otherTenant]),
+            ).resolves.toBe(2);
 
             const left = await authorizations.find();
             expect(left.map((row) => row.sessionId).sort()).toEqual(
-                [recent, otherTenant].sort(),
+                [second, recent, otherTenant].sort(),
             );
         });
 
