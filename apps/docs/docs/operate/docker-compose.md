@@ -106,7 +106,7 @@ The Compose file also reads these variables from `.env`:
 | `EUDIPLO_IMAGE`         | `ghcr.io/eudiplo/eudiplo:latest`        | Backend image; pin a release tag in production              |
 | `EUDIPLO_CLIENT_IMAGE`  | `ghcr.io/eudiplo/eudiplo-client:latest` | Web client image; keep it on the same tag as the backend    |
 | `EUDIPLO_BIND_ADDRESS`  | `0.0.0.0`                                            | Host address of all published ports (3000, 4200, 9000, 9001, 8200); `127.0.0.1` behind a local reverse proxy |
-| `EUDIPLO_CONFIG_MOUNT`  | named volume `eudiplo-config:/app/config`            | What is mounted at `/app/config`                            |
+| `EUDIPLO_CONFIG_MOUNT`  | named volume `eudiplo-config:/app/config`            | Volume entry `<source>:<target>[:ro]` of the backend; the default mounts the data folder at `/app/config` |
 | `EUDIPLO_USER`          | `1000:1000`                                          | `<uid>:<gid>` the backend runs as (`user:`); the owner of a bind-mounted data folder ([Non-root user](#non-root-user)) |
 | `EUDIPLO_ENV_FILE`      | `.env`                                               | Environment file passed to the backend                     |
 | `API_BASE_URL`          | `http://localhost:3000`                              | Backend URL prefilled on the web client's login page; set it to the URL your browser uses for the backend. The login page asks before signing in at another instance that a link (`?apiUrl=`) chose. `eudiplo init --client-url` sets it to the public URL for a client that is not on `localhost` or a loopback address |
@@ -187,9 +187,10 @@ Set `EUDIPLO_USER` to the owner of a bind-mounted data folder, for example
 not `1000` (`id -u`, `id -g`). [CLI projects](cli.md) set it at `eudiplo init`
 and `eudiplo upgrade`.
 
-**Folders the backend writes.** `FOLDER`, `CONFIG_FOLDER`, `LOCAL_STORAGE_DIR`
-and, with `LOG_TO_FILE=true`, the folder of `LOG_FILE_PATH` must be writable by
-the backend's user. A new named volume starts out owned by `node`. The
+**Folders the backend writes.** `FOLDER`, `LOCAL_STORAGE_DIR` and, with
+`LOG_TO_FILE=true`, the folder of `LOG_FILE_PATH` must be writable by the
+backend's user. `CONFIG_FOLDER` is only read and can be mounted read-only
+(`:ro`). A new named volume starts out owned by `node`. The
 `eudiplo-uploads-owner` service of the Compose file gives the uploads volume to
 `EUDIPLO_USER` before the backend starts: it runs `chown` as root with only the
 capabilities `CHOWN` and `DAC_READ_SEARCH`, without network, and sees only that
