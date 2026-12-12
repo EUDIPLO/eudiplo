@@ -152,7 +152,11 @@ function legalHoldAuditView(hold: LegalHoldData): Record<string, unknown> {
                     claimsHolders,
                 ),
         },
-        { provide: SessionClaimsHolders, useValue: new SessionClaimsHolders() },
+        {
+            // One registry per application, not per process.
+            provide: SessionClaimsHolders,
+            useFactory: () => new SessionClaimsHolders(),
+        },
         SessionMaintenanceJob,
         {
             provide: SESSION_MAINTENANCE_SETTINGS,
