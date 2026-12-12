@@ -122,7 +122,12 @@ export class OtelSessionTelemetry {
                 event.status === SessionStatus.Failed
                     ? spanFailureCode(event.failureCode)
                     : undefined;
-            const failed = event.status === SessionStatus.Failed;
+            let errorMessage: string | undefined;
+            if (event.status === SessionStatus.Failed) {
+                errorMessage = failureCode
+                    ? `Session failed: ${failureCode}`
+                    : "Session failed";
+            }
             this.annotate(
                 `session.${event.status}`,
                 {
@@ -137,9 +142,7 @@ export class OtelSessionTelemetry {
                         ? { [SESSION_SPAN_ATTRIBUTES.failureCode]: failureCode }
                         : {}),
                 },
-                failed
-                    ? `Session failed${failureCode ? `: ${failureCode}` : ""}`
-                    : undefined,
+                errorMessage,
             );
             this.record(event, failureCode);
         });
@@ -165,7 +168,7 @@ export class OtelSessionTelemetry {
         if (!event.createdAt) return;
         const seconds =
             (event.updatedAt.getTime() - event.createdAt.getTime()) / 1000;
-        if (!(seconds >= 0)) return;
+        if (Number.isNaN(seconds) || seconds < 0) return;
         if (event.status === SessionStatus.Fetched) {
             this.phaseDuration.record(seconds, {
                 ...labels,
