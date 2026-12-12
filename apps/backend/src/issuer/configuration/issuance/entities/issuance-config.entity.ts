@@ -16,6 +16,7 @@ import {
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { encryptedJsonPaths } from "../../../../platform/data-encryption/encrypted-column.transformer.js";
 import { RevocationCheckMode } from "../../../../trust/types.js";
+import { AuthenticSourceDto } from "../dto/authentic-source.dto.js";
 import {
     AuthenticationMethodAuth,
     AuthenticationMethodNone,
@@ -280,6 +281,20 @@ export class IssuanceConfig {
     })
     @Column({ type: "json", nullable: true })
     signedMetadata?: SignedMetadataConfig | null;
+
+    /**
+     * Authentic sources (ETSI TS 119 478 clause 6.1) that claim source rules
+     * and the authentic source authorization step of credential
+     * configurations name.
+     */
+    @ApiPropertyOptional({
+        type: () => [AuthenticSourceDto],
+        nullable: true,
+        description:
+            "Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name.",
+    })
+    @Column({ type: "json", nullable: true })
+    authenticSources?: AuthenticSourceDto[] | null;
 
     /**
      * The timestamp when the VP request was created.

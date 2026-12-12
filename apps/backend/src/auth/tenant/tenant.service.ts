@@ -1,7 +1,3 @@
-import {
-    SECRET_FIELD_VALUES,
-    type SecretFieldValues,
-} from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +32,10 @@ import {
     TENANT_VARIABLE_NAMESPACES,
     TenantVariableNamespaceRegistry,
 } from "../../platform/secrets/application/tenant-variable-namespaces.js";
+import {
+    SECRET_FIELD_VALUES,
+    type SecretFieldValues,
+} from "../../platform/secrets/tenant-secrets/application/secret-field-values.js";
 import { tenantConfigFolder } from "../../shared/utils/tenant-config-folder.util.js";
 import { FilesService } from "../../storage/files.service.js";
 import { OutboundUrlPolicyService } from "../../webhook/outbound-url-policy.service.js";

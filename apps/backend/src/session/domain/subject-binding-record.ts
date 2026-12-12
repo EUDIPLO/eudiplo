@@ -5,7 +5,11 @@ export type SubjectBindingOutcome = "match" | "mismatch" | "incomplete";
 export type SubjectBindingDecision = "issue" | "defer" | "reject";
 
 /** Where the compared source claims came from. */
-export type SubjectBindingStage = "credential_request" | "deferred_completion";
+export type SubjectBindingStage =
+    | "credential_request"
+    | "deferred_completion"
+    /** The holder binding of an authentic source (ETSI TS 119 478). */
+    | "authentic_source";
 
 export type SubjectBindingFieldResult =
     | "match"

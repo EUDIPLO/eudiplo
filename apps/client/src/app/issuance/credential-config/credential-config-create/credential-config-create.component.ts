@@ -51,6 +51,7 @@ import {
   keyChainControllerGetAll,
   KeyChainResponseDto,
   PresentationConfig,
+  IaeActionAuthenticSourceAuthorization,
   IaeActionOpenid4VpPresentation,
   IaeActionRedirectToWeb,
   attributeProviderControllerGetAll,
@@ -1414,10 +1415,22 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
   iaeActionTypes = [
     { value: 'openid4vp_presentation', label: 'OID4VP Presentation', icon: 'verified_user' },
     { value: 'redirect_to_web', label: 'Redirect to Web', icon: 'open_in_browser' },
+    {
+      value: 'authentic_source_authorization',
+      label: 'Authentic Source Sign-in',
+      icon: 'account_balance',
+    },
   ];
 
+  iaeActionTypeLabel(type: string): string {
+    return this.iaeActionTypes.find((t) => t.value === type)?.label ?? type;
+  }
+
   createIaeActionGroup(
-    action?: IaeActionOpenid4VpPresentation | IaeActionRedirectToWeb
+    action?:
+      | IaeActionOpenid4VpPresentation
+      | IaeActionRedirectToWeb
+      | IaeActionAuthenticSourceAuthorization
   ): FormGroup {
     if (action?.type === 'redirect_to_web') {
       return new FormGroup({
@@ -1425,6 +1438,14 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
         label: new FormControl(action.label || ''),
         url: new FormControl(action.url || '', [Validators.required]),
         callbackUrl: new FormControl(action.callbackUrl || ''),
+        description: new FormControl(action.description || ''),
+      });
+    }
+    if (action?.type === 'authentic_source_authorization') {
+      return new FormGroup({
+        type: new FormControl('authentic_source_authorization', [Validators.required]),
+        label: new FormControl(action.label || ''),
+        authenticSourceId: new FormControl(action.authenticSourceId || '', [Validators.required]),
         description: new FormControl(action.description || ''),
       });
     }
@@ -1439,18 +1460,31 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     });
   }
 
+  /** An empty action of the type, keeping the label. */
+  private emptyIaeAction(
+    type: string,
+    label = ''
+  ):
+    | IaeActionOpenid4VpPresentation
+    | IaeActionRedirectToWeb
+    | IaeActionAuthenticSourceAuthorization {
+    if (type === 'redirect_to_web') return { type: 'redirect_to_web', url: '', label };
+    if (type === 'authentic_source_authorization')
+      return { type: 'authentic_source_authorization', authenticSourceId: '', label };
+    return { type: 'openid4vp_presentation', presentationConfigId: '', label };
+  }
+
   get iaeActions(): FormArray {
     return this.form.get('iaeActions') as FormArray;
   }
 
   addIaeAction(
-    type: 'openid4vp_presentation' | 'redirect_to_web' = 'openid4vp_presentation'
+    type:
+      | 'openid4vp_presentation'
+      | 'redirect_to_web'
+      | 'authentic_source_authorization' = 'openid4vp_presentation'
   ): void {
-    const action =
-      type === 'redirect_to_web'
-        ? { type: 'redirect_to_web' as const, url: '', label: '' }
-        : { type: 'openid4vp_presentation' as const, presentationConfigId: '', label: '' };
-    this.iaeActions.push(this.createIaeActionGroup(action));
+    this.iaeActions.push(this.createIaeActionGroup(this.emptyIaeAction(type)));
   }
 
   removeIaeAction(index: number): void {
@@ -1490,15 +1524,10 @@ export class CredentialConfigCreateComponent implements OnInit, PageWithUnsavedC
     const currentLabel = currentAction.get('label')?.value || '';
 
     this.iaeActions.removeAt(index);
-    const newAction =
-      newType === 'redirect_to_web'
-        ? { type: 'redirect_to_web' as const, url: '', label: currentLabel }
-        : {
-            type: 'openid4vp_presentation' as const,
-            presentationConfigId: '',
-            label: currentLabel,
-          };
-    this.iaeActions.insert(index, this.createIaeActionGroup(newAction));
+    this.iaeActions.insert(
+      index,
+      this.createIaeActionGroup(this.emptyIaeAction(newType, currentLabel))
+    );
     // A row button changes the form without marking it dirty.
     this.iaeActions.markAsDirty();
   }

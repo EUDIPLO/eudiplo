@@ -107,3 +107,4 @@ export { AddTenantSecretSourceIdentity1788800000000 } from "./1788800000000-AddT
 export { AddClientSecretRef1788900000000 } from "./1788900000000-AddClientSecretRef.js";
 export { FollowWalletUnitIdentifierLists1789000000000 } from "./1789000000000-FollowWalletUnitIdentifierLists.js";
 export { AddClaimSources1789100000000 } from "./1789100000000-AddClaimSources.js";
+export { AddAuthenticSources1789200000000 } from "./1789200000000-AddAuthenticSources.js";

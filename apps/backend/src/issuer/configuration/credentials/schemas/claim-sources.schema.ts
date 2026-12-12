@@ -15,7 +15,7 @@ const SOURCE_ID = z.string().min(1).max(255);
  * An attribute identifier: a URI (ETSI TS 119 478 REQ-ASIP-6.1.1.1-06-01),
  * for example a URN from the catalogue of attributes.
  */
-const AttributeIdentifierSchema = z
+export const AttributeIdentifierSchema = z
     .string()
     .min(1)
     .max(2048)
@@ -28,7 +28,7 @@ const AttributeIdentifierSchema = z
     );
 
 /** Claim path of a configured field, object keys only. */
-const ClaimSourcePathSchema = z
+export const ClaimSourcePathSchema = z
     .array(
         z
             .string()

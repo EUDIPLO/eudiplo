@@ -513,6 +513,24 @@ export class InteractiveAuthorizationService {
                     action.description,
                 );
             }
+            case IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION: {
+                // The wallet opens the request_uri at the authorization
+                // endpoint, which sends the person to the authentic source;
+                // its callback completes the step.
+                if (!supportedTypes.includes(InteractionType.REDIRECT_TO_WEB)) {
+                    return {
+                        error: Oauth2ErrorCodes.InvalidRequest,
+                        error_description:
+                            "Wallet does not support redirect_to_web interaction type",
+                    };
+                }
+                return await this.createRedirectToWebResponseForUrl(
+                    authSession,
+                    tenantId,
+                    undefined,
+                    action.description,
+                );
+            }
             default:
                 return {
                     error: Oauth2ErrorCodes.InvalidRequest,
@@ -1212,7 +1230,9 @@ export class InteractiveAuthorizationService {
      * Mark the web authorization of an auth session as completed. Called by
      * the issuer's backend (authenticated at the controller) once the user
      * finished the web interaction; only an unexpired auth session whose
-     * current step is `redirect_to_web` can be completed.
+     * current step is `redirect_to_web` can be completed. An authentic
+     * source authorization step is completed by the authentic source's
+     * callback only.
      */
     async completeWebAuthorization(
         authSession: string,
@@ -1222,11 +1242,13 @@ export class InteractiveAuthorizationService {
             tenantId,
             authSession,
         );
+        if (!session || session.expiresAt < new Date()) return false;
+        const context = this.parseSessionContext(session);
         if (
-            !session ||
-            session.expiresAt < new Date() ||
-            currentInteraction(session, this.parseSessionContext(session)) !==
-                InteractionType.REDIRECT_TO_WEB
+            currentInteraction(session, context) !==
+                InteractionType.REDIRECT_TO_WEB ||
+            context.iaeActions?.[session.currentStepIndex]?.type ===
+                IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION
         ) {
             return false;
         }

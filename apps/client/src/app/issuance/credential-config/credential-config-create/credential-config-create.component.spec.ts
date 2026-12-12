@@ -59,6 +59,26 @@ describe('CredentialConfigCreateComponent', () => {
     }
   });
 
+  it('adds an authentic source sign-in step that needs the ID of the authentic source', () => {
+    component.addIaeAction('authentic_source_authorization');
+    const step = component.iaeActions.at(0);
+    expect(component.iaeActionTypeLabel(step.get('type')!.value)).toBe('Authentic Source Sign-in');
+    expect(step.valid).toBe(false);
+    step.get('authenticSourceId')!.setValue('civil-registry');
+    expect(step.valid).toBe(true);
+    expect(step.getRawValue()).toEqual({
+      type: 'authentic_source_authorization',
+      label: '',
+      authenticSourceId: 'civil-registry',
+      description: '',
+    });
+
+    step.get('label')!.setValue('Registry');
+    component.onIaeActionTypeChange(0, 'redirect_to_web');
+    expect(component.iaeActions.at(0).get('type')!.value).toBe('redirect_to_web');
+    expect(component.iaeActions.at(0).get('label')!.value).toBe('Registry');
+  });
+
   it('counts a dragged step and a chosen lifetime or document type preset as unsaved changes', () => {
     component.addIaeAction();
     component.addIaeAction('redirect_to_web');

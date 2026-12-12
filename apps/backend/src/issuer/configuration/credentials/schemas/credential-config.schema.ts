@@ -14,7 +14,6 @@ import {
     findDuplicateDisplayLocales,
 } from "@eudiplo/config-format/display-entries.js";
 import { z } from "zod";
-import { ClaimSourcesSchema } from "./claim-sources.schema.js";
 import {
     ACTIVE_CREDENTIALS_REQUIRE_STATUS_MANAGEMENT,
     activeCredentialsLackStatusManagement,
@@ -28,6 +27,7 @@ import {
 } from "../dto/schema-meta-config.schema.js";
 import type { ClaimFieldDefinition } from "../utils/types.js";
 import { ClaimConstraintsSchema } from "./claim-constraints.schema.js";
+import { ClaimSourcesSchema } from "./claim-sources.schema.js";
 import { SubjectBindingSchema } from "./subject-binding.schema.js";
 
 const FieldDisplaySchema = z
@@ -178,6 +178,34 @@ const IaeActionRedirectToWebSchema = z
             .describe("Optional action description."),
     })
     .describe("IAE action to redirect to an external web flow.")
+    .strict();
+
+const IaeActionAuthenticSourceAuthorizationSchema = z
+    .object({
+        type: z
+            .literal("authentic_source_authorization")
+            .describe(
+                "The person signs in at an authentic source (ETSI TS 119 478) and authorizes EUDIPLO to verify or retrieve their attributes there.",
+            ),
+        authenticSourceId: z
+            .string()
+            .min(1)
+            .max(255)
+            .describe(
+                "ID of the authentic source in `authenticSources` of the issuance configuration.",
+            ),
+        label: z
+            .string()
+            .optional()
+            .describe("Optional UI label for the action."),
+        description: z
+            .string()
+            .optional()
+            .describe("Optional action description."),
+    })
+    .describe(
+        "IAE action in which the person authorizes EUDIPLO at an authentic source. The wallet opens it as a redirect_to_web interaction; it needs an offer of the issuer (issuer_state).",
+    )
     .strict();
 
 const PolicyCredentialSchema = z
@@ -502,6 +530,7 @@ const IaeActionSchema = z
     .discriminatedUnion("type", [
         IaeActionOpenid4vpPresentationSchema,
         IaeActionRedirectToWebSchema,
+        IaeActionAuthenticSourceAuthorizationSchema,
     ])
     .describe("In-app experience action definitions.");
 

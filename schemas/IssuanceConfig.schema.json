@@ -798,6 +798,287 @@
           "type": "null"
         }
       ]
+    },
+    "authenticSources": {
+      "anyOf": [
+        {
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "etsi-119478",
+                "description": "ETSI TS 119 478 HTTP / OAuth authentic source interface."
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": "^[A-Za-z0-9._-]+$",
+                "description": "Identifier that claim source rules and the authorization step use."
+              },
+              "label": {
+                "description": "Name of the authentic source shown to people.",
+                "type": "string",
+                "maxLength": 255
+              },
+              "issuer": {
+                "type": "string",
+                "format": "uri",
+                "description": "Issuer identifier of the authorization server."
+              },
+              "authorizationEndpoint": {
+                "type": "string",
+                "format": "uri"
+              },
+              "tokenEndpoint": {
+                "type": "string",
+                "format": "uri"
+              },
+              "pushedAuthorizationRequestEndpoint": {
+                "description": "Pushed authorization request endpoint (RFC 9126); used when set.",
+                "type": "string",
+                "format": "uri"
+              },
+              "jwksUri": {
+                "description": "JWKS of the authorization server, to verify ID tokens.",
+                "type": "string",
+                "format": "uri"
+              },
+              "assertionAudience": {
+                "description": "`aud` of the private_key_jwt client assertion: the issuer identifier (default) or the token endpoint.",
+                "type": "string",
+                "enum": [
+                  "issuer",
+                  "token_endpoint"
+                ]
+              },
+              "requireIssParameter": {
+                "description": "Refuse callbacks without the `iss` parameter (RFC 9207). A callback with an `iss` other than the issuer is always refused.",
+                "type": "boolean"
+              },
+              "verifyEndpoint": {
+                "description": "I2 Verify endpoint of the ASIP.",
+                "type": "string",
+                "format": "uri"
+              },
+              "retrieveEndpoint": {
+                "description": "I3 Retrieve endpoint of the ASIP.",
+                "type": "string",
+                "format": "uri"
+              },
+              "clientId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "Client ID of EUDIPLO at the authorization server."
+              },
+              "keyChainId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Key chain whose key signs the private_key_jwt client assertions, through its KMS provider. Its public key is the one registered at the authorization server."
+              },
+              "sendCertificate": {
+                "description": "Send the key chain's certificate chain (the access certificate) as x5c in the client assertion.",
+                "type": "boolean"
+              },
+              "scope": {
+                "description": "Scope requested at the authorization server. Default \"verify retrieve\"; \"openid\" is added when the holder binding reads the ID token.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "holderBinding": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "none"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialQueryId": {
+                        "description": "Credential query ID (DCQL `credentials[].id`) of the presented PID. Optional when the wallet presented exactly one credential query.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "fields": {
+                        "minItems": 1,
+                        "maxItems": 32,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "presented": {
+                              "minItems": 1,
+                              "maxItems": 16,
+                              "type": "array",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                ]
+                              },
+                              "description": "Path of the claim in the presented credential, for example [\"family_name\"]. For mDOC, the element identifier without its namespace."
+                            },
+                            "source": {
+                              "minItems": 1,
+                              "maxItems": 16,
+                              "type": "array",
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                ]
+                              },
+                              "description": "Path of the claim in the claims to issue (from the attribute provider, the offer or the deferred completion), for example [\"surname\"]."
+                            },
+                            "normalize": {
+                              "description": "Normalisations applied to both values before they are compared: case (lower case), diacritics (accents removed), whitespace (trimmed, inner runs collapsed to one space), date (dates in YYYY-MM-DD, YYYYMMDD, DD.MM.YYYY or ISO 8601 date-time compared by calendar date). Without any, the values must be equal after Unicode NFC normalisation.",
+                              "maxItems": 4,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "case",
+                                  "diacritics",
+                                  "whitespace",
+                                  "date"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "presented",
+                            "source"
+                          ],
+                          "additionalProperties": false,
+                          "description": "One pair of claims that must hold the same value."
+                        },
+                        "description": "Claim pairs to compare (at most 32); all must match."
+                      },
+                      "onMatch": {
+                        "description": "Action when every pair matches: issue (default), defer or reject.",
+                        "type": "string",
+                        "enum": [
+                          "issue",
+                          "defer",
+                          "reject"
+                        ]
+                      },
+                      "onMismatch": {
+                        "description": "Action when a pair differs: issue, defer or reject (default).",
+                        "type": "string",
+                        "enum": [
+                          "issue",
+                          "defer",
+                          "reject"
+                        ]
+                      },
+                      "onIncomplete": {
+                        "description": "Action when a claim is missing on either side, or no presented credential is found: issue, defer or reject (default).",
+                        "type": "string",
+                        "enum": [
+                          "issue",
+                          "defer",
+                          "reject"
+                        ]
+                      },
+                      "from": {
+                        "description": "Where the claims about the person who signed in come from: the verified OpenID Connect ID token (id_token, default; needs jwksUri) or the access token read as a JWT (access_token, for servers without OpenID Connect; RFC 9068 clause 6 advises clients against it).",
+                        "type": "string",
+                        "enum": [
+                          "id_token",
+                          "access_token"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Subject-binding rule between the person who signed in at the authentic source and the presented credential: `source` paths are claims of the ID token (or access token), `presented` paths claims of the presented credential. Same outcomes and actions as the subject-binding rule of a credential configuration."
+                  }
+                ],
+                "description": "Ties the authorization to the wallet holder. \"none\" only where the issuer binds the person to the session another way."
+              },
+              "attributes": {
+                "description": "Claim path and attribute identifier pairs that I3 Retrieve supplies.",
+                "maxItems": 64,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "description": "Claim path as in `fields[].path`, object keys only, for example [\"address\", \"locality\"]."
+                    },
+                    "attributeIdentifier": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "description": "Attribute identifier (a URI, for example a URN from the catalogue of attributes) at the authentic source."
+                    },
+                    "member": {
+                      "description": "Member of the `attributeValue` object that holds the claim value, for example \"value\". Without it, the claim is the whole `attributeValue` object.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "attributeIdentifier"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "issuer",
+              "authorizationEndpoint",
+              "tokenEndpoint",
+              "clientId",
+              "keyChainId",
+              "holderBinding"
+            ],
+            "additionalProperties": false,
+            "description": "ETSI TS 119 478 authentic source."
+          },
+          "description": "Authentic sources (ETSI TS 119 478) that claim source rules and the authentic source authorization step of credential configurations name."
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

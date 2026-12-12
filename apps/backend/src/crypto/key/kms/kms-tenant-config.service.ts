@@ -7,7 +7,6 @@ import {
     SecretReferenceInvalidError,
     SecretReferenceRefusedError,
 } from "../../../platform/secrets/domain/secret-errors.js";
-import { createValidationException } from "../../../shared/common/zod/zod-schema.util.js";
 import {
     SECRET_FIELD_VALUES,
     type SecretFieldValues,
@@ -21,6 +20,7 @@ import {
     TenantSecretRefused,
     TenantSecretUnknown,
 } from "../../../platform/secrets/tenant-secrets/domain/tenant-secret.js";
+import { createValidationException } from "../../../shared/common/zod/zod-schema.util.js";
 import {
     type KmsConfig,
     parseRawKmsConfig,

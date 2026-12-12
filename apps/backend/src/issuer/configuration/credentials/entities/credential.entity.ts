@@ -21,13 +21,14 @@ import { KeyAttestationsRequired } from "../../issuance/dto/key-attestations-req
 import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-endpoint.entity.js";
 import { ActiveCredentialPolicy } from "../dto/active-credential-policy.dto.js";
 import { ClaimFieldDefinitionDto } from "../dto/claim-field-definition.dto.js";
+import { ClaimSources } from "../dto/claim-sources.dto.js";
 import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
 import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
-import { ClaimSources } from "../dto/claim-sources.dto.js";
 import { SubjectBinding } from "../dto/subject-binding.dto.js";
 import {
     IaeAction,
+    IaeActionAuthenticSourceAuthorization,
     IaeActionOpenid4vpPresentation,
     IaeActionRedirectToWeb,
 } from "./iae-action.dto.js";
@@ -158,6 +159,7 @@ export class IssuerMetadataCredentialConfig {
     VCT,
     IaeActionOpenid4vpPresentation,
     IaeActionRedirectToWeb,
+    IaeActionAuthenticSourceAuthorization,
     WebhookEndpointEntity,
 )
 @Entity()
@@ -320,6 +322,8 @@ export class CredentialConfig {
      * Each action can be:
      * - `openid4vp_presentation`: Request a verifiable presentation from the wallet
      * - `redirect_to_web`: Redirect user to a web page for additional interaction
+     * - `authentic_source_authorization`: The person signs in at an authentic
+     *   source (ETSI TS 119 478) and authorizes EUDIPLO there
      *
      * If empty or not set, no interactive authorization is required.
      *
@@ -337,6 +341,7 @@ export class CredentialConfig {
             oneOf: [
                 { $ref: getSchemaPath(IaeActionOpenid4vpPresentation) },
                 { $ref: getSchemaPath(IaeActionRedirectToWeb) },
+                { $ref: getSchemaPath(IaeActionAuthenticSourceAuthorization) },
             ],
         },
         nullable: true,

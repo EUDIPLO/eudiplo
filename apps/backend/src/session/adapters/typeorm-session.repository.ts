@@ -662,11 +662,35 @@ export class TypeOrmSessionRepository implements SessionRepository {
         return affected;
     }
 
-    removeClaimsOfSessionsCreatedBefore(
+    async removeClaimsOfSessionsCreatedBefore(
         tenantId: string,
         cutoff: Date,
     ): Promise<number> {
+        // Authorizations at authentic sources (tokens, holder claims) go
+        // with the claims of their sessions.
+        if (
+            this.sessions.manager.connection.hasMetadata(
+                "authentic_source_authorization",
+            )
+        )
+            await this.removeAuthenticSourceAuthorizations(tenantId, cutoff);
         return this.clearColumns(tenantId, cutoff, CLAIM_COLUMNS, "claims");
+    }
+
+    private async removeAuthenticSourceAuthorizations(
+        tenantId: string,
+        cutoff: Date,
+    ): Promise<void> {
+        const sessions = this.retentionCandidates(tenantId, cutoff);
+        await this.sessions.manager
+            .createQueryBuilder()
+            .delete()
+            .from("authentic_source_authorization")
+            .where(
+                `${this.sessions.manager.connection.driver.escape("sessionId")} IN (${sessions.getQuery()})`,
+            )
+            .setParameters(sessions.getParameters())
+            .execute();
     }
 
     removeEvidenceOfSessionsCreatedBefore(

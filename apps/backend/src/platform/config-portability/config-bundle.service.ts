@@ -2938,6 +2938,7 @@ export class ConfigBundleService {
                         entity.offerLifetimeSeconds ?? undefined,
                     // The schema accepts null, and applying null clears it.
                     signedMetadata: entity.signedMetadata ?? null,
+                    authenticSources: entity.authenticSources ?? undefined,
                 };
             case "CredentialConfig":
                 return {

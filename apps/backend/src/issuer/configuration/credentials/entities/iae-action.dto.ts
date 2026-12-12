@@ -9,6 +9,8 @@ export const IaeActionType = {
     OPENID4VP_PRESENTATION: "openid4vp_presentation",
 
     REDIRECT_TO_WEB: "redirect_to_web",
+
+    AUTHENTIC_SOURCE_AUTHORIZATION: "authentic_source_authorization",
 } as const;
 export type IaeActionType = (typeof IaeActionType)[keyof typeof IaeActionType];
 
@@ -26,6 +28,15 @@ const IaeActionRedirectToWebSchema = z
         label: z.string().optional(),
         url: z.url(),
         callbackUrl: z.url().optional(),
+        description: z.string().optional(),
+    })
+    .strict();
+
+const IaeActionAuthenticSourceAuthorizationSchema = z
+    .object({
+        type: z.literal(IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION),
+        authenticSourceId: z.string().min(1).max(255),
+        label: z.string().optional(),
         description: z.string().optional(),
     })
     .strict();
@@ -88,7 +99,39 @@ export class IaeActionRedirectToWeb extends createZodDto(
 }
 
 /**
+ * IAE action in which the person signs in at an authentic source (ETSI TS
+ * 119 478) and authorizes EUDIPLO there. The wallet opens it like a
+ * `redirect_to_web` step.
+ */
+export class IaeActionAuthenticSourceAuthorization extends createZodDto(
+    IaeActionAuthenticSourceAuthorizationSchema,
+) {
+    @ApiProperty({
+        description: "Action type discriminator",
+        enum: [IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION],
+        example: IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION,
+    })
+    declare type: typeof IaeActionType.AUTHENTIC_SOURCE_AUTHORIZATION;
+
+    @ApiProperty({
+        description:
+            "ID of the authentic source in `authenticSources` of the issuance configuration",
+        example: "civil-registry",
+    })
+    authenticSourceId!: string;
+
+    @ApiPropertyOptional({
+        description:
+            "Description of what the person does at the authentic source (for wallet display)",
+    })
+    description?: string;
+}
+
+/**
  * Union type for all IAE actions.
  * This is a discriminated union based on the `type` field.
  */
-export type IaeAction = IaeActionOpenid4vpPresentation | IaeActionRedirectToWeb;
+export type IaeAction =
+    | IaeActionOpenid4vpPresentation
+    | IaeActionRedirectToWeb
+    | IaeActionAuthenticSourceAuthorization;

@@ -61,7 +61,7 @@ describe("ConfigMigrationService", () => {
         );
 
         expect(result.document.$schema).toBe(
-            "https://eudiplo.dev/schemas/v8/IssuanceConfigFile.schema.json",
+            "https://eudiplo.dev/schemas/v9/IssuanceConfigFile.schema.json",
         );
         expect(result.document.spec.walletProviderTrustLists).toEqual([
             { url: "https://example.com/trust-list" },
@@ -74,6 +74,7 @@ describe("ConfigMigrationService", () => {
             "issuance-config-v6-access-token-signing-key",
             "issuance-config-v7-registration-certificate-import-only",
             "issuance-config-v8-signed-metadata",
+            "issuance-config-v9-authentic-sources",
         ]);
         expect(result.issues).toEqual([]);
     });

@@ -10,6 +10,8 @@ import { FederationTrustService } from "../../../trust/federation-trust.service.
 import { TrustModule } from "../../../trust/trust.module.js";
 import { WebhookModule } from "../../../webhook/webhook.module.js";
 import { WebhookService } from "../../../webhook/webhook.service.js";
+import { AuthenticSourceClaimCalls } from "../../authentic-sources/application/authentic-source-claim-calls.js";
+import { AuthenticSourcesModule } from "../../authentic-sources/authentic-sources.module.js";
 import { StatusListModule } from "../../status-list/status-list.module.js";
 import { AttributeProviderModule } from "../attribute-provider/attribute-provider.module.js";
 import {
@@ -65,6 +67,7 @@ import {
 @Module({
     imports: [
         AttributeProviderModule,
+        AuthenticSourcesModule,
         CredentialConfigModule,
         IssuanceConfigModule,
         IssuancePolicyModule,
@@ -146,11 +149,21 @@ import {
         },
         {
             provide: CLAIM_SOURCE_CALLS,
-            inject: [ATTRIBUTE_PROVIDER_REPOSITORY, REMOTE_CREDENTIAL_CLAIMS],
+            inject: [
+                ATTRIBUTE_PROVIDER_REPOSITORY,
+                REMOTE_CREDENTIAL_CLAIMS,
+                AuthenticSourceClaimCalls,
+            ],
             useFactory: (
                 providers: AttributeProviderRepository,
                 remote: RemoteCredentialClaims,
-            ) => new ConfiguredClaimSourceCalls(providers, remote),
+                authenticSources: AuthenticSourceClaimCalls,
+            ) =>
+                new ConfiguredClaimSourceCalls(
+                    providers,
+                    remote,
+                    authenticSources,
+                ),
         },
         {
             provide: ResolveClaimSources,

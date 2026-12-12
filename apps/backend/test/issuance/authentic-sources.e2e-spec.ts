@@ -1,0 +1,467 @@
+import { createHash } from "node:crypto";
+import { INestApplication } from "@nestjs/common";
+import { getRepositoryToken } from "@nestjs/typeorm";
+import { clientAuthenticationAnonymous } from "@openid4vc/oauth2";
+import { Openid4vciClient } from "@openid4vc/openid4vci";
+import { digest } from "@owf/crypto";
+import { Jwk, type JwsSignerJwk } from "@owf/jose";
+import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
+import {
+    decodeJwt,
+    decodeProtectedHeader,
+    exportJWK,
+    generateKeyPair,
+} from "jose";
+import nock from "nock";
+import request from "supertest";
+import { App } from "supertest/types";
+import { DataSource, type Repository } from "typeorm";
+import { Agent, setGlobalDispatcher } from "undici";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { Role } from "../../src/auth/roles/role.enum.js";
+import { KeyChainEntity } from "../../src/crypto/key/entities/key-chain.entity.js";
+import { AuthenticSourceAuthorizationEntity } from "../../src/issuer/authentic-sources/entities/authentic-source-authorization.entity.js";
+import { CredentialConfig } from "../../src/issuer/configuration/credentials/entities/credential.entity.js";
+import { IssuanceConfig } from "../../src/issuer/configuration/issuance/entities/issuance-config.entity.js";
+import {
+    callbacks,
+    getSignJwsCallback,
+    IssuanceTestContext,
+    issuerStateOf,
+    setupIssuanceTestApp,
+} from "../utils.js";
+
+setGlobalDispatcher(new Agent({ connect: { rejectUnauthorized: false } }));
+
+const ASIP = "http://asip.test";
+const CLIENT_ID = "eudiplo-test";
+const CODE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CODE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const WALLET_REDIRECT = "https://wallet.example/callback";
+
+const sha256 = (value: string) =>
+    createHash("sha256").update(value).digest("base64url");
+
+/**
+ * Issue #1882: the authentic source authorization step and an ETSI TS
+ * 119 478 authentic source as a claim source, against a stub authorization
+ * server and authentic source interface provider.
+ */
+describe("Issuance - ETSI TS 119 478 authentic sources", () => {
+    let app: INestApplication<App>;
+    let ctx: IssuanceTestContext;
+    let tenantId: string;
+    let credentialConfigs: Repository<CredentialConfig>;
+    let issuanceConfigs: Repository<IssuanceConfig>;
+    let authorizations: Repository<AuthenticSourceAuthorizationEntity>;
+    let original: Pick<CredentialConfig, "iaeActions" | "claimSources">;
+
+    const sdjwt = new SdJwtVcInstance({ hasher: digest, hashAlg: "sha-256" });
+    const api = () => request(app.getHttpServer());
+
+    beforeAll(async () => {
+        ctx = await setupIssuanceTestApp({
+            extraRoles: [Role.AuditRead],
+        });
+        app = ctx.app;
+        credentialConfigs = app.get(getRepositoryToken(CredentialConfig));
+        issuanceConfigs = app.get(getRepositoryToken(IssuanceConfig));
+        authorizations = app.get(
+            getRepositoryToken(AuthenticSourceAuthorizationEntity),
+        );
+        const citizen = await credentialConfigs.findOneByOrFail({
+            id: "citizen",
+        });
+        tenantId = citizen.tenantId;
+        original = {
+            iaeActions: citizen.iaeActions,
+            claimSources: citizen.claimSources,
+        };
+        const keyChain = await app
+            .get(DataSource)
+            .getRepository(KeyChainEntity)
+            .findOneByOrFail({ tenantId, usageType: "access" as never });
+        await issuanceConfigs.update(
+            { tenantId },
+            {
+                authenticSources: [
+                    {
+                        type: "etsi-119478",
+                        id: "registry",
+                        issuer: ASIP,
+                        authorizationEndpoint: `${ASIP}/authorize`,
+                        tokenEndpoint: `${ASIP}/token`,
+                        pushedAuthorizationRequestEndpoint: `${ASIP}/par`,
+                        retrieveEndpoint: `${ASIP}/retrieve`,
+                        clientId: CLIENT_ID,
+                        keyChainId: keyChain.id,
+                        holderBinding: "none",
+                        attributes: [
+                            {
+                                path: ["town"],
+                                attributeIdentifier: "urn:example:town",
+                                member: "value",
+                            },
+                        ],
+                    },
+                ] as never,
+            },
+        );
+        await credentialConfigs.update(
+            { tenantId, id: "citizen" },
+            {
+                iaeActions: [
+                    {
+                        type: "authentic_source_authorization",
+                        authenticSourceId: "registry",
+                    },
+                ] as never,
+                claimSources: {
+                    claims: [
+                        {
+                            path: ["town"],
+                            sources: [{ type: "etsi-119478", id: "registry" }],
+                        },
+                    ],
+                },
+            },
+        );
+    });
+
+    afterEach(() => {
+        nock.cleanAll();
+    });
+
+    afterAll(async () => {
+        if (credentialConfigs) {
+            await credentialConfigs.update(
+                { tenantId, id: "citizen" },
+                original as never,
+            );
+            await issuanceConfigs.update(
+                { tenantId },
+                { authenticSources: null },
+            );
+        }
+        await app?.close();
+    });
+
+    async function offer() {
+        const response = await api()
+            .post("/issuer/offer")
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .send({
+                flow: "authorization_code",
+                response_type: "uri",
+                credentialConfigurationIds: ["citizen"],
+            })
+            .expect(201);
+        return response.body as { uri: string; session: string };
+    }
+
+    /** The wallet's interactive authorization request and the step it gets. */
+    async function startInteraction(issuerState: string) {
+        const response = await api()
+            .post(`/issuers/${tenantId}/authorize/interactive`)
+            .send({
+                response_type: "code",
+                client_id: "test-wallet",
+                interaction_types_supported: "redirect_to_web",
+                redirect_uri: WALLET_REDIRECT,
+                issuer_state: issuerState,
+                code_challenge: CODE_CHALLENGE,
+                code_challenge_method: "S256",
+            })
+            .expect(200);
+        expect(response.body).toMatchObject({
+            status: "require_interaction",
+            type: "redirect_to_web",
+        });
+        return response.body as { auth_session: string; request_uri: string };
+    }
+
+    /** The stub authorization server's PAR endpoint; captures the request. */
+    function stubPar() {
+        const pushed: { body?: URLSearchParams } = {};
+        nock(ASIP)
+            .post("/par", (body) => {
+                pushed.body = new URLSearchParams(body);
+                return true;
+            })
+            .reply(201, { request_uri: "urn:asip:request:1", expires_in: 60 });
+        return pushed;
+    }
+
+    /** Opens the step's request_uri in a browser; returns its cookie. */
+    async function openInBrowser(requestUri: string) {
+        const response = await api()
+            .get(`/issuers/${tenantId}/authorize`)
+            .query({ client_id: "test-wallet", request_uri: requestUri })
+            .expect(303);
+        const location = new URL(response.headers.location);
+        expect(location.origin + location.pathname).toBe(`${ASIP}/authorize`);
+        expect(location.searchParams.get("request_uri")).toBe(
+            "urn:asip:request:1",
+        );
+        const setCookie = response.headers["set-cookie"] as unknown as
+            | string[]
+            | undefined;
+        const cookie = setCookie?.[0]?.split(";")[0];
+        expect(setCookie?.[0]).toMatch(/HttpOnly/i);
+        expect(cookie).toBeDefined();
+        return cookie as string;
+    }
+
+    function stubToken() {
+        let dpopProof: string | undefined;
+        let tokenBody: URLSearchParams | undefined;
+        nock(ASIP)
+            .post("/token")
+            .reply(
+                400,
+                { error: "use_dpop_nonce" },
+                { "DPoP-Nonce": "token-nonce" },
+            )
+            .post("/token", (body) => {
+                tokenBody = new URLSearchParams(body);
+                return true;
+            })
+            .matchHeader("dpop", (value) => {
+                dpopProof = value;
+                return true;
+            })
+            .reply(200, {
+                access_token: "at-1",
+                token_type: "DPoP",
+                expires_in: 300,
+            });
+        return () => ({ dpopProof, tokenBody });
+    }
+
+    async function requestCredential(offerUri: string, code: string) {
+        const token = await api()
+            .post(`/issuers/${tenantId}/authorize/token`)
+            .type("form")
+            .send({
+                grant_type: "authorization_code",
+                code,
+                client_id: "test-wallet",
+                redirect_uri: WALLET_REDIRECT,
+                code_verifier: CODE_VERIFIER,
+            })
+            .expect(200);
+        const holder = await generateKeyPair("ES256", { extractable: true });
+        const privateJwk = await exportJWK(holder.privateKey);
+        const publicJwk = await exportJWK(holder.publicKey);
+        const client = new Openid4vciClient({
+            callbacks: {
+                ...callbacks,
+                clientAuthentication: clientAuthenticationAnonymous(),
+                signJws: getSignJwsCallback([privateJwk as Jwk]),
+            },
+        });
+        const credentialOffer = await client.resolveCredentialOffer(offerUri);
+        const issuerMetadata = await client.resolveIssuerMetadata(
+            credentialOffer.credential_issuer,
+        );
+        const nonce = await client.requestNonce({ issuerMetadata });
+        const { jwt } = await client.createCredentialRequestJwtProof({
+            issuerMetadata,
+            signer: {
+                method: "jwk",
+                alg: "ES256",
+                publicJwk,
+            } as JwsSignerJwk,
+            clientId: "test-wallet",
+            issuedAt: new Date(),
+            credentialConfigurationId: "citizen",
+            nonce: nonce.c_nonce,
+        });
+        return client.retrieveCredentials({
+            accessToken: token.body.access_token,
+            credentialConfigurationId: "citizen",
+            issuerMetadata,
+            proofs: { jwt: [jwt] },
+        });
+    }
+
+    test("signs the person in at the authentic source, binds the token to the session and retrieves the claim with it", async () => {
+        const { uri, session } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        const par = pushed.body as URLSearchParams;
+        expect(par.get("client_id")).toBe(CLIENT_ID);
+        expect(par.get("code_challenge_method")).toBe("S256");
+        expect(par.get("redirect_uri")).toMatch(
+            /\/authorize\/authentic-sources\/callback$/,
+        );
+        // private_key_jwt signed through the key chain's KMS provider.
+        const assertion = par.get("client_assertion") as string;
+        expect(decodeJwt(assertion)).toMatchObject({
+            iss: CLIENT_ID,
+            sub: CLIENT_ID,
+            aud: ASIP,
+        });
+        expect(decodeProtectedHeader(assertion).kid).toBeDefined();
+        const state = par.get("state") as string;
+
+        // The request_uri starts one authorization only.
+        await api()
+            .get(`/issuers/${tenantId}/authorize`)
+            .query({ client_id: "test-wallet", request_uri: step.request_uri })
+            .expect((response) => expect(response.status).not.toBe(303));
+
+        const exchange = stubToken();
+        const callback = await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({ state, code: "asip-code", iss: ASIP })
+            .set("Cookie", cookie)
+            .expect((response) => {
+                if (response.status !== 303) throw new Error(response.text);
+            });
+        expect(callback.headers.location).toBe(WALLET_REDIRECT);
+        const { dpopProof, tokenBody } = exchange();
+        expect(tokenBody?.get("code_verifier")).toBeDefined();
+        expect(sha256(tokenBody?.get("code_verifier") as string)).toBe(
+            par.get("code_challenge"),
+        );
+        expect(decodeProtectedHeader(dpopProof as string).typ).toBe("dpop+jwt");
+        expect(decodeJwt(dpopProof as string).nonce).toBe("token-nonce");
+
+        // The token is stored for the session, encrypted.
+        const stored = await authorizations.findOneByOrFail({
+            sessionId: session,
+        });
+        expect(stored.status).toBe("authorized");
+        const raw = await app
+            .get(DataSource)
+            .query(
+                "SELECT token FROM authentic_source_authorization WHERE id = ?",
+                [stored.id],
+            );
+        expect(JSON.stringify(raw)).not.toContain("at-1");
+
+        // A second callback with the same state is refused.
+        await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({ state, code: "asip-code", iss: ASIP })
+            .set("Cookie", cookie)
+            .expect(400);
+
+        const followUp = await api()
+            .post(`/issuers/${tenantId}/authorize/interactive`)
+            .send({
+                auth_session: step.auth_session,
+                code_verifier: CODE_VERIFIER,
+            })
+            .expect(200);
+        expect(followUp.body.status).toBe("ok");
+
+        let retrieveProof: string | undefined;
+        nock(ASIP)
+            .post("/retrieve", {
+                attributeIdentifiers: [
+                    { attributeIdentifier: "urn:example:town" },
+                ],
+            })
+            .matchHeader("authorization", "DPoP at-1")
+            .matchHeader("dpop", (value) => {
+                retrieveProof = value;
+                return true;
+            })
+            .reply(200, {
+                attributes: [
+                    {
+                        attributeIdentifier: "urn:example:town",
+                        attributeValue: { value: "Turin" },
+                    },
+                ],
+                provider: { legalName: "Example Registry" },
+            });
+        const response = await requestCredential(uri, followUp.body.code);
+        const credential = (response.credentialResponse.credentials?.[0] as any)
+            .credential as string;
+        const claims = await sdjwt.getClaims<any>(credential);
+        expect(claims.town).toBe("Turin");
+        expect(decodeJwt(retrieveProof as string).ath).toBe(sha256("at-1"));
+
+        const events = await api()
+            .get(`/events?sessionId=${session}`)
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .expect(200);
+        const types = (events.body as { type: string }[]).map((e) => e.type);
+        expect(types).toContain("authentic_source.authorized");
+        const called = (
+            events.body as { type: string; details: Record<string, unknown> }[]
+        ).find((e) => e.type === "claim_source.called");
+        expect(called?.details).toMatchObject({
+            sourceType: "etsi-119478",
+            sourceId: "registry",
+            interface: "retrieve",
+            status: "answered",
+            claims: ["town"],
+            attestedBy: { provider: "Example Registry" },
+        });
+        expect(JSON.stringify(events.body)).not.toContain("Turin");
+    });
+
+    test("refuses a callback in another browser", async () => {
+        const { uri } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const pushed = stubPar();
+        await openInBrowser(step.request_uri);
+        const state = pushed.body?.get("state") as string;
+        const tokenCalls = nock(ASIP).post("/token").reply(500);
+
+        const response = await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({ state, code: "stolen-code", iss: ASIP })
+            .expect(400);
+        expect(response.text).toContain("not started in this browser");
+        expect(tokenCalls.isDone()).toBe(false);
+
+        // The wallet cannot finish the step either.
+        await api()
+            .post(`/issuers/${tenantId}/authorize/interactive`)
+            .send({
+                auth_session: step.auth_session,
+                code_verifier: CODE_VERIFIER,
+            })
+            .expect(400);
+    });
+
+    test("refuses a callback that names another issuer", async () => {
+        const { uri } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const pushed = stubPar();
+        const cookie = await openInBrowser(step.request_uri);
+        const response = await api()
+            .get(`/issuers/${tenantId}/authorize/authentic-sources/callback`)
+            .query({
+                state: pushed.body?.get("state"),
+                code: "c",
+                iss: "http://attacker.test",
+            })
+            .set("Cookie", cookie)
+            .expect(400);
+        expect(response.text).toContain("issuer");
+    });
+
+    test("the management API cannot complete an authentic source step", async () => {
+        const { uri } = await offer();
+        const step = await startInteraction(issuerStateOf(uri));
+        const response = await api()
+            .post(
+                `/issuers/${tenantId}/authorize/interactive/complete-web-auth/${step.auth_session}`,
+            )
+            .trustLocalhost()
+            .set("Authorization", `Bearer ${ctx.authToken}`)
+            .expect(200);
+        expect(response.body.success).toBeUndefined();
+        expect(response.body.error).toBe("not_found");
+    });
+});

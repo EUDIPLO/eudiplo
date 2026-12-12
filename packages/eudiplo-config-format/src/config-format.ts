@@ -54,7 +54,7 @@ export const CONFIG_FORMATS = {
     IssuanceConfig: {
         slug: "issuance-config",
         file: "IssuanceConfigFile",
-        version: 8,
+        version: 9,
     },
     CredentialConfig: {
         slug: "credential-config",
@@ -255,7 +255,8 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * then stops at the v2 -> v3 step, which asks for the scheme. A file that
  * names a secret of the tenant (`{ "secretRef": … }`) gets the first version
  * that allows it: WebhookEndpoint v3 and AttributeProvider v2 for the API
- * key, IssuanceConfig v8 for an upstream client secret, ClientConfig v4 for
+ * key, IssuanceConfig v8 for an upstream client secret (v9 with
+ * `authenticSources`), ClientConfig v4 for
  * a client secret (TenantConfig v6, which added `statusListPublication`,
  * allows it for the publication key).
  */
@@ -276,7 +277,10 @@ export function bareFileVersion(
         return "events" in spec ? 2 : 1;
     }
     if (kind === "AttributeProvider") return namesSecret(spec) ? 2 : 1;
-    if (kind === "IssuanceConfig") return namesUpstreamSecret(spec) ? 8 : 1;
+    if (kind === "IssuanceConfig") {
+        if ("authenticSources" in spec) return 9;
+        return namesUpstreamSecret(spec) ? 8 : 1;
+    }
     if (kind === "Client") return holdsSecretRef(spec.secret) ? 4 : 1;
     if (kind === "TrustList") {
         // The export of 11.0 has `scheme`, which TrustList v3 added.
@@ -1186,6 +1190,16 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // client secret of a chained authorization server name a secret of
         // the tenant (`{ "secretRef": … }`): a v7 spec is a valid v8 spec
         // whose metadata is signed as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "issuance-config-v9-authentic-sources",
+        kind: "IssuanceConfig",
+        from: 8,
+        to: 9,
+        // v9 only adds the optional `authenticSources` (ETSI TS 119 478
+        // authentic source interface providers): a v8 spec is a valid v9
+        // spec without authentic sources.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Body,
     ConflictException,
     Controller,
@@ -18,6 +19,15 @@ import {
 import { ApiBody, ApiConsumes, ApiTags } from "@nestjs/swagger";
 import type { HttpMethod, RequestLike } from "@openid4vc/oauth2";
 import type { Request, Response } from "express";
+import {
+    AUTHENTIC_SOURCE_AUTHORIZATION_LIFETIME_SECONDS,
+    BeginAuthenticSourceAuthorization,
+} from "../../../../authentic-sources/application/begin-authentic-source-authorization.js";
+import {
+    AUTHENTIC_SOURCE_CALLBACK_URL,
+    type AuthenticSourceCallbackUrl,
+} from "../../../../authentic-sources/authentic-source-callback-url.js";
+import { AuthenticSourceAuthorizationFailed } from "../../../../authentic-sources/domain/authentic-source-authorization.js";
 import { toOAuthHttpError } from "../../exceptions/token-error.exception.js";
 import {
     OID4VCI_SETTINGS,
@@ -51,6 +61,9 @@ export class AuthorizeController {
         private readonly pushAuthorizationRequest: PushAuthorizationRequest,
         private readonly exchangeAccessToken: ExchangeAccessToken,
         @Inject(OID4VCI_SETTINGS) private readonly settings: Oid4vciSettings,
+        private readonly beginAuthenticSource: BeginAuthenticSourceAuthorization,
+        @Inject(AUTHENTIC_SOURCE_CALLBACK_URL)
+        private readonly authenticSourceCallbackUrl: AuthenticSourceCallbackUrl,
     ) {}
 
     /**
@@ -64,6 +77,40 @@ export class AuthorizeController {
         @Res() res: Response,
         @Param("tenantId") tenantId: string,
     ) {
+        // The request_uri of an authentic source authorization step: the
+        // person signs in at the authentic source in this browser.
+        if (queries.request_uri) {
+            const begun = await this.beginAuthenticSource
+                .execute(tenantId, queries.request_uri)
+                .catch((error) => {
+                    if (error instanceof AuthenticSourceAuthorizationFailed) {
+                        if (error.cause)
+                            this.logger.warn(
+                                `Authentic source authorization not started: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`,
+                            );
+                        throw new BadRequestException(error.message);
+                    }
+                    throw error;
+                });
+            if (begun) {
+                res.cookie(begun.cookieName, begun.browserSecret, {
+                    httpOnly: true,
+                    secure: this.settings.publicUrl.startsWith("https://"),
+                    // Lax: the authorization server's redirect back is a
+                    // top-level navigation.
+                    sameSite: "lax",
+                    path: new URL(this.authenticSourceCallbackUrl(tenantId))
+                        .pathname,
+                    maxAge:
+                        AUTHENTIC_SOURCE_AUTHORIZATION_LIFETIME_SECONDS * 1000,
+                });
+                res.set("Cache-Control", "no-store").redirect(
+                    HttpStatus.SEE_OTHER,
+                    begun.location,
+                );
+                return;
+            }
+        }
         const redirectUrl = await this.authorizePushedRequest
             .execute(tenantId, queries)
             .catch((error) => {
