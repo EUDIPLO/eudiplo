@@ -696,7 +696,7 @@ describe("Secrets of a tenant (/api/secrets)", () => {
         const issuance = bundle.documents.find((entry: { $schema: string }) =>
             entry.$schema.includes("/IssuanceConfig"),
         );
-        expect(issuance.$schema).toContain("/v8/");
+        expect(issuance.$schema).toContain("/v9/");
         expect(
             issuance.spec.authorizationServers[0].upstream.clientSecret,
         ).toEqual({ secretRef: "export-key" });
