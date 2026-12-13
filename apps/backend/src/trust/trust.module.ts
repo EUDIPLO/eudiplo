@@ -10,6 +10,7 @@ import { TrustListModule } from "../issuer/trust-list/trustlist.module.js";
 import { outboundFetch } from "../webhook/outbound-fetch.js";
 import { OutboundUrlPolicyModule } from "../webhook/outbound-url-policy.module.js";
 import { OutboundUrlPolicyService } from "../webhook/outbound-url-policy.service.js";
+import { CrlCertificatePathRevocation } from "./adapters/crl-certificate-path-revocation.js";
 import {
     ENTITY_PROVIDER_MAX_BYTES,
     ENTITY_PROVIDER_TIMEOUT_MS,
@@ -194,7 +195,9 @@ export const federationEntityProvider: Provider = {
         WalletAttestationService,
         {
             provide: CERTIFICATE_PATH_REVOCATION,
-            useExisting: CrlValidationService,
+            inject: [CrlValidationService],
+            useFactory: (crl: CrlValidationService) =>
+                new CrlCertificatePathRevocation(crl),
         },
         {
             provide: FEDERATION_RESOLVER_SETTINGS,

@@ -9,6 +9,7 @@ import {
 } from "../../../../test/trust/certificate-chain.fixture.js";
 import { CrlValidationService } from "../../../crypto/key/cert/crl-validation.service.js";
 import { CertificatePathBuilder } from "../../../shared/utils/certificate-path.util.js";
+import { CrlCertificatePathRevocation } from "../../../trust/adapters/crl-certificate-path-revocation.js";
 import { CollectTrustedEntities } from "../../../trust/application/collect-trusted-entities.js";
 import type {
     CertificatePathRevocation,
@@ -2027,6 +2028,67 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             );
         });
 
+        it("treats a rejected check as unavailable, never as a pass", async () => {
+            const signer = await issuedBy(root, "PID Signer", {
+                crlUrl: CRL_URL,
+            });
+            const rejecting: CertificatePathRevocation = {
+                checkRevocation: () => Promise.reject(new Error("boom")),
+            };
+
+            await expect(
+                serviceListing(root, rejecting).service.validateChain(
+                    [b64(signer)],
+                    LOTE_SOURCE,
+                    strict,
+                ),
+            ).resolves.toMatchObject({
+                verified: false,
+                error: "certificate_revocation_unavailable",
+                errorDetails: `Revocation of the issuer certificate path could not be checked: subject="CN=PID Signer": revocation check failed: boom`,
+            });
+
+            const { service, warn } = serviceListing(root, rejecting);
+            await expect(
+                service.validateChain([b64(signer)], LOTE_SOURCE, bestEffort),
+            ).resolves.toMatchObject({ verified: true });
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining("revocation check failed: boom"),
+            );
+        });
+
+        it("still reports a revoked certificate next to a rejected check", async () => {
+            const intermediate = await issuedBy(root, "PID Intermediate CA", {
+                crlUrl: CRL_URL,
+                ca: true,
+            });
+            const signer = await issuedBy(intermediate, "PID Signer", {
+                crlUrl: INTERMEDIATE_CRL_URL,
+            });
+            const revoked = revocationOf([
+                [intermediate, { isValid: false, revokedAt }],
+            ]);
+            const { service } = serviceListing(root, {
+                checkRevocation: (cert, issuer) =>
+                    cert.subject === "CN=PID Signer"
+                        ? Promise.reject(new Error("boom"))
+                        : revoked.checkRevocation(cert, issuer),
+            });
+
+            for (const policy of [strict, bestEffort]) {
+                await expect(
+                    service.validateChain(
+                        [b64(signer), b64(intermediate)],
+                        LOTE_SOURCE,
+                        policy,
+                    ),
+                ).resolves.toMatchObject({
+                    verified: false,
+                    error: "certificate_revoked",
+                });
+            }
+        });
+
         it("names a missing reason when a check gives none", async () => {
             const signer = await issuedBy(root, "PID Signer", {
                 crlUrl: CRL_URL,
@@ -2280,7 +2342,9 @@ describe("CredentialChainValidationService — CRL of the issuer path", () => {
             });
             const { service } = serviceListing(
                 listed,
-                new CrlValidationService({ getFollowingRedirects } as any),
+                new CrlCertificatePathRevocation(
+                    new CrlValidationService({ getFollowingRedirects } as any),
+                ),
             );
             return { service, getFollowingRedirects };
         }

@@ -697,45 +697,6 @@ describe("CrlValidationService", () => {
         expect(result.revokedAt).toBeInstanceOf(Date);
     });
 
-    describe("checkRevocation", () => {
-        it("checks the certificate against the CRL of the given issuer", async () => {
-            const cert = new x509.X509Certificate(
-                await leafWithCrl(`http://localhost:${port}/ca.crl`),
-            );
-
-            const result = await service().checkRevocation(
-                cert,
-                new x509.X509Certificate(caPem),
-            );
-
-            expect(result.isValid).toBe(false);
-            expect(result.revokedAt).toBeInstanceOf(Date);
-            expect(result.reason).toBe("keyCompromise");
-            expect(requests).toEqual(["/ca.crl"]);
-        });
-
-        it("fetches no CRL when the given issuer did not issue the certificate", async () => {
-            const cert = new x509.X509Certificate(
-                await leafWithCrl(`http://localhost:${port}/ca.crl`),
-            );
-            const sameNameOtherKey = new x509.X509Certificate(
-                await caCertificate(await generateKeys(), caName),
-            );
-
-            const result = await service().checkRevocation(
-                cert,
-                sameNameOtherKey,
-            );
-
-            expect(result.isValid).toBe(false);
-            expect(result.revokedAt).toBeUndefined();
-            expect(result.error).toContain(
-                "Issuer certificate not in the chain",
-            );
-            expect(requests).toEqual([]);
-        });
-    });
-
     it("does not fetch the CRL when the issuer certificate is not in the chain", async () => {
         const cert = await leafWithCrl(`http://localhost:${port}/ca.crl`);
         const sameNameOtherKey = await caCertificate(

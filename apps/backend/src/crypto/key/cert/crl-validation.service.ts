@@ -4,7 +4,6 @@ import { AsnConvert } from "@peculiar/asn1-schema";
 import { CertificateList } from "@peculiar/asn1-x509";
 import * as x509 from "@peculiar/x509";
 import { parseX509Certificate } from "../../../shared/utils/x509-certificate-cache.js";
-import type { CertificatePathRevocation } from "../../../trust/ports/certificate-path-revocation.js";
 import { OutboundUrlPolicyService } from "../../../webhook/outbound-url-policy.service.js";
 
 /** Upper bound for a CRL download. */
@@ -151,7 +150,7 @@ export interface CrlValidationResult {
  * like an unreachable one.
  */
 @Injectable()
-export class CrlValidationService implements CertificatePathRevocation {
+export class CrlValidationService {
     private readonly logger = new Logger(CrlValidationService.name);
     /** Verified CRLs by URL, least recently used first. */
     private readonly crlCache = new Map<string, CachedCrl>();
@@ -199,20 +198,6 @@ export class CrlValidationService implements CertificatePathRevocation {
         limits?: Partial<CrlCacheLimits>,
     ) {
         this.limits = { ...DEFAULT_CRL_CACHE_LIMITS, ...limits };
-    }
-
-    /**
-     * {@link checkCertificateRevocation} of `cert` with `issuer` as the CA
-     * that must have signed its CRL: the {@link CertificatePathRevocation}
-     * the verifier checks the certificates of an issuer path with.
-     */
-    checkRevocation(
-        cert: x509.X509Certificate,
-        issuer: x509.X509Certificate,
-    ): Promise<CrlValidationResult> {
-        return this.checkCertificateRevocation(cert.toString("base64"), [
-            issuer.toString("base64"),
-        ]);
     }
 
     /**

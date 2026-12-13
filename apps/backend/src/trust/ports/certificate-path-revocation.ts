@@ -20,6 +20,10 @@ export interface CertificateRevocationStatus {
  * the CA that issued it, for example the CRLs its CRL distribution points
  * name (RFC 5280, section 6.3). The revocation data must be signed by
  * `issuer`.
+ *
+ * Status that cannot be determined resolves with `isValid: false` and an
+ * `error`. The verifier treats a rejected check the same way, as a status
+ * that could not be determined, never as a pass.
  */
 export interface CertificatePathRevocation {
     checkRevocation(

@@ -250,7 +250,7 @@ export class CredentialChainValidationService {
      * A revoked certificate rejects the credential in every mode. A CRL that
      * cannot be fetched, is outdated or does not verify rejects it only with
      * `failClosed`, as an unavailable status list does. So does a check that
-     * has not finished after {@link PATH_REVOCATION_DEADLINE_MS}.
+     * rejects or has not finished after {@link PATH_REVOCATION_DEADLINE_MS}.
      *
      * @returns the failure, or `undefined` if the credential passes
      */
@@ -269,10 +269,18 @@ export class CredentialChainValidationService {
             await Promise.race([
                 Promise.all(
                     checked.map(async (cert, index) => {
-                        finished[index] = await this.revocation.checkRevocation(
-                            cert,
-                            path[index + 1],
-                        );
+                        try {
+                            finished[index] =
+                                await this.revocation.checkRevocation(
+                                    cert,
+                                    path[index + 1],
+                                );
+                        } catch (error) {
+                            finished[index] = {
+                                isValid: false,
+                                error: `revocation check failed: ${error instanceof Error ? error.message : String(error)}`,
+                            };
+                        }
                     }),
                 ),
                 new Promise<void>((resolve) => {
