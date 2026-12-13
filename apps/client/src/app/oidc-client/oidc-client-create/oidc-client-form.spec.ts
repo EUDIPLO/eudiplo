@@ -6,6 +6,10 @@ import {
   commonCredentialQueryIds,
   redirectUriProblem,
   scopeNameProblem,
+  subjectClaimPaths,
+  subjectClaimsProblem,
+  subjectClaimsText,
+  subjectPayload,
   uniqueValuesValidator,
 } from './oidc-client-form';
 
@@ -74,5 +78,38 @@ describe('credential query IDs', () => {
 
   it('offers for the top-level claims the queries of any config', () => {
     expect(anyCredentialQueryIds([a, b])).toEqual(['pid', 'mdl', 'age']);
+  });
+});
+
+describe('subject claims', () => {
+  it('reads paths separated by commas and sends one as claim, several as claims', () => {
+    expect(subjectClaimPaths(' given_name, family_name ,, birthdate ')).toEqual([
+      'given_name',
+      'family_name',
+      'birthdate',
+    ]);
+    expect(subjectPayload('pid', ' member_id ')).toEqual({
+      credentialId: 'pid',
+      claim: 'member_id',
+    });
+    expect(subjectPayload('pid', 'given_name, address.locality')).toEqual({
+      credentialId: 'pid',
+      claims: ['given_name', 'address.locality'],
+    });
+  });
+
+  it('shows a stored subject as the text it was entered as', () => {
+    expect(subjectClaimsText({ claim: 'member_id' })).toBe('member_id');
+    expect(subjectClaimsText({ claims: ['given_name', 'birthdate'] })).toBe(
+      'given_name, birthdate'
+    );
+  });
+
+  it('refuses repeated paths, too many and too long ones', () => {
+    expect(subjectClaimsProblem(['a', 'b'])).toBe('');
+    expect(subjectClaimsProblem([])).toContain('at least one');
+    expect(subjectClaimsProblem(['a', 'a'])).toContain('once');
+    expect(subjectClaimsProblem(Array.from({ length: 11 }, (_, i) => `c${i}`))).toContain('10');
+    expect(subjectClaimsProblem(['x'.repeat(201)])).toContain('200');
   });
 });

@@ -252,11 +252,19 @@
             <mat-slide-toggle formControlName="useSubject">
               Stable subject: the same <code>sub</code> for every sign-in of a user
             </mat-slide-toggle>
+            @if (subjectRemoved) {
+              <p class="hint warning">
+                Every user gets a new <code>sub</code> for each sign-in: the application sees
+                returning users as new ones.
+              </p>
+            }
             @if (form.controls.useSubject.value) {
               <p class="hint">
-                <code>sub</code> becomes a hash of the claim. Choose a claim that does not change
-                for the person. The credential query needs a trusted authority in every scope's
-                config, and the instance needs <code>MASTER_SECRET</code>.
+                <code>sub</code> becomes a hash of the claims. Choose claims that do not change for
+                the person: one identifier, or several that only together identify a person, such as
+                name, birthdate and place of birth in a PID without an identifier. The credential
+                query must request them and needs a trusted authority in every scope's config, and
+                the instance needs <code>MASTER_SECRET</code>.
               </p>
               <div formGroupName="subject" class="array-row subject-row">
                 <mat-form-field class="subject-query">
@@ -296,15 +304,25 @@
                   </mat-error>
                 </mat-form-field>
                 <mat-form-field class="grow">
-                  <mat-label>Claim</mat-label>
+                  <mat-label>Claims</mat-label>
                   <input
                     matInput
                     formControlName="claim"
                     placeholder="personal_administrative_number"
                   />
-                  <mat-hint>Dot-separated path to a string or number claim.</mat-hint>
+                  @if (subjectChanged) {
+                    <mat-hint class="warning"
+                      >Every user gets a new <code>sub</code>: the application sees returning users
+                      as new ones.</mat-hint
+                    >
+                  } @else {
+                    <mat-hint
+                      >Dot-separated paths to string or number claims. Several, separated by commas,
+                      are hashed together in this order.</mat-hint
+                    >
+                  }
                   <mat-error>{{
-                    fieldError(['subject', 'claim'], 'A claim is required')
+                    fieldError(['subject', 'claim'], 'Enter at least one claim path')
                   }}</mat-error>
                 </mat-form-field>
               </div>

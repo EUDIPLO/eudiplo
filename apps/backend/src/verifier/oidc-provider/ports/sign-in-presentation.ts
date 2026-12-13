@@ -1,3 +1,5 @@
+import type { SubjectClaim } from "../domain/presented-claims.js";
+
 /** Wallet requests of a presentation started for a sign-in. */
 export interface StartedPresentation {
     /** ID of the presentation session. */
@@ -45,6 +47,18 @@ export interface SignInPresentation {
         tenantId: string,
         presentationConfigId: string,
         subjectCredentialId?: string,
+    ): Promise<string | undefined>;
+    /**
+     * Why the config's credential query would not always disclose the
+     * subject's claims, or undefined when it does. Checked when a client
+     * with several subject claims is saved, so a combination that can never
+     * be derived is refused there; a config changed later still fails the
+     * sign-in with access_denied.
+     */
+    subjectClaimsReason(
+        tenantId: string,
+        presentationConfigId: string,
+        subject: SubjectClaim,
     ): Promise<string | undefined>;
     start(
         tenantId: string,

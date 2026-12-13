@@ -13,8 +13,18 @@ export class OidcSubjectClaimDto {
     @ApiProperty({ description: "Credential query (DCQL) ID" })
     credentialId!: string;
 
-    @ApiProperty({ description: "Dot-separated path to the claim" })
-    claim!: string;
+    @ApiPropertyOptional({
+        description:
+            "Dot-separated path to the claim; absent when `claims` is set",
+    })
+    claim?: string;
+
+    @ApiPropertyOptional({
+        type: [String],
+        description:
+            "Dot-separated paths to several claims, hashed together in this order; absent when `claim` is set",
+    })
+    claims?: string[];
 }
 
 /** A client secret without its value, which is only shown once. */
@@ -60,7 +70,7 @@ export class OidcClientResponseDto {
         type: OidcSubjectClaimDto,
         nullable: true,
         description:
-            "Claim whose hash becomes `sub`; null for a new `sub` per sign-in",
+            "Claims whose hash becomes `sub`; null for a new `sub` per sign-in",
     })
     subject?: OidcSubjectClaimDto | null;
 

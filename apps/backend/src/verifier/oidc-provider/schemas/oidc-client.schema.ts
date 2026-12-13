@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_CLIENT_SCOPES } from "../domain/oidc-client.js";
+import { MAX_SUBJECT_CLAIMS } from "../domain/presented-claims.js";
 
 const OidcClientScopeSchema = z
     .object({
@@ -39,26 +40,42 @@ const scopes = z
         "Scopes the client may request, each with one presentation config.",
     );
 
+const subjectPath = z.string().min(1).max(200);
 const subject = z
     .object({
         credentialId: z
             .string()
             .min(1)
             .describe(
-                "ID of the credential query (DCQL) that holds the claim.",
+                "ID of the credential query (DCQL) that holds the claims.",
             ),
-        claim: z
-            .string()
-            .min(1)
-            .max(200)
+        claim: subjectPath
+            .optional()
             .describe(
-                "Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number.",
+                "Dot-separated path to the claim, e.g. `personal_administrative_number`. A string or number. Set this or `claims`.",
+            ),
+        claims: z
+            .array(subjectPath)
+            .min(2)
+            .max(MAX_SUBJECT_CLAIMS)
+            .refine((paths) => new Set(paths).size === paths.length, {
+                message: "claims must not repeat a path",
+            })
+            .optional()
+            .describe(
+                "Dot-separated paths to several claims that only together identify a user, e.g. `given_name`, `family_name`, `birthdate`, `place_of_birth.locality`. Each a string or number; hashed in this order. The presentation configs of all scopes must request them. Set this or `claim`.",
             ),
     })
     .strict()
+    .refine(
+        (value) => (value.claim === undefined) !== (value.claims === undefined),
+        {
+            message: "subject needs either claim or claims, not both",
+        },
+    )
     .nullable()
     .describe(
-        "Claim that identifies a user across sign-ins. `sub` becomes a hash of it, the same for each sign-in of that user with this client; a sign-in whose presentation lacks it fails. Without it, `sub` is new for every sign-in.",
+        "Claims that identify a user across sign-ins. `sub` becomes a hash of them, the same for each sign-in of that user with this client; a sign-in whose presentation lacks one of them fails. Without it, `sub` is new for every sign-in.",
     );
 const claimsFrom = z
     .string()

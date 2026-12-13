@@ -82,7 +82,7 @@ export class OidcClientService {
         @Inject(SIGN_IN_PRESENTATION)
         private readonly presentations: Pick<
             SignInPresentation,
-            "unusableReason"
+            "unusableReason" | "subjectClaimsReason"
         >,
         private readonly auditLog: AuditLogService,
         @Inject(OIDC_PROVIDER_SETTINGS)
@@ -105,7 +105,8 @@ export class OidcClientService {
         actor?: OidcClientActor,
     ): Promise<{ client: OidcClient; clientSecret: string }> {
         this.assertRedirectUris(input.redirectUris);
-        await this.assertScopes(tenantId, input.scopes, input.subject);
+        const subject = toSubjectClaim(input.subject);
+        await this.assertScopes(tenantId, input.scopes, subject);
         const clientSecret = generateClientSecret();
         const client = await this.clients.save({
             id: v4(),
@@ -115,7 +116,7 @@ export class OidcClientService {
             profile: input.profile,
             scopes: input.scopes,
             secrets: [newSecret(clientSecret)],
-            subject: input.subject ?? null,
+            subject: subject ?? null,
             claimsFrom: input.claimsFrom ?? null,
         });
         await this.record(tenantId, "oidc_client_created", actor, {
@@ -133,7 +134,9 @@ export class OidcClientService {
         const existing = await this.get(tenantId, id);
         if (input.redirectUris) this.assertRedirectUris(input.redirectUris);
         const subject =
-            input.subject === undefined ? existing.subject : input.subject;
+            input.subject === undefined
+                ? existing.subject
+                : toSubjectClaim(input.subject);
         if (input.scopes || input.subject) {
             await this.assertScopes(
                 tenantId,
@@ -267,14 +270,37 @@ export class OidcClientService {
                 "subject needs MASTER_SECRET, from which the key of the pairwise subjects is derived",
             );
         }
-        for (const { presentationConfigId } of scopes) {
-            const unusable = await this.presentations.unusableReason(
-                tenantId,
-                presentationConfigId,
-                subject?.credentialId,
-            );
-            if (unusable) throw new InvalidOidcClient(unusable);
-        }
+        // All scopes at once; the first reason in scope order is reported.
+        const reasons = await Promise.all(
+            scopes.map(({ presentationConfigId }) =>
+                this.scopeProblem(tenantId, presentationConfigId, subject),
+            ),
+        );
+        const refused = reasons.find((reason) => reason !== undefined);
+        if (refused) throw new InvalidOidcClient(refused);
+    }
+
+    /** Why a scope's presentation config cannot back this client's sign-ins. */
+    private async scopeProblem(
+        tenantId: string,
+        presentationConfigId: string,
+        subject: SubjectClaim | null | undefined,
+    ): Promise<string | undefined> {
+        const unusable = await this.presentations.unusableReason(
+            tenantId,
+            presentationConfigId,
+            subject?.credentialId,
+        );
+        if (unusable) return unusable;
+        // Only for several claims: a single `claim` was accepted without
+        // this check before, and may rest on a claim the credential always
+        // discloses.
+        if (!subject?.claims) return undefined;
+        return this.presentations.subjectClaimsReason(
+            tenantId,
+            presentationConfigId,
+            subject,
+        );
     }
 
     private async record(
@@ -324,4 +350,21 @@ function forLog(client: OidcClient): Record<string, unknown> {
             expiresAt: secret.expiresAt?.toISOString() ?? null,
         })),
     };
+}
+
+/**
+ * The subject of a request in its stored form: `claim` or `claims`, never
+ * both (the schema refuses both and neither).
+ */
+function toSubjectClaim(
+    input: CreateOidcClient["subject"],
+): SubjectClaim | null | undefined {
+    if (!input) return input;
+    if (input.claims) {
+        return { credentialId: input.credentialId, claims: input.claims };
+    }
+    if (input.claim === undefined) {
+        throw new InvalidOidcClient("subject needs either claim or claims");
+    }
+    return { credentialId: input.credentialId, claim: input.claim };
 }

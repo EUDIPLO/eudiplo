@@ -76,6 +76,8 @@ Save, then on the provider's **Settings** tab set:
 | Scopes | `openid membership` |
 | Sync mode | Force |
 
+While the provider is added, Keycloak shows these settings read-only, so set them after the first save. Keycloak preselects the PKCE method `plain`, which EUDIPLO refuses.
+
 Leave **Logout URL** empty: EUDIPLO keeps no session to end.
 
 **Checkpoint:** the discovery endpoint filled in the authorization, token and JWKS URLs and the issuer `https://YOUR-HTTPS-HOST/verifiers/membership-demo/oidc`.
@@ -105,6 +107,48 @@ Open the account console of the realm, `https://YOUR-KEYCLOAK-HOST/realms/demo/a
 Sign out and sign in again with the wallet. Keycloak signs you in to the same account and does not ask for the profile again.
 
 To skip the Keycloak login page, send users straight to the wallet with `kc_idp_hint=membership-wallet` on your application's authorization request.
+
+## Variant: sign in with the German PID
+
+The German PID (`urn:eudi:pid:de:1`) carries no identifier such as a personal number, so `subject` combines several claims instead. [Stable subject and top-level claims](../presentation/openid-connect.md#stable-subject-and-top-level-claims) explains what such a combination can and cannot tell apart. The variant adds a second identity provider `pid-wallet` next to `membership-wallet`.
+
+1. Create a presentation configuration `pid` with a credential query `pid` for `urn:eudi:pid:de:1` and the trust list of the PID provider, as in [Present a PID instead](issue-after-pid.md#step-6-present-a-pid-instead), with these claims:
+
+   ```json
+   "claims": [
+     { "path": ["given_name"] },
+     { "path": ["family_name"] },
+     { "path": ["birth_family_name"] },
+     { "path": ["birthdate"] },
+     { "path": ["place_of_birth"] }
+   ]
+   ```
+
+   A PID without one of them cannot answer the query. If your users' PIDs lack `birth_family_name`, leave it out here and use `family_name` in the next step.
+
+2. Register a client as in [step 1](#step-1-register-keycloak-as-a-client), with the redirect URI `https://YOUR-KEYCLOAK-HOST/realms/demo/broker/pid-wallet/endpoint`, `"scopes": [{ "scope": "pid", "presentationConfigId": "pid" }]` and:
+
+   ```json
+   "subject": {
+     "credentialId": "pid",
+     "claims": ["given_name", "birth_family_name", "birthdate", "place_of_birth.locality"]
+   },
+   "claimsFrom": "pid"
+   ```
+
+   **Checkpoint:** the response shows `subject.claims` with the four paths. A path the configuration does not request is refused with `400`.
+
+3. In Keycloak, add an identity provider `pid-wallet` as in [step 2](#step-2-add-the-identity-provider-in-keycloak), with the new client's `id` and `clientSecret` and **Scopes** `openid pid`. Add these mappers:
+
+   | Name | Mapper type | Settings |
+   | --- | --- | --- |
+   | `username` | Username Template Importer | Template `${ALIAS}.${CLAIM.sub}` |
+   | `first name` | Attribute Importer | Claim `given_name`, User attribute `firstName` |
+   | `last name` | Attribute Importer | Claim `family_name`, User attribute `lastName` |
+
+   The username comes from `sub`, so no personal data ends up in it. The PID has no email address: make **email** optional in **Realm settings → User profile**.
+
+   **Checkpoint:** choose **pid-wallet** on the login page and sign in twice. **Users** lists one user `pid-wallet.<hash>` with your first and last name.
 
 ## Variant: sign in to your own app without Keycloak
 
@@ -230,6 +274,9 @@ Sign in again: `sub` changes, because EUDIPLO keeps no account of the user. Iden
 | EUDIPLO shows "The application must push its authorization request first" | The client has the `secure` profile | `PATCH` the client with `"profile": "basic"` |
 | EUDIPLO's page says the `redirect_uri` is not registered | Alias or realm in the redirect URI differ from Keycloak's | Copy the **Redirect URI** shown on the provider's settings page into `redirectUris` |
 | Keycloak returns to its login page with `invalid_scope` | Keycloak sent more scopes than `openid` and one other | Set **Scopes** to exactly `openid membership` |
+| Keycloak's **Use PKCE** switch cannot be changed | The provider has not been saved yet | Save it, then change the switch on the **Settings** tab |
+| Keycloak returns to its login page; its log shows `invalid_request` with "Missing required parameter: code_challenge" or "Only code_challenge_method 'S256' is supported" | **Use PKCE** is off, or **PKCE method** is `plain` | Turn **Use PKCE** on with the method `S256` |
+| Registering the client fails with "does not request the subject claim" or "only in some of its claim_sets" | The presentation configuration does not request a claim of `subject.claims`, or not in every claim set | Add the claim to the credential query's `claims`, and to every set in `claim_sets` |
 | Keycloak logs "Invalid token signature" or an algorithm mismatch | The ID token is signed with ES256, ES384 or ES512, as discovery says | Keep **Validate signatures** with **Use JWKS URL**; don't set a fixed RS256 key |
 | Every sign-in creates a new Keycloak user | The client has no `subject` | `PATCH` the client with `subject` as in step 1 |
 | Keycloak fails after the sign-in with a userinfo error | **Disable user info** is off | Turn it on: EUDIPLO has no userinfo endpoint |

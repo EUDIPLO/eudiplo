@@ -96,6 +96,9 @@ class FakePresentation implements SignInPresentation {
         this.subjectChecks.push(subjectCredentialId);
         return this.unusable;
     }
+    async subjectClaimsReason() {
+        return undefined;
+    }
     startFails = false;
     async start(_t: string, _c: string, callbackUrl: string) {
         if (this.startFails) throw new Error("KMS unavailable");
@@ -581,6 +584,19 @@ describe("OpenID Provider sign-in", () => {
             expect(url.searchParams.get("error")).toBe("access_denied");
             expect(url.searchParams.get("error_description")).toContain(
                 "missing",
+            );
+        });
+
+        test("a presentation that lacks one of several subject claims is refused", async () => {
+            client.subject = {
+                credentialId: "pid",
+                claims: ["given_name", "missing"],
+            };
+            const { step } = await tokenClaims();
+            const url = new URL((step as { url: string }).url);
+            expect(url.searchParams.get("error")).toBe("access_denied");
+            expect(url.searchParams.get("error_description")).toContain(
+                "'given_name', 'missing'",
             );
         });
 

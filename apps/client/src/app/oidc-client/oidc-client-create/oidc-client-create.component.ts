@@ -48,6 +48,10 @@ import {
   PROFILE_LABELS,
   redirectUriValidator,
   scopeNameValidator,
+  subjectClaimPaths,
+  subjectClaimsText,
+  subjectClaimsValidator,
+  subjectPayload,
   uniqueValuesValidator,
 } from './oidc-client-form';
 import type { PageWithUnsavedChanges } from '../../services/unsaved-changes.service';
@@ -105,7 +109,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
       credentialId: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
       claim: new FormControl('', {
         nonNullable: true,
-        validators: [Validators.required, notBlankValidator, Validators.maxLength(200)],
+        validators: [Validators.required, notBlankValidator, subjectClaimsValidator],
       }),
     }),
     claimsFrom: new FormControl('', { nonNullable: true }),
@@ -114,6 +118,8 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
   create = true;
   /** Name of the client being edited, once it has loaded. */
   loadedName = '';
+  /** The stored subject of the client being edited, to warn when it changes. */
+  private loadedSubject: { credentialId: string; text: string } | null = null;
   /** While a save runs, so a second click does not send it again. */
   saving = false;
   /** While the client to edit loads; saving before would overwrite it with a blank form. */
@@ -283,8 +289,30 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
     return this.loadedName || 'OIDC client';
   }
 
+  /**
+   * Whether the edited subject differs from the stored one, which gives
+   * every user a new `sub` at the relying party.
+   */
+  get subjectChanged(): boolean {
+    const stored = this.loadedSubject;
+    if (this.create || !stored || !this.form.controls.useSubject.value) return false;
+    const { credentialId, claim } = this.form.controls.subject.getRawValue();
+    return (
+      credentialId !== stored.credentialId ||
+      subjectClaimPaths(claim).join(',') !== subjectClaimPaths(stored.text).join(',')
+    );
+  }
+
+  /** Whether the stable subject of the client being edited is turned off. */
+  get subjectRemoved(): boolean {
+    return !this.create && !!this.loadedSubject && !this.form.controls.useSubject.value;
+  }
+
   private fill(client: OidcClientResponseDto): void {
     this.loadedName = client.name;
+    this.loadedSubject = client.subject
+      ? { credentialId: client.subject.credentialId, text: subjectClaimsText(client.subject) }
+      : null;
     this.redirectUris.clear();
     for (const uri of client.redirectUris) this.redirectUris.push(this.redirectUriControl(uri));
     this.scopes.clear();
@@ -293,7 +321,10 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
       name: client.name,
       profile: client.profile,
       useSubject: !!client.subject,
-      subject: client.subject ?? { credentialId: '', claim: '' },
+      subject: {
+        credentialId: client.subject?.credentialId ?? '',
+        claim: client.subject ? subjectClaimsText(client.subject) : '',
+      },
       claimsFrom: client.claimsFrom ?? '',
     });
   }
@@ -453,7 +484,7 @@ export class OidcClientCreateComponent implements OnInit, PageWithUnsavedChanges
         presentationConfigId,
       })),
       subject: value.useSubject
-        ? { credentialId: value.subject.credentialId, claim: value.subject.claim.trim() }
+        ? subjectPayload(value.subject.credentialId, value.subject.claim)
         : null,
       claimsFrom: value.claimsFrom || null,
     };
