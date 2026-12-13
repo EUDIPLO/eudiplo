@@ -33,7 +33,9 @@ function resolveChildPath(
     return [...parentPath, ...childPath];
 }
 
-function flattenFields(fields: ClaimFieldDefinition[]): ClaimFieldDefinition[] {
+export function flattenFields(
+    fields: ClaimFieldDefinition[],
+): ClaimFieldDefinition[] {
     const result: ClaimFieldDefinition[] = [];
 
     for (const field of fields) {

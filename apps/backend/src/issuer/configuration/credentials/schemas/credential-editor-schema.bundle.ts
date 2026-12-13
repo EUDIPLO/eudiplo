@@ -5,8 +5,8 @@ import {
 import {
     CredentialConfigCreateSchema,
     EmbeddedDisclosurePolicySchema,
-    VctSchema,
 } from "./credential-config.schema.js";
+import { VctSchema } from "./type-metadata.schema.js";
 
 export const credentialEditorSchemaBundle = defineEditorSchemaBundle({
     domain: "credential",

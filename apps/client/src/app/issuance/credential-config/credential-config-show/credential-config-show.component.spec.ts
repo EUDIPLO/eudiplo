@@ -30,6 +30,33 @@ describe('CredentialConfigShowComponent', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('summarizes hosted type metadata: display name fallback and SCA transaction data types', () => {
+    component.config = {
+      id: 'payment',
+      config: { format: 'dc+sd-jwt' },
+      vct: {
+        display: [{ locale: 'en', name: 'Payment card', description: 'For payments' }],
+        category: 'urn:eu:europa:ec:eudi:sua:sca',
+        transaction_data_types: { 'urn:eudi:sca:payment:1': {} },
+      },
+    } as unknown as CredentialConfig;
+
+    expect(component.vctName).toBe('Payment card');
+    expect(component.vctDescription).toBe('For payments');
+    expect(component.vctTransactionDataTypes).toEqual(['urn:eudi:sca:payment:1']);
+  });
+
+  it('prefers name and lists no transaction data types without them', () => {
+    component.config = {
+      id: 'pid',
+      config: { format: 'dc+sd-jwt' },
+      vct: { name: 'PID', display: [{ locale: 'en', name: 'Card' }] },
+    } as unknown as CredentialConfig;
+
+    expect(component.vctName).toBe('PID');
+    expect(component.vctTransactionDataTypes).toEqual([]);
+  });
 });
 
 describe('CredentialConfigShowComponent schema metadata', () => {

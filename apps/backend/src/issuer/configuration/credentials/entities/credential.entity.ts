@@ -15,7 +15,6 @@ import {
 import { Column, Entity, JoinColumn, ManyToOne } from "typeorm";
 import { TenantEntity } from "../../../../auth/tenant/entities/tenant.entity.js";
 import { KeyChainEntity } from "../../../../crypto/key/entities/key-chain.entity.js";
-import { VCT } from "../../../issuance/oid4vci/metadata/dto/vct.dto.js";
 import { AttributeProviderEntity } from "../../attribute-provider/entities/attribute-provider.entity.js";
 import { KeyAttestationsRequired } from "../../issuance/dto/key-attestations-required.dto.js";
 import { WebhookEndpointEntity } from "../../webhook-endpoint/entities/webhook-endpoint.entity.js";
@@ -26,6 +25,7 @@ import { CredentialReusePolicy } from "../dto/credential-reuse-policy.dto.js";
 import { DeferredApprovalRule } from "../dto/deferred-approval-rule.dto.js";
 import { SchemaMetaConfig } from "../dto/schema-meta-config.dto.js";
 import { SubjectBinding } from "../dto/subject-binding.dto.js";
+import { VCT } from "../dto/vct.dto.js";
 import {
     IaeAction,
     IaeActionAuthenticSourceAuthorization,

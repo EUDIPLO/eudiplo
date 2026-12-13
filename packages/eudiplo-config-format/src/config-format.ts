@@ -59,7 +59,7 @@ export const CONFIG_FORMATS = {
     CredentialConfig: {
         slug: "credential-config",
         file: "CredentialConfigFile",
-        version: 11,
+        version: 12,
     },
     PresentationConfig: {
         slug: "presentation-config",
@@ -192,6 +192,16 @@ function holdsSecretRef(value: unknown): boolean {
     );
 }
 
+/** Members of hosted type metadata that CredentialConfig v12 added. */
+function hasTypeMetadataV12Member(vct: unknown): boolean {
+    return (
+        object(vct) &&
+        ["display", "claims", "category", "transaction_data_types"].some(
+            (key) => key in vct,
+        )
+    );
+}
+
 /** Whether `iaeActions` holds an `authentic_source_authorization` step. */
 function hasAuthenticSourceStep(spec: Record<string, unknown>): boolean {
     return (
@@ -246,7 +256,9 @@ function namesSecret(spec: Record<string, unknown>): boolean {
  * added, the claim field format `byte`, which CredentialConfig v9 added, or
  * `disabled`, which CredentialConfig v10 added, or `claimSources` or an
  * `authentic_source_authorization` step in `iaeActions`, which
- * CredentialConfig v11 added, and a trust list with an entity whose
+ * CredentialConfig v11 added, or hosted type metadata (`vct` object) with
+ * `display`, `claims`, `category` or `transaction_data_types`, which
+ * CredentialConfig v12 added, and a trust list with an entity whose
  * `info` has `website` or
  * `phone`, which TrustList v2 added and which
  * `GET /api/trust-list/{id}/export` writes (10.x read it as v1, whose step to
@@ -288,6 +300,7 @@ export function bareFileVersion(
         return hasTrustListV2EntityInfo(spec) ? 2 : 1;
     }
     if (kind === "CredentialConfig") {
+        if (hasTypeMetadataV12Member(spec.vct)) return 12;
         if ("claimSources" in spec || hasAuthenticSourceStep(spec)) return 11;
         if ("disabled" in spec) return 10;
         if (hasClaimFieldFormat(spec.fields, "byte")) return 9;
@@ -1495,6 +1508,17 @@ const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
         // and the `authentic_source_authorization` interactive authorization
         // step: a v10 spec is a valid v11 spec whose claims come from the
         // attribute provider or the offer, as before.
+        migrate: (spec) => ({ spec }),
+    },
+    {
+        id: "credential-config-v12-type-metadata",
+        kind: "CredentialConfig",
+        from: 11,
+        to: 12,
+        // v12 only adds optional members to hosted type metadata (`vct`
+        // object): SD-JWT VC `display` and `claims`, and the TS12 `category`
+        // and `transaction_data_types`. A v11 spec is a valid v12 spec whose
+        // hosted document is the same as before.
         migrate: (spec) => ({ spec }),
     },
     {

@@ -19,6 +19,7 @@ import {
     activeCredentialsLackStatusManagement,
 } from "../domain/active-credential-policy.js";
 import { mdocImageFieldProblems } from "../domain/mdoc-image-elements.js";
+import { typeMetadataClaimProblems } from "../domain/type-metadata-claims.js";
 import { walletUnitRevocationProblems } from "../domain/wallet-unit-revocation-policy.js";
 import {
     AttestationLoS,
@@ -29,6 +30,7 @@ import type { ClaimFieldDefinition } from "../utils/types.js";
 import { ClaimConstraintsSchema } from "./claim-constraints.schema.js";
 import { ClaimSourcesSchema } from "./claim-sources.schema.js";
 import { SubjectBindingSchema } from "./subject-binding.schema.js";
+import { VctSchema } from "./type-metadata.schema.js";
 
 const FieldDisplaySchema = z
     .object({
@@ -114,31 +116,6 @@ const KeyAttestationsRequiredSchema = z
             .describe("Required user authentication attestations."),
     })
     .describe("Required key attestation capabilities.")
-    .strict();
-
-export const VctSchema = z
-    .object({
-        vct: z.string().optional().describe("VCT identifier."),
-        name: z.string().optional().describe("Human-readable VCT name."),
-        description: z
-            .string()
-            .optional()
-            .describe("Optional VCT description."),
-        extends: z.string().optional().describe("Optional base VCT reference."),
-        "extends#integrity": z
-            .string()
-            .optional()
-            .describe("Integrity hash for the extends reference."),
-        schema_uri: z
-            .string()
-            .optional()
-            .describe("Optional schema URI for the VCT."),
-        "schema_uri#integrity": z
-            .string()
-            .optional()
-            .describe("Integrity hash for schema_uri."),
-    })
-    .describe("Structured VCT metadata.")
     .strict();
 
 const IaeActionOpenid4vpPresentationSchema = z
@@ -676,6 +653,22 @@ export const CredentialConfigCreateSchema = z
         }
         for (const problem of walletUnitRevocationProblems(value)) {
             context.addIssue({ code: "custom", ...problem });
+        }
+        if (
+            value.config.format !== "mso_mdoc" &&
+            value.vct &&
+            typeof value.vct === "object"
+        ) {
+            for (const problem of typeMetadataClaimProblems(
+                value.fields as ClaimFieldDefinition[] | undefined,
+                value.vct.claims,
+            )) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["vct", "claims", ...problem.path],
+                    message: problem.message,
+                });
+            }
         }
         if (value.config.format === "mso_mdoc") {
             for (const problem of mdocImageFieldProblems(

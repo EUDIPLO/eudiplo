@@ -274,7 +274,7 @@ describe("Credential configuration versions and disabled flag (e2e)", () => {
                 )
                 .expect(200)
         ).body;
-        expect(exported.$schema).toBe(schemaUrl("CredentialConfig", 11));
+        expect(exported.$schema).toBe(schemaUrl("CredentialConfig", 12));
         expect(exported.spec.disabled).toBe(true);
         expect(exported.spec).not.toHaveProperty("version");
 

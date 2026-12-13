@@ -2387,13 +2387,286 @@ export type RootOfTrustPolicy = {
 };
 
 export type Vct = {
+    /**
+     * VCT identifier.
+     */
     vct?: string;
+    /**
+     * Human-readable VCT name.
+     */
     name?: string;
+    /**
+     * Optional VCT description.
+     */
     description?: string;
+    /**
+     * Optional base VCT reference.
+     */
     extends?: string;
+    /**
+     * Integrity hash for the extends reference.
+     */
     'extends#integrity'?: string;
+    /**
+     * Optional schema URI for the VCT.
+     */
     schema_uri?: string;
+    /**
+     * Integrity hash for schema_uri.
+     */
     'schema_uri#integrity'?: string;
+    /**
+     * Display information for the type, one entry per language.
+     */
+    display?: Array<{
+        /**
+         * Language tag (RFC 5646) of this entry; each language may appear once.
+         */
+        locale: string;
+        /**
+         * Name of the type for end users.
+         */
+        name: string;
+        /**
+         * Description of the type for end users.
+         */
+        description?: string;
+        /**
+         * Base text direction of the strings in this entry.
+         */
+        dir?: 'ltr' | 'rtl' | 'auto';
+        /**
+         * Rendering information, one member per rendering method.
+         */
+        rendering?: {
+            /**
+             * Rendering for wallets without SVG support.
+             */
+            simple?: {
+                /**
+                 * Logo of the credential type.
+                 */
+                logo?: {
+                    /**
+                     * HTTPS URL or data: URI of the resource.
+                     */
+                    uri: string;
+                    /**
+                     * Integrity metadata of the image at uri (W3C Subresource Integrity), so wallets notice when it changes.
+                     */
+                    'uri#integrity'?: string;
+                    /**
+                     * Alternative text for the logo.
+                     */
+                    alt_text?: string;
+                    [key: string]: unknown;
+                };
+                /**
+                 * Background image of the credential.
+                 */
+                background_image?: {
+                    /**
+                     * HTTPS URL or data: URI of the resource.
+                     */
+                    uri: string;
+                    /**
+                     * Integrity metadata of the image at uri (W3C Subresource Integrity), so wallets notice when it changes.
+                     */
+                    'uri#integrity'?: string;
+                    [key: string]: unknown;
+                };
+                /**
+                 * Background color of the credential.
+                 */
+                background_color?: string;
+                /**
+                 * Text color of the credential.
+                 */
+                text_color?: string;
+                [key: string]: unknown;
+            };
+            /**
+             * SVG templates of the credential.
+             */
+            svg_templates?: Array<{
+                /**
+                 * HTTPS URL or data: URI of the resource.
+                 */
+                uri: string;
+                /**
+                 * Integrity metadata of the image at uri (W3C Subresource Integrity), so wallets notice when it changes.
+                 */
+                'uri#integrity'?: string;
+                /**
+                 * What the template is optimized for. Required when there is more than one template.
+                 */
+                properties?: {
+                    /**
+                     * Orientation the template is made for.
+                     */
+                    orientation?: 'portrait' | 'landscape';
+                    /**
+                     * Color scheme the template is made for.
+                     */
+                    color_scheme?: 'light' | 'dark';
+                    /**
+                     * Contrast the template is made for.
+                     */
+                    contrast?: 'normal' | 'high';
+                    [key: string]: unknown;
+                };
+                [key: string]: unknown;
+            }>;
+            [key: string]: unknown;
+        };
+        [key: string]: unknown;
+    }>;
+    /**
+     * Metadata of the claims of the type.
+     */
+    claims?: Array<{
+        /**
+         * Claim path: strings select object members, non-negative integers array elements, null all elements of an array.
+         */
+        path: Array<string | null | number>;
+        /**
+         * Labels of the claim for end users, one entry per language.
+         */
+        display?: Array<{
+            /**
+             * Language tag (RFC 5646) of this entry; each language may appear once.
+             */
+            locale: string;
+            /**
+             * Label of the claim for end users.
+             */
+            label: string;
+            /**
+             * Description of the claim for end users.
+             */
+            description?: string;
+            /**
+             * Base text direction of the strings in this entry.
+             */
+            dir?: 'ltr' | 'rtl' | 'auto';
+            [key: string]: unknown;
+        }>;
+        /**
+         * Whether the issuer must include the claim. Wallets check this, so keep it in line with the claims the configuration issues.
+         */
+        mandatory?: boolean;
+        /**
+         * Whether the claim is selectively disclosable. Wallets check this, so keep it in line with the disclosure frame.
+         */
+        sd?: 'always' | 'allowed' | 'never';
+        /**
+         * ID of the claim in the SVG templates; unique.
+         */
+        svg_id?: string;
+        [key: string]: unknown;
+    }>;
+    /**
+     * Category of the attestation. urn:eu:europa:ec:eudi:sua:sca makes wallets process it as an SCA attestation (EUDI Wallet TS12 Section 3).
+     */
+    category?: string;
+    /**
+     * Transaction data types a relying party may request with this credential, by type URI (EUDI Wallet TS12 Section 4.1). Required for SCA attestations.
+     */
+    transaction_data_types?: {
+        [key: string]: {
+            /**
+             * JSON Schema of the transaction data payload, embedded or as an identifier the wallet knows such as urn:eudi:sca:payment:1. Not with schema_uri.
+             */
+            schema?: string | {
+                [key: string]: unknown;
+            };
+            /**
+             * URI of the payload's JSON Schema. Not with schema.
+             */
+            schema_uri?: string;
+            /**
+             * Integrity metadata of the document at schema_uri (TS12 Section 4.1.2).
+             */
+            'schema_uri#integrity'?: string;
+            /**
+             * Labels and visualisation levels of the payload parameters. Not with claims_uri.
+             */
+            claims?: Array<{
+                /**
+                 * Claim path: strings select object members, non-negative integers array elements, null all elements of an array.
+                 */
+                path: Array<string | null | number>;
+                /**
+                 * Labels of the claim for end users, one entry per language.
+                 */
+                display?: Array<{
+                    /**
+                     * Language tag (RFC 5646) of this entry. Set `locale` (SD-JWT VC claim metadata, which TS12 Section 3.3.2 refers to) or `lang` (the TS12 examples), not both; each language may appear once.
+                     */
+                    locale?: string;
+                    /**
+                     * Language tag (RFC 5646) of this entry. Set `locale` (SD-JWT VC claim metadata, which TS12 Section 3.3.2 refers to) or `lang` (the TS12 examples), not both; each language may appear once.
+                     */
+                    lang?: string;
+                    /**
+                     * Label of the claim for end users.
+                     */
+                    label: string;
+                    /**
+                     * Description of the claim for end users.
+                     */
+                    description?: string;
+                    /**
+                     * Base text direction of the strings in this entry.
+                     */
+                    dir?: 'ltr' | 'rtl' | 'auto';
+                    [key: string]: unknown;
+                }>;
+                /**
+                 * Whether the payload must contain the parameter.
+                 */
+                mandatory?: boolean;
+                /**
+                 * How prominently wallets show the parameter, from 1 (prominent) to 4 (may be omitted); 3 when absent.
+                 */
+                visualisation?: number;
+                [key: string]: unknown;
+            }>;
+            /**
+             * URI of the claims array. Not with claims.
+             */
+            claims_uri?: string;
+            /**
+             * Integrity metadata of the document at claims_uri (TS12 Section 4.1.2).
+             */
+            'claims_uri#integrity'?: string;
+            /**
+             * Localized labels of the wallet's UI elements, by UI element identifier (TS12 Section 3.3.3).
+             */
+            ui_labels?: {
+                [key: string]: Array<{
+                    /**
+                     * Language tag (RFC 5646) of this entry; each language may appear once.
+                     */
+                    lang: string;
+                    /**
+                     * Localized label.
+                     */
+                    value: string;
+                    [key: string]: unknown;
+                }>;
+            };
+            /**
+             * URI of the UI label catalogue. Not with ui_labels.
+             */
+            ui_labels_uri?: string;
+            /**
+             * Integrity metadata of the document at ui_labels_uri (TS12 Section 4.1.2).
+             */
+            'ui_labels_uri#integrity'?: string;
+            [key: string]: unknown;
+        };
+    };
 };
 
 export type IaeActionOpenid4VpPresentation = {
