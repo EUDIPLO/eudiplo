@@ -610,8 +610,9 @@ describe("portable schema identity and migrations", () => {
             "credential-config-v9-mdoc-image-bytes",
             "credential-config-v10-disabled",
             "credential-config-v11-claim-sources",
+            "credential-config-v12-type-metadata",
         ]);
-        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 11));
+        expect(result.document.$schema).toBe(schemaUrl("CredentialConfig", 12));
         expect(result.document.spec).toEqual(v1.spec);
         expect(result.document.metadata).toEqual({ generation: 2 });
         // Repeating the upgrade on the result is a no-op.
@@ -644,6 +645,7 @@ describe("portable schema identity and migrations", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.issues).toEqual([
                 expect.objectContaining({
@@ -662,7 +664,7 @@ describe("portable schema identity and migrations", () => {
             expect(fields[1]).toMatchObject({ format: "byte" });
             expect(fields[2]).toMatchObject({ format: "byte" });
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             // The input is not changed, and the result needs no upgrade.
             expect(v8.spec.fields[1]).not.toHaveProperty("format");
@@ -743,9 +745,10 @@ describe("portable schema identity and migrations", () => {
             expect(result.migrations).toEqual([
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec).toEqual(v9.spec);
             expect(
@@ -850,9 +853,10 @@ describe("CredentialConfig v11 claim sources", () => {
             expect(result.issues).toEqual([]);
             expect(result.migrations).toEqual([
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec).toEqual(v10.spec);
             expect(
@@ -908,6 +912,78 @@ describe("CredentialConfig v11 claim sources", () => {
         });
     });
 
+    describe("CredentialConfig v12 type metadata", () => {
+        const v11 = {
+            $schema: schemaUrl("CredentialConfig", 11),
+            spec: {
+                id: "payment",
+                config: { format: "dc+sd-jwt", display: [] },
+                fields: [],
+                vct: { name: "Payment credential" },
+            },
+        };
+        const vct = {
+            name: "Payment credential",
+            category: "urn:eu:europa:ec:eudi:sua:sca",
+            transaction_data_types: {
+                "urn:eudi:sca:payment:1": {
+                    schema: "urn:eudi:sca:payment:1",
+                    ui_labels_uri: "https://bank.example/labels.json",
+                },
+            },
+            display: [{ locale: "en", name: "Payment card" }],
+            claims: [{ path: ["iban"], sd: "always" }],
+        };
+
+        it("upgrades a v11 file unchanged, and again as a no-op", () => {
+            const result = migrateDocument(v11, validateConfigDocument);
+            expect(result.issues).toEqual([]);
+            expect(result.migrations).toEqual([
+                "credential-config-v12-type-metadata",
+            ]);
+            expect(result.document.$schema).toBe(
+                schemaUrl("CredentialConfig", 12),
+            );
+            expect(result.document.spec).toEqual(v11.spec);
+            expect(
+                migrateDocument(result.document, validateConfigDocument)
+                    .migrations,
+            ).toEqual([]);
+        });
+
+        it("accepts the new type metadata members in v12 and refuses them in v11", () => {
+            const spec = { ...v11.spec, vct };
+            expect(
+                validateConfigDocument({
+                    $schema: schemaUrl("CredentialConfig", 12),
+                    spec,
+                }),
+            ).toEqual([]);
+            expect(
+                validateConfigDocument({ ...v11, spec }).length,
+            ).toBeGreaterThan(0);
+        });
+
+        it("reads a bare file with new type metadata members as v12", () => {
+            for (const key of Object.keys(vct).filter((k) => k !== "name"))
+                expect(
+                    bareFileVersion("CredentialConfig", {
+                        ...v11.spec,
+                        vct: { [key]: vct[key as keyof typeof vct] },
+                    }),
+                ).toBe(12);
+            expect(bareFileVersion("CredentialConfig", v11.spec)).toBeLessThan(
+                12,
+            );
+            expect(
+                bareFileVersion("CredentialConfig", {
+                    ...v11.spec,
+                    vct: "urn:example:payment",
+                }),
+            ).toBeLessThan(12);
+        });
+    });
+
     describe("CredentialConfig v6 issuance policy", () => {
         const v5 = {
             $schema: schemaUrl("CredentialConfig", 5),
@@ -928,6 +1004,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.spec).toEqual(v5.spec);
             expect(
@@ -1056,9 +1133,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec.fields).toEqual([
                 {
@@ -1225,9 +1303,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec).toEqual(v4.spec);
             expect(
@@ -1312,9 +1391,10 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec).toEqual(v6.spec);
             expect(
@@ -1368,6 +1448,7 @@ describe("CredentialConfig v11 claim sources", () => {
                 "credential-config-v9-mdoc-image-bytes",
                 "credential-config-v10-disabled",
                 "credential-config-v11-claim-sources",
+                "credential-config-v12-type-metadata",
             ]);
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1389,7 +1470,7 @@ describe("CredentialConfig v11 claim sources", () => {
             );
 
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
             expect(result.document.spec.config).toEqual({
                 format: "dc+sd-jwt",
@@ -1441,7 +1522,7 @@ describe("CredentialConfig v11 claim sources", () => {
             });
             expect(result.issues).toEqual([]);
             expect(result.document.$schema).toBe(
-                schemaUrl("CredentialConfig", 11),
+                schemaUrl("CredentialConfig", 12),
             );
         });
 

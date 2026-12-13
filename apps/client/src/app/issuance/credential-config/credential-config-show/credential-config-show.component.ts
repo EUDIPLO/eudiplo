@@ -151,6 +151,24 @@ export class CredentialConfigShowComponent implements OnInit {
     return typeof this.config?.vct === 'object' ? this.config.vct : null;
   }
 
+  /** `name` of the hosted type metadata, else the name of its first display entry. */
+  get vctName(): string | null {
+    const vct = this.vctAsObject;
+    return vct?.name || vct?.display?.[0]?.name || null;
+  }
+
+  /** `description` of the hosted type metadata, else that of its first display entry. */
+  get vctDescription(): string | null {
+    const vct = this.vctAsObject;
+    return vct?.description || vct?.display?.[0]?.description || null;
+  }
+
+  /** Transaction data types the hosted type metadata permits (TS12). */
+  get vctTransactionDataTypes(): string[] {
+    const types = this.vctAsObject?.transaction_data_types;
+    return types && typeof types === 'object' ? Object.keys(types) : [];
+  }
+
   get formatLabel(): string {
     if (this.config?.config?.format === 'mso_mdoc') {
       return 'mDOC (mso_mdoc)';

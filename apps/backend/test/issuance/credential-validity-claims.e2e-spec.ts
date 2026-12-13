@@ -183,6 +183,97 @@ describe("SD-JWT VC validity and type metadata integrity", () => {
         });
     });
 
+    test("hosts display, claims and TS12 SCA members of the type metadata", async () => {
+        const vct = {
+            name: "Payment credential",
+            display: [{ locale: "en", name: "Payment card" }],
+            claims: [
+                {
+                    path: ["given_name"],
+                    display: [{ locale: "en", label: "Given name" }],
+                },
+            ],
+            category: "urn:eu:europa:ec:eudi:sua:sca",
+            transaction_data_types: {
+                "urn:eudi:sca:payment:1": {
+                    schema: "urn:eudi:sca:payment:1",
+                    ui_labels: {
+                        affirmative_action_label: [
+                            { lang: "en", value: "Confirm payment" },
+                        ],
+                    },
+                },
+            },
+        };
+        const id = await configuration(`vct-sca-${suffix}`, vct);
+        const payload = await payloadOf(await issue(id));
+
+        const served = await request(app.getHttpServer())
+            .get(new URL(payload.vct).pathname)
+            .expect(200);
+        expect(served.body).toEqual({ ...vct, vct: payload.vct });
+        expect(payload["vct#integrity"]).toBe(
+            `sha256-${createHash("sha256")
+                .update(JSON.stringify(served.body))
+                .digest("base64")}`,
+        );
+    });
+
+    test("refuses TS12 transaction data types with both embedded and referenced labels", async () => {
+        const base = readConfig<Record<string, any>>(
+            resolve(
+                __dirname,
+                "../fixtures/haip/issuance/credentials/pid-no-key.json",
+            ),
+        );
+        const response = await authed(
+            request(app.getHttpServer()).post("/issuer/credentials"),
+        )
+            .send({
+                ...base,
+                id: `vct-sca-invalid-${suffix}`,
+                vct: {
+                    transaction_data_types: {
+                        "urn:eudi:sca:payment:1": {
+                            ui_labels_uri: "https://bank.example/labels.json",
+                            ui_labels: {
+                                affirmative_action_label: [
+                                    { lang: "en", value: "Confirm" },
+                                ],
+                            },
+                        },
+                    },
+                },
+            })
+            .expect(400);
+        expect(JSON.stringify(response.body)).toContain(
+            "Set either ui_labels or ui_labels_uri, not both.",
+        );
+    });
+
+    test("refuses claim metadata whose sd contradicts the disclosable fields", async () => {
+        const base = readConfig<Record<string, any>>(
+            resolve(
+                __dirname,
+                "../fixtures/haip/issuance/credentials/pid-no-key.json",
+            ),
+        );
+        const response = await authed(
+            request(app.getHttpServer()).post("/issuer/credentials"),
+        )
+            .send({
+                ...base,
+                id: `vct-claims-sd-${suffix}`,
+                vct: {
+                    claims: [{ path: ["address", "country"], sd: "never" }],
+                },
+            })
+            .expect(400);
+        expect(JSON.stringify(response.body)).toContain(
+            "sd is never, but the field with this path is disclosable.",
+        );
+    });
+
     test("leaves a vct URI without vct#integrity", async () => {
         const id = await configuration(
             `vct-uri-${suffix}`,

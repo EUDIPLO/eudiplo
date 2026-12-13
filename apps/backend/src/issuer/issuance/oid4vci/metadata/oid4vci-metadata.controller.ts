@@ -1,7 +1,7 @@
 import { Controller, Get, Header, Param } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { CredentialsService } from "../../../configuration/credentials/credentials.service.js";
-import { VCT } from "./dto/vct.dto.js";
+import { VCT } from "../../../configuration/credentials/dto/vct.dto.js";
 
 @ApiTags("OID4VCI")
 @Controller("issuers/:tenantId/credentials-metadata")

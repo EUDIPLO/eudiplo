@@ -70,6 +70,46 @@ For TS12 entries, every key binding JWT that carries the entry's hash must addit
 - `transaction_data_hashes_alg` set to `sha-256`,
 - an `amr` array with factors from at least two of the categories `knowledge`, `possession` and `inherence`.
 
+## Issue an SCA attestation
+
+TS12 wallets accept transaction data only for a credential whose SD-JWT VC Type Metadata marks it as an SCA attestation and lists the transaction data types it may authorize ([TS12, Section 4.1](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md)). When EUDIPLO issues that credential, set `vct` in its [credential configuration](../issuance/credential-configuration.md) to an object. EUDIPLO then hosts it as Type Metadata:
+
+```json
+{
+    "vct": {
+        "name": "Payment credential",
+        "category": "urn:eu:europa:ec:eudi:sua:sca",
+        "transaction_data_types": {
+            "urn:eudi:sca:payment:1": {
+                "schema": "urn:eudi:sca:payment:1",
+                "claims": [
+                    {
+                        "path": ["payload", "amount"],
+                        "visualisation": 1,
+                        "display": [{ "locale": "en", "label": "Amount" }]
+                    }
+                ],
+                "ui_labels": {
+                    "affirmative_action_label": [
+                        { "lang": "en", "value": "Confirm payment" }
+                    ]
+                }
+            }
+        }
+    }
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `category` | `urn:eu:europa:ec:eudi:sua:sca` makes wallets process the credential as an SCA attestation. It then needs at least one entry in `transaction_data_types`. |
+| `transaction_data_types` | One entry per transaction data `type` a relying party may request with this credential. Each entry sets at most one of `schema` and `schema_uri`, of `claims` and `claims_uri`, and of `ui_labels` and `ui_labels_uri`. |
+| `transaction_data_types.<type>.claims[].display` | Labels of a payload parameter. Each entry sets `locale`, as SD-JWT VC claim metadata does, or `lang`, as the TS12 examples do. |
+| `transaction_data_types.<type>.claims[].visualisation` | How prominently the wallet shows a payload parameter, from `1` to `4` (`3` when absent). |
+| `transaction_data_types.<type>.ui_labels` | Localized labels of the confirmation screen, entries with `lang` and `value`. Needs `affirmative_action_label`; the four labels TS12 defines have maximum lengths (30, 30, 50 and 250 characters). |
+
+EUDIPLO checks this structure when you save the configuration, including `#integrity` members next to `schema_uri`, `claims_uri` and `ui_labels_uri`, and keeps members it does not know inside the entries, for example parameters a rulebook adds. The credential carries `vct#integrity` for the hosted document, so changing the type metadata later makes credentials issued before the change fail that check in wallets. As a verifier, EUDIPLO does not read the presented credential's Type Metadata, so it does not check that the requested type is listed there.
+
 ## How EUDIPLO checks the binding
 
 The check applies to SD-JWT VC credentials; EUDIPLO does not check transaction data in mDOC presentations, whose format OpenID4VP leaves to each transaction data type. It runs once all credentials in the response are verified.

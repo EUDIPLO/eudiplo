@@ -71,8 +71,8 @@ rejects versions newer than its own.
 | `KmsConfig`          | `KmsConfigFile`               | 3               | yes       |
 | `KeyChain`           | `KeyChainConfigFile`          | 5               |           |
 | `KeyChainDefaults`   | `KeyChainDefaultsConfigFile`  | 2               | yes       |
-| `IssuanceConfig`     | `IssuanceConfigFile`          | 8               | yes       |
-| `CredentialConfig`   | `CredentialConfigFile`        | 10              |           |
+| `IssuanceConfig`     | `IssuanceConfigFile`          | 9               | yes       |
+| `CredentialConfig`   | `CredentialConfigFile`        | 12              |           |
 | `PresentationConfig` | `PresentationConfigFile`      | 6               |           |
 | `AttributeProvider`  | `AttributeProviderConfigFile` | 2               |           |
 | `WebhookEndpoint`    | `WebhookEndpointConfigFile`   | 3               |           |
@@ -224,6 +224,14 @@ secret of a chained authorization server can also name a
 [secret of the tenant](../operate/secrets.md#use-a-secret-in-a-field)
 (`"clientSecret": { "secretRef": "<id>" }`). 10.x cannot read v8 files.
 
+**IssuanceConfig v9**, after EUDIPLO 11.0, adds the optional
+`authenticSources`: ETSI TS 119 478 authentic sources for claim source rules
+and the authentic source authorization step
+([Claim sources and authentic sources](../issuance/authentic-sources.md#2-add-an-authentic-source)).
+The v8 to v9 step changes nothing, and `eudiplo config upgrade` wraps a bare
+issuance configuration file with `authenticSources` as v9. 11.0 cannot read
+v9 files.
+
 **CredentialConfig v2** came with EUDIPLO 10.0. It accepts `x509` as
 `frameworkType` of `schemaMeta.trustedAuthorities` entries, with the root
 certificate in `value`. A v1 document is migrated unchanged; 9.x cannot read v2
@@ -295,6 +303,22 @@ metadata ([Disable a configuration](../issuance/credential-configuration.md#disa
 The v9 to v10 step changes nothing, and `eudiplo config upgrade` wraps a bare
 credential configuration file with `disabled` as v10. 10.x cannot read v10 files.
 The configuration's version is instance state and not part of the document.
+
+**CredentialConfig v11**, after EUDIPLO 11.0, adds the optional `claimSources`
+(per-claim source rules) and the interactive authorization action
+`authentic_source_authorization`
+([Claim sources and authentic sources](../issuance/authentic-sources.md)).
+The v10 to v11 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file with `claimSources` or that action as v11.
+11.0 cannot read v11 files.
+
+**CredentialConfig v12**, after EUDIPLO 11.0, lets hosted type metadata (a `vct`
+object) carry the SD-JWT VC `display` and `claims` and the EUDI Wallet TS12
+`category` and `transaction_data_types`
+([Issue an SCA attestation](../presentation/transaction-data.md#issue-an-sca-attestation)).
+The v11 to v12 step changes nothing, and `eudiplo config upgrade` wraps a bare
+credential configuration file whose `vct` object has one of these members as
+v12. Earlier versions cannot read v12 files.
 
 **KeyChain v2** came with EUDIPLO 10.0. It adds the optional `type`
 (`standalone` or `internalChain`), which exports write. For a `private-jwk` key
